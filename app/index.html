@@ -21,14 +21,19 @@
   <script defer src="stream/tabs.js"></script>
   <script defer src="stream/mixer.js"></script>
   <script defer src="stream/gallery.js"></script>
+  <script defer src="stream/qrcode.js"></script>
+  <script defer src="stream/phone.js"></script>
   <script defer src="stream/panel.js?v=5"></script>
   <link rel="stylesheet" href="stream/desk.css">
   <link rel="stylesheet" href="stream/mixer.css">
   <link rel="stylesheet" href="stream/gallery.css">
+  <link rel="stylesheet" href="stream/phone.css">
 </head>
 <body data-state="idle">
 <svg id="sprites" aria-hidden="true" class="sprites" xmlns="http://www.w3.org/2000/svg">
   <symbol id="shieldIcon" viewBox="0 0 24 24"><path d="M12 2 4 5v6c0 5 3 8 8 11 5-3 8-6 8-11V5L12 2Z"/><path d="m8.5 11.5 2.3 2.3 4.9-5"/></symbol>
+  <symbol id="phone" viewBox="0 0 24 24"><rect x="5.5" y="2" width="13" height="20" rx="3"/><path d="M10 5h4m-3 14h2"/></symbol>
+  <symbol id="mirrorGlyph" viewBox="0 0 24 24"><rect x="2" y="3" width="14" height="11" rx="2"/><rect x="8" y="9" width="14" height="11" rx="2" fill="var(--base)"/></symbol>
   <symbol id="window" viewBox="0 0 24 24"><rect x="2.5" y="4" width="19" height="16" rx="3"/><path d="M3 9h18M6 6.5h.2M9 6.5h.2"/></symbol>
   <symbol id="monitor" viewBox="0 0 24 24"><rect x="2" y="3.5" width="20" height="14" rx="2.5"/><path d="M12 18v3M8 21h8"/></symbol>
   <symbol id="browser" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="M2 10h9l1.7-3.1H21M6 7h2"/></symbol>
@@ -215,6 +220,7 @@
     <h1 id="pageTitle" class="truncate">Трансляции</h1>
     <div class="grow"></div>
     <button class="ib" id="bell" title="Уведомления" aria-label="Уведомления" aria-expanded="false"><svg><use href="#bellIcon"/></svg><i hidden id="bellDot"></i></button>
+    <button class="btn quiet phone-entry" id="showPhone" title="Экран iPhone или Android" aria-label="Экран телефона" hidden><svg width="19" height="19"><use href="#phone"/></svg><span>Телефон</span></button>
     <button class="btn quiet site-action" id="showWeb" data-start="browser"><svg class="icon" aria-hidden="true" width="19" height="19" viewBox="0 0 24 24"><use href="#luGlobe"/></svg><span>Показать сайт</span></button>
     <button class="btn primary" id="showDisplay" data-start="window"><svg class="icon" aria-hidden="true" width="20" height="20" viewBox="0 0 24 24"><use href="#luScreenShare"/></svg><span>Показать экран</span></button>
     <button class="btn quiet" id="status" hidden><svg class="icon" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24"><use href="#luRadio"/></svg><span id="statusText">В эфире</span></button>
@@ -345,6 +351,158 @@
   <div class="sheet-heading"><h2>Поиск</h2><div class="grow"></div><button class="ib" data-close aria-label="Закрыть">×</button></div>
   <div class="sheet-content"><label class="field"><svg class="icon" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24"><use href="#luSearch"/></svg><input type="search" id="find" autocomplete="off" placeholder="Друзья и комнаты"></label><div class="scroll" id="results"></div></div>
 </dialog>
+<dialog class="sheet" id="phoneBox" aria-labelledby="phoneTitle" data-phase="off">
+  <div class="sheet-heading"><h2 id="phoneTitle">Экран телефона</h2><div class="grow"></div>
+    <button class="ib" id="phoneClose" aria-label="Закрыть и отключить телефон"><svg><use href="#luX"/></svg></button>
+  </div>
+  <div class="sheet-content scroll">
+    <div id="phonePlatforms" role="group" aria-label="Тип телефона">
+      <button id="phoneApple" aria-pressed="true"><svg width="19" height="17"><use href="#mirrorGlyph"/></svg>iPhone</button>
+      <button id="phoneDroid" aria-pressed="false"><svg width="19" height="19"><use href="#luWifi"/></svg>Android</button>
+    </div>
+    <div id="androidMethods" hidden role="group" aria-label="Способ подключения Android">
+      <button data-droid="qr" aria-pressed="true">Через QR<small>FrameRoom.apk</small></button>
+      <button data-droid="adb" aria-pressed="false">Без APK<small>Wi-Fi или USB</small></button>
+      <button data-droid="cast" aria-pressed="false">Miracast<small id="castBadge">Встроенный</small></button>
+    </div>
+    <section id="androidBridge" hidden>
+      <div id="bridgeTransport" role="group" aria-label="Подключение без APK">
+        <button id="bridgeWifi" aria-pressed="true">По Wi-Fi</button>
+        <button id="bridgeUsb" aria-pressed="false">Кабель USB</button>
+      </div>
+      <div id="bridgeWifiGuide">
+        <p>На Android 11 или новее включите <b>«Для разработчиков» → «Беспроводная отладка»</b>. ПК можно подключить кабелем к тому же роутеру.</p>
+        <div id="bridgeDiscovery">
+          <div class="bridge-found">
+            <svg width="22" height="22" aria-hidden="true"><use href="#luWifi"/></svg>
+            <div role="status"><b id="bridgeStatus">Поиск телефона</b><small id="bridgeNote"></small></div>
+            <button type="button" id="bridgeRefresh">Найти снова</button>
+          </div>
+          <select id="bridgeDevices" aria-label="Сопряжённые телефоны в сети" hidden></select>
+          <button type="button" id="bridgeForget" hidden>Забыть сохранённый IP</button>
+        </div>
+        <div class="bridge-connect" id="bridgeConnect">
+          <button id="bridgeQrStart" type="button"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24"><path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h3v3h-3zM21 14v3M14 21h1m4-2v2h2"/></svg>Связать по QR</button>
+          <button id="bridgeCodeStart" type="button" aria-expanded="false" aria-controls="bridgePair">По коду из 6 цифр</button>
+        </div>
+        <section id="bridgeQrPanel" hidden aria-label="Сопряжение через беспроводную отладку">
+          <canvas id="bridgeQr" width="0" height="0" aria-label="Код для встроенного сканера Android"></canvas>
+          <div>
+            <b>Сканируйте в настройках Android</b>
+            <p>Откройте «Беспроводная отладка» → «Связать устройство с помощью QR-кода».</p>
+            <small>Разрешайте отладку только своему ПК. Не пересылайте этот QR-код.</small>
+            <div class="bridge-qr-time"><span id="bridgeCountdown"></span><button id="bridgeQrCancel" type="button">Отменить</button></div>
+          </div>
+        </section>
+        <details id="bridgePair">
+          <summary hidden>Связать по коду</summary>
+          <p>На телефоне нажмите «Связать устройство с помощью кода». Перепишите оба значения из всплывающего окна.</p>
+          <div class="bridge-fields">
+            <label>IP и порт сопряжения<input id="bridgePairAddress" maxlength="21" autocomplete="off" spellcheck="false" placeholder="192.168.1.20:37123"></label>
+            <label>Код<input id="bridgePin" type="password" inputmode="numeric" maxlength="6" autocomplete="off" placeholder="6 цифр"></label>
+            <button class="btn" id="bridgeLink" disabled>Связать</button>
+          </div>
+        </details>
+        <p id="bridgeResult" role="status" hidden></p>
+        <details id="bridgeManual">
+          <summary>Найти по IP или указать адрес вручную</summary>
+          <div class="bridge-direct">
+            <label id="bridgeAddressLabel">Адрес телефона<input id="bridgeAddress" maxlength="21" autocomplete="off" spellcheck="false" placeholder="192.168.1.20"></label>
+            <button type="button" id="bridgeFindPort" disabled>Найти порт</button>
+          </div>
+          <small>Введите только IP, чтобы найти порт и запомнить адрес. Для ручного подключения укажите IP и порт с основной страницы отладки. Если поиск по QR не работает, введите здесь IP и снова нажмите «Связать по QR».</small>
+        </details>
+      </div>
+      <div id="bridgeUsbGuide" hidden>
+        <p><b>Наименьшая задержка</b> · Сеть не нужна</p>
+        <ol class="phone-guide">
+          <li>Включите «Отладку по USB» в настройках разработчика.</li>
+          <li>Подключите один телефон кабелем для передачи данных и разблокируйте экран.</li>
+          <li>Нажмите «Подключить» и подтвердите отладку на телефоне только для своего ПК.</li>
+        </ol>
+      </div>
+      <p class="bridge-trust">Отладка даёт ПК широкие права. FrameRoom только принимает экран и звук. После просмотра выключите отладку.</p>
+    </section>
+    <section id="androidCast" hidden>
+      <div class="cast-card"><b id="castTitle"></b><p id="castAdvice" role="status"></p>
+        <button id="castCheck">Проверить ещё раз</button></div>
+      <ol class="phone-guide" id="castSteps">
+        <li>Откройте «Беспроводной дисплей» или «Подключить» в Windows. Оставьте окно открытым.</li>
+        <li>На телефоне включите «Трансляцию» или «Беспроводной дисплей», выберите ПК и подтвердите подключение.</li>
+        <li>Для показа друзьям вернитесь сюда и выберите окно приёмника Windows. Проверьте предпросмотр и звук.</li>
+      </ol>
+      <button class="btn" id="castShare">Выбрать окно для показа</button>
+    </section>
+    <div class="phone-hero" id="phoneHero">
+      <div class="phone-art" aria-hidden="true">
+        <svg viewBox="0 0 202 78" width="202" height="78">
+          <rect x="12" y="6" width="36" height="65" rx="8"/><path d="M26 12h8M25 65h10"/>
+          <g class="phone-beam"><path d="M63 39h2m9 0h2m9 0h2m9 0h2m9 0h2m-8-8 8 8-8 8"/></g>
+          <rect x="124" y="12" width="68" height="46" rx="6"/><path d="M158 58v10m-15 0h30"/>
+          <path class="phone-play" d="M153 27v16l13-8Z"/>
+        </svg>
+      </div>
+      <div class="phone-banner" id="phoneBanner">Повтор экрана по AirPlay</div>
+      <div class="phone-name" id="phoneName" aria-live="polite">iPhone → этот ПК</div>
+      <div id="phoneCode" hidden></div>
+      <canvas id="phoneQR" hidden aria-label="Одноразовый QR-код для приложения FrameRoom на Android"></canvas>
+      <div id="phoneTTL" hidden></div>
+    </div>
+    <div id="phoneScreen" hidden>
+      <video autoplay muted playsinline disablepictureinpicture id="phoneVideo"></video>
+      <div class="phone-bar">
+        <span id="phoneSize"></span><div class="grow"></div>
+        <button id="phoneInfo" class="ib" aria-expanded="false" aria-controls="phoneNumbers" title="Статистика приёма" aria-label="Статистика приёма"><svg><use href="#luWifi"/></svg></button>
+        <button id="phoneListen" class="ib" title="Выключить звук на ПК" aria-label="Звук на ПК"><svg><use href="#luVolume2"/></svg></button>
+        <button id="phoneFull" class="ib" title="Во весь экран" aria-label="Во весь экран"><svg><use href="#luMaximize"/></svg></button>
+      </div>
+      <div id="phoneNumbers" hidden>
+        <div><small>Запрос</small><b id="phoneRequest"></b></div>
+        <div><small>Видеопоток</small><b id="phoneTraffic"></b></div>
+        <div><small>Звук</small><b id="phoneAudio"></b></div>
+      </div>
+    </div>
+    <section id="phonePreferences" aria-label="Настройки приёма">
+      <div class="phone-choice">
+        <b>Качество на ПК</b>
+        <div id="phoneFps" role="group" aria-label="Частота приёма">
+          <button data-air-fps="30">30 FPS</button><button data-air-fps="60">60 FPS</button>
+        </div>
+      </div>
+      <div id="phoneQuality" role="group" aria-label="Разрешение приёма">
+        <button data-air-height="auto">Авто</button><button data-air-height="720">720p</button>
+        <button data-air-height="1080">1080p</button><button data-air-height="1440">2K<small>1440p</small></button>
+        <button data-air-height="2160">4K<small>2160p</small></button>
+      </div>
+      <p id="phoneQualityHint" aria-live="polite">Проверяем поддержку видео…</p>
+      <label class="phone-network"><svg width="19" height="19"><use href="#luWifi"/></svg> Домашняя сеть
+        <select id="phoneNetwork" aria-label="Сеть для телефона"></select>
+      </label>
+      <div class="phone-tuning">
+        <label title="Сокращает очередь видео и звука. Если звук прерывается, отключите перед подключением."><input type="checkbox" id="phoneFast" checked>Минимальная задержка</label>
+        <label title="Предпочитать видеокарту. При ошибке декодера FrameRoom попробует другой режим."><input type="checkbox" id="phoneGPU" checked>Ускорение GPU</label>
+      </div>
+    </section>
+    <ol class="phone-guide" id="phoneSteps">
+      <li>Подключите iPhone и ПК к одному роутеру. На ПК можно использовать кабель.</li>
+      <li>В Пункте управления iPhone нажмите <b>«Повтор экрана» <svg width="19" height="17"><use href="#mirrorGlyph"/></svg></b>.</li>
+      <li id="phoneStep">Выберите FrameRoom и введите на iPhone код, который появится здесь.</li>
+    </ol>
+    <ol class="phone-guide" id="androidSteps" hidden>
+      <li>Подключите Android и ПК к одному роутеру. На ПК можно использовать кабель.</li>
+      <li>Откройте <b>FrameRoom</b> на Android 10 или новее. Для первого запуска установите файл FrameRoom.apk из папки сборки.</li>
+      <li>Нажмите «Сканировать QR» на телефоне и подтвердите показ экрана в Android.</li>
+    </ol>
+    <p id="phoneHint" role="status"></p>
+    <details id="phoneHelp"><summary>Не видно компьютера?</summary><p>Проверьте, что устройства в одной домашней сети, а VPN не блокирует локальные подключения. В запросе брандмауэра разрешайте FrameRoom-Air только в доверенной частной сети. Гостевой Wi-Fi может изолировать устройства.</p></details>
+    <a class="air-license" id="phoneLicense" href="stream/receiver.txt" target="_blank" rel="noopener noreferrer">Приёмник FrameRoom · Лицензии</a>
+  </div>
+  <div class="sheet-foot">
+    <span class="phone-private"><svg width="17" height="17"><use href="#luShieldCheck"/></svg>Только у вас</span>
+    <button id="phoneCancel" class="btn cancelbtn">Закрыть</button>
+    <button id="phoneAction" class="btn primary">Включить приём</button>
+  </div>
+</dialog>
 <dialog id="who" class="sheet">
   <div class="sheet-heading"><h2 id="whoTitle">Кто увидит показ</h2><div class="grow"></div><button class="ib" data-close aria-label="Закрыть">×</button></div>
   <div class="sheet-content">
@@ -363,6 +521,7 @@
       <button id="useWindow" data-kind="window"><svg class="icon" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24"><use href="#luAppWindow"/></svg>Окна</button>
       <button id="useScreen" data-kind="monitor"><svg class="icon" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24"><use href="#luMonitor"/></svg>Весь экран</button>
       <button id="useTab" data-kind="browser"><svg class="icon" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24"><use href="#luGlobe"/></svg>Вкладка</button>
+      <button id="usePhone" hidden><svg width="18" height="18"><use href="#phone"/></svg>Телефон</button>
     </div>
     <form id="webForm" hidden><label class="field"><svg class="icon" aria-hidden="true" width="17" height="17" viewBox="0 0 24 24"><use href="#luLink"/></svg><input id="webURL" type="text" autocomplete="off" placeholder="Адрес сайта или выберите открытую вкладку"></label><button class="btn quiet" title="Открыть в браузере">Открыть <svg class="icon" aria-hidden="true" width="15" height="15" viewBox="0 0 24 24"><use href="#luSquareArrowOutUpRight"/></svg></button></form>
     <div id="tabsStart">
@@ -584,6 +743,11 @@
         <span><b>Жёлтая рамка захвата</b><small id="qualityCaptureBorderNote" aria-live="polite">Для окон и экранов на этом ПК</small></span>
         <input id="qualityCaptureBorder" type="checkbox" role="switch" aria-label="Жёлтая рамка захвата" aria-describedby="qualityCaptureBorderNote" disabled>
       </label>
+    <label class="border-setting" id="phoneSpeakerRow" hidden>
+      <svg aria-hidden="true"><use href="#luVolume2"/></svg>
+      <span><b>Звук телефона на ПК</b><small>Звук для зрителей регулируется отдельно.</small></span>
+      <input id="phoneSpeaker" type="checkbox" role="switch" checked>
+    </label>
     <p id="privacy"></p>
   </div>
   <div class="sheet-foot"><button class="btn quiet" id="replaceBtn">Сменить источник</button><button data-close class="btn primary">Готово</button></div>
@@ -621,7 +785,7 @@
       <li>Выберите один монитор, приложение или вкладку. Переключаться между ними можно кнопкой «Сменить источник» без новой ссылки.</li>
       <li>Нажмите «Область» перед запуском и выделите нужный фрагмент. Для смены области в эфире выберите источник заново, затем выделите другой фрагмент.</li>
       <li>Автокачество временно снижает нагрузку для отдельного зрителя. Выбранное разрешение и частота задают верхнюю границу.</li>
-      <li>Для iPhone выберите окно видео Riflesso X и нажмите в нём F11. Для фильма на ПК лучше выбрать вкладку со звуком.</li>
+      <li>В разделе «Телефон» включите приём. На iPhone выберите FrameRoom в «Повторе экрана» и введите код с ПК. На Android отсканируйте QR-код в приложении FrameRoom.</li>
       <li>Проверьте предпросмотр и нажмите «Начать показ». Показ по ссылке доступен при выключенном приватном режиме. Для него нажмите «Копировать ссылку» и вставьте её в личное сообщение. Зрителю лучше использовать Chrome или Edge.</li>
       <li>Если картинка замирает, не сворачивайте источник и попробуйте HD при 30 кадр/с. Качество можно менять на ходу. Режим задержки выбирается до начала показа.</li>
     </ol>

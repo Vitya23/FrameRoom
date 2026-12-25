@@ -1,0 +1,18 @@
+[package]
+name = "frameroom-air"
+version = "1.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+
+[dependencies]
+shairplay = { version = "=0.13.0", features = ["video"] }
+getrandom = "0.4"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
+
+[dev-dependencies]
+plist = "1"
+
+[profile.release]
+strip = true
+opt-level = 2

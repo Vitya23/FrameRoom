@@ -25,8 +25,9 @@
     finally { clearTimeout(t); }
   }
   const kinds = {
+    phone:['Телефон','Экран телефона','iPhone или Android по Wi-Fi.','Подключить телефон','Только с телефона','В кадр могут попасть уведомления телефона.'],
     monitor:['Экран','Весь экран','Выберите один из подключённых мониторов.','Выбрать экран','Перед показом экрана','На экране будут видны уведомления. Проверьте звук и исключения в микшере.'],
-    window:['Окно','Окно приложения','Покажите игру, программу или экран iPhone.','Выбрать окно','Только одно приложение','В списке выберите окно с видео. Для iPhone разверните изображение в Riflesso X клавишей F11.'],
+    window:['Окно','Окно приложения','Покажите игру или программу.','Выбрать окно','Только одно приложение','Выберите окно с видео. Для повтора экрана используйте вкладку «Телефон».'],
     browser:['Вкладка','Вкладка браузера','Для фильма или сайта со звуком вкладки.','Выбрать вкладку','Для совместного просмотра','Отметьте звук вкладки в окне выбора. Друг будет слышать фильм без системных звуков и разговора в Discord.']
   };
   let mode='monitor', source=null, pending=null, outgoing=null, node=null, invite='';
@@ -42,7 +43,9 @@
   const current=()=>pending||source;
   const vt=s=>s?.getVideoTracks()[0];
   const at=s=>s?.getAudioTracks().find(t=>t.readyState==='live');
-  const kind=s=>FrameSources.kind(vt(s));
+  let phone=null;
+  const kind=s=>phone?.has(vt(s))?'phone':FrameSources.kind(vt(s));
+  const embedded=s=>kind(s)==='browser'||kind(s)==='phone';
   let gallery,opening,privacyGuard=false,privacyTimer,miniConfirm=false;
   const chosen=name=>Number(document.querySelector('input[name="'+name+'"]:checked').value);
   const check=(key,val)=>{const el=document.querySelector('input[name="'+key+'"][value="'+val+'"]');if(el)el.checked=true;};
@@ -53,7 +56,7 @@
     if([30,60].includes(p.fps)) check('fps',p.fps);
     if(typeof p.auto==='boolean') $('adaptive').checked=p.auto;
     if(typeof p.fast==='boolean') $('fast').checked=p.fast;
-    if(Object.hasOwn(kinds,p.mode)) mode=p.mode;
+    if(p.mode!=='phone'&&Object.hasOwn(kinds,p.mode)) mode=p.mode;
   } catch {}
   function prefs() {
     const height=chosen('height'), fps=chosen('fps');
@@ -92,7 +95,7 @@
   function routeAudio(s) {
     if(!audio) return;
     audio.input?.disconnect();audio.input=null;
-    const track=kind(s)==='browser'&&!mixer.enabled()?at(s):null;
+    const track=embedded(s)&&!mixer.enabled()?at(s):null;
     if(track) {
       audio.input=audio.ctx.createMediaStreamSource(new MediaStream([track]));
       audio.input.connect(audio.gain);
@@ -100,8 +103,8 @@
     applyGate();
   }
   function hasSound(s){
-    if(s&&s===pending)return !!(mixer.previewLabel(vt(s))||kind(s)==='browser'&&at(s));
-    return mixer.enabled()||!!(kind(s)==='browser'&&at(s));
+    if(s&&s===pending)return !!(mixer.previewLabel(vt(s))||embedded(s)&&at(s));
+    return mixer.enabled()||!!(embedded(s)&&at(s));
   }
   function soundEnabled() {
     return hasSound(source)&&(!mixer.enabled()||mixer.audible())&&!muted&&+$('gain').value>0;
@@ -132,7 +135,9 @@
     if(t) {
       const {width,height}=t.getSettings();
       icon('sourceIcon',kind(s)||mode);
-      say('size',(areas.has(s)?'Область':type[0])+' '+fmt(width||$('video').videoWidth,height||$('video').videoHeight));
+      const mobile=kind(s)==='phone';
+      say('size',(areas.has(s)?'Область':mobile?phone.platform():type[0])+' '+fmt($('video').videoWidth||width,$('video').videoHeight||height)+
+        (mobile&&phone.fps()!=null?' · '+phone.fps()+' FPS':''));
     }
     const on=has && (!mixer.enabled()||mixer.audible()) && !muted && +$('gain').value>0;
     $('sound').disabled=!has||busy()||!!pending;
@@ -143,7 +148,7 @@
     $('sound').title=!has?'Выберите звук в микшере':on?'Выключить звук для зрителей (M)':'Включить звук для зрителей (M)';
     show('meter',has&&!pending);show('gainLabel',has&&!pending);
     show('soundHint',missing||!!pending);
-    say('soundHint',pending?(mixer.previewLabel(vt(pending))||'Проверка источника'):'Выберите источник в микшере');
+    say('soundHint',pending?(mixer.previewLabel(vt(pending))||'Проверка источника'):kind(s)==='phone'?'Звук отключён на телефоне':'Выберите источник в микшере');
     say('level',$('gain').value+'%');
     $('gain').style.setProperty('--fraction',Math.min(100,Number($('gain').value)*100/Number($('gain').max))+'%');
     if(active()&&!pending) say('previewTag',elapsed());
@@ -223,7 +228,13 @@
     const screen=mode==='monitor'&&!cur&&!mixer.enabled();
     show('screenAudioLabel',screen);
     const screenOn=screen&&$('screenAudio').checked;
-    show('mixSetup',!live);
+    const mobile=kind(cur)==='phone';
+    show('mixSetup',!live&&!mobile);
+    show('mixEdit',!mobile);show('mixLive',!mobile);
+    show('phoneSpeakerRow',mobile);
+    $('qualityCaptureBorder').closest('label').hidden=mobile;
+    show('usePhone',hasHost&&!cur&&!live);
+    $('usePhone').disabled=busy();
     const withTab=!cur?site&&$('sourceAudio').checked:kind(cur)==='browser'&&at(cur);
     const label=mixer.label()||(mixer.suggestion()?'Без звука · '+mixer.suggestion()+' · выберите звук выше':withTab?'Звук этой вкладки':auto?'Авто · приложение выбранного окна':
       screenOn?mixer.screenLabel():'Без звука · выбрать приложения или вкладку');
@@ -234,7 +245,7 @@
     show('castPill',inStage);
     show('swapSource',!review);
     show('captureHint',!inStage);
-    say('shareTitle',review?'Сменить источник':site?'Показать сайт':'Показать экран');
+    say('shareTitle',review?'Сменить источник':mobile?'Показать '+phone.platform():site?'Показать сайт':'Показать экран');
     say('scopeHint',review?'Сейчас пауза':cur?'Видите только вы':'Приватно');
 
     say('castDetail',cur?$('size').textContent+'  ·  '+$('soundText').textContent:'');
@@ -255,7 +266,8 @@
       mode==='monitor'?(screenOn?'Звук программ включён. Discord на ПК исключён. Для звонка во вкладке исключите браузер в микшере.':
         'Перед показом монитора проверьте звук в микшере. В кадре будут видны уведомления.'):
       auto?'Звук приложения подключится сам. Для окна браузера выберите звук под предпросмотром.':
-      'Покажите игру или программу. Для iPhone выберите окно Riflesso X.');
+      'Покажите игру или программу. Для повтора экрана нажмите «Телефон».');
+    if(mobile)say('captureHint',$('nextDetail').textContent+' В кадр могут попасть уведомления. Качество для зрителей выбирается отдельно.');
   }
   function render() {
     const live=active(), paused=stage==='paused', review=!!pending, cur=current();
@@ -350,7 +362,7 @@
     if(needsRoom)say('privacy','Приватный режим. Ссылки на эфир отключены.');
     updateSource();layoutCapture();
     social?.update(stage,peers.size,held());
-    gallery?.sync(mode,!cur&&!live);
+    gallery?.sync(mode,!cur&&!live&&mode!=='phone');
     browserControls(cur,review);
     const capture=FrameSources.info(vt(cur));
     if(cur&&preview&&capture?.border&&!capture.requested)
@@ -361,6 +373,7 @@
   }
 
   function stop(message='') {
+    phone?.close();if(mode==='phone')mode='window';
     browserChange=null;opening?.abort();opening=null;clearTimeout(privacyTimer);privacyGuard=miniConfirm=false;
     gallery?.clear();$('finishBox').close();
     clearTimeout(guardTimer);mixGuard=false;mixer.reset();
@@ -419,7 +432,7 @@
   function watch(s) {
     const track=vt(s);
     track.addEventListener('ended',()=>{
-      if(source===s) stop('Захват остановлен. Показ завершён.');
+      if(source===s) stop(mode==='phone'?'Телефон отключён. Показ завершён.':'Захват остановлен. Показ завершён.');
       else if(pending===s) {
         if(replacing) stop('Новый источник закрыт во время смены. Показ завершён.');
         else {back();notice('Новый источник закрыт. Сохранён предыдущий.');}
@@ -435,10 +448,13 @@
   async function selectSource(requested=mode,item=null){
     if(busy()||pending) return;
     if(!active()&&!social.allowStart())return;
-    if(!navigator.mediaDevices?.getDisplayMedia||!window.isSecureContext) {
+    const mobile=requested==='phone';
+    if(mobile&&(!phone.ready()||active()||source||!$('shareSheet').open))return;
+    if((!mobile&&!navigator.mediaDevices?.getDisplayMedia)||!window.isSecureContext) {
       notice('Откройте файл «index.html» в настольном Chrome или Edge.');return;
     }
     const id=epoch;
+    if(mobile)mode='phone';
     picking=true;applyGate();resetStats();notice('');render();
     let fresh;
     try {
@@ -447,7 +463,8 @@
       const appSound=requested==='window'&&!mixer.manual()&&(switching?$('switchWindow'):$('autoWindow')).checked;
       const screenSound=(switching?$('switchScreen'):$('screenAudio')).checked;
       opening=new AbortController();
-      fresh=item?.entry?await FrameTabs.get(item,tabSound,bounds()):
+      if(mobile)mixer.reset();
+      fresh=mobile?phone.take(prefs()):item?.entry?await FrameTabs.get(item,tabSound,bounds()):
         item?await FrameSources.open(item,requested,bounds(),opening.signal):await navigator.mediaDevices.getDisplayMedia({
         video:{displaySurface:requested,...bounds()},
         audio:tabSound?
@@ -459,7 +476,7 @@
       if(vt(fresh)?.readyState!=='live'||!Object.hasOwn(kinds,kind(fresh))) throw new Error('unavailable');
       if(kind(fresh)!==requested)throw new Error('surfaceMismatch');
       // Even if a picker unexpectedly returns system audio, a window or screen is video-only.
-      if(!tabSound)for(const track of fresh.getAudioTracks()){FrameTabs.end(track);track.stop();fresh.removeTrack(track);}
+      if(!tabSound&&!mobile)for(const track of fresh.getAudioTracks()){FrameTabs.end(track);track.stop();fresh.removeTrack(track);}
       if(tabSound&&!at(fresh))notice('Вкладка без звука. Выберите звук в микшере или повторите захват со звуком вкладки.');
       if(requested==='monitor'&&!mixer.manual())mixer.prepareScreen(vt(fresh),screenSound);
       if(appSound){
@@ -475,12 +492,13 @@
         createAudio();
         const old=source;source=fresh;release(old);
         stage='ready';mode=kind(source);save();
-        await mixer.follow(vt(fresh));
+        if(!mobile)await mixer.follow(vt(fresh));
         if(id!==epoch||source!==fresh)return;
         routeAudio(source);
       }
       preview(fresh);
     } catch(err) {
+      if(mobile){phone.close();mode='window';notice('Связь с телефоном прервана. Подключите его заново.');}
       if(fresh&&fresh!==source&&fresh!==pending) stopTracks(fresh);
       if(id!==epoch) return;
       if(fresh===source||fresh===pending) {stop('Не удалось подготовить источник. Повторите выбор в Chrome.');return;}
@@ -532,7 +550,10 @@
       // Updating existing senders is independent of the capture constraints.
       let rejected=false;
       const native=FrameSources.info(vt(source));
-      try {await limit(native?native.tune(bounds()):vt(source).applyConstraints(bounds()),5000);} catch {rejected=true;}
+      try {
+        if(phone.has(vt(source)))phone.tune(prefs());
+        else await limit(native?native.tune(bounds()):vt(source).applyConstraints(bounds()),5000);
+      } catch {rejected=true;}
       if(id!==epoch)return;
       if(active())await limit(renewMedia(node),6500);
       if(rejected&&id===epoch)notice('Источник не принял новые параметры захвата. Проверьте разрешение и частоту кадров в статистике.');
@@ -615,8 +636,9 @@
     on('reconnectFailed',()=>stop('Связь с VDO.Ninja потеряна. Запустите показ заново.'));
     try {
       createAudio();
-      // Cloning the capture track prevents Chrome from increasing its resolution during a stream.
-      outgoing=new MediaStream([vt(display(source)),audio.track]);
+      const visible=vt(display(source));
+      const sendTrack=kind(source)==='phone'?phone.broadcast(visible):visible;
+      outgoing=new MediaStream([sendTrack,audio.track]);
       vt(outgoing).contentHint=adaptive()?'motion':'detail';applyGate();
       await limit(sdk.connect(),16000);
       if(!valid()){disconnect(sdk);return;}
@@ -816,7 +838,7 @@
     shield(true);
     $('switchSheet').dataset.manual=String(mixer.manual());
     say('swapStatus',active()?'Показ на паузе':'Только у вас');
-    $('switchSheet').showModal();gallery.swap(kind(source)||mode);
+    $('switchSheet').showModal();gallery.swap(kind(source)==='phone'?'window':kind(source)||mode);
   };
   $('quickQuality').onchange=()=>{
     const [height,fps]=$('quickQuality').value.split('-');
@@ -868,7 +890,7 @@
   function release(s) {
     if(!s)return;
     if(browserChange===vt(s))browserChange=null;
-    mixer.releaseWindow(vt(s));dropCrop(s);stopTracks(s);
+    phone?.release(vt(s));mixer.releaseWindow(vt(s));dropCrop(s);stopTracks(s);
   }
   let shot=null,chosenRect=null,anchor=null,selecting=null;
   function drawSlice() {
@@ -1110,10 +1132,22 @@
       }
     }
   });
-  social=window.setupCircle({render,busy,copy,kind:()=>kind(source)||mode,
-    configure:m=>{mode=m;if(!source)mixer.surfaceChanged(m);notice('');render();},confirmStop,stop:()=>stop('Показ остановлен. Доступ закрыт.')});
+  phone=window.createPhone({
+    refresh:updateSource,
+    allowed:()=>hasHost&&stage==='idle'&&!busy()&&!social.viewing()&&!social.joining(),
+    share:picker=>picker?selectSource('phone'):social.sharePhone(),
+    receiver:picker=>{
+      if(!picker)return social.shareReceiver();
+      mode='window';mixer.surfaceChanged(mode);$('sourceAudio').checked=false;notice('');render();
+    }
+  });
+  social=window.setupCircle({render,busy,copy,kind:()=>kind(source)||mode,phoneReady:phone.ready,
+    configure:m=>{
+      if(m==='phone'){selectSource('phone');return;}
+      mode=m;if(!source)mixer.surfaceChanged(m);notice('');render();
+    },confirmStop,stop:()=>stop('Показ остановлен. Доступ закрыт.')});
   if(hasHost) window.setupUpdates({
-    idle:()=>stage==='idle'&&!busy()&&!$('shareSheet').open&&!$('mixBox').open&&!social.viewing()&&!social.joining(),
+    idle:()=>stage==='idle'&&!busy()&&!phone.active()&&!$('shareSheet').open&&!$('mixBox').open&&!social.viewing()&&!social.joining(),
     notify:social.notifyUpdate
   });
   hotkeys();

@@ -23,7 +23,7 @@ internal class PanelHost {
     static volatile bool restarting;
     static int port;
     static bool Idle() {
-        return !restarting && Thread.VolatileRead(ref sessions)==1 && Thread.VolatileRead(ref controls)==0;
+        return !restarting && !PhoneHost.Running && Thread.VolatileRead(ref sessions)==1 && Thread.VolatileRead(ref controls)==0;
     }
     static readonly Stopwatch Clock=Stopwatch.StartNew();
     static long lastContact=0;
@@ -114,6 +114,19 @@ internal class PanelHost {
                     if(path.StartsWith("video-",StringComparison.Ordinal)){
                         if(req[0]!="POST"||!validOrigin||String.IsNullOrEmpty(videoKey)||restarting||Thread.VolatileRead(ref sessions)<1)return;
                         try{
+                            if(path=="video-phone-options"&&videoKey=="adapters"){
+                                Respond(s,"application/json; charset=utf-8",PhoneHost.Options());
+                                return;
+                            }
+                            if(path=="video-android"){
+                                Respond(s,"application/json; charset=utf-8",PhoneHost.AndroidAction(videoKey,
+                                    ()=>!restarting&&Thread.VolatileRead(ref sessions)>0&&!client.Poll(0,SelectMode.SelectRead)));
+                                return;
+                            }
+                            if(path=="video-phone"){
+                                PhoneHost.Receive(client,s,videoKey,()=>!restarting&&Thread.VolatileRead(ref sessions)>0);
+                                return;
+                            }
                             var data=CaptureHost.Request(client,s,path,videoKey,()=>!restarting&&Thread.VolatileRead(ref sessions)>0);
                             if(data!=null)Respond(s,path=="video-still"?"image/jpeg":"application/json; charset=utf-8",data);
                         }catch(Exception){ /* Refuse stale or unavailable sources, never widen the capture. */ }

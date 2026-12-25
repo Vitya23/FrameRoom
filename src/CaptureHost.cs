@@ -40,8 +40,14 @@ internal static class CaptureHost {
     [DllImport("kernel32.dll",ExactSpelling=true)]static extern IntPtr GetProcAddress(IntPtr dll,string name);
     delegate int Consume(IntPtr pixels,int w,int h,ref int width,ref int height,ref int fps);
     delegate int Capture(IntPtr handle,int isWindow,Consume consume);
-    static readonly Lazy<Capture> Native=new Lazy<Capture>(Load);
-    static Capture Load(){
+    delegate int Projection(int launch);
+    static readonly Lazy<IntPtr> Module=new Lazy<IntPtr>(Load);
+    static readonly Lazy<Capture> Native=new Lazy<Capture>(()=>(Capture)Marshal.GetDelegateForFunctionPointer(GetProcAddress(Module.Value,"Capture"),typeof(Capture)));
+    internal static int WirelessDisplay(bool launch){
+        var projection=(Projection)Marshal.GetDelegateForFunctionPointer(GetProcAddress(Module.Value,"WirelessDisplay"),typeof(Projection));
+        return projection(launch?1:0);
+    }
+    static IntPtr Load(){
         var bytes=Updates.Resource("Capture.dll");
         string digest;
         using(var sha=SHA256.Create())digest=BitConverter.ToString(sha.ComputeHash(bytes)).Replace("-","");
@@ -62,7 +68,7 @@ internal static class CaptureHost {
                 if(BitConverter.ToString(sha.ComputeHash(held)).Replace("-","")!=digest)throw new InvalidDataException();
             IntPtr dll=LoadLibraryExW(file,IntPtr.Zero,0x800); // system dependencies only
             if(dll==IntPtr.Zero)throw new DllNotFoundException();
-            return (Capture)Marshal.GetDelegateForFunctionPointer(GetProcAddress(dll,"Capture"),typeof(Capture));
+            return dll;
         }
     }
     sealed class Item {

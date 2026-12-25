@@ -573,7 +573,7 @@ window.setupCircle=function(opts){
     if(prev&&prev.session!==a.session)forget(id);
     const invitedNow=valid(a.invite)&&!declined.has(a.invite);
     if(!a.open&&!invitedNow){forget(id);return;}
-    const info={kind:['browser','monitor'].includes(a.kind)?a.kind:'window',secure:a.protocol===2,name:clean(a.name,32),theme:['city','planet'].includes(a.theme)?a.theme:'sunset',open:!!a.open,session:a.session,invite:invitedNow?a.invite:'',
+    const info={kind:['browser','monitor','phone'].includes(a.kind)?a.kind:'window',secure:a.protocol===2,name:clean(a.name,32),theme:['city','planet'].includes(a.theme)?a.theme:'sunset',open:!!a.open,session:a.session,invite:invitedNow?a.invite:'',
       paused:!!a.paused,count:Math.max(0,Math.min(999,+a.count||0))};
     available.set(id,info);
     if(watching?.id===id)watching.receiver.emit('remoteVideoMuteState',{muted:info.paused});
@@ -802,7 +802,7 @@ window.setupCircle=function(opts){
   }
   const desk=window.createDesk({
     state,selection:()=>selectedFriends,choose:(id,ids)=>{selectedFriends=ids.filter(anyone);destinations(id);},
-    configure:opts.configure,render:opts.render,copy:opts.copy,flash,navigate,leave:closeViewer,
+    configure:opts.configure,phoneReady:opts.phoneReady,render:opts.render,copy:opts.copy,flash,navigate,leave:closeViewer,
     edit:id=>roomEditor(book.rooms.find(r=>r.id===id)),manage:()=>safety.show('audience'),
     invite:invitation,join,accept,reject,remove,withdraw,
     cancel:()=>{if(grant)cancelGrant(grant.token);show('flash',false);},
@@ -818,6 +818,8 @@ window.setupCircle=function(opts){
   open();
   return {
     selected:target,
+    sharePhone:desk.sharePhone,
+    shareReceiver:desk.shareReceiver,
     flash,invite:()=>desk.invitePeople(),
     live:(choice,publisher,fast)=>{
       if(!choice)return;

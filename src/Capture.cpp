@@ -9,6 +9,11 @@
 #include <dwmapi.h>
 #include <algorithm>
 #include <winrt/Windows.Foundation.h>
+#include <winrt/Windows.Foundation.Collections.h>
+#include <winrt/Windows.ApplicationModel.h>
+#include <winrt/Windows.ApplicationModel.Core.h>
+#include <winrt/Windows.Management.Deployment.h>
+#include <winrt/Windows.Media.Miracast.h>
 #include <winrt/Windows.Graphics.Capture.h>
 #include <winrt/Windows.Security.Authorization.AppCapabilityAccess.h>
 #include <winrt/Windows.Graphics.DirectX.Direct3D11.h>
@@ -341,6 +346,29 @@ void run(void* handle,int window,Consumer consume) {
     }
     events.revoke();session.Close();pool.Close();
 }
+}
+// Use the Windows receiver so that the OS owns consent, PIN and disconnect.
+// Check registered apps for the current user, without relying on a localized title.
+extern "C" __declspec(dllexport) int __stdcall WirelessDisplay(int launch) noexcept {
+    if(FAILED(RoInitialize(RO_INIT_MULTITHREADED)))return 0;
+    int result=0;
+    try {
+        winrt::Windows::Media::Miracast::MiracastReceiver receiver;
+        result=static_cast<int>(receiver.GetStatus().WiFiStatus());
+    }catch(...){}
+    try {
+        winrt::Windows::Management::Deployment::PackageManager manager;
+        for(const auto& pack: manager.FindPackagesForUser(L"",L"Microsoft.PPIProjection_cw5n1h2txyewy")){
+            if(pack.IsResourcePackage()||pack.IsFramework())continue;
+            auto apps=pack.GetAppListEntriesAsync().get();
+            if(!apps.Size())continue;
+            result|=4;
+            if(launch && (result&3)!=1 && apps.GetAt(0).LaunchAsync().get())result|=8;
+            break;
+        }
+    }catch(...){}
+    RoUninitialize();
+    return result;
 }
 extern "C" __declspec(dllexport) HRESULT __stdcall Capture(void* handle,int window,Consumer consume) noexcept {
     HRESULT hr=RoInitialize(RO_INIT_MULTITHREADED);

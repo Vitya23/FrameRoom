@@ -32,7 +32,7 @@ const needed=fn=>{if(model().me)fn();else {afterSetup=fn;faces('newFaces',3);mod
 const model=api.state;
 const byID=(s,id)=>s.people.find(p=>p.id===id);
 const isLive=s=>['paused','live','starting'].includes(s.phase);
-const sourceName=kind=>({browser:'Сайт',window:'Окно',monitor:'Весь экран'}[kind]||'Экран');
+const sourceName=kind=>({browser:'Сайт',window:'Окно',monitor:'Весь экран',phone:'Телефон'}[kind]||'Экран');
 const access=r=>r.open?'Все мои друзья':'Только приглашённые';
 let afterSetup=null,filter='all',channel='',recipientMode='rooms',recipients=new Set(),roomID='',capture='window',editing=false;
 let choosing=false,activeFocus='',profileFace=3;
@@ -163,13 +163,14 @@ function render(){
   put('pageTitle',player?s.watchingTitle:active?s.title:inRoom?r.name:friendsPage?'Друзья':'Трансляции');
   show('crumb',player||inRoom);
   show('showDisplay',!live&&!player&&!inRoom);show('showWeb',!live&&!player&&!inRoom);
+  show('showPhone',location.hostname==='127.0.0.1'&&!live&&!player&&!inRoom);
   show('adjust',active);show('status',live&&!active);show('exitWatch',player);
   show('bell',!player);
   if(inRoom)put('channelDesc',r.open?'После запуска комнату увидят ваши друзья.':'Выберите источник, а затем пригласите друзей в комнату.');
   if(live){
     const link=!s.room;
     html('inviteMore',icon(link?'Link':'UserRoundPlus',18)+'<span>'+(link?'Копировать ссылку':'Пригласить')+'</span>');
-    html('castLabel',(s.kind==='browser'?'Вы показываете сайт':'Вы показываете экран')+' '+icon('Radio',19));
+    html('castLabel',(s.kind==='phone'?'Вы показываете телефон':s.kind==='browser'?'Вы показываете сайт':'Вы показываете экран')+' '+icon('Radio',19));
   }
   sidebar(s);catalog(s);
   if(friendsPage)people(s);
@@ -257,6 +258,7 @@ function destination(){
   html('dest',identity(pic,label,detail)+'<span class="grow"></span><span class="change">Изменить '+icon('ChevronRight',16)+'</span>');
 }
 function openSource(mode){
+  if(mode==='phone'&&!api.phoneReady())return;
   capture=mode;
   $('webURL').value='';
   $('sourceAudio').checked=false;
@@ -355,6 +357,11 @@ $('status').onclick=()=>nav('live');
 $('tabPeople').addEventListener('click',()=>{filter='all';$('friendQuery').value='';});
 return {
   render,showSearch,profileFace:()=>profileFace,
+  sharePhone:()=>needed(()=>{
+    if(!api.phoneReady())return;
+    capture='phone';chooseAudience();
+  }),
+  shareReceiver:()=>begin('window'),
   selectRoom:id=>{roomID=id;recipientMode='rooms';$('whoFilter').value='';refreshChoices();},
   notifyCreated:()=>{
     if(!$('signup').open)return;
