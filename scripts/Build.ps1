@@ -34,7 +34,7 @@ using System.Reflection;
         "/out:$exe","/resource:$key,public.xml",'/resource:app/index.html,index.html',
         '/resource:app/player.html,player.html','/resource:app/help.txt,help.txt')
     foreach ($file in 'icon.svg','studio.svg','panel.css','panel.js','watch.js','watch.css','social.css','circle.js',
-        'updates.js','updates.css','vdoninja-sdk.js','LICENSE-vdoninja.txt') {
+        'security.js','security.css','room-media.js','updates.js','updates.css','vdoninja-sdk.js','LICENSE-vdoninja.txt') {
         $opts += "/resource:app/stream/$file,stream/$file"
     }
     if ($TestHost) { $opts += '/target:winexe','/define:TEST','tests\TestFeed.cs' }

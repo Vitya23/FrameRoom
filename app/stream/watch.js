@@ -59,12 +59,12 @@
       }
     }
   }
-  async function join({id,password,fast,title},onClose,onStart){
+  async function join({receiver,fast,title,paused:initialPause},onClose,onStart){
     if(sdk)return;
     done=onClose;began=onStart;low=fast;$('showTitle').textContent=title;
     document.querySelector('main').inert=true;
     screen.hidden=false;$('leave').focus();
-    const session=sdk=new VDONinjaSDK({host:'wss://wss.vdo.ninja',salt:'vdo.ninja',password,debug:false});
+    const session=sdk=receiver;paused=initialPause;
     media=new MediaStream();v.muted=false;v.srcObject=media;sound();label();controls();
     const on=(key,fn)=>session.addEventListener(key,e=>{if(sdk===session)fn(e.detail);});
     on('track',d=>{
@@ -76,12 +76,11 @@
     on('remoteVideoMuteState',d=>{paused=d.muted;label();controls();});
     on('connectionRecovering',()=>note('Восстанавливаем связь…'));
     on('connectionRecovered',label);
-    on('peerDisconnected',()=>leave('Связь прервалась или показ завершён.'));
+    const failed=receiver.relay?'Не удалось продолжить через TURN. Прямое подключение отключено.':'Связь прервалась или показ завершён.';
+    on('peerDisconnected',()=>leave(failed));
     on('reconnectFailed',()=>leave('Не удалось восстановить соединение.'));
-    fail=setTimeout(()=>{if(session===sdk&&!playing)leave('Не удалось получить видео. Проверьте, что ведущий ещё в эфире.');},32000);
-    try{await session.connect();if(sdk!==session){session.disconnect().catch(()=>{});return;}
-      await session.view(id,{audio:true,video:true});
-    }catch{if(sdk===session&&!playing)leave('Нет соединения. Проверьте интернет и попросите ведущего проверить эфир.');}
+    fail=setTimeout(()=>{if(session===sdk&&!playing)leave(failed);},32000);
+
   }
   window.openRoomPlayer=join;
   window.hideRoomPlayer=()=>{if(sdk)leave();};

@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="referrer" content="no-referrer">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-adj8cHFp6f0lphWI4vVnHjGBLPHqWccgva+smwtBZjA=' 'sha256-zNUbJuhUp9KHZTBYI3+QpOED8w7tfzGcn9q8m4cSAZ4='; style-src 'unsafe-inline'; connect-src wss://wss.vdo.ninja https://turnservers.vdo.ninja; media-src blob:; img-src data:; base-uri 'none'; form-action 'none'; object-src 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-adj8cHFp6f0lphWI4vVnHjGBLPHqWccgva+smwtBZjA=' 'sha256-2vE8xbhCrRcaybU9bUsv6KhTsZ/nR7UQl/71KtmzzR4='; style-src 'unsafe-inline'; connect-src wss://wss.vdo.ninja https://turnservers.vdo.ninja; media-src blob:; img-src data:; base-uri 'none'; form-action 'none'; object-src 'none'">
 <title>FrameRoom · Плеер</title>
 <style>
 *{box-sizing:border-box}
@@ -51,9 +51,10 @@ video{display:block;width:100%;height:100%;object-fit:contain;position:absolute;
     <p>Скопируйте ссылку из личного сообщения в Discord и вставьте её сюда.</p>
     <label for="link">Ссылка на эфир</label>
     <input id="link" type="text" autocomplete="off" maxlength="1600" spellcheck="false" placeholder="https://vdo.ninja/…" autofocus>
+    <label style="display:flex;align-items:center;gap:8px;margin-bottom:14px"><input id="standaloneRelay" type="checkbox">Скрывать IP от ведущего через TURN</label>
     <button id="join"><svg viewBox="0 0 24 24"><path d="m7 4 12 8-12 8Z" fill="currentColor"/></svg>Смотреть</button>
     <p id="problem" role="alert" hidden></p>
-    <small>Разговор остаётся в Discord. Видео идёт через WebRTC и VDO.Ninja. Плеер не сохраняет ссылку. При прямом соединении собеседнику может быть виден ваш IP-адрес.</small>
+    <small>Разговор остаётся в Discord. Видео идёт через WebRTC и VDO.Ninja. Плеер не сохраняет ссылку. При прямом соединении собеседнику может быть виден ваш IP-адрес. Через TURN адрес видит сервер, задержка может вырасти.</small>
   </form>
 </main>
 <section id="theater" hidden>
@@ -9340,7 +9341,7 @@ const VDON_RESOURCE_CHUNK_SIZE = 16384;
       low=url.searchParams.get('lowlatency')==='1';
     }catch{warn('Вставьте целиком ссылку из «FrameRoom», включая часть после #.');return;}
     $('link').value='';warn('');$('gate').hidden=true;screen.hidden=false;
-    const session=sdk=new VDONinjaSDK({host:'wss://wss.vdo.ninja',salt:'vdo.ninja',password,debug:false});
+    const session=sdk=new VDONinjaSDK({forceTURN:$('standaloneRelay').checked,host:'wss://wss.vdo.ninja',salt:'vdo.ninja',password,debug:false});
     media=new MediaStream();v.muted=false;v.srcObject=media;sound();label();controls();
     const on=(key,fn)=>session.addEventListener(key,e=>{if(sdk===session)fn(e.detail);});
     on('track',d=>{
@@ -9354,7 +9355,7 @@ const VDON_RESOURCE_CHUNK_SIZE = 16384;
     on('connectionRecovered',label);
     on('peerDisconnected',()=>leave('Связь прервалась или показ завершён. Для повторного подключения вставьте актуальную ссылку.'));
     on('reconnectFailed',()=>leave('Не удалось восстановить соединение. Вставьте ссылку повторно.'));
-    fail=setTimeout(()=>{if(session===sdk&&!playing)leave('Не удалось получить видео. Проверьте, что показ запущен и ссылка актуальна.');},32000);
+    fail=setTimeout(()=>{if(session===sdk&&!playing)leave($('standaloneRelay').checked?'Связь через TURN не установлена. Прямое соединение отключено.':'Не удалось получить видео. Проверьте, что показ запущен и ссылка актуальна.');},32000);
     try{await session.connect();if(sdk!==session){session.disconnect().catch(()=>{});return;}
       await session.view(id,{audio:true,video:true});
     }catch{if(sdk===session&&!playing)leave('Нет соединения. Проверьте интернет и попросите ведущего проверить эфир.');}

@@ -10,6 +10,9 @@
   <link rel="stylesheet" href="stream/panel.css?v=5">
   <script defer src="stream/vdoninja-sdk.js"></script>
   <link rel="stylesheet" href="stream/social.css?v=5">
+  <link rel="stylesheet" href="stream/security.css">
+  <script defer src="stream/room-media.js"></script>
+  <script defer src="stream/security.js"></script>
   <script defer src="stream/circle.js?v=5"></script>
   <script defer src="stream/watch.js?v=5"></script>
   <link rel="stylesheet" href="stream/updates.css">
@@ -18,6 +21,7 @@
 </head>
 <body data-state="idle">
 <svg id="sprites" aria-hidden="true" class="sprites" xmlns="http://www.w3.org/2000/svg">
+  <symbol id="shieldIcon" viewBox="0 0 24 24"><path d="M12 2 4 5v6c0 5 3 8 8 11 5-3 8-6 8-11V5L12 2Z"/><path d="m8.5 11.5 2.3 2.3 4.9-5"/></symbol>
   <symbol id="window" viewBox="0 0 24 24"><rect x="2.5" y="4" width="19" height="16" rx="3"/><path d="M3 9h18M6 6.5h.2M9 6.5h.2"/></symbol>
   <symbol id="monitor" viewBox="0 0 24 24"><rect x="2" y="3.5" width="20" height="14" rx="2.5"/><path d="M12 18v3M8 21h8"/></symbol>
   <symbol id="browser" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="M2 10h9l1.7-3.1H21M6 7h2"/></symbol>
@@ -102,6 +106,7 @@
       <div class="railSection" id="railFriendsWrap" hidden><div class="railLabel" id="railOnline">Друзья в сети</div><div id="railOnlineList"></div></div>
     </div>
     <div class="railEnd">
+      <button id="safeBtn" aria-label="Безопасность"><svg><use href="#shieldIcon"/></svg>Безопасность<i id="safeDot" hidden></i></button>
       <button id="updatesButton" title="Проверить обновления" aria-label="Проверить обновления" hidden><svg viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 14v4a3 3 0 0 0 3 3h10a3 3 0 0 0 3-3v-4"/></svg><span id="updatesText">Обновления</span></button>
       <button id="keys"><svg><use href="#kbdIcon"/></svg>Горячие клавиши</button>
       <button id="help"><svg><use href="#infoIcon"/></svg>Справка</button>
@@ -112,6 +117,8 @@
     <h1 id="pageTitle">Студия</h1>
     <button id="status" title="Вернуться в студию"><i></i><span id="statusText">Не в эфире</span></button>
     <div class="headerTools">
+      <button id="audienceBtn" title="Зрители и запросы на вход" class="topAction" hidden><svg><use href="#peopleIcon"/></svg><span>Зрители</span><b id="headCount">0</b></button>
+      <button id="panic" class="panic" hidden title="Экстренная остановка · Ctrl + Shift + F10" aria-label="Экстренная остановка"><svg><use href="#stop"/></svg>Стоп</button>
       <button id="mini" class="ghost" title="Пульт поверх окон" hidden><svg><use href="#pip"/></svg>Мини-пульт</button>
       <button id="topAdd" class="topAction"><svg><use href="#plusUser"/></svg><span>Добавить друга</span></button>
       <button id="bell" class="round" aria-label="Уведомления" title="Уведомления" aria-expanded="false"><svg><use href="#bellIcon"/></svg><i hidden id="bellDot"></i></button>
@@ -256,7 +263,7 @@
     <p>В окне студии и мини-пульта</p>
     <div class="keyRows"><div>Пауза и продолжение<kbd>P</kbd></div><div>Включить или выключить звук<kbd>M</kbd></div><div>Ссылка или приглашение<kbd>C</kbd></div><div>Справка<kbd>?</kbd></div></div>
     <p>В любом окне Windows во время эфира</p>
-    <div class="keyRows"><div>Звук<kbd>Ctrl + Shift + F8</kbd></div><div>Пауза и продолжение<kbd>Ctrl + Shift + F9</kbd></div><div>Завершить показ<kbd>Ctrl + Shift + F10</kbd></div></div>
+    <div class="keyRows"><div>Звук<kbd>Ctrl + Shift + F8</kbd></div><div>Пауза и продолжение<kbd>Ctrl + Shift + F9</kbd></div><div>Экстренная остановка<kbd>Ctrl + Shift + F10</kbd></div></div>
     <p id="keyAvailability"></p>
     <button id="keysDone" class="main">Понятно</button>
   </dialog>
@@ -284,7 +291,7 @@
       <li>Нажмите «Область» перед запуском и выделите нужный фрагмент. Для смены области в эфире выберите источник заново, затем выделите другой фрагмент.</li>
       <li>Автокачество временно снижает нагрузку для отдельного зрителя. Выбранное разрешение и частота задают верхнюю границу.</li>
       <li>Для iPhone выберите окно видео Riflesso X и нажмите в нём F11. Для фильма на ПК лучше выбрать вкладку со звуком.</li>
-      <li>Проверьте предпросмотр и нажмите «Начать показ». Для режима «По ссылке» нажмите «Копировать для Discord» и вставьте её в личное сообщение. Зрителю лучше использовать Chrome или Edge.</li>
+      <li>Проверьте предпросмотр и нажмите «Начать показ». Показ по ссылке доступен при выключенном приватном режиме. Для него нажмите «Копировать для Discord» и вставьте её в личное сообщение. Зрителю лучше использовать Chrome или Edge.</li>
       <li>Если картинка замирает, не сворачивайте источник и попробуйте HD при 30 кадр/с. Качество можно менять на ходу. Режим задержки выбирается до начала показа.</li>
     </ol>
     <p>Микрофон и камера не используются. При передаче системного звука собеседник может услышать собственный голос. Для отдельного окна звук доступен, если его предлагает браузер. Защищённое видео может отображаться чёрным.</p>
@@ -299,6 +306,49 @@
     <button id="done" class="main">Закрыть</button>
   </dialog>
 </main>
+  <dialog id="safety" aria-labelledby="safetyTitle">
+    <div class="safeTop"><span class="safeIcon"><svg><use href="#shieldIcon"/></svg></span>
+      <div><h2 id="safetyTitle">Безопасность</h2><small id="pathLabel"></small></div>
+      <button class="round" id="safeClose" aria-label="Закрыть"><svg><use href="#closeIcon"/></svg></button>
+    </div>
+    <div class="safeTabs">
+      <button data-shelf="protection" aria-pressed="true">Защита</button>
+      <button data-shelf="audience" aria-pressed="false">Зрители <b id="reqCount"></b></button>
+      <button data-shelf="history" aria-pressed="false">История</button>
+    </div>
+    <section id="protection">
+      <label class="choice"><span><b>Приватный режим</b><small>Только комнаты. Создание ссылок на эфир отключено.</small></span><input type="checkbox" role="switch" id="privateOnly" checked></label>
+      <label class="choice"><span><b>Подтверждать вход</b><small>Впускайте каждого зрителя лично, даже если отправили приглашение.</small></span><input type="checkbox" role="switch" id="askFirst" checked></label>
+      <label class="choice"><span><b>Скрывать IP от участников</b><small>Только через TURN, включая сеть друзей. Задержка может вырасти. Сервер видит ваш IP.</small></span><input type="checkbox" role="switch" id="relayOnly"></label>
+      <p id="safeHint" role="status"></p>
+      <div class="pinRow"><span><b>PIN-код профиля</b><small id="pinLabel"></small></span>
+        <button id="lockNow" hidden>Заблокировать</button><button id="pinEdit">Задать PIN</button>
+      </div>
+    </section>
+    <section id="audience" hidden>
+      <div id="audienceList"></div>
+      <p id="audienceHint"></p>
+    </section>
+    <section id="history" hidden>
+      <div id="eventList"></div>
+      <div class="safeFoot"><small id="logHint"></small><button id="clearLog">Очистить</button></div>
+    </section>
+    <button id="killStream" class="panic" hidden><svg><use href="#stop"/></svg>Остановить показ сейчас <kbd>Ctrl + Shift + F10</kbd></button>
+  </dialog>
+  <dialog id="pinBox" aria-labelledby="pinTitle">
+    <form id="pinForm" autocomplete="off">
+      <div class="safeTop"><img src="stream/icon.svg" width="38" height="38" alt=""><h2 id="pinTitle">Вход в FrameRoom</h2></div>
+      <label id="oldLine"><span id="oldLabel">Текущий PIN</span><input id="pinOld" type="password" inputmode="numeric" autocomplete="off" maxlength="12"></label>
+      <div id="newLines">
+        <label>Новый PIN<input id="pinNew" type="password" inputmode="numeric" autocomplete="new-password" maxlength="12" placeholder="От 6 до 12 цифр"></label>
+        <label>Повторите PIN<input id="pinRepeat" type="password" inputmode="numeric" autocomplete="new-password" maxlength="12"></label>
+        <p>Запомните PIN. Без него восстановить друзей и комнаты нельзя.</p>
+      </div>
+      <p role="alert" id="pinError"></p>
+      <div class="pinButtons"><button id="pinCancel" type="button">Отмена</button><button id="pinSave" class="main">Сохранить</button></div>
+      <button type="button" id="pinRemove" hidden>Отключить PIN</button>
+    </form>
+  </dialog>
   <dialog id="updateDialog" aria-labelledby="updateTitle">
     <div class="updateTop">
       <img src="stream/icon.svg" alt="">

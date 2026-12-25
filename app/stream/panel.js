@@ -196,19 +196,24 @@
       action=copied?'Ссылка скопирована':'Копировать для Discord';glyph=copied?'check':'link';
     }
     const room=social?.selected();
-    icon('targetIcon',room?(room.open?'peopleIcon':'lock'):'link');
+    const needsRoom=social?.private()&&!room;
+    if(needsRoom&&!live){
+      title='Показ в комнате';detail='Создайте профиль или выберите комнату. Показ по ссылке можно включить в разделе «Безопасность».';
+      action='Настроить комнату';glyph='roomsIcon';
+    }
+    icon('targetIcon',room?(room.open?'peopleIcon':'lock'):needsRoom?'lock':'link');
     if(room){
       if(stage==='starting')detail='Открываем комнату «'+room.name+'».';
       if(stage==='ready'&&!picking&&!replacing){
         title='Проверьте картинку';
-        detail='Комната «'+room.name+'». '+(room.open?'После старта смогут войти все друзья.':'После старта пригласите друзей.')+
+        detail='Комната «'+room.name+'». '+(room.open?'После старта комнату увидят все друзья.':'После старта пригласите друзей.')+
           (kind(cur)==='monitor'?' Уведомления могут попасть в кадр.':'')+(!at(cur)?' Без звука.':'');
       }
       if(live&&!review&&!picking&&!replacing){
         action='Пригласить друзей';glyph='peopleIcon';
         title='Комната «'+room.name+'»';
         detail=paused?'Показ на паузе. Продолжите, когда будете готовы.':
-          room.open?'Все ваши друзья могут войти через «Комнаты». Можно также отправить приглашение.':
+          room.open?'Все ваши друзья увидят эфир в разделе «Комнаты». Можно также отправить приглашение.':
           'Вход только по приглашению. Нажмите «Пригласить друзей» и выберите, кому отправить уведомление.';
       }
     }
@@ -222,6 +227,7 @@
     say('endText',live?'Завершить':'Отменить');
     say('privacy',live?'По ссылке может смотреть любой получатель. Закрытие Discord не останавливает эфир.':'До начала эфира изображение видите только вы.');
     if(room)say('privacy',(room.open?'Доступ для всех друзей.':'Доступ по приглашению.')+' Голос остаётся в Discord. Чтобы закрыть комнату, завершите эфир.');
+    if(needsRoom)say('privacy','Приватный режим. Ссылки на эфир отключены.');
     social?.update(stage,peers.size,held());
     updateSource();
   }
@@ -293,6 +299,7 @@
   }
   async function selectSource() {
     if(busy()||pending) return;
+    if(!active()&&!social.allowStart())return;
     if(!navigator.mediaDevices?.getDisplayMedia||!window.isSecureContext) {
       notice('Откройте файл «index.html» в настольном Chrome или Edge.');return;
     }
@@ -399,18 +406,26 @@
 
   async function start() {
     if(stage!=='ready'||busy()||!pictureOK||vt(source)?.readyState!=='live') return;
+    if(!social.allowStart())return;
     if(!window.VDONinjaSDK) {notice('Не найдена библиотека. Проверьте папку stream рядом с файлом панели.');return;}
     const roomChoice=social?.selected();
-    const id=++epoch, streamID=newID(12), password=newID(20);
-    const sdk=new VDONinjaSDK({host:'wss://wss.vdo.ninja',salt:'vdo.ninja',password,debug:false});
+    const id=++epoch,streamID=roomChoice?null:newID(12),password=roomChoice?null:newID(20);
+    const sdk=roomChoice?new FrameMedia.Publisher():new VDONinjaSDK({
+      host:'wss://wss.vdo.ninja',salt:'vdo.ninja',password,debug:false,forceTURN:social.relay()
+    });
     node=sdk;stage='starting';notice('');render();
     const valid=()=>sdk===node&&epoch===id;
     const on=(name,fn)=>sdk.addEventListener(name,e=>{if(valid()) fn(e.detail);});
     on('peerConnected',d=>{
+      const first=!peers.has(d.uuid);
       if(!peers.has(d.uuid)) peers.set(d.uuid,{n:++viewerSeq,level:0,bad:0,good:0,after:Date.now()+5700});
+      if(roomChoice)social.viewerEvent(d.uuid,true);
+      else if(first)social.linkEvent(peers.get(d.uuid).n,true);
       peers.get(d.uuid).recovering=false;render();listStats();
     });
     on('peerDisconnected',d=>{
+      if(roomChoice)social.viewerEvent(d.uuid,false,d.reason);
+      else if(peers.has(d.uuid))social.linkEvent(peers.get(d.uuid).n,false);
       peers.delete(d.uuid);prior.delete(d.uuid);
       if(!peers.size) resetStats();
       render();listStats();
@@ -419,6 +434,7 @@
       if(peers.has(d.uuid)) {peers.get(d.uuid).recovering=ev==='connectionRecovering';listStats();}
     });
     on('reconnecting',()=>{connecting=true;render();});
+    on('connectionFailed',()=>{if(social.relay())notice('Соединение через TURN не установлено. Прямое подключение отключено.');});
     on('reconnected',()=>{connecting=false;render();});
     on('reconnectFailed',()=>stop('Связь с VDO.Ninja потеряна. Запустите показ заново.'));
     try {
@@ -430,7 +446,7 @@
       if(!valid()){disconnect(sdk);return;}
       await limit(sdk.publish(outgoing,{streamID,media:encoding()}),12000);
       if(!valid()){disconnect(sdk);return;}
-      if(roomChoice)social.live(roomChoice,streamID,password,prefs().fast);
+      if(roomChoice)social.live(roomChoice,sdk,prefs().fast);
       else invite=makeLink(streamID,password);
       stage='live';hiddenPreview=kind(source)==='monitor';liveSince=Date.now();
       render();hotkeys();tick();statsTimer=setInterval(tick,1200);
@@ -443,9 +459,9 @@
     if(!$('details').open)return;
     const rows=$('rows');rows.replaceChildren();
     if(!peers.size) {put(rows,'Пока никто не подключился.');return;}
-    for(const peer of peers.values()) {
+    for(const [id,peer] of peers) {
       const block=document.createElement('section'),title=document.createElement('b'),info=document.createElement('p');
-      title.textContent='Зритель '+peer.n+(peer.level?' · автокачество снижено':'');
+      title.textContent=(social.viewerName(id)||'Зритель '+peer.n+' · По ссылке')+(peer.level?' · автокачество снижено':'');
       const s=peer.stats;
       info.textContent=held()?'Показ приостановлен':peer.recovering?'Восстановление связи…':!s?'Собираем данные…':
         [s.size,s.fps+' кадр/с',s.ping,s.rate===null?'—':num(s.rate)+' Мбит/с'].join('   ·   ');
@@ -530,6 +546,7 @@
     } catch {if(id===epoch) notice('Не удалось открыть мини-пульт. Управление доступно в основной панели.');}
   }
   function keys(e) {
+    if(e.ctrlKey&&e.shiftKey&&e.code==='F10'&&stage!=='idle'){e.preventDefault();stop();return;}
     if(social?.viewing()||e.target.matches?.('input[type=text], input:not([type]), textarea, select'))return;
     if(e.repeat||e.ctrlKey||e.metaKey||e.altKey||e.isComposing||e.target.isContentEditable) return;
     if(e.currentTarget===window&&document.querySelector('dialog[open]')) return;
@@ -779,7 +796,7 @@
   $('playerInfo').onclick=()=>$('playerHelp').showModal();
   $('closePlayerHelp').onclick=()=>$('playerHelp').close();
 
-  social=window.setupCircle({render});
+  social=window.setupCircle({render,busy,stop:()=>stop('Показ остановлен. Доступ закрыт.')});
   if(hasHost) window.setupUpdates({
     idle:()=>stage==='idle'&&!busy()&&!social.viewing()&&!social.joining(),
     notify:social.notifyUpdate

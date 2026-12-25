@@ -1,0 +1,53 @@
+#safeBtn{position:relative}
+#safeDot{width:7px;height:7px;border-radius:50%;background:#ffad72;margin-left:auto}
+#safeBtn.viaRelay>svg{color:var(--mint)}
+#safety,#pinBox{width:min(514px,94vw);padding:24px;box-shadow:0 28px 90px #020208aa}
+.safeTop,.safeTabs,.safeFoot,.choice,.pinRow,.pinButtons,.safeItem{display:flex;align-items:center;gap:12px}
+.safeTop h2{font-size:21px}
+.safeTop .round{margin-left:auto}
+.safeIcon{display:grid;place-items:center;width:44px;height:44px;border-radius:14px;background:#30294c;color:var(--accent)}
+.safeIcon svg{width:25px;height:25px}
+#safety small{color:var(--sub);font-size:12.5px;line-height:1.45;display:block;margin-top:3px;font-weight:400}
+#safety b{font-size:14px;font-weight:600}
+#safety p,#pinBox p{font-size:13px;line-height:1.5;margin:12px 0;color:var(--sub)}
+.safeTabs{margin:21px 0 6px;border-radius:12px;background:#101116;padding:4px;gap:3px}
+#safety .safeTabs button{flex:1;background:none;color:var(--sub);padding:7px 3px;min-height:36px}
+#safety .safeTabs button[aria-pressed=true]{color:#eeeaff;background:#332e4a;box-shadow:0 1px 4px #0003}
+#reqCount:not(:empty){color:#ffbb87}
+#safety .choice,.pinRow,.safeItem{margin:0;padding:15px 0;border-bottom:1px solid var(--line)}
+#safety .choice{cursor:pointer;gap:30px}
+#safety .choice span,.pinRow span,.safeItem>div{flex:1;min-width:0;overflow-wrap:anywhere}
+#safety .choice input{flex:none;cursor:pointer;appearance:none;background:#40404e;width:37px;height:22px;border:0;border-radius:22px;padding:3px;margin:0}
+#safety .choice input:checked{background:var(--primary)}
+#safety .choice input:before{content:"";display:block;width:16px;height:16px;border-radius:50%;background:white}
+#safety .choice input:checked:before{transform:translateX(15px)}
+#safety .choice input:disabled{opacity:.45;cursor:default}
+#safety #safeHint{background:#232330;color:#c2c1d3;border-radius:11px;padding:11px 13px}
+#safety .pinRow{border:0;padding:7px 0 0;flex-wrap:wrap}
+#safety button:not(.round),#pinBox button{font-size:13px;min-height:36px;padding:8px 12px}
+#safety .admit{background:#9aeacf;color:#10251f}
+#safety .reject,.panic{background:#452731;color:#ffacb9}
+#safety .reject:hover,.panic:hover:not(:disabled){background:#5d2b3a}
+#killStream{width:100%;margin-top:16px}
+#killStream kbd{margin-left:auto;white-space:nowrap}
+#panic{min-height:36px;padding:8px 12px}
+#panic svg{width:14px;height:14px}
+#audienceBtn.request{background:#3a302b;color:#ffc393}
+#eventList,#audienceList{max-height:40vh;overflow:auto}
+#safety .safeItem{padding:13px 3px;gap:7px}
+.safeItem time{color:var(--sub);font-size:12px;white-space:nowrap}
+.safeFoot{justify-content:space-between;margin-top:16px}
+#pinBox{width:min(398px,93vw)}
+#pinBox .safeTop{margin-bottom:19px}
+#pinBox label{font-size:13px;color:var(--light);display:block;margin-top:13px}
+#pinBox input{display:block;border-radius:11px;width:100%;background:var(--bg);outline-offset:3px;border:1px solid #393945;padding:11px;font-size:16px;margin-top:7px;letter-spacing:4px}
+#pinBox input::placeholder{letter-spacing:0;font-size:14px}
+#pinBox #pinError{color:#ffb2b7}
+#pinBox .pinButtons{margin-top:18px}
+#pinBox .pinButtons button{flex:1;margin:0;min-height:42px}
+#pinRemove{color:#ffb2ba;margin:10px auto 0;background:none;width:100%}
+#pinBox[open]::backdrop{background:#101116}
+@media(max-width:1050px){#audienceBtn span{display:none}#mini:not([hidden]){font-size:0;gap:0}}
+@media(max-width:975px){#safeDot{position:absolute;top:5px;right:6px}#panic{font-size:0;gap:0}}
+@media(max-width:570px){#safety{padding:16px}.safeItem{flex-wrap:wrap}#killStream kbd{display:none}body:not([data-state=idle]) #status{display:none}#safety .choice{gap:12px}}
+@media(max-width:385px){#rail #help{display:none}.headerTools{gap:4px}#mini:not([hidden]){padding-inline:5px}}
