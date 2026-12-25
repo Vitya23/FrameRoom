@@ -30,11 +30,14 @@ internal static partial class ProcessAudio {
     internal static bool CanTry(uint build,int revision){
         return build>19045 || (build==19045 && revision>=4046);
     }
-    static bool Supported(){
+    internal static uint WindowsBuild(){
         var v=new OsVersion {size=(uint)Marshal.SizeOf(typeof(OsVersion))};
-        if(RtlGetVersion(ref v)!=0)return false;
+        return RtlGetVersion(ref v)==0?v.build:0;
+    }
+    static bool Supported(){
+        uint build=WindowsBuild();
         int revision=0;
-        if(v.build==19045){
+        if(build==19045){
             try{
                 using(var baseKey=Microsoft.Win32.RegistryKey.OpenBaseKey(Microsoft.Win32.RegistryHive.LocalMachine,
                         Environment.Is64BitOperatingSystem?Microsoft.Win32.RegistryView.Registry64:Microsoft.Win32.RegistryView.Registry32))
@@ -44,7 +47,7 @@ internal static partial class ProcessAudio {
                 }
             }catch(UnauthorizedAccessException){}catch(System.Security.SecurityException){}catch(IOException){}
         }
-        return CanTry(v.build,revision);
+        return CanTry(build,revision);
     }
     sealed class App {
         public int id,windows;

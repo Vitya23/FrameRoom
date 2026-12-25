@@ -11,3 +11,8 @@ body.bar{--mint:#bcfa6b;margin:0;background:#17181c;color:#f6f6fa;min-height:80v
 .bar button{color:white;font:inherit;background:#2a2b31;border:none;cursor:pointer;border-radius:9px}
 .bar button:hover{background:#373940}
 .bar #barStop{color:#ffabb8;background:#402631}
+
+.bar>div[hidden]{display:none}
+.bar #barFinish{background:#502930;color:#ffabb8}
+.bar #barFinish:hover,.bar #barStop:hover{background:#623138}
+.bar button:focus-visible{outline:2px solid var(--mint)}

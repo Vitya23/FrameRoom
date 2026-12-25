@@ -94,7 +94,7 @@ internal class PanelHost {
                     string[] req=lines[0].Split(' ');
                     if(req.Length!=3||(req[0]!="GET"&&req[0]!="POST")||!req[1].StartsWith(Prefix,StringComparison.Ordinal))return;
                     bool validHost=false, validOrigin=false, intent=false;
-                    string target=null,audioKeys=null,windowHandle=null;
+                    string target=null,audioKeys=null,windowHandle=null,videoKey=null;
                     bool audioIntent=false;
                     foreach(string line in lines){
                         if(line.StartsWith("Host:",StringComparison.OrdinalIgnoreCase))validHost=line.Substring(5).Trim()==host;
@@ -106,10 +106,19 @@ internal class PanelHost {
                         if(line.StartsWith("X-Version:",StringComparison.OrdinalIgnoreCase))target=line.Substring(10).Trim();
                         if(line.Equals("X-Frame-Audio: 1",StringComparison.OrdinalIgnoreCase))audioIntent=true;
                         if(line.StartsWith("X-Frame-Sources:",StringComparison.OrdinalIgnoreCase))audioKeys=line.Substring(16).Trim();
+                        if(line.StartsWith("X-Frame-Video:",StringComparison.OrdinalIgnoreCase))videoKey=line.Substring(14).Trim();
                         if(line.StartsWith("X-Frame-Window:",StringComparison.OrdinalIgnoreCase))windowHandle=line.Substring(15).Trim();
                     }
                     if(!validHost)return;
                     string path=req[1].Substring(Prefix.Length).Split('?')[0];
+                    if(path.StartsWith("video-",StringComparison.Ordinal)){
+                        if(req[0]!="POST"||!validOrigin||String.IsNullOrEmpty(videoKey)||restarting||Thread.VolatileRead(ref sessions)<1)return;
+                        try{
+                            var data=CaptureHost.Request(client,s,path,videoKey,()=>!restarting&&Thread.VolatileRead(ref sessions)>0);
+                            if(data!=null)Respond(s,path=="video-still"?"image/jpeg":"application/json; charset=utf-8",data);
+                        }catch(Exception){ /* Refuse stale or unavailable sources, never widen the capture. */ }
+                        return;
+                    }
                     if(path=="audio-list"||path=="audio-window"||path=="audio-stream"||path=="audio-exclude"){
                         if(req[0]!="POST"||!validOrigin||!audioIntent||restarting||Thread.VolatileRead(ref sessions)<1)return;
                         try {
@@ -136,7 +145,7 @@ internal class PanelHost {
                     if(path=="session"||path=="hotkeys"){Events(client,s,path=="hotkeys");return;}
                     string file=path==""?"index.html":path;
                     if(file!="index.html"&&file!="player.html"&&file!="help.txt"&&!file.StartsWith("stream/",StringComparison.Ordinal))return;
-                    string type=file.EndsWith(".js")?"text/javascript":file.EndsWith(".css")?"text/css":file.EndsWith(".svg")?"image/svg+xml":
+                    string type=file.EndsWith(".zip")?"application/zip":file.EndsWith(".js")?"text/javascript":file.EndsWith(".css")?"text/css":file.EndsWith(".svg")?"image/svg+xml":
                         file.EndsWith(".woff2")?"font/woff2":file.EndsWith(".webp")?"image/webp":file.EndsWith(".txt")?"text/plain":"text/html";
                     Respond(s,type.StartsWith("text/")?type+"; charset=utf-8":type,Updates.Resource(file));
                 }
@@ -147,6 +156,30 @@ internal class PanelHost {
     [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr h,int mode);
     [DllImport("user32.dll")] static extern bool IsIconic(IntPtr h);
     [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
+#if !TEST
+    // Launcher errors can occur before the web panel is available.
+    static void LauncherNotice(string message){
+        Application.EnableVisualStyles();
+        using(var form=new Form())
+        using(var heading=new System.Drawing.Font("Segoe UI",15,System.Drawing.FontStyle.Bold))
+        using(var regular=new System.Drawing.Font("Segoe UI",10)){
+            var accent=System.Drawing.Color.FromArgb(188,250,107);
+            form.Text="FrameRoom";form.StartPosition=FormStartPosition.CenterScreen;
+            form.FormBorderStyle=FormBorderStyle.None;form.BackColor=System.Drawing.Color.FromArgb(29,30,35);
+            form.ForeColor=System.Drawing.Color.White;form.Icon=System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+            form.Font=regular;form.Padding=new Padding(24);
+            var layout=new TableLayoutPanel{AutoSize=true,ColumnCount=1,RowCount=3,Dock=DockStyle.Fill};
+            layout.Controls.Add(new Label{Text="FrameRoom",Font=heading,AutoSize=true,ForeColor=accent});
+            layout.Controls.Add(new Label{Text=message,AutoSize=true,MaximumSize=new System.Drawing.Size(400,0),Margin=new Padding(3,15,3,22)});
+            var ok=new Button{Text="Понятно",DialogResult=DialogResult.OK,FlatStyle=FlatStyle.Flat,BackColor=accent,
+                ForeColor=System.Drawing.Color.FromArgb(21,32,9),Width=115,Height=38,Anchor=AnchorStyles.Right};
+            ok.FlatAppearance.BorderSize=0;layout.Controls.Add(ok);
+            form.AcceptButton=form.CancelButton=ok;form.Controls.Add(layout);
+            form.AutoSize=true;form.AutoSizeMode=AutoSizeMode.GrowAndShrink;
+            form.ShowDialog();
+        }
+    }
+#endif
     [STAThread]
     static void Main(string[] args){
         Socket server=null;
@@ -181,7 +214,7 @@ internal class PanelHost {
                     if(proc.MainWindowTitle.StartsWith("FrameRoom · Комнаты")){handle=proc.MainWindowHandle;break;}
                 }
                 if(handle!=IntPtr.Zero){if(IsIconic(handle))ShowWindow(handle,9);SetForegroundWindow(handle);}
-                else MessageBox.Show("Панель уже открыта или её локальный порт занят. Если только что закрыли панель, подождите несколько секунд и повторите запуск.","FrameRoom",MessageBoxButtons.OK,MessageBoxIcon.Information);
+                else LauncherNotice("Панель уже открыта или её локальный порт занят. Если только что закрыли панель, подождите несколько секунд и повторите запуск.");
                 return;
 #endif
             }
@@ -223,14 +256,14 @@ internal class PanelHost {
             Environment.ExitCode=2;
 #else
         catch(Exception){
-            MessageBox.Show("Проверьте наличие Chrome или Edge и запустите приложение ещё раз.","FrameRoom",MessageBoxButtons.OK,MessageBoxIcon.Warning);
+            LauncherNotice("Проверьте наличие Chrome или Edge и запустите приложение ещё раз.");
 #endif
         } finally {
             if(restarting){
                 try {Updates.Handoff(server);}
                 catch(Exception){
 #if !TEST
-                    MessageBox.Show("Новая версия установлена. Закройте окно и откройте FrameRoom.exe снова.","FrameRoom");
+                    LauncherNotice("Новая версия установлена. Закройте окно и откройте FrameRoom.exe снова.");
 #endif
                 }
             }

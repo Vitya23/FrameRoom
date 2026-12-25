@@ -344,7 +344,7 @@ window.setupCircle=function(opts){
     });
   }
   const safety=window.FrameSafety.createUI({
-    snapshot,approve:decide,kick,stop:opts.stop,toggle,lock,editPin,
+    snapshot,approve:decide,kick,stop:opts.stop,confirmStop:opts.confirmStop,toggle,lock,editPin,
     clear:()=>{history().length=0;if(me)save();safety.refresh();}
   });
   function connectFriends(){

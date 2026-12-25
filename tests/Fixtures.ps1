@@ -4,6 +4,8 @@ Push-Location (Split-Path $PSScriptRoot)
 try {
     . ./scripts/Sign.ps1
     $folder = [IO.Directory]::CreateDirectory((Join-Path (Get-Location) 'test-output')).FullName
+    & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:winexe /codepage:65001 "/out:$folder\SourceProbe.exe" tests\SourceProbe.cs
+    if ($LASTEXITCODE) { throw 'Could not build the synthetic window for Gallery.cjs' }
     $pub = Join-Path $folder 'test.xml'
     $key = [Security.Cryptography.RSA]::Create(3072)
     try {

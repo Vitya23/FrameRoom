@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="referrer" content="no-referrer">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' file:; style-src 'self' file:; font-src 'self' file:; img-src 'self' file: data:; connect-src 'self' wss://wss.vdo.ninja https://turnservers.vdo.ninja; media-src 'self' blob:; base-uri 'none'; form-action 'none'; object-src 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' file:; style-src 'self' file:; font-src 'self' file:; img-src 'self' file: data: blob:; connect-src 'self' wss://wss.vdo.ninja https://turnservers.vdo.ninja; media-src 'self' blob:; base-uri 'none'; form-action 'none'; object-src 'none'">
   <title>FrameRoom · Комнаты</title>
   <link rel="icon" href="stream/icon.svg">
   <link rel="stylesheet" href="stream/lumo.css">
@@ -18,10 +18,13 @@
   <script defer src="stream/watch.js?v=5"></script>
   <link rel="stylesheet" href="stream/updates.css">
   <script defer src="stream/updates.js"></script>
+  <script defer src="stream/tabs.js"></script>
   <script defer src="stream/mixer.js"></script>
+  <script defer src="stream/gallery.js"></script>
   <script defer src="stream/panel.js?v=5"></script>
   <link rel="stylesheet" href="stream/desk.css">
   <link rel="stylesheet" href="stream/mixer.css">
+  <link rel="stylesheet" href="stream/gallery.css">
 </head>
 <body data-state="idle">
 <svg id="sprites" aria-hidden="true" class="sprites" xmlns="http://www.w3.org/2000/svg">
@@ -216,7 +219,7 @@
     <button class="btn primary" id="showDisplay" data-start="window"><svg class="icon" aria-hidden="true" width="20" height="20" viewBox="0 0 24 24"><use href="#luScreenShare"/></svg><span>Показать экран</span></button>
     <button class="btn quiet" id="status" hidden><svg class="icon" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24"><use href="#luRadio"/></svg><span id="statusText">В эфире</span></button>
     <button class="btn quiet" id="adjust" hidden><svg class="icon" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24"><use href="#luSettings2"/></svg><span>Настроить показ</span></button>
-    <button class="btn halt" id="panic" title="Экстренная остановка · Ctrl + Shift + F10" hidden><svg class="icon" aria-hidden="true" width="19" height="19" viewBox="0 0 24 24"><use href="#luScreenShareOff"/></svg><span>Остановить показ</span></button>
+    <button class="btn halt" id="panic" title="Завершить показ · Ctrl + Shift + F10 для мгновенной остановки" hidden><svg class="icon" aria-hidden="true" width="19" height="19" viewBox="0 0 24 24"><use href="#luScreenShareOff"/></svg><span>Остановить показ</span></button>
     <aside id="inbox" hidden class="social">
       <div class="inboxHead"><h3>Уведомления</h3><button class="round" id="closeInbox" aria-label="Закрыть"><svg><use href="#closeIcon"/></svg></button></div>
       <div id="inboxItems"></div>
@@ -318,10 +321,15 @@
   <dialog class="social" id="confirmSocial"><h2 id="confirmTitle"></h2><p id="confirmText"></p><div class="socialRow"><button id="confirmNo">Отмена</button><button class="danger" id="confirmYes">Удалить</button></div></dialog>
 <dialog id="prefsBox" class="sheet">
   <div class="sheet-heading"><h2>Настройки</h2><div class="grow"></div><button data-close class="ib" aria-label="Закрыть">×</button></div>
-  <div class="sheet-content menuRows">
+  <div class="sheet-content menuRows scroll">
     <button data-go="meBtn"><svg class="icon" aria-hidden="true" width="20" height="20" viewBox="0 0 24 24"><use href="#luUserRound"/></svg>Мой профиль</button>
     <button data-go="safeBtn"><svg class="icon" aria-hidden="true" width="20" height="20" viewBox="0 0 24 24"><use href="#luShieldCheck"/></svg>Безопасность и PIN</button>
     <button data-go="qualityBtn"><svg class="icon" aria-hidden="true" width="20" height="20" viewBox="0 0 24 24"><use href="#luSettings2"/></svg>Качество трансляции</button>
+    <label class="border-setting">
+        <svg aria-hidden="true"><use href="#luMonitor"/></svg>
+        <span><b>Жёлтая рамка захвата</b><small id="showCaptureBorderNote" aria-live="polite">Для окон и экранов на этом ПК</small></span>
+        <input id="showCaptureBorder" type="checkbox" role="switch" aria-label="Жёлтая рамка захвата" aria-describedby="showCaptureBorderNote" disabled>
+      </label>
     <button id="keys"><svg class="icon" aria-hidden="true" width="20" height="20" viewBox="0 0 24 24"><use href="#luKeyboard"/></svg>Горячие клавиши</button>
     <button id="playerInfo"><svg class="icon" aria-hidden="true" width="20" height="20" viewBox="0 0 24 24"><use href="#luGlobe"/></svg>Плеер по ссылке</button>
     <button data-go="updatesButton" id="goUpdates"><svg class="icon" aria-hidden="true" width="20" height="20" viewBox="0 0 24 24"><use href="#luRefreshCw"/></svg>Проверить обновления</button>
@@ -352,11 +360,37 @@
   <div class="sheet-content scroll">
     <button class="destination" id="dest"></button>
     <div class="source-tabs" id="modes">
-      <button id="useWindow" data-kind="window"><svg class="icon" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24"><use href="#luAppWindow"/></svg>Окно</button>
+      <button id="useWindow" data-kind="window"><svg class="icon" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24"><use href="#luAppWindow"/></svg>Окна</button>
       <button id="useScreen" data-kind="monitor"><svg class="icon" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24"><use href="#luMonitor"/></svg>Весь экран</button>
-      <button id="useTab" data-kind="browser"><svg class="icon" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24"><use href="#luGlobe"/></svg>Сайт</button>
+      <button id="useTab" data-kind="browser"><svg class="icon" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24"><use href="#luGlobe"/></svg>Вкладка</button>
     </div>
     <form id="webForm" hidden><label class="field"><svg class="icon" aria-hidden="true" width="17" height="17" viewBox="0 0 24 24"><use href="#luLink"/></svg><input id="webURL" type="text" autocomplete="off" placeholder="Адрес сайта или выберите открытую вкладку"></label><button class="btn quiet" title="Открыть в браузере">Открыть <svg class="icon" aria-hidden="true" width="15" height="15" viewBox="0 0 24 24"><use href="#luSquareArrowOutUpRight"/></svg></button></form>
+    <div id="tabsStart">
+      <section id="tabOffers" hidden>
+        <div id="addonHelp" class="tab-intro">
+          <span class="tab-icon"><svg><use href="#luGlobe"/></svg></span>
+          <div><b>Вкладки в FrameRoom</b><p>Добавляйте нужные вкладки значком расширения или выберите одну через браузер.</p></div>
+          <button class="btn quiet" id="addonSetup">Подключить</button>
+        </div>
+        <div id="addonReady" class="tab-intro" hidden>
+          <span class="tab-icon"><svg><use href="#luGlobe"/></svg></span>
+          <div><b>Добавьте вкладку</b><p>На нужной странице нажмите значок FrameRoom или Alt + Shift + Y. Вернитесь сюда и выберите вкладку.</p></div>
+        </div>
+        <div id="offeredTabs" class="scroll"></div>
+      </section>
+    </div>
+    <div id="sourcesStart">
+      <section id="gallery" aria-label="Источники показа" hidden>
+        <div class="gallery-tools">
+          <label class="field"><svg><use href="#luSearch"/></svg><input type="search" id="sourceSearch" aria-label="Найти окно" placeholder="Найти окно или приложение" autocomplete="off"></label>
+          <span id="sourceCount"></span>
+          <button class="ib" id="refreshSources" title="Обновить список" aria-label="Обновить список"><svg><use href="#luRefreshCw"/></svg></button>
+        </div>
+        <div class="source-grid-list scroll" id="sourceCards"></div>
+        <div id="sourceEmpty" role="status" hidden></div>
+        <button id="systemPick" class="text" hidden title="Если источник недоступен в галерее, откройте выбор браузера">Через браузер <svg><use href="#luSquareArrowOutUpRight"/></svg></button>
+      </section>
+    </div>
     <div id="previewSlot">
       <div id="preview" class="player">
         <video id="video" autoplay muted playsinline disablepictureinpicture hidden></video>
@@ -387,6 +421,20 @@
         <button class="text" id="cropBtn" title="Выделить часть изображения"><svg><use href="#crop"/></svg><span id="cropLabel">Область</span></button>
         <button id="swapSource" class="text"><svg><use href="#swap"/></svg>Сменить источник</button>
       </div>
+    <section id="browserSound" aria-labelledby="browserTitle" hidden>
+      <div class="browser-heading">
+        <svg><use href="#luAudioLines"/></svg><b id="browserTitle">Звук браузера</b>
+        <span id="browserStatus" role="status"></span>
+        <button id="browserMixer" class="text">Микшер<svg><use href="#luChevronRight"/></svg></button>
+      </div>
+      <div id="browserOptions" role="group" aria-labelledby="browserTitle">
+        <button data-browser-audio="tab"><svg><use href="#luGlobe"/></svg>Одна вкладка</button>
+        <button data-browser-audio="all"><svg><use href="#luAppWindow"/></svg>Все вкладки</button>
+        <button data-browser-audio="off"><svg><use href="#luVolumeX"/></svg>Без звука</button>
+      </div>
+      <p id="browserNote"></p>
+      <div id="tabsWindow"></div>
+    </section>
     <div id="audioslot">
       <div class="source">
         <button class="text" id="sound" disabled><svg><use id="soundIcon" href="#mute"/></svg><span id="soundText">Звук источника</span></button>
@@ -462,7 +510,8 @@
     </div>
     <div id="mixTabHelp" hidden>
       <div class="mix-example"><svg><use href="#luGlobe"/></svg><div><b>Только звук фильма</b><p>Выберите вкладку с видео и разрешите передачу её звука. Остальные вкладки останутся у вас.</p></div></div>
-      <p class="mix-note">Картинка трансляции останется прежней. Браузер попросит разрешение на показ вкладки, но FrameRoom возьмёт из неё только звук.</p>
+      <div id="tabsMixer"></div>
+      <p class="mix-note">Картинка останется прежней. В эфир пойдёт только звук выбранной вкладки.</p>
     </div>
     <p id="mixError" role="status" hidden></p>
   </div>
@@ -473,19 +522,46 @@
     <button id="mixApply" class="btn primary" disabled>Применить</button>
   </div>
 </dialog>
-<dialog class="sheet" id="switchSheet">
-  <div class="sheet-heading"><h2>Сменить источник</h2><div class="grow"></div><button data-close class="ib" aria-label="Закрыть">×</button></div>
-  <div class="sheet-content"><p>Сначала выберите новый источник и проверьте изображение. Зрители увидят его после подтверждения.</p>
+<dialog class="sheet" id="switchSheet" aria-labelledby="swapHeading">
+  <div class="sheet-heading"><h2 id="swapHeading">Сменить источник</h2><div class="grow"></div><button data-close class="ib" aria-label="Закрыть">×</button></div>
+  <div class="sheet-content scroll">
+    <div class="source-tabs" id="swapModes">
+      <button data-swap="window"><svg><use href="#luAppWindow"/></svg>Окна</button>
+      <button data-swap="monitor"><svg><use href="#luMonitor"/></svg>Весь экран</button>
+      <button data-swap="browser"><svg><use href="#luGlobe"/></svg>Вкладка</button>
+    </div>
+    <div id="tabsSwap"></div>
+    <div id="sourcesSwap"></div>
     <label class="low" id="switchWindowLabel">Звук нового окна<input type="checkbox" id="switchWindow" role="switch" checked></label>
     <label class="low" id="switchScreenLabel">Экран · звук без Discord<input type="checkbox" id="switchScreen" role="switch" checked></label>
-    <label class="low" id="switchAudioLabel">Звук новой вкладки сайта<input type="checkbox" id="switchAudio" role="switch"></label>
+    <label class="low" id="switchAudioLabel">Звук новой вкладки<input type="checkbox" id="switchAudio" role="switch"></label>
     <p id="mixKeep" hidden></p>
-    <div class="source-tabs"><button data-swap="window">Окно</button><button data-swap="monitor">Весь экран</button><button data-swap="browser">Сайт</button></div>
+    <p id="swapHelp">Сначала проверьте картинку. Зрители увидят её после подтверждения.</p>
   </div>
+  <div class="sheet-foot"><small class="private"><svg><use href="#luShieldCheck"/></svg><span id="swapStatus">Только у вас</span></small><div class="grow"></div>
+    <button class="btn cancelbtn" data-close>Отмена</button><button class="btn primary" id="swapSystem">Выбрать вкладку</button>
+  </div>
+</dialog>
+<dialog class="sheet" id="tabGuide" aria-labelledby="guideTitle">
+  <div class="sheet-heading"><h2 id="guideTitle">Вкладки в FrameRoom</h2><div class="grow"></div><button data-close class="ib" aria-label="Закрыть">×</button></div>
+  <div class="sheet-content scroll">
+    <p>Необязательное расширение для Chrome и Edge. Устанавливается только у ведущего.</p>
+    <ol><li>Скачайте архив и распакуйте в постоянную папку.</li>
+    <li>В том же профиле браузера откройте <b>chrome://extensions</b> или <b>edge://extensions</b>.</li>
+    <li>Включите режим разработчика. Нажмите «Загрузить распакованное расширение» и укажите папку с manifest.json.</li>
+    <li>Откройте FrameRoom заново. В разделе «Вкладка» добавьте нужную страницу значком расширения. Вы также можете нажать Alt + Shift + Y на этой странице.</li></ol>
+    <small>Список доступен две минуты. Расширение получает доступ к отмеченной вкладке. Переход по ссылке во время показа будет виден зрителям.</small>
+  </div>
+  <div class="sheet-foot"><button class="btn cancelbtn" data-close>Закрыть</button><a class="btn primary" href="stream/FrameRoom-tabs.zip" download="FrameRoom-tabs.zip">Скачать ZIP</a></div>
+</dialog>
+<dialog class="sheet" id="finishBox" aria-labelledby="finishTitle" aria-describedby="finishDetail">
+  <div class="sheet-heading"><span class="finish-mark"><svg><use href="#luScreenShareOff"/></svg></span><h2 id="finishTitle">Завершить показ?</h2></div>
+  <div class="sheet-content"><p id="finishDetail"></p></div>
+  <div class="sheet-foot"><button class="btn cancelbtn" id="keepLive" autofocus>Продолжить</button><button class="btn" id="finishLive">Завершить показ</button></div>
 </dialog>
 <dialog id="qualityBox" class="sheet">
   <div class="sheet-heading"><h2>Настроить показ</h2><div class="grow"></div><button data-close class="ib" aria-label="Закрыть">×</button></div>
-  <div class="sheet-content">
+  <div class="sheet-content scroll">
     <div id="soundSlot"></div>
       <fieldset id="options">
         <legend>Качество видео</legend>
@@ -503,6 +579,11 @@
         <p id="qualityModeHint"></p>
         <label class="low" title="Работает со следующего запуска показа"><svg><use href="#bolt"/></svg>Минимальная задержка<input type="checkbox" id="fast" checked role="switch"></label>
       </fieldset>
+    <label class="border-setting">
+        <svg aria-hidden="true"><use href="#luMonitor"/></svg>
+        <span><b>Жёлтая рамка захвата</b><small id="qualityCaptureBorderNote" aria-live="polite">Для окон и экранов на этом ПК</small></span>
+        <input id="qualityCaptureBorder" type="checkbox" role="switch" aria-label="Жёлтая рамка захвата" aria-describedby="qualityCaptureBorderNote" disabled>
+      </label>
     <p id="privacy"></p>
   </div>
   <div class="sheet-foot"><button class="btn quiet" id="replaceBtn">Сменить источник</button><button data-close class="btn primary">Готово</button></div>

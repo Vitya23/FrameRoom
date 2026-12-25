@@ -1,0 +1,258 @@
+// Only populate the picker while its dialog is open. No titles or thumbnails
+// are stored or exposed through the social/room APIs.
+window.FrameSources=(()=>{
+  'use strict';
+  const $=id=>document.getElementById(id);
+  const local=location.origin.startsWith('http://127.0.0.1:')&&window.MediaStreamTrackGenerator&&window.VideoFrame;
+  const info=new WeakMap();
+  const request=(action,key,signal)=>fetch('./video-'+action,{method:'POST',headers:{'X-Frame-Video':key},
+    cache:'no-store',redirect:'error',signal});
+  const borderKey='frameroom.showCaptureBorder.v1';
+  const controls=[$('showCaptureBorder'),$('qualityCaptureBorder')];
+  const captures=new Set();
+  let legacy=false,hasCrop;
+  let showBorder=false,canChange=null,checking=false,updating=false,unsaved=false;
+  try{showBorder=localStorage.getItem(borderKey)==='true';}
+  catch{showBorder=true;unsaved=true;}
+  function paintBorder(){
+    const mismatch=[...captures].some(input=>input.border!==showBorder);
+    let note=updating?'Применяем…':!local?'Доступно в FrameRoom для Windows x64.':
+      canChange===false?'Эта версия Windows требует рамку. Отключение недоступно.':
+      canChange===null?checking?'Проверяем поддержку Windows…':'Не удалось проверить Windows. Откройте настройки снова.':
+      mismatch&&legacy&&hasCrop?.()?'Применим со следующего источника, чтобы сохранить границы области.':
+      mismatch?'Режим недоступен. Для текущего захвата Windows сохранила прежнюю рамку.':
+      captures.size?(showBorder?'Рамка включена для текущего захвата.':'Рамка выключена для текущего захвата.'):
+      'Видна только вам при показе окна или монитора. Выбор сохраняется на этом ПК.';
+    if(legacy&&canChange&&!showBorder&&!updating&&!mismatch)
+      note='Windows 10 · без рамки. Если окно игры чёрное или тормозит, включите рамку.';
+    if(unsaved)note+=' Настройка не сохранена.';
+    for(const toggle of controls){
+      toggle.disabled=!canChange||updating;toggle.checked=canChange===false||showBorder;
+      $(toggle.id+'Note').textContent=note;
+    }
+  }
+  async function checkBorder(){
+    if(!local||canChange!==null||checking)return paintBorder();
+    checking=true;paintBorder();
+    try{
+      const response=await request('border','support',AbortSignal.timeout(3000));
+      const status=await response.json();
+      legacy=status.compatibility===true;
+      canChange=status.supported===true;
+    }catch{}finally{checking=false;paintBorder();}
+  }
+  async function updateBorder(event){
+    if(updating||!canChange)return paintBorder();
+    showBorder=event.currentTarget.checked;
+    try{localStorage.setItem(borderKey,String(showBorder));unsaved=false;}catch{unsaved=true;}
+    updating=true;paintBorder();
+    try{
+      if(legacy&&hasCrop?.())return;
+      await Promise.all([...captures].map(async input=>{
+        input.requested=showBorder;
+        try{
+          const res=await request('border',input.id+'.'+(showBorder?'on':'off'),AbortSignal.timeout(3200));
+          const {actual}=await res.json();
+          input.border=actual===0?false:actual===1?true:null;
+        }catch{input.border=null;}
+      }));
+    }finally{updating=false;paintBorder();if(captures.size)refreshPanel?.();}
+  }
+  let refreshPanel;
+  for(const id of ['prefsBox','qualityBox']){
+    const box=$(id);
+    new MutationObserver(()=>{if(box.open)checkBorder();}).observe(box,{attributes:true,attributeFilter:['open']});
+  }
+  for(const toggle of controls)toggle.onchange=updateBorder;
+  const preset=bounds=>bounds.height.max*100+bounds.frameRate.max;
+  function open(item,mode,bounds,signal){
+    return new Promise((resolve,reject)=>{
+      const worker=new Worker('stream/frames.js');
+      const track=new MediaStreamTrackGenerator({kind:'video'}), writer=track.writable.getWriter();
+      const stream=new MediaStream([track]);
+      let closed=false,started=false;
+      const timeout=setTimeout(()=>close(true),6500);
+      function close(ended=false){
+        if(closed)return;
+        closed=true;clearTimeout(timeout);
+        captures.delete(info.get(track));paintBorder();
+        signal.removeEventListener('abort',abort);
+        worker.terminate();track.stop();writer.abort().catch(()=>{});
+        if(!started)reject(Error('native'));
+        else if(ended)track.dispatchEvent(new Event('ended'));
+      }
+      const abort=()=>close();
+      signal.addEventListener('abort',abort,{once:true});
+      info.set(track,{mode,id:item.id,requested:showBorder,handle:item.window,close:abort,async tune(bounds){
+        const res=await request('quality',item.id+'.'+preset(bounds),AbortSignal.timeout(2300));
+        if(!res.ok||await res.json()!==true)throw Error('quality');
+      }});
+      worker.onerror=()=>close(true);
+      worker.onmessage=async e=>{
+        const frame=e.data;
+        if(typeof frame?.border==='boolean'){
+          if(!closed){
+            const meta=info.get(track);meta.border=frame.border;
+            captures.add(meta);paintBorder();
+          }
+          return;
+        }
+        if(!frame)return close(true);
+        try{
+          if(closed)return;
+          await writer.write(frame);
+          if(closed)return;
+          if(!started){
+            started=true;clearTimeout(timeout);signal.removeEventListener('abort',abort);resolve(stream);
+          }
+          worker.postMessage('ready');
+        }catch{close(true);}
+        finally{frame.close();}
+      };
+      worker.postMessage(item.id+'.'+preset(bounds)+'.'+(showBorder?'on':'off'));
+    });
+  }
+  function setup(choose,refresh,cropped){
+    refreshPanel=refresh;hasCrop=cropped;
+    const root=$('gallery'),cards=$('sourceCards'),input=$('sourceSearch');
+    let ctx=null,swapMode=null,enabled=!!local;
+    const urls=new Set();
+    function clear(){
+      if(!$('mixBox').open)FrameTabs.hide();
+      ctx?.controller.abort();ctx?.observer?.disconnect();ctx=null;
+      urls.forEach(url=>URL.revokeObjectURL(url));urls.clear();
+      cards.replaceChildren();input.value='';root.hidden=true;$('systemPick').hidden=true;
+      $('shareSheet').classList.remove('picking-source');
+    }
+    function message(text){
+      $('sourceEmpty').hidden=!text;$('sourceEmpty').textContent=text;
+    }
+    function filter(){
+      const q=input.value.toLocaleLowerCase().trim();
+      let count=0;
+      for(const card of cards.children){
+        card.hidden=!card.textContent.toLocaleLowerCase().includes(q);
+        if(!card.hidden)count++;
+      }
+      $('sourceCount').textContent=(ctx.mode==='window'?'Окон · ':'Экранов · ')+count;
+      message(count?'':q?'Совпадений нет. Проверьте название.':ctx.mode==='window'?
+        'Разверните нужное окно и обновите список.':'Нет доступных экранов. Обновите список или откройте выбор браузера.');
+    }
+    async function thumbnail(job,card){
+      try{
+        const res=await request('still',card.item.id,AbortSignal.any([job.controller.signal,AbortSignal.timeout(2500)]));
+        if(!res.ok)return;
+        const blob=await res.blob();
+        if(job!==ctx||!card.isConnected)return;
+        const image=new Image();image.alt='';
+        image.onerror=()=>image.remove();
+        image.src=URL.createObjectURL(blob);urls.add(image.src);
+        card.querySelector('.card-shot').append(image);
+      }catch{} // Some programs cannot provide a still; keep their icon and name.
+    }
+    async function drain(job){
+      if(job.loading)return;
+      job.loading=true;
+      while(job===ctx&&job.queue.length){
+        const card=job.queue.shift();
+        if(card.hidden)continue;
+        job.observer.unobserve(card);
+        await thumbnail(job,card);
+      }
+      job.loading=false;
+    }
+    async function pick(item){
+      const job=ctx;
+      if(!job)return;
+      const play=choose(job.mode,item);
+      if(item?.entry)await play;
+      if(job.swap)$('switchSheet').close();
+    }
+    function draw(job,items){
+      job.queue=[];
+      job.observer=new IntersectionObserver(entries=>{
+        if(ctx!==job)return;
+        for(const e of entries)if(e.isIntersecting&&!job.queue.includes(e.target))job.queue.push(e.target);
+        drain(job);
+      },{root:cards});
+      for(const item of items){
+        const b=document.createElement('button');
+        b.type='button';b.className='source-card';b.item=item;b.title=item.title;
+        b.innerHTML='<span class="card-shot"><svg><use href="'+(job.mode==='window'?'#luAppWindow':'#luMonitor')+'"/></svg></span>'+
+          '<span class="card-name" dir="auto"></span><span class="card-meta" dir="auto"></span>';
+        b.children[1].textContent=item.title;
+        b.children[2].textContent=item.app+'  ·  '+item.width+' × '+item.height;
+        b.onclick=()=>pick(item);
+        cards.append(b);job.observer.observe(b);
+      }
+      input.disabled=false;$('refreshSources').disabled=false;
+      filter();
+    }
+    function layout(mode,swap,visible){
+      root.hidden=!visible;
+      $('systemPick').hidden=!visible;
+      const foot=$(swap?'switchSheet':'shareSheet').querySelector('.sheet-foot');
+      if($('systemPick').parentNode!==foot)foot.insertBefore($('systemPick'),foot.querySelector('.cancelbtn'));
+      $('shareSheet').classList.toggle('picking-source',visible&&!swap);
+      if(!$('mixBox').open)FrameTabs.show(mode==='browser'?(swap?'tabsSwap':'tabsStart'):null,pick);
+      if(!swap){
+        $('previewSlot').hidden=visible||mode==='browser';
+        $('primary').hidden=visible;
+        if(mode==='browser'&&!$('primary').disabled)$('primaryText').textContent='Выбрать в браузере';
+        if(visible)$('scopeHint').textContent='Нажмите на карточку для предпросмотра';
+      }else{
+        $('swapSystem').hidden=visible;
+        $('swapSystem').textContent=mode==='browser'?'Выбрать в браузере':mode==='window'?'Выбрать окно':'Выбрать экран';
+        for(const b of document.querySelectorAll('[data-swap]')){
+          b.classList.toggle('on',mode===b.dataset.swap);
+          b.setAttribute('aria-pressed',String(mode===b.dataset.swap));
+        }
+        for(const [id,type] of [['Window','window'],['Audio','browser'],['Screen','monitor']])
+          $('switch'+id+'Label').hidden=$('switchSheet').dataset.manual==='true'||enabled&&mode!==type;
+      }
+    }
+    async function show(mode,swap){
+      const visible=enabled&&mode!=='browser';
+      if(ctx&&ctx.mode===mode&&ctx.swap===swap){layout(mode,swap,visible);return;}
+      clear();
+      const job=ctx={mode,swap,controller:new AbortController()};
+      $(swap?'sourcesSwap':'sourcesStart').append(root);
+      layout(mode,swap,visible);
+      if(!visible)return;
+      root.dataset.mode=mode;
+      $('sourceCount').textContent='';input.disabled=true;$('refreshSources').disabled=true;
+      message('Ищем доступные источники…');
+      try{
+        const res=await request('list',mode,AbortSignal.any([job.controller.signal,AbortSignal.timeout(3500)]));
+        const data=await res.json();
+        if(ctx!==job)return;
+        if(!data.supported){enabled=false;layout(mode,swap,false);return;}
+        draw(job,data.items);
+      }catch{
+        if(ctx===job){
+          message('Не удалось загрузить список. Обновите его или выберите через браузер.');
+          $('refreshSources').disabled=false;
+        }
+      }
+    }
+    function sync(mode,start){
+      if($('switchSheet').open&&swapMode)show(swapMode,true);
+      else if(start&&$('shareSheet').open)show(mode,false);
+      else{
+        if(ctx)clear();
+        $('primary').hidden=false;$('previewSlot').hidden=false;
+      }
+    }
+    input.oninput=()=>{if(ctx)filter();};
+    $('refreshSources').onclick=()=>{if(ctx){const {mode,swap}=ctx;clear();show(mode,swap);}};
+    $('swapSystem').onclick=$('systemPick').onclick=()=>pick();
+    $('shareSheet').addEventListener('close',()=>{if(!ctx?.swap&&!$('shareSheet').open)clear();});
+    $('switchSheet').addEventListener('close',()=>{if(!$('switchSheet').open){swapMode=null;if(ctx?.swap)clear();}});
+    for(const b of document.querySelectorAll('[data-swap]'))b.onclick=()=>{
+      swapMode=b.dataset.swap;show(swapMode,true);
+      if(!enabled&&swapMode!=='browser')pick();
+    };
+    return {sync,clear,swap(mode){swapMode=mode;show(mode,true);}};
+  }
+  return {setup,open,info:t=>info.get(t),kind:t=>FrameTabs.has(t)?'browser':info.get(t)?.mode||t?.getSettings().displaySurface};
+})();

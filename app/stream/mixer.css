@@ -100,3 +100,35 @@
  #mixTabs:has(#mixExcludeTab:not([hidden])) svg{display:none}
  #mixTabs:has(#mixExcludeTab:not([hidden])) button{font-size:12px}
 }
+
+#browserSound{border-radius:15px;padding:14px;background:#25272d;border:1px solid var(--outline);margin:13px 0}
+.browser-heading,#browserOptions,#browserOptions button{display:flex;align-items:center;gap:8px}
+.browser-heading svg,#browserOptions svg{height:17px;width:17px;flex-shrink:0}
+.browser-heading svg{color:var(--accent)}
+.browser-heading b{font-size:14px}
+#browserStatus{font-size:12px;color:var(--muted);margin-left:auto}
+#browserOptions{padding:4px;background:#16171b;border-radius:12px;gap:4px;margin:11px 0 9px}
+#browserOptions button{height:36px;flex:1 0 auto;padding:0 9px;font-size:13px;font-weight:560;color:var(--muted);border-radius:9px}
+#browserOptions button:hover{color:var(--text);background:var(--hover)}
+#browserOptions button[aria-pressed=true]{background:#35432b;color:var(--accent)}
+#browserOptions button[data-browser-audio=off][aria-pressed=true]{background:#34363d;color:var(--text)}
+#browserNote{font-size:12.5px;line-height:1.45}
+#tabsWindow .tab-intro{display:none}
+#shareSheet:has(#browserSound:not([hidden])) #audioslot:has(#sound:disabled){display:none}
+#shareSheet:has(#browserSound:not([hidden])) #captureHint{margin-top:9px}
+@media(max-width:550px){#browserOptions button{font-size:12px;padding:0 5px}#browserOptions button svg{display:none}
+#browserOptions{flex-wrap:wrap}.browser-heading{flex-wrap:wrap}}
+
+#browserMixer{gap:3px;color:var(--accent);font-size:12px;padding:4px}
+#browserMixer svg{width:14px;height:14px}
+#shareSheet:has(#browserSound:not([hidden])) #mixEdit{display:none}
+#shareSheet:has(#browserSound:not([hidden])) #previewSlot{max-height:clamp(150px,calc(100dvh - 608px),315px)}
+#shareSheet:has(#browserSound:not([hidden])) #dest{min-height:54px;padding-block:6px}
+#shareSheet:has(#browserSound:not([hidden])) :is(.sheet-heading,.sheet-foot){padding-block:13px}
+#shareSheet:has(#browserSound:not([hidden])) .sheet-content{padding-bottom:14px}
+@media(max-height:800px){
+ #browserSound{padding:10px 12px;margin-block:8px}
+ #browserOptions{margin:6px 0}
+ #browserOptions button{height:32px}
+ #browserNote{font-size:12px}
+}

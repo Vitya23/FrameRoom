@@ -4,7 +4,7 @@ window.createFrameMixer=function(api){
   'use strict';
   const $=id=>document.getElementById(id);
   const box=$('mixBox');
-  const tracks=stream=>stream?.getTracks().forEach(t=>t.stop());
+  const tracks=stream=>stream?.getTracks().forEach(t=>{FrameTabs.end(t);t.stop();});
   const browser=name=>/^(chrome|msedge|firefox|brave|opera|vivaldi|browser|yandex|chromium|zen|librewolf|arc|waterfox|msedgewebview2)$/i.test(name);
   const chat=name=>/discord|vesktop|armcord|legcord|webcord|teamspeak|telegram|whatsapp|^teams$|^ms-teams$|^zoom$/i.test(name);
   const risky=app=>browser(app.name)||chat(app.name);
@@ -42,7 +42,7 @@ window.createFrameMixer=function(api){
   function fail(input,text){
     if(input.closed)return;
     if(feed===input){dispose(input);feed=null;api.change();api.notify(text);}
-    else dispose(input);
+    else {dispose(input);if(input?.preview)api.redraw();}
   }
   function missing(input,id){
     const c=input.rows[id];
@@ -61,10 +61,10 @@ window.createFrameMixer=function(api){
   }
   function liveRows(){return feed?.rows.filter(c=>!c.ended)||[];}
   function label(){
-    if(feed?.kind==='tab')return 'Отдельная вкладка';
+    if(feed?.kind==='tab'||feed?.kind==='windowTab')return 'Отдельная вкладка';
     const rows=liveRows();
     if(excluding())return summary(feed.names);
-    if(rows.length&&feed.kind==='window')return 'Авто · '+pretty(rows[0].name);
+    if(rows.length&&feed.kind==='window')return browser(rows[0].name)?pretty(rows[0].name)+' · все вкладки':'Авто · '+pretty(rows[0].name);
     return rows.length===1?pretty(rows[0].name):rows.length?'Приложения · '+rows.length:'';
   }
   function setGain(c,amount){
@@ -146,15 +146,15 @@ window.createFrameMixer=function(api){
       });
     });
   }
-  async function connectTab(input,context){
-    const stream=await navigator.mediaDevices.getDisplayMedia({
+  async function connectTab(input,context,offer){
+    const stream=offer?await FrameTabs.get(offer,true,null):await navigator.mediaDevices.getDisplayMedia({
       video:{displaySurface:'browser',frameRate:{max:2},width:{max:480}},
       audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false,suppressLocalAudioPlayback:false},
       systemAudio:'exclude',windowAudio:'exclude',monitorTypeSurfaces:'exclude',
       selfBrowserSurface:'exclude',surfaceSwitching:'exclude'
     });
     const screen=stream.getVideoTracks()[0],track=stream.getAudioTracks()[0];
-    if(input.closed||screen?.getSettings().displaySurface!=='browser'||!track||track.readyState!=='live'){
+    if(input.closed||(!offer&&screen?.getSettings().displaySurface!=='browser')||!track||track.readyState!=='live'){
       tracks(stream);throw new Error('tab');
     }
     // Only the chosen tab's audio is retained. The browser's auxiliary video
@@ -168,7 +168,7 @@ window.createFrameMixer=function(api){
     track.addEventListener('ended',()=>fail(input,'Вкладка перестала передавать звук. Выберите другую в микшере.'),{once:true});
   }
   function gate(enabled){
-    if(!feed||feed.kind==='tab'||feed.gated===!enabled)return;
+    if(!feed||feed.kind==='tab'||feed.kind==='windowTab'||feed.gated===!enabled)return;
     feed.gated=!enabled;
     for(const c of liveRows())c.node.port.postMessage('clear');
   }
@@ -187,12 +187,13 @@ window.createFrameMixer=function(api){
   }
   function surfaceChanged(surface){
     suggested=null;
-    if((excluding()&&surface!=='monitor')||feed?.kind==='window')detach();
+    if((excluding()&&surface!=='monitor')||feed?.kind==='window'||feed?.kind==='windowTab')detach();
   }
-  // Resolve a browser-confirmed window locally. A generic label, a browser
+  // Resolve the explicitly selected window locally. A generic label, a browser
   // window or a call must never result in implicit system or call audio.
   async function prepareWindow(track){
-    const match=/^window:([1-9]\d{0,9}):0$/.exec(track.label);
+    const handle=FrameSources.info(track)?.handle;
+    const match=handle?[null,handle]:/^window:([1-9]\d{0,9}):0$/.exec(track.label);
     const fallback='Не удалось определить звук окна. Выберите программу в микшере.';
     let plan={warning:fallback};
     if(match)try{
@@ -202,14 +203,55 @@ window.createFrameMixer=function(api){
       if(!info.supported||!window.AudioWorkletNode)plan={warning:windowsHint};
       else if(info.apps?.length===1){
         const app=info.apps[0];
-        plan=risky(app)?{suggested:browser(app.name)?app:null,warning:browser(app.name)?
-          'Браузер может передать и звонок. Выберите в микшере «Одна вкладка» для звука видео.':
-          'Звук приложения для звонков выключен, чтобы участники не слышали себя. Изменить это можно в микшере.'}
-          :{app};
+        if(browser(app.name))plan={suggested:app};
+        else if(risky(app))plan={warning:'Звук приложения для звонков выключен, чтобы участники не слышали себя. Изменить это можно в микшере.'};
+        else plan={app};
       }
     }catch{}
     planned.set(track,plan);
     return plan.warning;
+  }
+  // A browser process can play other tabs, including calls. This choice
+  // belongs to one video track. Keep it disconnected until the swap commits.
+  function browserChoice(track,pending){
+    const plan=planned.get(track);
+    if(!plan?.suggested||manual())return null;
+    const input=pending?plan.staged:feed;
+    const state=input?.closed?'off':input?.kind==='windowTab'?'tab':input?.kind==='window'?'all':'off';
+    return {state,name:pretty(plan.suggested.name)};
+  }
+  function releaseWindow(track){
+    const plan=planned.get(track);
+    if(!plan)return;
+    planned.delete(track);
+    dispose(plan.staged);dispose(plan.loading);
+  }
+  function attachBrowser(plan,input){
+    detach();
+    suggested=plan.suggested;
+    if(!input||input.closed)return;
+    input.preview=false;input.rows[0].gain.connect(api.context().gain);
+    feed=input;
+  }
+  async function selectBrowser(track,pending,choice,offer){
+    const plan=planned.get(track);
+    if(!plan?.suggested||manual()||plan.loading)return;
+    const next=choice==='off'?null:newInput(choice==='tab'?'windowTab':'window');
+    plan.loading=next;
+    try{
+      if(next){
+        const context=api.context();
+        if(choice==='tab')await connectTab(next,context,offer);
+        else await connectApplications(next,context,[{...plan.suggested,volume:100}]);
+        if(next.closed||next.rows[0].ended||track.readyState!=='live'||planned.get(track)!==plan)
+          throw Error('closed');
+      }
+      if(pending){
+        dispose(plan.staged);plan.staged=next;
+        if(next)next.preview=true;
+      }else attachBrowser(plan,next);
+    }catch(error){dispose(next);throw error;}
+    finally{plan.loading=null;}
   }
   function prepareScreen(track,enabled){
     planned.set(track,{screen:true,enabled});
@@ -217,6 +259,10 @@ window.createFrameMixer=function(api){
   function previewLabel(track){
     if(manual())return label();
     const plan=planned.get(track);
+    if(plan?.suggested){
+      const choice=browserChoice(track,true);
+      return choice.state==='all'?choice.name+' · все вкладки':choice.state==='tab'?'Одна вкладка':'';
+    }
     if(plan?.screen)return plan.enabled?screenLabel():'';
     const app=plan?.app;
     return app?'Авто · '+pretty(app.name):'';
@@ -225,7 +271,7 @@ window.createFrameMixer=function(api){
   // the preview. A cancelled picker therefore leaves the original mix intact.
   async function follow(track){
     if(manual())return;
-    surfaceChanged(track.getSettings().displaySurface);
+    surfaceChanged(FrameSources.kind(track));
     const plan=planned.get(track);
     if(plan?.screen){
       if(plan.enabled&&excluding())return;
@@ -245,7 +291,14 @@ window.createFrameMixer=function(api){
       }finally{if(connecting===next)connecting=null;}
       return;
     }
-    suggested=plan?.suggested||null;
+    if(plan?.suggested){
+      const next=plan.staged;
+      plan.staged=null;
+      attachBrowser(plan,next);
+      if(next?.closed)api.notify('Источник звука закрыт. Выберите другой в микшере.');
+      return;
+    }
+    suggested=null;
     const app=planned.get(track)?.app;
     if(!app||track.readyState!=='live')return;
     const next=connecting=newInput('window'),number=++attempt;
@@ -323,6 +376,7 @@ window.createFrameMixer=function(api){
   function sync(){
     const apps=mode==='apps',exclude=mode==='exclude';
     $('mixWindows').hidden=!apps;$('mixTabHelp').hidden=mode!=='tab';$('mixExcept').hidden=!exclude;
+    if(box.open)FrameTabs.show(mode==='tab'?'tabsMixer':null,offer=>apply(offer));
     $('mixExcludeTab').hidden=api.surface()!=='monitor';
     $('excludeCount').textContent='Исключено · '+(rules.size+1);
     $('excludeReset').disabled=!rules.size;
@@ -339,11 +393,11 @@ window.createFrameMixer=function(api){
       'Разрешаю передать звук разговора. Участники могут услышать себя.':
       'Передавать весь браузер, включая звонки в других вкладках';
     $('mixApply').textContent=connecting?'Подключение…':exclude?'Сохранить':
-      apps?'Применить'+(draft.size?' · '+draft.size:''):'Выбрать вкладку';
+      apps?'Применить'+(draft.size?' · '+draft.size:''):'Через браузер';
     $('mixApply').disabled=!!connecting||exclude&&(loading||api.surface()!=='monitor')||
       apps&&(loading||!draft.size||draft.size>maximum||confirm&&!$('mixConsent').checked);
     $('mixRefresh').disabled=loading||!!connecting;
-    $('mixWindows').inert=!!connecting;
+    $('tabsMixer').inert=$('mixWindows').inert=!!connecting;
     $('mixClear').disabled=!!connecting;
   }
   function displayList(){
@@ -414,6 +468,7 @@ window.createFrameMixer=function(api){
     }
   }
   function cancel(){
+    FrameTabs.hide();
     request++;attempt++;dispose(connecting);connecting=null;loading=false;
     draft.clear();savedBefore.clear();choices=[];$('mixRows').replaceChildren();
     $('excludeRows').replaceChildren();rules.clear();
@@ -426,7 +481,7 @@ window.createFrameMixer=function(api){
     api.review(true);
     $('mixShield').hidden=!api.guarded();
     const screen=api.surface()==='monitor';
-    mode=excluding()||screen&&!feed&&$('screenAudio').checked?'exclude':feed?.kind==='tab'||api.embedded()?'tab':'apps';
+    mode=excluding()||screen&&!feed&&$('screenAudio').checked?'exclude':feed?.kind==='tab'||feed?.kind==='windowTab'||api.embedded()?'tab':'apps';
     rules=new Map(saved.map(name=>[name.toLowerCase(),name]));
     $('excludeFind').value='';fillExclusions();
     $('mixWhen').textContent=api.hasSource()?'Сейчас':'При показе';
@@ -441,7 +496,7 @@ window.createFrameMixer=function(api){
     box.showModal();refresh();
     if(screen&&preferenceError)message('Не удалось загрузить сохранённый список. Проверьте настройки звука.',true);
   }
-  async function apply(){
+  async function apply(offer){
     if($('mixApply').disabled||connecting)return;
     const filtered=mode==='exclude';
     if(filtered&&api.surface()!=='monitor')return;
@@ -460,7 +515,7 @@ window.createFrameMixer=function(api){
     sync();message();
     try{
       const context=api.context();
-      if(mode==='tab')await connectTab(next,context);
+      if(mode==='tab')await connectTab(next,context,offer);
       else await connectApplications(next,context,rows);
       if(number!==attempt||!box.open){dispose(next);return;}
       if(next.closed||next.rows.some(row=>row.ended))throw new Error('source closed');
@@ -482,7 +537,7 @@ window.createFrameMixer=function(api){
     }
   }
   for(const b of box.querySelectorAll('[data-mix]'))b.onclick=()=>{mode=b.dataset.mix;sync();};
-  for(const id of ['mixSetup','mixLive','mixEdit'])$(id).onclick=open;
+  for(const id of ['mixSetup','mixLive','mixEdit','browserMixer'])$(id).onclick=open;
   $('mixRefresh').onclick=$('excludeRefresh').onclick=refresh;
   $('excludeFind').oninput=fillExclusions;
   $('excludeReset').onclick=()=>{rules.clear();$('excludeFind').value='';fillExclusions();sync();};
@@ -494,10 +549,11 @@ window.createFrameMixer=function(api){
     if(api.surface()==='monitor')remember(false);
     api.redraw();
   };
-  $('mixApply').onclick=apply;
-  box.addEventListener('close',()=>{if(box.open)return;cancel();api.review(false);});
+  $('mixApply').onclick=()=>apply();
+  box.addEventListener('close',()=>{if(box.open)return;cancel();api.review(false);api.redraw();});
   return {
     enabled:()=>!!feed, audible:()=>excluding()||liveRows().some(c=>c.volume>0),
+    browserChoice,selectBrowser,releaseWindow,
     label,screenLabel,prepareScreen,gate,open,manual,excluding,prepareWindow,previewLabel,follow,surfaceChanged,
     suggestion:()=>suggested?pretty(suggested.name):'',
     reset:()=>{cancel();detach();finish();}

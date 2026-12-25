@@ -179,10 +179,29 @@ async function run(){
     await browserRow.waitFor();assert(await browserRow.isChecked());
     assert(!await p.isChecked('#mixConsent'));assert(await p.isDisabled('#mixApply'));
     await p.keyboard.press('Escape');
+    // Direct controls for the browser window work even during replacement.
+    // Cancelling a proposed audio source must never change the existing mix.
+    const pickAudio=async mode=>{
+      await p.click('[data-browser-audio="'+mode+'"]');
+      await p.waitForSelector('[data-browser-audio="'+mode+'"][aria-pressed=true]:enabled');
+    };
+    await windowPreview();await pickAudio('tab');
+    assert(await p.evaluate(()=>requests.at(-1).video.readyState==='ended'&&requests.at(-1).audio.readyState==='live'));
+    assert(await p.evaluate(()=>publisher.stream.getTracks().every(t=>!t.enabled)));
+    await click('end');
+    await wait(()=>publisher.stream.getVideoTracks()[0].enabled);
+    assert(await p.evaluate(()=>requests.at(-1).audio.readyState==='ended'&&!publisher.stream.getAudioTracks()[0].enabled));
+    await windowPreview();await pickAudio('all');
+    assert.deepEqual(await p.evaluate(()=>audioRequests.at(-1)),['./audio-stream','browser']);
+    assert(await p.evaluate(()=>publisher.stream.getTracks().every(t=>!t.enabled)));
+    await pickAudio('off');await pickAudio('tab');await click('primary');
+    await wait(()=>publisher.stream.getAudioTracks()[0].enabled);
+    const tab=await p.evaluate(()=>requests.length-1);
     await p.evaluate(()=>window.fakeWindow='unknown');await windowPreview();
     await click('primary');await wait(()=>document.body.dataset.state==='live');
     assert(!await p.evaluate(()=>publisher.stream.getAudioTracks()[0].enabled));
-    assert.equal(await p.evaluate(()=>audioRequests.length),4);
+    assert.equal(await p.evaluate(()=>audioRequests.length),5);
+    assert(await p.evaluate(i=>requests[i].audio.readyState==='ended',tab));
     assert.deepEqual(errors,[]);
     console.log('Screen exclusion, window matching, switching, tab isolation, consent and manual WebRTC quality OK');
   }finally{await browser.close();}

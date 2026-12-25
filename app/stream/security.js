@@ -136,7 +136,7 @@ function createUI(actions){
   $('safeBtn').onclick=()=>show();
   $('safeClose').onclick=()=>box.close();
   $('killStream').onclick=()=>{box.close();actions.stop();};
-  $('panic').onclick=actions.stop;
+  $('panic').onclick=actions.confirmStop;
   $('clearLog').onclick=actions.clear;
   $('lockNow').onclick=actions.lock;
   $('pinEdit').onclick=actions.editPin;

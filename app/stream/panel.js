@@ -1,5 +1,5 @@
 /* FrameRoom • показ экрана в комнатах.
-   User gesture -> system picker -> preview -> explicit publish/replace.
+   User gesture -> local or browser picker -> preview -> explicit publish/replace.
    No microphone, camera, account access or persistent stream links. */
 (() => {
   'use strict';
@@ -12,7 +12,7 @@
     say('alert',text);show('alert',!!text);
     if(text&&(!$('shareSheet').open||$('qualityBox').open))social?.flash(text);
   };
-  const stopTracks = s => s?.getTracks().forEach(t=>t.stop());
+  const stopTracks = s => s?.getTracks().forEach(t=>{FrameSources.info(t)?.close();FrameTabs.end(t);t.stop();});
   const disconnect = sdk => { if(sdk) sdk.disconnect().catch(()=>{}); };
   const newID = n => Array.from(crypto.getRandomValues(new Uint8Array(n)),x=>x.toString(16).padStart(2,'0')).join('');
   const fmt = (w,h) => w && h ? w+'×'+h : '—';
@@ -37,12 +37,13 @@
   const peers=new Map();
   const prior=new Map();
   const active=()=>stage==='live'||stage==='paused';
-  const held=()=>active() && (stage==='paused'||picking||!!pending||replacing||mixGuard);
-  const busy=()=>picking||replacing||stage==='starting'||editing;
+  const held=()=>active() && (stage==='paused'||picking||!!pending||replacing||mixGuard||privacyGuard);
+  const busy=()=>picking||replacing||stage==='starting'||editing||!!browserChange;
   const current=()=>pending||source;
   const vt=s=>s?.getVideoTracks()[0];
   const at=s=>s?.getAudioTracks().find(t=>t.readyState==='live');
-  const kind=s=>vt(s)?.getSettings().displaySurface;
+  const kind=s=>FrameSources.kind(vt(s));
+  let gallery,opening,privacyGuard=false,privacyTimer,miniConfirm=false;
   const chosen=name=>Number(document.querySelector('input[name="'+name+'"]:checked').value);
   const check=(key,val)=>{const el=document.querySelector('input[name="'+key+'"][value="'+val+'"]');if(el)el.checked=true;};
   const prefsKey='show-friend.settings.v2';
@@ -152,6 +153,48 @@
     if(active())say('castDetail',$('size').textContent+'  ·  '+$('soundText').textContent);
     updateMini();
   }
+  let browserChange=null;
+  async function chooseBrowserSound(choice,offer){
+    const stream=current(),track=vt(stream),review=!!pending;
+    const info=mixer.browserChoice(track,review);
+    if(!info||busy()||(!review&&stage!=='ready')||(choice===info.state&&choice!=='tab'))return;
+    const id=epoch;
+    browserChange=track;notice('');render();
+    try{
+      await mixer.selectBrowser(track,review,choice,offer);
+      if(id===epoch&&current()===stream&&!review)routeAudio(stream);
+    }catch(error){
+      if(current()===stream&&id===epoch&&!['AbortError','NotAllowedError'].includes(error.name)){
+        notice(choice==='tab'?'Выберите вкладку с видео и включите передачу её звука.':
+          'Не удалось подключить браузер. Попробуйте «Одна вкладка» или выберите программу в микшере.');
+      }
+    }finally{
+      if(browserChange===track){browserChange=null;render();}
+    }
+  }
+  for(const button of document.querySelectorAll('[data-browser-audio]'))
+    button.onclick=()=>chooseBrowserSound(button.dataset.browserAudio);
+  function browserControls(cur,review){
+    const info=(stage==='ready'||review)&&mixer.browserChoice(vt(cur),review);
+    show('browserSound',!!info);
+    if(!info){
+      if($('tabsWindow').contains($('tabOffers')))FrameTabs.hide();
+      return;
+    }
+    const {name,state}=info;
+    show('mixSetup',false);
+    show('browserMixer',!review);
+    $('browserMixer').disabled=busy();
+    say('browserTitle','Звук · '+name);
+    say('browserStatus',browserChange?'Подключаем…':state==='off'?'Выберите звук':
+      review?'После подтверждения':state==='tab'?'Только вкладка':'Весь браузер');
+    say('browserNote',state==='tab'?'Передаётся звук выбранной вкладки. Другие вкладки в эфир не попадут.':
+      'В режиме «Все вкладки» слышны и звонки в браузере. Если Discord открыт в браузере, выберите «Одна вкладка».');
+    for(const b of document.querySelectorAll('[data-browser-audio]')){
+      b.disabled=busy();b.setAttribute('aria-pressed',String(state===b.dataset.browserAudio));
+    }
+    if(!$('mixBox').open&&!$('switchSheet').open)FrameTabs.show('tabsWindow',offer=>chooseBrowserSound('tab',offer));
+  }
   function layoutCapture(){
     const live=active(),review=!!pending,cur=current(),inStage=live&&!review;
     const target=$(inStage?'liveSlot':'previewSlot'),player=$('preview');
@@ -182,7 +225,7 @@
     const screenOn=screen&&$('screenAudio').checked;
     show('mixSetup',!live);
     const withTab=!cur?site&&$('sourceAudio').checked:kind(cur)==='browser'&&at(cur);
-    const label=mixer.label()||(mixer.suggestion()?'Без звука · '+mixer.suggestion()+' требует подтверждения':withTab?'Звук этой вкладки':auto?'Авто · приложение выбранного окна':
+    const label=mixer.label()||(mixer.suggestion()?'Без звука · '+mixer.suggestion()+' · выберите звук выше':withTab?'Звук этой вкладки':auto?'Авто · приложение выбранного окна':
       screenOn?mixer.screenLabel():'Без звука · выбрать приложения или вкладку');
     say('mixSummary',label);
     $('mixSetup').classList.toggle('assigned',Boolean(withTab||auto||screenOn||mixer.enabled()));
@@ -208,10 +251,10 @@
       $('sourceGlyph').innerHTML='<svg><use href="#'+mode+'"/></svg>';
     }
     say('captureHint',cur?$('nextDetail').textContent:site?
-      (mixer.enabled()?'Выберите вкладку для показа. Звук уже выбран в микшере.':'Для звука фильма включите «Звук вкладки» и выберите вкладку с видео.'):
+      (mixer.enabled()?'Выберите вкладку для показа. Звук уже выбран в микшере.':'Включите «Звук вкладки» для фильма. Во время показа зрители увидят и переходы по ссылкам.'):
       mode==='monitor'?(screenOn?'Звук программ включён. Discord на ПК исключён. Для звонка во вкладке исключите браузер в микшере.':
         'Перед показом монитора проверьте звук в микшере. В кадре будут видны уведомления.'):
-      auto?'Звук приложения подключится сам. Для браузера или звонка выберите звук в микшере.':
+      auto?'Звук приложения подключится сам. Для окна браузера выберите звук под предпросмотром.':
       'Покажите игру или программу. Для iPhone выберите окно Riflesso X.');
   }
   function render() {
@@ -307,11 +350,21 @@
     if(needsRoom)say('privacy','Приватный режим. Ссылки на эфир отключены.');
     updateSource();layoutCapture();
     social?.update(stage,peers.size,held());
+    gallery?.sync(mode,!cur&&!live);
+    browserControls(cur,review);
+    const capture=FrameSources.info(vt(cur));
+    if(cur&&preview&&capture?.border&&!capture.requested)
+      say('captureHint',$('captureHint').textContent+' Захват без рамки недоступен для этого источника.');
+    $('tabOffers').inert=$('gallery').inert=blocked;
+    $('systemPick').disabled=$('swapSystem').disabled=blocked;
+    for(const el of document.querySelectorAll('[data-swap]'))el.disabled=blocked;
   }
 
   function stop(message='') {
+    browserChange=null;opening?.abort();opening=null;clearTimeout(privacyTimer);privacyGuard=miniConfirm=false;
+    gallery?.clear();$('finishBox').close();
     clearTimeout(guardTimer);mixGuard=false;mixer.reset();
-    for(const id of ['shareSheet','switchSheet','qualityBox','who'])$(id).close();
+    for(const id of ['shareSheet','switchSheet','qualityBox','who','tabGuide'])$(id).close();
     if(document.fullscreenElement===$('preview'))document.exitFullscreen().catch(()=>{});
     $('webURL').value='';$('sourceAudio').checked=false;
     $('autoWindow').checked=true;
@@ -379,7 +432,7 @@
     track.addEventListener('mute',checkPreview);
     track.addEventListener('unmute',checkPreview);
   }
-  async function selectSource(requested=mode){
+  async function selectSource(requested=mode,item=null){
     if(busy()||pending) return;
     if(!active()&&!social.allowStart())return;
     if(!navigator.mediaDevices?.getDisplayMedia||!window.isSecureContext) {
@@ -393,7 +446,9 @@
       const tabSound=requested==='browser'&&!mixer.manual()&&(switching?$('switchAudio'):$('sourceAudio')).checked;
       const appSound=requested==='window'&&!mixer.manual()&&(switching?$('switchWindow'):$('autoWindow')).checked;
       const screenSound=(switching?$('switchScreen'):$('screenAudio')).checked;
-      fresh=await navigator.mediaDevices.getDisplayMedia({
+      opening=new AbortController();
+      fresh=item?.entry?await FrameTabs.get(item,tabSound,bounds()):
+        item?await FrameSources.open(item,requested,bounds(),opening.signal):await navigator.mediaDevices.getDisplayMedia({
         video:{displaySurface:requested,...bounds()},
         audio:tabSound?
           {echoCancellation:false,noiseSuppression:false,autoGainControl:false,suppressLocalAudioPlayback:false}:false,
@@ -404,7 +459,7 @@
       if(vt(fresh)?.readyState!=='live'||!Object.hasOwn(kinds,kind(fresh))) throw new Error('unavailable');
       if(kind(fresh)!==requested)throw new Error('surfaceMismatch');
       // Even if a picker unexpectedly returns system audio, a window or screen is video-only.
-      if(!tabSound)for(const track of fresh.getAudioTracks()){track.stop();fresh.removeTrack(track);}
+      if(!tabSound)for(const track of fresh.getAudioTracks()){FrameTabs.end(track);track.stop();fresh.removeTrack(track);}
       if(tabSound&&!at(fresh))notice('Вкладка без звука. Выберите звук в микшере или повторите захват со звуком вкладки.');
       if(requested==='monitor'&&!mixer.manual())mixer.prepareScreen(vt(fresh),screenSound);
       if(appSound){
@@ -429,11 +484,13 @@
       if(fresh&&fresh!==source&&fresh!==pending) stopTracks(fresh);
       if(id!==epoch) return;
       if(fresh===source||fresh===pending) {stop('Не удалось подготовить источник. Повторите выбор в Chrome.');return;}
-      if(err.message==='surfaceMismatch')notice('Выберите «'+kinds[requested][1]+'» в окне браузера. Другой источник не передаётся.');
+      if(item?.entry)notice('Вкладка недоступна. Добавьте её ещё раз с помощью расширения или выберите через браузер.');
+      else if(item)notice('Не удалось получить кадры. Обновите список или нажмите «Через браузер».');
+      else if(err.message==='surfaceMismatch')notice('Выберите «'+kinds[requested][1]+'» в окне браузера. Другой источник не передаётся.');
       else if(!['AbortError','NotAllowedError'].includes(err.name)) notice('Не удалось открыть источник. Проверьте, что окно доступно, и повторите выбор в Chrome.');
       else if(!source) notice('Выбор отменён или захват запрещён. Можно выбрать источник ещё раз.');
     } finally {
-      if(id===epoch) {picking=false;applyGate();render();}
+      if(id===epoch) {opening=null;picking=false;applyGate();render();}
     }
   }
   async function commit() {
@@ -474,7 +531,8 @@
       }
       // Updating existing senders is independent of the capture constraints.
       let rejected=false;
-      try {await limit(vt(source).applyConstraints(bounds()),5000);} catch {rejected=true;}
+      const native=FrameSources.info(vt(source));
+      try {await limit(native?native.tune(bounds()):vt(source).applyConstraints(bounds()),5000);} catch {rejected=true;}
       if(id!==epoch)return;
       if(active())await limit(renewMedia(node),6500);
       if(rejected&&id===epoch)notice('Источник не принял новые параметры захвата. Проверьте разрешение и частоту кадров в статистике.');
@@ -655,7 +713,7 @@
     if(!mini||mini.closed) return;
     const bar=id=>mini.document.getElementById(id);
     if(!bar('barPause')) return;
-    put(bar('barState'),held()?'На паузе':peers.size?'В эфире':'Ждём зрителя');
+    put(bar('barState'),miniConfirm?'Завершить показ?':held()?'На паузе':peers.size?'В эфире':'Ждём зрителя');
     put(bar('barTime'),(copied?'Скопировано':'Зрители '+peers.size)+'  ·  '+elapsed());
     put(bar('barPause'),stage==='paused'?'Продолжить':'Пауза');
     put(bar('barAudio'),!hasSound(source)?'Нет звука':soundEnabled()?'Выключить звук':'Включить звук');
@@ -679,9 +737,19 @@
       add(top,'b','barState');add(top,'output','barTime');
       add(buttons,'button','barPause').onclick=pause;
       add(buttons,'button','barAudio').onclick=toggleSound;
-      const end=add(buttons,'button','barStop');end.textContent='Завершить';end.onclick=()=>stop();
+      const end=add(buttons,'button','barStop');end.textContent='Завершить';
+      const confirm=add(doc.body,'div','barConfirm');confirm.hidden=true;
+      const keep=add(confirm,'button','barKeep'),finish=add(confirm,'button','barFinish');
+      keep.textContent='Отмена';finish.textContent='Завершить показ';
+      function ask(value){
+        miniConfirm=value;buttons.hidden=value;confirm.hidden=!value;shield(value);updateMini();
+      }
+      end.onclick=()=>ask(true);
+      finish.onclick=()=>stop('Показ завершён. Доступ закрыт.');
+      keep.onclick=()=>ask(false);
+      win.addEventListener('keydown',e=>{if(e.key==='Escape'&&miniConfirm)ask(false);});
       win.addEventListener('keydown',keys);
-      win.addEventListener('pagehide',()=>{if(mini===win)mini=null;},{once:true});
+      win.addEventListener('pagehide',()=>{if(mini===win){mini=null;if(miniConfirm){miniConfirm=false;shield(false);}}},{once:true});
       updateMini();
     } catch {if(id===epoch) notice('Не удалось открыть мини-пульт. Управление доступно в основной панели.');}
   }
@@ -715,6 +783,26 @@
   $('liveFull').onclick=()=>{
     (document.fullscreenElement?document.exitFullscreen():$('preview').requestFullscreen()).catch(()=>{});
   };
+  // Blank the outgoing media before showing local window titles or prompts.
+  function shield(on){
+    clearTimeout(privacyTimer);
+    if(on&&active()){privacyGuard=true;applyGate();render();}
+    else if(!on&&privacyGuard)privacyTimer=setTimeout(()=>{
+      if(!miniConfirm&&!$('switchSheet').open&&!$('finishBox').open){privacyGuard=false;applyGate();render();}
+    },240);
+  }
+  $('switchSheet').addEventListener('close',()=>shield(false));
+  function confirmStop(){
+    if(!active())return stop();
+    if($('finishBox').open)return;
+    shield(true);
+    say('finishDetail','Передача видео и звука приостановлена. Если завершить показ, все зрители отключатся.');
+    say('keepLive',stage==='paused'?'Оставить на паузе':'Продолжить показ');
+    $('finishBox').showModal();
+  }
+  $('keepLive').onclick=()=>$('finishBox').close();
+  $('finishBox').addEventListener('close',()=>shield(false));
+  $('finishLive').onclick=()=>stop('Показ завершён. Доступ закрыт.');
   $('liveSwap').onclick=$('replaceBtn').onclick=$('swapSource').onclick=()=>{
     if(busy()||pending)return;
     $('qualityBox').close();$('switchAudio').checked=false;
@@ -725,10 +813,10 @@
     show('mixKeep',mixer.manual()||mixer.excluding());
     say('mixKeep',mixer.excluding()?'Список исключений сохранится для показа монитора. Звук нового окна или сайта выбирается отдельно.':
       'Микшер сохранит выбранный вручную звук. Изменить его можно в плеере.');
-    $('switchSheet').showModal();
-  };
-  for(const b of document.querySelectorAll('[data-swap]'))b.onclick=()=>{
-    selectSource(b.dataset.swap);$('switchSheet').close();
+    shield(true);
+    $('switchSheet').dataset.manual=String(mixer.manual());
+    say('swapStatus',active()?'Показ на паузе':'Только у вас');
+    $('switchSheet').showModal();gallery.swap(kind(source)||mode);
   };
   $('quickQuality').onchange=()=>{
     const [height,fps]=$('quickQuality').value.split('-');
@@ -777,7 +865,11 @@
     const item=areas.get(s);
     if(item){areas.delete(s);item.close();}
   }
-  function release(s) {dropCrop(s);stopTracks(s);}
+  function release(s) {
+    if(!s)return;
+    if(browserChange===vt(s))browserChange=null;
+    mixer.releaseWindow(vt(s));dropCrop(s);stopTracks(s);
+  }
   let shot=null,chosenRect=null,anchor=null,selecting=null;
   function drawSlice() {
     const c=$('slice'),g=c.getContext('2d'),r=chosenRect;
@@ -995,13 +1087,14 @@
   $('playerInfo').onclick=()=>$('playerHelp').showModal();
   $('closePlayerHelp').onclick=()=>$('playerHelp').close();
 
+  gallery=FrameSources.setup(selectSource,render,()=>areas.has(current()));
   mixer=window.createFrameMixer({
     context:()=>{createAudio();return audio;},
     surface:()=>kind(source)||mode,
     hasSource:()=>!!source,redraw:render,
     embedded:()=>!!at(source)||(!source&&mode==='browser'&&$('sourceAudio').checked),
     dropEmbedded:()=>{
-      if(source)for(const t of source.getAudioTracks()){t.stop();source.removeTrack(t);}
+      if(source)for(const t of source.getAudioTracks()){FrameTabs.end(t);t.stop();source.removeTrack(t);}
       audio?.input?.disconnect();
     },
     blocked:()=>busy()||!!pending||!!social?.viewing(),
@@ -1018,7 +1111,7 @@
     }
   });
   social=window.setupCircle({render,busy,copy,kind:()=>kind(source)||mode,
-    configure:m=>{mode=m;if(!source)mixer.surfaceChanged(m);notice('');render();},stop:()=>stop('Показ остановлен. Доступ закрыт.')});
+    configure:m=>{mode=m;if(!source)mixer.surfaceChanged(m);notice('');render();},confirmStop,stop:()=>stop('Показ остановлен. Доступ закрыт.')});
   if(hasHost) window.setupUpdates({
     idle:()=>stage==='idle'&&!busy()&&!$('shareSheet').open&&!$('mixBox').open&&!social.viewing()&&!social.joining(),
     notify:social.notifyUpdate
