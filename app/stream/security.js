@@ -80,7 +80,6 @@ function createUI(actions){
     $('headCount').textContent=s.requests?'+'+s.requests:String(s.count);
     $('audienceBtn').classList.toggle('request',!!s.requests);
     $('panic').hidden=$('killStream').hidden=!s.showStop;
-    $('topAdd').hidden=s.showStop||s.peoplePage;
     if(!box.open)return;
     $('reqCount').textContent=s.requests?'+'+s.requests:'';
     $('pathLabel').textContent=s.relay?'IP скрыт от участников · Только TURN':'Прямое соединение в приоритете';

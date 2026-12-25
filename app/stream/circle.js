@@ -234,7 +234,9 @@ window.setupCircle=function(opts){
   const entries=()=>book?Object.entries(book.contacts):[];
   const friends=()=>entries().filter(([,r])=>r.state==='friend');
   const online=id=>!!net?.links.has(id);
-  const target=()=>book?.rooms.find(r=>r.id===$('target').value)||null;
+  let selectedFriends=[];
+  const target=()=>room||($('target').value==='personal'&&selectedFriends.some(anyone)?
+    {id:'personal',name:'Личный показ',theme:'sunset',open:false}:book?.rooms.find(r=>r.id===$('target').value)||null);
   const busy=()=>['starting','paused','live'].includes(phase);
   const send=(id,m)=>net?.send(id,m)===true;
   const anyone=(id)=>book.contacts[id]?.state==='friend';
@@ -242,6 +244,8 @@ window.setupCircle=function(opts){
     clearTimeout(timer);put('flashHead',head);put('flashText',detail);
     show('flashText',!!detail);show('flashAction',!!action);put('flashAction',action);
     $('flashAction').onclick=()=>{show('flash',false);fn();};
+    const parent=document.activeElement?.closest('dialog[open]')||[...document.querySelectorAll('dialog[open]')].pop()||document.body;
+    if($('flash').parentElement!==parent)parent.append($('flash'));
     show('flash',true);timer=setTimeout(()=>show('flash',false),action?17500:5100);
     if(notify&&book?.alerts&&'Notification' in window&&Notification.permission==='granted'&&
         (document.hidden||!document.hasFocus())){
@@ -453,44 +457,39 @@ window.setupCircle=function(opts){
     if(loading||changingKey||watching||grant||$('pinBox').open)return false;
     if(target())return true;
     if(!prefs.privateOnly&&$('target').value==='link')return true;
-    if(!me)navigate('people');else newRoom();
+    if(!me)$('meBtn').click();else if($('target').value==='personal')flash('Выберите друзей для показа');else roomEditor();
     return false;
   }
   function contacts(){save();draw();}
   function navigate(tab){
-    if(!['cast','rooms','people'].includes(tab))return;
-    closeMenu();screen=tab;
-    for(const b of document.querySelectorAll('#nav [data-page]'))b.setAttribute('aria-pressed',String(b.dataset.page===tab));
-    show('studio',tab==='cast');document.querySelector('footer').hidden=tab!=='cast';
-    show('signup',tab!=='cast'&&!me);
-    show('roomPage',tab==='rooms'&&me);show('peoplePage',tab==='people'&&me);
-    if(tab!=='cast'&&!me)$('nick').focus();
-    if(tab==='cast')opts.render();
-    draw();window.scrollTo(0,0);
+    if(!['cast','rooms','people','channel','live'].includes(tab))return;
+    closeMenu();screen=tab==='rooms'?'cast':tab;draw();
+    for(const pane of document.querySelectorAll('.scroll:not([hidden])'))pane.scrollTop=0;
   }
   function destinations(next){
     const old=next??$('target').value;
     const list=$('target');list.replaceChildren();
     if(me)for(const item of book.rooms)list.add(new Option(item.name,item.id));
+    if(selectedFriends.some(anyone))list.add(new Option('Личный показ','personal'));
     if(!prefs.privateOnly)list.add(new Option('По ссылке','link'));
     if(!list.options.length)list.add(new Option(me?'Нужна комната':'Только комнаты','profile'));
-    list.add(new Option('＋ Создать комнату','create'));
+
     list.value=old!=='create'&&[...list.options].some(x=>x.value===old)?old:list.options[0].value;
-    show('targetLine',true);
+
   }
   function advertise(id){
     if(!anyone(id))return;
     const allowed=room&&!excluded.has(id)&&(room.open||invited.has(id));
-    const a=allowed?{protocol:2,name:room.name,theme:room.theme,open:room.open,session:room.session,count,paused:isPaused,invite:invited.get(id)?.nonce||''}:null;
+    const a=allowed?{protocol:2,kind:opts.kind(),name:room.name,theme:room.theme,open:room.open,session:room.session,count,paused:isPaused,invite:invited.get(id)?.nonce||''}:null;
     send(id,{op:'room',room:a});
   }
   function broadcast(){for(const [id] of friends())advertise(id);}
   function greet(id){
     const r=book.contacts[id];if(!r)return;
     if(r.state==='sent'){
-      r.requestAt=Date.now();send(id,{op:'request',name:book.name,ticket:r.ticket});
+      r.requestAt=Date.now();send(id,{op:'request',name:book.name,face:book.face,ticket:r.ticket});
     }else if(r.state==='friend'){
-      send(id,{op:'friend',name:book.name,ticket:r.ticket});advertise(id);
+      send(id,{op:'friend',name:book.name,face:book.face,ticket:r.ticket});advertise(id);
 
     }else if(r.state==='declined')send(id,{op:'reject',ticket:r.ticket});
   }
@@ -574,7 +573,7 @@ window.setupCircle=function(opts){
     if(prev&&prev.session!==a.session)forget(id);
     const invitedNow=valid(a.invite)&&!declined.has(a.invite);
     if(!a.open&&!invitedNow){forget(id);return;}
-    const info={secure:a.protocol===2,name:clean(a.name,32),theme:['city','planet'].includes(a.theme)?a.theme:'sunset',open:!!a.open,session:a.session,invite:invitedNow?a.invite:'',
+    const info={kind:['browser','monitor'].includes(a.kind)?a.kind:'window',secure:a.protocol===2,name:clean(a.name,32),theme:['city','planet'].includes(a.theme)?a.theme:'sunset',open:!!a.open,session:a.session,invite:invitedNow?a.invite:'',
       paused:!!a.paused,count:Math.max(0,Math.min(999,+a.count||0))};
     available.set(id,info);
     if(watching?.id===id)watching.receiver.emit('remoteVideoMuteState',{muted:info.paused});
@@ -590,29 +589,32 @@ window.setupCircle=function(opts){
   function receive(id,m){
     if(!m||typeof m.op!=='string')return;
     const r=book.contacts[id],name=clean(m.name,24);
+    const face=Number.isInteger(m.face)&&m.face>=0&&m.face<16?m.face:undefined;
     if(r?.state==='blocked')return;
     if(m.op==='request'&&valid(m.ticket)&&name){
-      if(r?.state==='friend'){send(id,{op:'accept',ticket:m.ticket,name:book.name});advertise(id);return;}
+      if(r?.state==='friend'){send(id,{op:'accept',ticket:m.ticket,name:book.name,face:book.face});advertise(id);return;}
       if(r?.state==='sent'){
-        book.contacts[id]={name,state:'friend',ticket:m.ticket};
-        send(id,{op:'accept',ticket:m.ticket,name:book.name});advertise(id);contacts();return;
+        book.contacts[id]={name,face,state:'friend',ticket:m.ticket};
+        send(id,{op:'accept',ticket:m.ticket,name:book.name,face:book.face});advertise(id);contacts();return;
       }
       if(r?.state==='declined'&&r.ticket===m.ticket){send(id,{op:'reject',ticket:m.ticket});return;}
       if(r?.state==='incoming'&&r.ticket===m.ticket)return;
-      book.contacts[id]={name,state:'incoming',ticket:m.ticket};
-      contacts();flash('Заявка в друзья',name+' · '+short(id),'Заявки',()=>navigate('people'),true);return;
+      book.contacts[id]={name,face,state:'incoming',ticket:m.ticket};
+      contacts();flash('Заявка в друзья',name+' · '+short(id),'Заявки',desk.requests,true);return;
     }
     if(r?.state!=='friend'&&m.op==='join'){warning('Запрос от неизвестного профиля');return;}
     if(!r)return;
     if(m.op==='cancel'&&r.state==='incoming'&&m.ticket===r.ticket){delete book.contacts[id];contacts();return;}
     if(m.op==='reject'&&r.state==='sent'&&m.ticket===r.ticket){delete book.contacts[id];contacts();flash('Заявка отклонена');return;}
     if((m.op==='accept'||m.op==='friend')&&r.state==='sent'&&m.ticket===r.ticket&&name){
-      r.state='friend';r.name=name;contacts();greet(id);
+      r.state='friend';r.name=name;r.face=face;contacts();greet(id);
       flash('Теперь вы друзья',name+' · '+short(id),'Друзья',()=>navigate('people'),true);return;
     }
     if(r.state!=='friend')return;
     switch(m.op){
-      case 'friend':if(name&&r.name!==name){r.name=name;contacts();}break;
+      case 'friend':
+        if(name&&(r.name!==name||(face!==undefined&&r.face!==face))){r.name=name;if(face!==undefined)r.face=face;contacts();}
+        break;
       case 'remove':
         revoke(id,'lost');invited.delete(id);forget(id);delete book.contacts[id];contacts();break;
       case 'room':roomAd(id,m.room);break;
@@ -642,24 +644,25 @@ window.setupCircle=function(opts){
     if(r?.state==='friend'){flash('Этот человек уже в друзьях');return;}
     if(r?.state==='incoming'){flash('Вам уже пришла заявка','Нажмите «Принять» рядом с именем.');return;}
     if(r?.state!=='sent')book.contacts[id]={state:'sent',ticket:random(16),name:''};
-    $('friendCode').value='';contacts();
+    $('friendCode').value='';$('addFriendBox').close();contacts();
     if(online(id))greet(id);else net.dial(id,true);
     flash('Заявка создана','Оставьте приложение открытым. Заявка доставится, когда вы оба будете в сети.');
   }
   function accept(id){
     const r=book.contacts[id];if(r?.state!=='incoming')return;
-    r.state='friend';send(id,{op:'accept',ticket:r.ticket,name:book.name});
+    r.state='friend';send(id,{op:'accept',ticket:r.ticket,name:book.name,face:book.face});
     greet(id);contacts();show('flash',false);
     if(!online(id))net.dial(id,true);
   }
   function reject(id){
-    const r=book.contacts[id];if(!r)return;
+    const r=book.contacts[id];if(!r||!['sent','incoming'].includes(r.state))return;
     if(r.state==='incoming'){
       r.state='declined';send(id,{op:'reject',ticket:r.ticket});
     }else {send(id,{op:'cancel',ticket:r.ticket});delete book.contacts[id];net.s.stopViewing(streamCode(id));}
     contacts();show('flash',false);
   }
   function remove(id){
+    if(!anyone(id))return;
     if(room){flash('Сначала завершите эфир','Так удалённый друг не сохранит доступ к текущему показу.');return;}
     confirmAction('Удалить друга?',book.contacts[id].name+' больше не увидит ваши комнаты. Для повторного добавления потребуется код.',()=>{
       if(room)return;
@@ -677,10 +680,7 @@ window.setupCircle=function(opts){
     show('deleteRoom',!!r);
     $('access').onchange();$('editRoom').showModal();$('roomName').focus();
   }
-  function choose(id){
-    if(busy()&&room?.id!==id){flash('Сначала завершите текущий эфир');return;}
-    $('target').value=id;navigate('cast');
-  }
+
   function saveRoom(e){
     e.preventDefault();
     const name=clean($('roomName').value,32);
@@ -691,105 +691,25 @@ window.setupCircle=function(opts){
     if(!r){r={id:random(10)};book.rooms.push(r);}
     if(phase==='starting'||room?.id===r.id)return;
     r.theme=document.querySelector('input[name="theme"]:checked')?.value||'sunset';r.name=name;r.open=$('access').value==='open';save();
-    $('editRoom').close();destinations(busy()?$('target').value:r.id);draw();opts.render();
+    $('editRoom').close();
+    const choosing=$('who').open;
+    destinations(busy()||choosing?$('target').value:r.id);
+    if(choosing)desk.selectRoom(r.id);
+    draw();opts.render();
   }
-  function roomArt(card,item){
-    const scene=el(card,'div','roomArt');
-    if(item.theme==='city'||item.theme==='planet')glyph(scene,item.theme==='city'?'skyline':'orbit').classList.add('artScene');
-    glyph(el(scene,'span','roomStamp'),item.open?'peopleIcon':'filmIcon');
-  }
+
   $('deleteRoom').onclick=()=>{
     const r=book.rooms.find(x=>x.id===editID);
     if(!r||room?.id===r.id)return;
     confirmAction('Удалить комнату?','Комната «'+r.name+'» исчезнет из вашего списка.',()=>{
       if(room?.id===r.id||phase==='starting')return;
       $('editRoom').close();
-      book.rooms=book.rooms.filter(x=>x.id!==r.id);save();destinations();draw();opts.render();
+      book.rooms=book.rooms.filter(x=>x.id!==r.id);save();destinations();navigate('cast');opts.render();
     });
   };
-  function roomsUI(){
-    const offers=$('visiting');offers.replaceChildren();show('visits',available.size);show('noOffers',!available.size);
-    for(const [id,a] of available){
-      const card=el(offers,'article','room card active');
-      roomArt(card,a);
-      el(card,'div','type live',a.invite?'Приглашение':'Открыта друзьям');
-      el(card,'h3','',a.name);el(card,'p','',book.contacts[id].name+'  ·  '+(a.paused?'На паузе':'В эфире')+'  ·  Зрителей '+a.count);
-      const row=el(card,'div','socialRow');
-      if(grant?.id===id)button(row,'Отменить запрос',()=>cancelGrant(grant.token),'minor');
-      else button(row,'Войти',()=>join(id),'green',!!grant||!!watching);
-      if(a.invite&&!grant)button(row,'Отклонить',()=>{
-        declined.add(a.invite);send(id,{op:'decline',token:a.invite});show('flash',false);
-        if(a.open)a.invite='';else available.delete(id);draw();
-      },'minor');
-    }
-    const mine=$('owned');mine.replaceChildren();
-    for(const r of book.rooms){
-      const live=room?.id===r.id,card=el(mine,'article','room card'+(live?' active':''));
-      roomArt(card,r);
-      el(card,'div','type'+(live?' live':''),live?(isPaused?'На паузе':'В эфире')+'  ·  Зрителей '+count:'Моя комната');
-      el(card,'h3','',r.name);const access=el(card,'p','roomAccess');glyph(access,r.open?'peopleIcon':'lock');el(access,'span','',r.open?'Все мои друзья':'Только приглашённые');
-      const row=el(card,'div','socialRow');
-      button(row,live?'Пригласить':'Начать показ',()=>live?navigate('people'):choose(r.id),'green',!live&&busy());
-      if(live)button(row,'К эфиру',()=>navigate('cast'));
-      else{
-        const edit=button(row,'',()=>roomEditor(r),'minor editIcon');
-        edit.title='Настроить комнату';edit.setAttribute('aria-label','Настроить комнату');glyph(edit,'settingsIcon');
-      }
-    }
-    if(!book.rooms.length)el(mine,'div','empty','Создайте комнату и укажите, кто сможет войти.');
-  }
-  function peopleUI(){
-    put('availability',!enabled?'Подключаемся к сети друзей…':room?'Пригласите друзей в «'+room.name+'»':'Добавляйте друзей по коду и приглашайте их в свои комнаты.');
-
-
-    put('codeText',room?'Скопировать мой код':formatCode(me.id));
-    const pending=$('requestList'),list=$('friendList');pending.replaceChildren();list.replaceChildren();
-    const visible=entries().filter(([,r])=>['friend','incoming','sent'].includes(r.state));
-    visible.sort((a,b)=>Number(online(b[0]))-Number(online(a[0])));
-    for(const [id,r] of visible){
-      const accepted=r.state==='friend',there=online(id);
-      const row=el(accepted?list:pending,'div','person');
-      const label=pair(id,r).name;
-      el(row,'div','avatar',r.name?Array.from(label)[0].toUpperCase():'…');
-      const info=el(row,'div','copyName');
-      el(info,'b','',label);
-      const desc=r.state==='incoming'?'Заявка от друга':r.state==='sent'?(there?'Ждём ответа':'Ожидает подключения'):there?'В сети':'Не в сети';
-      el(info,'p','',desc+'  ·  '+short(id)).title=formatCode(id);
-      if(r.state==='incoming'){
-        button(row,'Принять',()=>accept(id),'green');
-        button(row,'Отклонить',()=>reject(id),'minor');
-      }else if(r.state==='sent'){
-        button(row,'Отменить',()=>reject(id),'minor');
-      }else{
-        const a=available.get(id),i=invited.get(id);
-        if(viewingFriends.has(id))el(row,'b','watching','Смотрит эфир');
-        if(a&&!room)button(row,'Войти',()=>join(id),'green');
-        if(room&&excluded.has(id))el(row,'b','watching','Исключён');
-        else if(room&&admissions.has(id))button(row,'Исключить',()=>kick(id),'danger');
-        else if(room&&waiting.has(id))button(row,'Запрос',()=>safety.show('audience'),'green');
-        else if(room){
-          if(i&&!i.entered)button(row,'Отозвать',()=>withdraw(id),'minor');
-          if(!viewingFriends.has(id))button(row,i?.entered?'Позвать снова':i?.delivered?'Доставлено':i?(there?'Отправлено':'В очереди'):'Пригласить',()=>invitation(id),'green',!!i&&!i.entered);
-        }
-        const erase=button(row,'',()=>remove(id),'minor removeIcon');
-        erase.title='Удалить из друзей';erase.setAttribute('aria-label','Удалить из друзей');glyph(erase,'trashIcon');
-      }
-    }
-    show('pendingPanel',pending.childElementCount);
-    put('friendsCount',friends().length?'Мои друзья  ·  '+friends().filter(([id])=>online(id)).length+' в сети':'Мои друзья');
-    if(!list.childElementCount){
-      const empty=el(list,'div','empty peopleEmpty');glyph(empty,'peopleIcon');el(empty,'b','','Пока нет друзей');el(empty,'p','','Передайте свой код другу или введите его код выше.');
-    }
-  }
   function draw(){
-    const incoming=entries().filter(([,r])=>r.state==='incoming').length;
-    const offers=Array.from(available.values()).filter(a=>a.invite).length;
-    put('pBadge',incoming);show('pBadge',incoming);put('rBadge',offers||available.size);show('rBadge',available.size);
-    rail();safety.refresh();
-    $('dot').classList.toggle('on',enabled);
-    if(!me)return;
-    if(screen==='rooms')roomsUI();
-    if(screen==='people')peopleUI();
+    safety.refresh();put('codeText',me?formatCode(me.id):'');
+    inboxUI();desk.render();
   }
   async function open(name){
     if(loading||me)return;
@@ -798,9 +718,11 @@ window.setupCircle=function(opts){
       const p=await profile(name);
       if(!p)return;
       me=p.identity;book=p.book;
+      if(name){book.face=desk.profileFace();save();}
       connectFriends();
       destinations(busy()?'link':book.rooms[0]?.id||'link');
       navigate(screen);opts.render();
+      if(name)desk.notifyCreated();
     }catch{
       put('signupError','Не удалось открыть локальный профиль. Запустите «FrameRoom.exe» и разрешите хранение данных в браузере.');
       show('signupError',true);
@@ -812,30 +734,27 @@ window.setupCircle=function(opts){
     try{await navigator.clipboard.writeText(formatCode(me.id));flash('Код скопирован','Отправьте его только тому, кого хотите добавить.');}
     catch{if(room){flash('Браузер не разрешил копирование кода');return;}const r=document.createRange();r.selectNodeContents($('codeText'));getSelection().removeAllRanges();getSelection().addRange(r);flash('Скопируйте выделенное сочетанием Ctrl + C');}
   };
-  $('meBtn').onclick=()=>{
-    if(!me)return navigate('people');
-    $('editName').value=book.name;$('profileBox').showModal();
-  };
+
   $('cancelName').onclick=()=>$('profileBox').close();
   $('renameForm').onsubmit=e=>{
     e.preventDefault();const n=clean($('editName').value,24);if(!n)return;
-    book.name=n;$('profileBox').close();contacts();for(const [id] of friends())greet(id);
+    book.name=n;book.face=desk.profileFace();$('profileBox').close();contacts();for(const [id] of friends())greet(id);
   };
   $('notifyMe').onclick=async()=>{
-    closeMenu();if(!me){navigate('people');return;}
+    closeMenu();if(!me){$('meBtn').click();return;}
     if(!('Notification'in window)){flash('Доступны уведомления внутри приложения');return;}
     if(book.alerts&&Notification.permission==='granted'){book.alerts=false;contacts();flash('Системные уведомления выключены');return;}
     const grant=await Notification.requestPermission().catch(()=>null);
     book.alerts=grant==='granted';contacts();
     flash(book.alerts?'Уведомления включены':'Уведомления остаются в приложении',book.alerts?'Не закрывайте панель, её можно свернуть.':'Для системных уведомлений нужно разрешение браузера.');
   };
-  $('createRoom').onclick=()=>roomEditor();
+
   $('access').onchange=()=>put('roomHint',$('access').value==='open'?'При запуске эфира комнату увидят все ваши друзья.':'Комната будет видна только тем, кому вы отправите приглашение.');
   $('roomForm').onsubmit=saveRoom;
   $('cancelRoom').onclick=()=>$('editRoom').close();
   $('confirmNo').onclick=()=>$('confirmSocial').close();
   $('dismissFlash').onclick=()=>show('flash',false);
-  for(const b of document.querySelectorAll('#nav [data-page]'))b.onclick=()=>navigate(b.dataset.page);
+
 
   function glyph(p,name){
     const v=document.createElementNS('http://www.w3.org/2000/svg','svg');
@@ -852,7 +771,7 @@ window.setupCircle=function(opts){
       const c=el(b,'span','avatar',Array.from(title)[0]?.toUpperCase());
       const lines=el(b,'span','inboxLines');el(lines,'b','',title);el(lines,'small','',note);glyph(b,'arrow');
     };
-    for(const [id,r] of entries())if(r.state==='incoming')add(r.name,'Заявка в друзья',()=>navigate('people'));
+    for(const [id,r] of entries())if(r.state==='incoming')add(r.name,'Заявка в друзья',desk.requests);
     for(const [id,a] of available)if(a.invite)add(book.contacts[id].name,'Приглашает в «'+a.name+'»',()=>navigate('rooms'));
     show('bellDot',list.childElementCount>0);
     if(!list.childElementCount){
@@ -865,108 +784,59 @@ window.setupCircle=function(opts){
     if(!$('inbox').hidden){closeMenu();return;}
     inboxUI();show('inbox',true);$('bell').setAttribute('aria-expanded','true');
   }
-  const newRoom=()=>{
-    if(!me){navigate('rooms');return;}
-    if(phase==='starting')return;
-    roomEditor();
-  };
-  function addFriend(){
-    navigate('people');if(me)$('friendCode').focus();
-  }
-  function rail(){
-    const title={cast:'Студия',rooms:'Комнаты',people:'Друзья'};
-    put('pageTitle',title[screen]);
-    $('meBtn').title=me?'Настроить профиль':'Создать профиль';
-    put('meName',me?book.name:'Гость');
-    put('meStatus',me?(enabled?(prefs.relayOnly?'В сети · TURN':'В сети'):'Подключение…'):'Создать профиль');
-    if(me)put('userLetter',Array.from(book.name)[0].toUpperCase());
-    const roomList=$('railRooms');roomList.replaceChildren();
-    show('railPlus',!!book?.rooms.length);
-    if(!book?.rooms.length){
-      const b=button(roomList,'',newRoom,'railEmpty');glyph(b,'plusIcon');el(b,'span','','Создать комнату');
-    }
-    for(const r of book?.rooms||[]){
-      const selected=screen==='cast'&&r.id===$('target').value;
-      const b=button(roomList,'',()=>{
-        if(busy()&&r.id!==room?.id)navigate('rooms');else choose(r.id);
-      },selected?'selected':'');
-      b.title=r.name+(r.open?' · Для всех друзей':' · По приглашению');
-      glyph(el(b,'span','roomMini'+(r.open?' alt':'')),r.open?'peopleIcon':'filmIcon');
-      el(b,'span','name',r.name);
-      if(room?.id===r.id)el(b,'span','liveDot');
-      else if(!r.open)glyph(b,'lock');
-    }
-    const group=friends().filter(([id])=>online(id));
-    const people=$('railOnlineList');people.replaceChildren();
-    show('railFriendsWrap',!!group.length);put('railOnline','В сети  ·  '+group.length);
-    for(const [id,r] of group){
-      const b=button(people,'',()=>{
-        if(room&&!viewingFriends.has(id)&&!invited.has(id)){
-          flash('Позвать в «'+room.name+'»?',r.name,'Пригласить',()=>invitation(id));return;
-        }
-        if(available.has(id)&&phase==='idle')join(id);
-        else navigate('people');
-      });
-      b.title=room&&!viewingFriends.has(id)&&!invited.has(id)?'Пригласить в эфир':available.has(id)?'Смотреть эфир':'Открыть список друзей';
-      const avatar=el(b,'span','avatar',Array.from(r.name)[0]?.toUpperCase());el(avatar,'i','onDot');
-      el(b,'span','name',r.name);
-      if(viewingFriends.has(id))glyph(b,'eye');
-      else if(available.has(id))glyph(b,'go');
-      else if(room)glyph(b,invited.has(id)?'check':'plusUser');
-    }
-    if(!me){
-      put('introTitle','Смотрите вместе');
-      put('introDetail','Создайте профиль, чтобы приглашать друзей без ссылок.');
-    }else{
-      put('introTitle',available.size?'Сейчас в эфире':friends().length?'Друзья в сети  ·  '+group.length:'Добавьте первого друга');
-      put('introDetail',available.size?[...available.values()].map(o=>o.name).join('   ·   '):
-        group.length?group.map(([,r])=>r.name).join(', '):friends().length?'Пока никого нет в сети. Можно отправить приглашение во время эфира.':'Обменяйтесь кодами один раз и смотрите вместе.');
-    }
-    const a=$('introAction');a.replaceChildren();
-    el(a,'span','',!me?'Создать профиль':available.size?'К комнатам':friends().length?'К друзьям':'Добавить друга');glyph(a,'arrow');
-    a.onclick=()=>navigate(me&&available.size?'rooms':'people');
-    show('topAdd',screen!=='people');show('quickAlerts',false);
-    inboxUI();
-  }
-  $('railPlus').onclick=newRoom;
-  $('topAdd').onclick=addFriend;
-  $('status').onclick=()=>navigate('cast');
   $('bell').onclick=showInbox;
-  $('quickAlerts').onclick=()=>{if($('inbox').hidden)showInbox();};
   $('closeInbox').onclick=closeMenu;
-  for(const b of document.querySelectorAll('#nav button,.railEnd button'))b.title=b.textContent.trim();
-  document.addEventListener('pointerdown',e=>{
-    if(!e.target.closest?.('#inbox,#bell,#quickAlerts'))closeMenu();
-  });
+  document.addEventListener('pointerdown',e=>{if(!e.target.closest?.('#inbox,#bell'))closeMenu();});
   document.addEventListener('keydown',e=>{if(e.key==='Escape')closeMenu();});
-  let previousTarget='link';
-  $('target').onfocus=()=>{previousTarget=$('target').value;};
-  $('target').onchange=()=>{
-    if($('target').value==='create'){
-      $('target').value=previousTarget||'link';newRoom();return;
+  function state(){
+    const people=entries().filter(([,r])=>['friend','incoming','sent'].includes(r.state)).map(([id,r])=>({
+      id,name:r.name||'Профиль '+short(id),state:r.state,face:r.face??(parseInt(id.slice(0,2),16)%16),online:online(id),
+      offer:available.has(id),waiting:waiting.has(id),admitted:admissions.has(id),watching:viewingFriends.has(id),
+      invited:invited.has(id)&&!invited.get(id).entered,excluded:excluded.has(id)
+    })).sort((a,b)=>Number(b.online)-Number(a.online)||a.name.localeCompare(b.name,'ru'));
+    return {me:me?{name:book.name,face:book.face??3}:null,people,rooms:book?.rooms||[],
+      offers:[...available].map(([id,a])=>({...a,id})),selected:target(),title:room?.name||'Показ по ссылке',
+      room:room?.id,kind:opts.kind(),count,phase,paused:isPaused,screen,grant:grant?.id,online:enabled,waiting:waiting.size,
+      host:watching?.id,watching:!!watching,watchingTitle:watching?available.get(watching.id)?.name||'Просмотр':'',
+      private:prefs.privateOnly,relay:prefs.relayOnly};
+  }
+  const desk=window.createDesk({
+    state,selection:()=>selectedFriends,choose:(id,ids)=>{selectedFriends=ids.filter(anyone);destinations(id);},
+    configure:opts.configure,render:opts.render,copy:opts.copy,flash,navigate,leave:closeViewer,
+    edit:id=>roomEditor(book.rooms.find(r=>r.id===id)),manage:()=>safety.show('audience'),
+    invite:invitation,join,accept,reject,remove,withdraw,
+    cancel:()=>{if(grant)cancelGrant(grant.token);show('flash',false);},
+    decline:id=>{
+      const a=available.get(id);if(!a?.invite)return;
+      declined.add(a.invite);send(id,{op:'decline',token:a.invite});show('flash',false);
+      if(a.open)a.invite='';else available.delete(id);draw();
     }
-    previousTarget=$('target').value;opts.render();rail();
-  };
-  destinations();rail();
+  });
+  destinations();draw();
 
   window.addEventListener('pagehide',()=>{net?.close();window.hideRoomPlayer?.();});
   open();
   return {
     selected:target,
-    invite:()=>navigate('people'),
+    flash,invite:()=>desk.invitePeople(),
     live:(choice,publisher,fast)=>{
       if(!choice)return;
       room={...choice,publisher,fast,session:random(16)};
-      excluded.clear();invited.clear();lastAd='';broadcast();draw();
+      excluded.clear();invited.clear();lastAd='';
+      if(room.id==='personal')for(const id of selectedFriends){
+        if(anyone(id))invited.set(id,{nonce:random(16),time:Date.now()});
+      }
+      broadcast();draw();
     },
     end:()=>{
+      screen='cast';
       for(const n of [...anonymous])linkEvent(n,false);
       if(!room)return;
       for(const item of waiting.values())clearTimeout(item.timer);
       for(const id of admissions.keys())record('Зритель отключён',who(id));
       waiting.clear();admissions.clear();excluded.clear();
       room=null;invited.clear();viewingFriends.clear();broadcast();lastAd='';show('flash',false);draw();
-      if(screen!=='cast')navigate('cast');
+
     },
     viewerEvent,linkEvent,allowStart,
     relay:()=>prefs.relayOnly,
@@ -974,12 +844,16 @@ window.setupCircle=function(opts){
     viewerName:id=>room&&admissions.has(id)?who(id):null,
     manage:()=>safety.show('audience'),
     update:(state,viewers,hold)=>{
+      const changed=phase!==state||count!==viewers||isPaused!==hold;
+      if(state==='live'&&phase==='starting')screen='live';
+      if(state==='idle'&&screen==='live')screen='cast';
       phase=state;count=viewers;isPaused=hold;
       $('target').disabled=busy()||loading;
       $('playerInfo').hidden=prefs.privateOnly;
       safety.refresh();
+      if(changed)desk.render();
       if(room){
-        const ad=room.session+':'+viewers+':'+hold;
+        const ad=room.session+':'+viewers+':'+hold+':'+opts.kind();
         if(ad!==lastAd){lastAd=ad;broadcast();draw();}
       }
     },

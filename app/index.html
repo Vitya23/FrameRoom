@@ -4,20 +4,22 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="referrer" content="no-referrer">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' file:; style-src 'self' file:; img-src 'self' file: data:; connect-src 'self' wss://wss.vdo.ninja https://turnservers.vdo.ninja; media-src 'self' blob:; base-uri 'none'; form-action 'none'; object-src 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' file:; style-src 'self' file:; font-src 'self' file:; img-src 'self' file: data:; connect-src 'self' wss://wss.vdo.ninja https://turnservers.vdo.ninja; media-src 'self' blob:; base-uri 'none'; form-action 'none'; object-src 'none'">
   <title>FrameRoom · Комнаты</title>
   <link rel="icon" href="stream/icon.svg">
-  <link rel="stylesheet" href="stream/panel.css?v=5">
+  <link rel="stylesheet" href="stream/lumo.css">
   <script defer src="stream/vdoninja-sdk.js"></script>
-  <link rel="stylesheet" href="stream/social.css?v=5">
+  <link rel="stylesheet" href="stream/panel.css">
   <link rel="stylesheet" href="stream/security.css">
   <script defer src="stream/room-media.js"></script>
   <script defer src="stream/security.js"></script>
-  <script defer src="stream/circle.js?v=5"></script>
+  <script defer src="stream/desk.js"></script>
+  <script defer src="stream/circle.js"></script>
   <script defer src="stream/watch.js?v=5"></script>
   <link rel="stylesheet" href="stream/updates.css">
   <script defer src="stream/updates.js"></script>
   <script defer src="stream/panel.js?v=5"></script>
+  <link rel="stylesheet" href="stream/desk.css">
 </head>
 <body data-state="idle">
 <svg id="sprites" aria-hidden="true" class="sprites" xmlns="http://www.w3.org/2000/svg">
@@ -92,81 +94,212 @@
 <path d="m0 195 94 34 68-9 157 44 110-21 43 11 122-6 99 5 107-43v90H0Z" fill="#26183c" stroke="none"/>
 </symbol>
 </svg>
-<main>
-  <aside id="rail">
-    <div class="brand"><img src="stream/icon.svg?v=5" alt="" width="34" height="34"><b>FrameRoom</b></div>
-    <nav id="nav" aria-label="Разделы">
-      <button id="tabCast" data-page="cast" aria-pressed="true"><svg><use href="#studioIcon"/></svg>Студия</button>
-      <button id="tabRooms" data-page="rooms" aria-pressed="false"><svg><use href="#roomsIcon"/></svg>Комнаты<span class="badge" id="rBadge" hidden></span></button>
-      <button id="tabPeople" data-page="people" aria-pressed="false"><svg><use href="#peopleIcon"/></svg>Друзья<span class="badge" id="pBadge" hidden></span></button>
-    </nav>
-    <div class="railBody">
-      <div class="railSection"><div class="railLabel">Мои комнаты<button id="railPlus" title="Создать комнату" aria-label="Создать комнату"><svg><use href="#plusIcon"/></svg></button></div>
-      <div id="railRooms"></div></div>
-      <div class="railSection" id="railFriendsWrap" hidden><div class="railLabel" id="railOnline">Друзья в сети</div><div id="railOnlineList"></div></div>
+<svg class="sprites" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+  <symbol id="luPanelLeftClose" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/><path d="m16 15-3-3 3-3"/></symbol>
+  <symbol id="luPanelLeftOpen" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/><path d="m14 9 3 3-3 3"/></symbol>
+  <symbol id="luSearch" viewBox="0 0 24 24"><path d="m21 21-4.34-4.34"/><circle cx="11" cy="11" r="8"/></symbol>
+  <symbol id="luRadio" viewBox="0 0 24 24"><path d="M16.247 7.761a6 6 0 0 1 0 8.478"/><path d="M19.075 4.933a10 10 0 0 1 0 14.134"/><path d="M4.925 19.067a10 10 0 0 1 0-14.134"/><path d="M7.753 16.239a6 6 0 0 1 0-8.478"/><circle cx="12" cy="12" r="2"/></symbol>
+  <symbol id="luUsersRound" viewBox="0 0 24 24"><path d="M18 21a8 8 0 0 0-16 0"/><circle cx="10" cy="8" r="5"/><path d="M22 20c0-3.37-2-6.5-4-8a5 5 0 0 0-.45-8.3"/></symbol>
+  <symbol id="luPlus" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="M12 5v14"/></symbol>
+  <symbol id="luChevronDown" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+  <symbol id="luChevronRight" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></symbol>
+  <symbol id="luChevronUp" viewBox="0 0 24 24"><path d="m18 15-6-6-6 6"/></symbol>
+  <symbol id="luVolume2" viewBox="0 0 24 24"><path d="M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z"/><path d="M16 9a5 5 0 0 1 0 6"/><path d="M19.364 18.364a9 9 0 0 0 0-12.728"/></symbol>
+  <symbol id="luVolume1" viewBox="0 0 24 24"><path d="M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z"/><path d="M16 9a5 5 0 0 1 0 6"/></symbol>
+  <symbol id="luVolumeX" viewBox="0 0 24 24"><path d="M11 4.702a.7.7 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.7.7 0 0 0 11 19.298z"/><path d="m16.5 14.5 5-5"/><path d="m16.5 9.5 5 5"/></symbol>
+  <symbol id="luUserRoundPlus" viewBox="0 0 24 24"><path d="M2 21a8 8 0 0 1 13.292-6"/><circle cx="10" cy="8" r="5"/><path d="M19 16v6"/><path d="M22 19h-6"/></symbol>
+  <symbol id="luSettings" viewBox="0 0 24 24"><path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915"/><circle cx="12" cy="12" r="3"/></symbol>
+  <symbol id="luAudioLines" viewBox="0 0 24 24"><path d="M2 10v3"/><path d="M6 6v11"/><path d="M10 3v18"/><path d="M14 8v7"/><path d="M18 5v13"/><path d="M22 10v3"/></symbol>
+  <symbol id="luEye" viewBox="0 0 24 24"><path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"/><circle cx="12" cy="12" r="3"/></symbol>
+  <symbol id="luEyeOff" viewBox="0 0 24 24"><path d="M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.8 10.8 0 0 1-1.444 2.49"/><path d="M14.084 14.158a3 3 0 0 1-4.242-4.242"/><path d="M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143"/><path d="m2 2 20 20"/></symbol>
+  <symbol id="luClock3" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 6v6h4"/></symbol>
+  <symbol id="luEllipsis" viewBox="0 0 24 24"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></symbol>
+  <symbol id="luMaximize" viewBox="0 0 24 24"><path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/></symbol>
+  <symbol id="luMinimize" viewBox="0 0 24 24"><path d="M8 3v3a2 2 0 0 1-2 2H3"/><path d="M21 8h-3a2 2 0 0 1-2-2V3"/><path d="M3 16h3a2 2 0 0 1 2 2v3"/><path d="M16 21v-3a2 2 0 0 1 2-2h3"/></symbol>
+  <symbol id="luPictureInPicture2" viewBox="0 0 24 24"><path d="M21 9V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v10c0 1.1.9 2 2 2h4"/><rect width="10" height="7" x="12" y="13" rx="2"/></symbol>
+  <symbol id="luPause" viewBox="0 0 24 24"><rect x="14" y="3" width="5" height="18" rx="1"/><rect x="5" y="3" width="5" height="18" rx="1"/></symbol>
+  <symbol id="luPlay" viewBox="0 0 24 24"><path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z"/></symbol>
+  <symbol id="luScreenShare" viewBox="0 0 24 24"><path d="M13 3H4a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-3"/><path d="M8 21h8"/><path d="M12 17v4"/><path d="m17 8 5-5"/><path d="M17 3h5v5"/></symbol>
+  <symbol id="luScreenShareOff" viewBox="0 0 24 24"><path d="M13 3H4a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-3"/><path d="M8 21h8"/><path d="M12 17v4"/><path d="m22 3-5 5"/><path d="m17 3 5 5"/></symbol>
+  <symbol id="luMonitorUp" viewBox="0 0 24 24"><path d="m9 10 3-3 3 3"/><path d="M12 13V7"/><rect width="20" height="14" x="2" y="3" rx="2"/><path d="M12 17v4"/><path d="M8 21h8"/></symbol>
+  <symbol id="luMonitor" viewBox="0 0 24 24"><rect width="20" height="14" x="2" y="3" rx="2"/><line x1="8" x2="16" y1="21" y2="21"/><line x1="12" x2="12" y1="17" y2="21"/></symbol>
+  <symbol id="luMonitorPlay" viewBox="0 0 24 24"><path d="M15.033 9.44a.647.647 0 0 1 0 1.12l-4.065 2.352a.645.645 0 0 1-.968-.56V7.648a.645.645 0 0 1 .967-.56z"/><path d="M12 17v4"/><path d="M8 21h8"/><rect x="2" y="3" width="20" height="14" rx="2"/></symbol>
+  <symbol id="luSettings2" viewBox="0 0 24 24"><path d="M14 17H5"/><path d="M19 7h-9"/><circle cx="17" cy="17" r="3"/><circle cx="7" cy="7" r="3"/></symbol>
+  <symbol id="luSlidersHorizontal" viewBox="0 0 24 24"><path d="M10 5H3"/><path d="M12 19H3"/><path d="M14 3v4"/><path d="M16 17v4"/><path d="M21 12h-9"/><path d="M21 19h-5"/><path d="M21 5h-7"/><path d="M8 10v4"/><path d="M8 12H3"/></symbol>
+  <symbol id="luWifi" viewBox="0 0 24 24"><path d="M12 20h.01"/><path d="M2 8.82a15 15 0 0 1 20 0"/><path d="M5 12.859a10 10 0 0 1 14 0"/><path d="M8.5 16.429a5 5 0 0 1 7 0"/></symbol>
+  <symbol id="luCheck" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
+  <symbol id="luCheckCheck" viewBox="0 0 24 24"><path d="M18 6 7 17l-5-5"/><path d="m22 10-7.5 7.5L13 16"/></symbol>
+  <symbol id="luX" viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></symbol>
+  <symbol id="luGamepad2" viewBox="0 0 24 24"><line x1="6" x2="10" y1="11" y2="11"/><line x1="8" x2="8" y1="9" y2="13"/><line x1="15" x2="15.01" y1="12" y2="12"/><line x1="18" x2="18.01" y1="10" y2="10"/><path d="M17.32 5H6.68a4 4 0 0 0-3.978 3.59l-.017.152C2.604 9.416 2 14.456 2 16a3 3 0 0 0 3 3c1 0 1.5-.5 2-1l1.414-1.414A2 2 0 0 1 9.828 16h4.344a2 2 0 0 1 1.414.586L17 18c.5.5 1 1 2 1a3 3 0 0 0 3-3c0-1.545-.604-6.584-.685-7.258q-.01-.075-.017-.151A4 4 0 0 0 17.32 5"/></symbol>
+  <symbol id="luGlobe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/></symbol>
+  <symbol id="luTv" viewBox="0 0 24 24"><path d="m17 2-5 5-5-5"/><rect width="20" height="15" x="2" y="7" rx="2"/></symbol>
+  <symbol id="luFilm" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M7 3v18"/><path d="M3 7.5h4"/><path d="M3 12h18"/><path d="M3 16.5h4"/><path d="M17 3v18"/><path d="M17 7.5h4"/><path d="M17 16.5h4"/></symbol>
+  <symbol id="luLoader" viewBox="0 0 24 24"><path d="M12 2v4"/><path d="m16.2 7.8 2.9-2.9"/><path d="M18 12h4"/><path d="m16.2 16.2 2.9 2.9"/><path d="M12 18v4"/><path d="m4.9 19.1 2.9-2.9"/><path d="M2 12h4"/><path d="m4.9 4.9 2.9 2.9"/></symbol>
+  <symbol id="luLockKeyhole" viewBox="0 0 24 24"><circle cx="12" cy="16" r="1"/><rect x="3" y="10" width="18" height="12" rx="2"/><path d="M7 10V7a5 5 0 0 1 10 0v3"/></symbol>
+  <symbol id="luLock" viewBox="0 0 24 24"><rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></symbol>
+  <symbol id="luUserRound" viewBox="0 0 24 24"><circle cx="12" cy="8" r="5"/><path d="M20 21a8 8 0 0 0-16 0"/></symbol>
+  <symbol id="luUsers" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><path d="M16 3.128a4 4 0 0 1 0 7.744"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><circle cx="9" cy="7" r="4"/></symbol>
+  <symbol id="luArrowLeft" viewBox="0 0 24 24"><path d="m12 19-7-7 7-7"/><path d="M19 12H5"/></symbol>
+  <symbol id="luArrowRight" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></symbol>
+  <symbol id="luArrowUp" viewBox="0 0 24 24"><path d="m5 12 7-7 7 7"/><path d="M12 19V5"/></symbol>
+  <symbol id="luArrowUpRight" viewBox="0 0 24 24"><path d="M7 7h10v10"/><path d="M7 17 17 7"/></symbol>
+  <symbol id="luArrowDown" viewBox="0 0 24 24"><path d="M12 5v14"/><path d="m19 12-7 7-7-7"/></symbol>
+  <symbol id="luUserPlus" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><line x1="19" x2="19" y1="8" y2="14"/><line x1="22" x2="16" y1="11" y2="11"/></symbol>
+  <symbol id="luUserRoundCheck" viewBox="0 0 24 24"><path d="M2 21a8 8 0 0 1 13.292-6"/><circle cx="10" cy="8" r="5"/><path d="m16 19 2 2 4-4"/></symbol>
+  <symbol id="luImage" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2" ry="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></symbol>
+  <symbol id="luBox" viewBox="0 0 24 24"><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/></symbol>
+  <symbol id="luSquare" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2"/></symbol>
+  <symbol id="luSquarePlay" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 9.003a1 1 0 0 1 1.517-.859l4.997 2.997a1 1 0 0 1 0 1.718l-4.997 2.997A1 1 0 0 1 9 14.996z"/></symbol>
+  <symbol id="luCopy" viewBox="0 0 24 24"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></symbol>
+  <symbol id="luLink" viewBox="0 0 24 24"><path d="m11 6 1.5-1.5a5 5 0 0 1 8.415 3.51A5 5 0 0 1 19.5 11.5L18 13"/><path d="m13 18-1.5 1.5a5 5 0 0 1-8.415-3.51A5 5 0 0 1 4.5 12.5L6 11"/><path d="m9 15 6-6"/></symbol>
+  <symbol id="luLink2" viewBox="0 0 24 24"><path d="M9 17H7A5 5 0 0 1 7 7h2"/><path d="M15 7h2a5 5 0 1 1 0 10h-2"/><line x1="8" x2="16" y1="12" y2="12"/></symbol>
+  <symbol id="luShieldCheck" viewBox="0 0 24 24"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/></symbol>
+  <symbol id="luShield" viewBox="0 0 24 24"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/></symbol>
+  <symbol id="luTriangleAlert" viewBox="0 0 24 24"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></symbol>
+  <symbol id="luInfo" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></symbol>
+  <symbol id="luMousePointer2" viewBox="0 0 24 24"><path d="M13.97 15.76a3 3 0 0 1 1.8-1.8l5.71-2.08a1 1 0 0 0-.1-1.8l-17-7a1 1 0 0 0-1.3 1.3l7 17a1 1 0 0 0 1.86-.04z"/></symbol>
+  <symbol id="luMousePointer" viewBox="0 0 24 24"><path d="M12.79 14.52a3 3 0 0 1 1.73-1.73l4.98-1.92a1 1 0 0 0-.13-1.8l-15-6a1 1 0 0 0-1.3 1.3l6 15a1 1 0 0 0 1.86-.01z"/><path d="M13.47 13.47 21 21"/></symbol>
+  <symbol id="luLayoutGrid" viewBox="0 0 24 24"><rect width="7" height="7" x="3" y="3" rx="1"/><rect width="7" height="7" x="14" y="3" rx="1"/><rect width="7" height="7" x="14" y="14" rx="1"/><rect width="7" height="7" x="3" y="14" rx="1"/></symbol>
+  <symbol id="luSearchX" viewBox="0 0 24 24"><path d="m13.5 8.5-5 5"/><path d="m8.5 8.5 5 5"/><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></symbol>
+  <symbol id="luRefreshCw" viewBox="0 0 24 24"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></symbol>
+  <symbol id="luAtSign" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-4 8"/></symbol>
+  <symbol id="luFolderPlus" viewBox="0 0 24 24"><path d="M12 10v6"/><path d="M9 13h6"/><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></symbol>
+  <symbol id="luCirclePlus" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M8 12h8"/><path d="M12 8v8"/></symbol>
+  <symbol id="luRadioTower" viewBox="0 0 24 24"><path d="M4.9 16.1C1 12.2 1 5.8 4.9 1.9"/><path d="M7.8 4.7a6.14 6.14 0 0 0-.8 7.5"/><circle cx="12" cy="9" r="2"/><path d="M16.2 4.8c2 2 2.26 5.11.8 7.47"/><path d="M19.1 1.9a9.96 9.96 0 0 1 0 14.1"/><path d="M9.5 18h5"/><path d="m8 22 4-11 4 11"/></symbol>
+  <symbol id="luCircleCheck" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m16 9-5.5 5.5L8 12"/></symbol>
+  <symbol id="luClapperboard" viewBox="0 0 24 24"><path d="m12.296 3.464 3.02 3.956"/><path d="M20.2 6 3 11l-.9-2.4c-.3-1.1.3-2.2 1.3-2.5l13.5-4c1.1-.3 2.2.3 2.5 1.3z"/><path d="M3 11h18v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="m6.18 5.276 3.1 3.899"/></symbol>
+  <symbol id="luAppWindow" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M14 4v4"/><path d="M18 4v4"/><path d="M2 8h20"/></symbol>
+  <symbol id="luHash" viewBox="0 0 24 24"><line x1="4" x2="20" y1="9" y2="9"/><line x1="4" x2="20" y1="15" y2="15"/><line x1="10" x2="8" y1="3" y2="21"/><line x1="16" x2="14" y1="3" y2="21"/></symbol>
+  <symbol id="luEarth" viewBox="0 0 24 24"><path d="M21.54 15H17a2 2 0 0 0-2 2v4.54"/><path d="M7 3.34V5a3 3 0 0 0 3 3 2 2 0 0 1 2 2c0 1.1.9 2 2 2a2 2 0 0 0 2-2c0-1.1.9-2 2-2h3.17"/><path d="M11 21.95V18a2 2 0 0 0-2-2 2 2 0 0 1-2-2v-1a2 2 0 0 0-2-2H2.05"/><circle cx="12" cy="12" r="10"/></symbol>
+  <symbol id="luKeyboard" viewBox="0 0 24 24"><path d="M10 8h.01"/><path d="M12 12h.01"/><path d="M14 8h.01"/><path d="M16 12h.01"/><path d="M18 8h.01"/><path d="M6 8h.01"/><path d="M7 16h10"/><path d="M8 12h.01"/><rect width="20" height="16" x="2" y="4" rx="2"/></symbol>
+  <symbol id="luZap" viewBox="0 0 24 24"><path d="M15.914 4a1.5 1.5 0 0 0-2.474-1.561l-9 9A1.5 1.5 0 0 0 5.5 14h4.002a.5.5 0 0 1 .471.666L8.086 20a1.5 1.5 0 0 0 2.475 1.56l9-9A1.5 1.5 0 0 0 18.5 10h-3.997a.5.5 0 0 1-.472-.667z"/></symbol>
+  <symbol id="luArrowRightLeft" viewBox="0 0 24 24"><path d="m16 3 4 4-4 4"/><path d="M20 7H4"/><path d="m8 21-4-4 4-4"/><path d="M4 17h16"/></symbol>
+  <symbol id="luSquareArrowOutUpRight" viewBox="0 0 24 24"><path d="M21 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h6"/><path d="m21 3-9 9"/><path d="M15 3h6v6"/></symbol>
+  <symbol id="luPanelsTopLeft" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M3 9h18"/><path d="M9 21V9"/></symbol>
+  <symbol id="luPanelTop" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M3 9h18"/></symbol>
+</svg>
+<main id="app">
+  <button class="veil" id="veil" aria-label="Закрыть меню" hidden></button>
+  <aside id="rail" class="sidebar">
+    <header class="brandrow"><button id="homeLogo" class="brand"><img src="stream/icon.svg" width="35" height="35" alt="">FrameRoom</button><button id="fold" class="ib" title="Свернуть меню"><svg class="icon" aria-hidden="true" width="19" height="19" viewBox="0 0 24 24"><use href="#luPanelLeftClose"/></svg></button></header>
+    <div class="side-scroll scroll">
+      <button class="quick" id="searchAll"><svg class="icon" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24"><use href="#luSearch"/></svg><span>Поиск</span><kbd>Ctrl K</kbd></button>
+      <nav class="navtop" id="nav">
+        <button class="navrow selected" id="tabCast" data-page="cast"><svg class="icon" aria-hidden="true" width="21" height="21" viewBox="0 0 24 24"><use href="#luRadio"/></svg>Трансляции <span class="number" id="rBadge">0</span></button>
+        <button class="navrow" id="tabPeople" data-page="people"><svg class="icon" aria-hidden="true" width="21" height="21" viewBox="0 0 24 24"><use href="#luUsersRound"/></svg>Друзья<span class="number accent-bg" id="pBadge" hidden></span></button>
+      </nav>
+      <div class="side-title"><button data-page="rooms" id="tabRooms">Мои комнаты</button><button class="ib" id="railPlus" title="Создать комнату"><svg class="icon" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24"><use href="#luPlus"/></svg></button></div>
+      <div class="group-list" id="railRooms"></div>
+      <div id="railFriendsWrap">
+        <div class="side-title"><span id="railOnline">Друзья в сети</span><button class="ib" data-add title="Добавить друга"><svg class="icon" aria-hidden="true" width="17" height="17" viewBox="0 0 24 24"><use href="#luUserRoundPlus"/></svg></button></div>
+        <div class="buddies" id="railOnlineList"></div>
+      </div>
     </div>
     <div class="railEnd">
-      <button id="safeBtn" aria-label="Безопасность"><svg><use href="#shieldIcon"/></svg>Безопасность<i id="safeDot" hidden></i></button>
-      <button id="updatesButton" title="Проверить обновления" aria-label="Проверить обновления" hidden><svg viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 14v4a3 3 0 0 0 3 3h10a3 3 0 0 0 3-3v-4"/></svg><span id="updatesText">Обновления</span></button>
-      <button id="keys"><svg><use href="#kbdIcon"/></svg>Горячие клавиши</button>
-      <button id="help"><svg><use href="#infoIcon"/></svg>Справка</button>
-      <button id="meBtn"><span class="myAvatar"><span id="userLetter"><svg><use href="#dotUser"/></svg></span><i id="dot"></i></span><span class="meBlock"><b id="meName">Гость</b><small id="meStatus">Создать профиль</small></span><svg><use href="#settingsIcon"/></svg></button>
+      <button class="navrow" id="safeBtn"><svg class="icon" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24"><use href="#luShieldCheck"/></svg>Безопасность<i id="safeDot" hidden></i></button>
+      <button class="navrow" id="updatesButton" title="Проверить обновления" hidden><svg class="icon" aria-hidden="true" width="17" height="17" viewBox="0 0 24 24"><use href="#luRefreshCw"/></svg><span id="updatesText">Обновления</span></button>
     </div>
+    <footer class="profile">
+      <button class="identity" id="meBtn"><span id="mePic" class="avatar av40"><img alt="" src="stream/assets/face-3.webp"><i class="status" id="dot"></i></span><span><b id="meName">Гость</b><small id="meStatus">Создать профиль</small></span></button>
+      <button class="ib" id="prefsBtn" title="Настройки"><svg class="icon" aria-hidden="true" width="21" height="21" viewBox="0 0 24 24"><use href="#luSettings"/></svg></button>
+    </footer>
   </aside>
-  <header>
-    <h1 id="pageTitle">Студия</h1>
-    <button id="status" title="Вернуться в студию"><i></i><span id="statusText">Не в эфире</span></button>
-    <div class="headerTools">
-      <button id="audienceBtn" title="Зрители и запросы на вход" class="topAction" hidden><svg><use href="#peopleIcon"/></svg><span>Зрители</span><b id="headCount">0</b></button>
-      <button id="panic" class="panic" hidden title="Экстренная остановка · Ctrl + Shift + F10" aria-label="Экстренная остановка"><svg><use href="#stop"/></svg>Стоп</button>
-      <button id="mini" class="ghost" title="Пульт поверх окон" hidden><svg><use href="#pip"/></svg>Мини-пульт</button>
-      <button id="topAdd" class="topAction"><svg><use href="#plusUser"/></svg><span>Добавить друга</span></button>
-      <button id="bell" class="round" aria-label="Уведомления" title="Уведомления" aria-expanded="false"><svg><use href="#bellIcon"/></svg><i hidden id="bellDot"></i></button>
-    </div>
+  <header class="topbar">
+    <button class="ib open-side" id="unfold" title="Открыть меню"><svg class="icon" aria-hidden="true" width="19" height="19" viewBox="0 0 24 24"><use href="#luPanelLeftOpen"/></svg></button>
+    <div class="crumbs" id="crumb" hidden><button class="crumb-group" data-page="cast" id="backCrumb">Трансляции</button><svg class="icon" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24"><use href="#luChevronRight"/></svg></div>
+    <h1 id="pageTitle" class="truncate">Трансляции</h1>
+    <div class="grow"></div>
+    <button class="ib" id="bell" title="Уведомления" aria-label="Уведомления" aria-expanded="false"><svg><use href="#bellIcon"/></svg><i hidden id="bellDot"></i></button>
+    <button class="btn quiet site-action" id="showWeb" data-start="browser"><svg class="icon" aria-hidden="true" width="19" height="19" viewBox="0 0 24 24"><use href="#luGlobe"/></svg><span>Показать сайт</span></button>
+    <button class="btn primary" id="showDisplay" data-start="window"><svg class="icon" aria-hidden="true" width="20" height="20" viewBox="0 0 24 24"><use href="#luScreenShare"/></svg><span>Показать экран</span></button>
+    <button class="btn quiet" id="status" hidden><svg class="icon" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24"><use href="#luRadio"/></svg><span id="statusText">В эфире</span></button>
+    <button class="btn quiet" id="adjust" hidden><svg class="icon" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24"><use href="#luSettings2"/></svg><span>Настроить показ</span></button>
+    <button class="btn halt" id="panic" title="Экстренная остановка · Ctrl + Shift + F10" hidden><svg class="icon" aria-hidden="true" width="19" height="19" viewBox="0 0 24 24"><use href="#luScreenShareOff"/></svg><span>Остановить показ</span></button>
     <aside id="inbox" hidden class="social">
       <div class="inboxHead"><h3>Уведомления</h3><button class="round" id="closeInbox" aria-label="Закрыть"><svg><use href="#closeIcon"/></svg></button></div>
       <div id="inboxItems"></div>
       <button id="notifyMe">Включить уведомления</button>
     </aside>
   </header>
-  <aside class="social" id="signup" hidden>
-    <article class="card createBox">
-      <div class="circleMark"><svg><use href="#peopleIcon"/></svg></div>
-      <h2>Смотрите вместе</h2>
-      <p>Придумайте имя. Приложение создаст личный код, по которому друзья смогут добавить вас один раз.</p>
+  <section class="catalog scroll" id="roomPage">
+    <div class="catalog-inner">
+      <div class="section-title"><h2 id="feedTitle">Начать показ</h2></div>
+      <div class="live-grid" id="visiting"></div>
+      <div class="section-title" id="roomsHeading"><h2>Мои комнаты</h2><button class="add-link" id="createRoom"><svg class="icon" aria-hidden="true" width="17" height="17" viewBox="0 0 24 24"><use href="#luPlus"/></svg>Создать комнату</button></div>
+      <div class="room-list" id="owned"></div>
+    </div>
+  </section>
+  <section class="catalog scroll" id="peoplePage" hidden>
+    <div class="catalog-inner friends">
+      <div class="section-title"><h2>Мои друзья</h2><button class="add-link" data-add><svg class="icon" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24"><use href="#luUserRoundPlus"/></svg>Добавить друга</button></div>
+      <div class="friends-head">
+        <div class="seg" id="friendTabs"><button data-filter="all" class="on">Все<span id="allFriends"></span></button><button data-filter="online">В сети<span id="onlineFriends"></span></button><button data-filter="pending">Заявки<span id="pendingFriends"></span></button></div>
+        <label class="field"><svg class="icon" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24"><use href="#luSearch"/></svg><input id="friendQuery" placeholder="Найти друга" type="search" autocomplete="off"></label>
+      </div>
+      <div id="friendList"></div>
+      <div id="peopleEmpty" class="empty-result" hidden></div>
+    </div>
+  </section>
+  <section class="stage scroll" id="channel" hidden>
+    <div class="stage-inner"><div class="stage-media"><div class="no-stream">
+      <div id="channelArt" class="idle-icon"><svg class="icon" aria-hidden="true" width="40" height="40" viewBox="0 0 24 24"><use href="#luMonitorPlay"/></svg></div>
+      <h2 id="channelTitle">В комнате пока нет трансляций</h2><p id="channelDesc"></p>
+      <div class="start-tools"><button class="btn quiet site-action" data-start="browser"><svg class="icon" aria-hidden="true" width="19" height="19" viewBox="0 0 24 24"><use href="#luGlobe"/></svg>Показать сайт</button><button class="btn primary" data-start="window"><svg class="icon" aria-hidden="true" width="19" height="19" viewBox="0 0 24 24"><use href="#luScreenShare"/></svg>Показать экран</button></div>
+      <button id="manageRoom" class="change"><svg class="icon" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24"><use href="#luSettings"/></svg>Настроить комнату</button>
+    </div></div></div>
+  </section>
+  <section id="studio" class="stage scroll" hidden>
+    <div class="stage-inner">
+      <div class="stage-media" id="liveSlot"></div>
+      <div class="stream-info">
+        <button class="identity" id="ownProfile"><span id="ownAvatar"></span><span><b id="castLabel"></b><small id="castDetail"></small></span></button>
+        <div class="grow"></div>
+        <button id="audienceBtn" class="watchers" title="Зрители и запросы на вход" hidden><span class="avatar-stack" id="liveAvatars"></span><span id="audienceCaption">Зрители</span><b id="headCount">0</b></button>
+        <i class="vert"></i><button class="btn invite" id="inviteMore"><svg class="icon" aria-hidden="true" width="19" height="19" viewBox="0 0 24 24"><use href="#luUserRoundPlus"/></svg><span>Пригласить</span></button>
+      </div>
+    </div>
+  </section>
+  <section id="watchSlot" class="stage scroll" hidden>
+    <div class="stage-inner">
+      <div class="stage-media" id="watchMedia"></div>
+      <div class="stream-info">
+        <button class="identity" id="hostIdentity" data-op="person"></button>
+        <div class="grow"></div>
+        <span id="viewerTotal"></span><i class="vert"></i>
+        <button class="btn quiet" id="exitWatch" hidden><svg><use href="#luArrowLeft"/></svg>Выйти из эфира</button>
+      </div>
+    </div>
+  </section>
+  <aside class="social" id="flash" role="status" hidden><div><b id="flashHead"></b><p id="flashText"></p></div><button class="green" id="flashAction" hidden></button><button id="dismissFlash" aria-label="Скрыть уведомление">×</button></aside>
+</main>
+<dialog class="sheet" id="signup">
+  <div class="sheet-heading"><h2>Создать профиль</h2><div class="grow"></div><button class="ib" data-close aria-label="Закрыть">×</button></div>
+  <div class="sheet-content"><p>Выберите аватар и имя. У вас появится личный код, по которому друзья смогут добавить вас в FrameRoom.</p>
+    <div class="avaGrid" id="newFaces"></div>
       <form id="makeUser"><input id="nick" maxlength="24" placeholder="Ваше имя" aria-label="Ваше имя" autocomplete="off" required><button class="green" id="createUser">Создать профиль</button></form>
       <small>Профиль хранится в этом браузере на ПК. Если удалить данные сайта или сменить браузер, код изменится. При прямом соединении вашему собеседнику может быть виден IP-адрес.</small>
       <p role="alert" id="signupError" hidden></p>
-    </article>
-  </aside>
-  <section class="social" id="roomPage" hidden>
-    <div class="socialTop"><div><h2>Комнаты</h2><p>Создайте комнату для просмотра или присоединитесь к друзьям.</p></div><button class="green" id="createRoom"><svg><use href="#plusIcon"/></svg>Создать комнату</button></div>
-    <div id="visits" hidden><h3>Приглашения и открытые эфиры</h3><div class="roomGrid" id="visiting"></div></div>
-    <h3>Мои комнаты</h3><div class="roomGrid" id="owned"></div>
-    <div id="noOffers" class="empty">Когда друзья запустят эфир, здесь появятся их комнаты и приглашения.</div>
-  </section>
-  <section class="social" id="peoplePage" hidden>
-    <div class="socialTop"><div><h2>Друзья</h2><p id="availability">Подключаемся…</p></div><button id="quickAlerts" class="subBtn"><svg><use href="#bellIcon"/></svg>Уведомления</button></div>
-    <div class="friendGrid">
+  </div>
+</dialog>
+<dialog class="sheet" id="addFriendBox">
+  <div class="sheet-heading"><h2>Добавить друга</h2><div class="grow"></div><button data-close class="ib" aria-label="Закрыть">×</button></div>
+  <div class="sheet-content">
       <article class="card codeBox"><h3><svg><use href="#copyIcon"/></svg>Мой код</h3><p>Отправьте этот код другу в личном сообщении один раз.</p>
         <button id="myCode" title="Скопировать код"><span id="codeText"></span><svg><use href="#copyIcon"/></svg></button>
       </article>
       <article class="card codeBox"><h3><svg><use href="#plusUser"/></svg>Добавить друга</h3><p>Вставьте код из его профиля.</p>
         <form id="addForm"><input id="friendCode" aria-label="Код друга" autocomplete="off" maxlength="65" placeholder="Код друга" required><button class="green" id="sendReq">Добавить</button></form>
       </article>
-    </div>
-    <div id="pendingPanel" hidden><h3>Заявки</h3><div id="requestList" class="peopleList"></div></div>
-    <h3 id="friendsCount">Мои друзья</h3><div id="friendList" class="peopleList"></div>
-  </section>
-  <aside class="social" id="flash" role="status" hidden><div><b id="flashHead"></b><p id="flashText"></p></div><button class="green" id="flashAction" hidden></button><button id="dismissFlash" aria-label="Скрыть уведомление">×</button></aside>
+  </div>
+</dialog>
   <dialog class="social" id="editRoom">
     <form id="roomForm">
       <h2 id="roomFormTitle">Новая комната</h2>
       <label>Название<input id="roomName" required maxlength="32" autocomplete="off" placeholder="Например, Вечер кино"></label>
       <fieldset class="artOptions"><legend>Обложка комнаты</legend>
-<label><input type="radio" name="theme" value="sunset" aria-label="Горы"><span class="miniArt"></span></label>
-<label><input type="radio" name="theme" value="city" aria-label="Город"><span class="miniArt"><svg><use href="#skyline"/></svg></span></label>
-<label><input type="radio" name="theme" value="planet" aria-label="Космос"><span class="miniArt"><svg><use href="#orbit"/></svg></span></label>
+<label><input type="radio" name="theme" value="sunset" aria-label="Кино"><span class="miniArt"></span></label>
+<label><input type="radio" name="theme" value="city" aria-label="Гонки"><span class="miniArt"><svg><use href="#skyline"/></svg></span></label>
+<label><input type="radio" name="theme" value="planet" aria-label="Ночь"><span class="miniArt"><svg><use href="#orbit"/></svg></span></label>
 </fieldset><label>Кто может войти<select id="access"><option value="private">Только приглашённые</option><option value="open">Все мои друзья</option></select></label>
       <p id="roomHint">Приглашения можно отправить после начала показа.</p>
       <div class="socialRow"><button type="button" id="deleteRoom" class="danger" title="Удалить комнату" aria-label="Удалить комнату" hidden><svg><use href="#trashIcon"/></svg></button><button id="cancelRoom" type="button">Отмена</button><button class="green" id="saveRoom">Сохранить</button></div>
@@ -174,48 +307,121 @@
   </dialog>
   <dialog class="social" id="profileBox">
     <h2>Мой профиль</h2>
-    <form id="renameForm">
+    <form id="renameForm"><div class="avaGrid" id="editFaces"></div>
       <label>Имя<input id="editName" maxlength="24" autocomplete="off" required></label>
       <p>Профиль и список друзей хранятся на этом компьютере в текущем профиле браузера. Используйте один и тот же запускатель.</p>
       <div class="socialRow"><button type="button" id="cancelName">Закрыть</button><button class="green" id="rename">Сохранить</button></div>
     </form>
   </dialog>
   <dialog class="social" id="confirmSocial"><h2 id="confirmTitle"></h2><p id="confirmText"></p><div class="socialRow"><button id="confirmNo">Отмена</button><button class="danger" id="confirmYes">Удалить</button></div></dialog>
-  <div class="layout" id="studio">
-    <section class="stage card" aria-label="Источник видео">
-      <div id="preview">
+<dialog id="prefsBox" class="sheet">
+  <div class="sheet-heading"><h2>Настройки</h2><div class="grow"></div><button data-close class="ib" aria-label="Закрыть">×</button></div>
+  <div class="sheet-content menuRows">
+    <button data-go="meBtn"><svg class="icon" aria-hidden="true" width="20" height="20" viewBox="0 0 24 24"><use href="#luUserRound"/></svg>Мой профиль</button>
+    <button data-go="safeBtn"><svg class="icon" aria-hidden="true" width="20" height="20" viewBox="0 0 24 24"><use href="#luShieldCheck"/></svg>Безопасность и PIN</button>
+    <button data-go="qualityBtn"><svg class="icon" aria-hidden="true" width="20" height="20" viewBox="0 0 24 24"><use href="#luSettings2"/></svg>Качество трансляции</button>
+    <button id="keys"><svg class="icon" aria-hidden="true" width="20" height="20" viewBox="0 0 24 24"><use href="#luKeyboard"/></svg>Горячие клавиши</button>
+    <button id="playerInfo"><svg class="icon" aria-hidden="true" width="20" height="20" viewBox="0 0 24 24"><use href="#luGlobe"/></svg>Плеер по ссылке</button>
+    <button data-go="updatesButton" id="goUpdates"><svg class="icon" aria-hidden="true" width="20" height="20" viewBox="0 0 24 24"><use href="#luRefreshCw"/></svg>Проверить обновления</button>
+    <button id="help"><svg class="icon" aria-hidden="true" width="20" height="20" viewBox="0 0 24 24"><use href="#luInfo"/></svg>Справка</button>
+    <small>FrameRoom · Предпросмотр дизайна</small>
+  </div>
+</dialog>
+<dialog class="sheet" id="personBox">
+  <div class="sheet-heading"><h2 id="personName"></h2><button type="button" class="ib" data-close aria-label="Закрыть">×</button></div>
+  <div id="personInfo"></div><div id="personActions" class="profile-buttons"></div>
+</dialog>
+<dialog id="findBox" class="sheet">
+  <div class="sheet-heading"><h2>Поиск</h2><div class="grow"></div><button class="ib" data-close aria-label="Закрыть">×</button></div>
+  <div class="sheet-content"><label class="field"><svg class="icon" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24"><use href="#luSearch"/></svg><input type="search" id="find" autocomplete="off" placeholder="Друзья и комнаты"></label><div class="scroll" id="results"></div></div>
+</dialog>
+<dialog id="who" class="sheet">
+  <div class="sheet-heading"><h2 id="whoTitle">Кто увидит показ</h2><div class="grow"></div><button class="ib" data-close aria-label="Закрыть">×</button></div>
+  <div class="sheet-content">
+    <div class="seg" id="whoTabs"><button data-kindtab="friends"><svg class="icon" aria-hidden="true" width="17" height="17" viewBox="0 0 24 24"><use href="#luUsersRound"/></svg>Друзья</button><button data-kindtab="rooms"><svg class="icon" aria-hidden="true" width="17" height="17" viewBox="0 0 24 24"><use href="#luMonitorPlay"/></svg>Комнаты</button><button data-kindtab="link"><svg class="icon" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24"><use href="#luLink"/></svg>Ссылка</button></div>
+    <label class="field"><svg class="icon" aria-hidden="true" width="17" height="17" viewBox="0 0 24 24"><use href="#luSearch"/></svg><input id="whoFilter" type="search" placeholder="Найти друга" autocomplete="off"></label>
+    <div id="choices" class="scroll"></div>
+    <div id="whoHint"></div>
+  </div>
+  <div class="sheet-foot"><button class="btn cancelbtn" data-close>Отмена</button><button id="whoNext" class="btn primary">Выбрать</button></div>
+</dialog>
+<dialog class="sheet share-sheet" id="shareSheet">
+  <div class="sheet-heading"><h2 id="shareTitle">Показать экран</h2><div class="grow"></div><button id="cancelX" class="ib" aria-label="Закрыть">×</button></div>
+  <div class="sheet-content scroll">
+    <button class="destination" id="dest"></button>
+    <div class="source-tabs" id="modes">
+      <button id="useWindow" data-kind="window"><svg class="icon" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24"><use href="#luAppWindow"/></svg>Окно</button>
+      <button id="useScreen" data-kind="monitor"><svg class="icon" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24"><use href="#luMonitor"/></svg>Весь экран</button>
+      <button id="useTab" data-kind="browser"><svg class="icon" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24"><use href="#luGlobe"/></svg>Сайт</button>
+    </div>
+    <form id="webForm" hidden><label class="field"><svg class="icon" aria-hidden="true" width="17" height="17" viewBox="0 0 24 24"><use href="#luLink"/></svg><input id="webURL" type="text" autocomplete="off" placeholder="Адрес сайта или выберите открытую вкладку"></label><button class="btn quiet" title="Открыть в браузере">Открыть <svg class="icon" aria-hidden="true" width="15" height="15" viewBox="0 0 24 24"><use href="#luSquareArrowOutUpRight"/></svg></button></form>
+    <div id="previewSlot">
+      <div id="preview" class="player">
         <video id="video" autoplay muted playsinline disablepictureinpicture hidden></video>
         <div id="splash" role="button" aria-label="Выбрать источник" tabindex="0">
-          <img id="screenArt" src="stream/studio.svg" alt="">
-          <div class="artTag"><i></i>Предпросмотр</div>
-          <div class="artCaption"><h2 id="splashTitle">Весь экран</h2>
-          <p id="splashText">Выберите один из подключённых мониторов.</p></div>
+          <img id="screenArt" src="stream/assets/race.webp" alt="">
+          <div class="artCaption"><span id="sourceGlyph"></span><h2 id="splashTitle"></h2><p id="splashText"></p></div>
         </div>
-        <div class="tag" id="previewTag" hidden>Предпросмотр</div>
-        <div id="cover" hidden><svg><use id="coverIcon" href="#pause"/></svg><h2 id="coverTitle"></h2><p id="coverText"></p></div>
-        <button id="hidePreview" aria-label="Скрыть предпросмотр" hidden><svg><use id="hideIcon" href="#hide"/></svg></button>
+        <div class="shade"></div>
+        <div class="onair"><span class="live-pill" id="castPill"><i></i><span id="liveText">ВЫ В ЭФИРЕ</span></span><span class="timer" id="previewTag" hidden></span></div>
+        <button id="liveAudience" class="views" title="Управлять зрителями"><svg class="icon" aria-hidden="true" width="17" height="17" viewBox="0 0 24 24"><use href="#luEye"/></svg><span id="viewers">0</span></button>
+        <div id="cover" class="paused-overlay" hidden><svg><use id="coverIcon" href="#pause"/></svg><h2 id="coverTitle"></h2><p id="coverText"></p><button class="btn quiet" id="reveal">Продолжить</button></div>
+        <div class="player-controls" id="broadcastControls">
+          <button id="secondary" class="ib pausebtn"><svg><use id="secondaryIcon" href="#pause"/></svg><span id="secondaryText" class="sr"></span></button>
+          <button class="ib" id="liveSwap" title="Сменить источник"><svg class="icon" aria-hidden="true" width="17" height="17" viewBox="0 0 24 24"><use href="#luArrowRightLeft"/></svg><span>Сменить источник</span></button>
+          <button class="ib" id="liveSound" title="Звук источника"><svg><use id="liveSpeaker" href="#volume"/></svg></button>
+          <div class="grow"></div>
+          <button id="stats" title="Фактическое качество у каждого зрителя" class="ib quality"><span class="bars"><i></i><i></i><i></i><i></i></span><span id="liveQuality"></span></button>
+          <button id="hidePreview" class="ib" aria-label="Скрыть предпросмотр" hidden><svg><use id="hideIcon" href="#hide"/></svg></button>
+          <button class="ib" data-go="qualityBtn" title="Параметры показа"><svg class="icon" aria-hidden="true" width="20" height="20" viewBox="0 0 24 24"><use href="#luSettings"/></svg></button>
+          <button id="mini" class="ib" title="Мини-пульт" hidden><svg class="icon" aria-hidden="true" width="21" height="21" viewBox="0 0 24 24"><use href="#luPictureInPicture2"/></svg></button>
+          <button id="liveFull" class="ib" title="На весь экран"><svg class="icon" aria-hidden="true" width="19" height="19" viewBox="0 0 24 24"><use href="#luMaximize"/></svg></button>
+        </div>
       </div>
-      <div id="modes" class="modes" role="group" aria-label="Что показывать">
-        <button id="useScreen" data-kind="monitor" aria-pressed="true"><svg><use href="#monitor"/></svg>Весь экран</button>
-        <button id="useWindow" data-kind="window" aria-pressed="false"><svg><use href="#window"/></svg>Окно</button>
-        <button id="useTab" data-kind="browser" aria-pressed="false"><svg><use href="#browser"/></svg>Вкладка</button>
-      </div>
+    </div>
       <div id="picked" hidden>
         <div><svg><use id="sourceIcon" href="#window"/></svg><strong id="size"></strong></div>
         <button class="text" id="cropBtn" title="Выделить часть изображения"><svg><use href="#crop"/></svg><span id="cropLabel">Область</span></button>
         <button id="swapSource" class="text"><svg><use href="#swap"/></svg>Сменить источник</button>
       </div>
+    <div id="audioslot">
       <div class="source">
         <button class="text" id="sound" disabled><svg><use id="soundIcon" href="#mute"/></svg><span id="soundText">Звук источника</span></button>
         <meter id="meter" min="0" max="100" value="0" aria-label="Уровень звука" hidden></meter>
         <p id="soundHint">Выбирается в Chrome</p>
         <label id="gainLabel" hidden><input type="range" min="0" max="100" step="1" value="100" id="gain" aria-label="Громкость у зрителя"><output id="level" for="gain">100%</output></label>
       </div>
-      <div id="instructions" aria-live="polite"><svg><use href="#infoIcon"/></svg><h3 id="nextTitle"></h3><p id="nextDetail"></p></div>
-    </section>
-    <section class="panel card" aria-label="Настройки показа">
-      <div class="panelHeading"><svg><use href="#tuneIcon"/></svg>Настройки эфира</div>
-      <label class="target" id="targetLine"><span>Доступ к эфиру</span><span class="selectWrap"><svg><use id="targetIcon" href="#link"/></svg><select id="target" aria-label="Доступ к эфиру"><option value="link">По ссылке</option><option value="create">Создать комнату</option></select><svg><use href="#downIcon"/></svg></span></label>
+    </div>
+    <p class="notice" id="captureHint"></p>
+    <div class="sourcePrefs">
+      <label>Качество <select id="quickQuality" aria-label="Качество">
+        <option value="720-30">720p · 30 FPS</option><option value="720-60">720p · 60 FPS</option>
+        <option value="1080-30">1080p · 30 FPS</option><option value="1080-60">1080p · 60 FPS</option>
+        <option value="1440-30">1440p · 30 FPS</option><option value="1440-60">1440p · 60 FPS</option>
+      </select></label>
+      <button class="ib" id="qualityBtn" title="Подробные настройки"><svg class="icon" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24"><use href="#luSettings2"/></svg></button>
+      <div class="grow"></div>
+      <label id="sourceAudioLabel"><span id="audioLabel">Звук окна</span><input type="checkbox" role="switch" id="sourceAudio"></label>
+    </div>
+    <p id="alert" role="alert" hidden></p>
+  </div>
+  <div class="sheet-foot">
+    <small class="private"><svg class="icon" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24"><use href="#luShieldCheck"/></svg><span id="scopeHint"></span></small><div class="grow"></div>
+    <button class="btn cancelbtn" id="end"><span id="endText">Отмена</span></button>
+    <button class="btn primary" id="primary"><svg><use id="primaryIcon" href="#arrow"/></svg><span id="primaryText">Выбрать окно</span></button>
+  </div>
+</dialog>
+<dialog class="sheet" id="switchSheet">
+  <div class="sheet-heading"><h2>Сменить источник</h2><div class="grow"></div><button data-close class="ib" aria-label="Закрыть">×</button></div>
+  <div class="sheet-content"><p>Сначала выберите новый источник и проверьте изображение. Зрители увидят его после подтверждения.</p>
+    <label class="low">Звук нового источника<input type="checkbox" id="switchAudio" role="switch"></label>
+    <div class="source-tabs"><button data-swap="window">Окно</button><button data-swap="monitor">Весь экран</button><button data-swap="browser">Сайт</button></div>
+  </div>
+</dialog>
+<dialog id="qualityBox" class="sheet">
+  <div class="sheet-heading"><h2>Настроить показ</h2><div class="grow"></div><button data-close class="ib" aria-label="Закрыть">×</button></div>
+  <div class="sheet-content">
+    <div id="soundSlot"></div>
       <fieldset id="options">
         <legend>Качество видео</legend>
         <div class="switch quality">
@@ -231,33 +437,11 @@
         <label class="low" title="Уменьшать нагрузку при потерях и восстанавливать качество после стабилизации"><svg><use href="#adaptiveIcon"/></svg><span id="autoLabel">Автокачество</span><input type="checkbox" id="adaptive" checked role="switch"></label>
         <label class="low" title="Работает со следующего запуска показа"><svg><use href="#bolt"/></svg>Минимальная задержка<input type="checkbox" id="fast" checked role="switch"></label>
       </fieldset>
-      <p id="alert" role="alert" hidden></p>
-      <div id="actions">
-        <button class="main" id="primary"><span id="primaryText">Выбрать экран</span><svg><use id="primaryIcon" href="#arrow"/></svg></button>
-        <div class="row" id="more" hidden>
-          <button id="secondary"><svg><use id="secondaryIcon" href="#pause"/></svg><span id="secondaryText">Пауза</span></button>
-          <button id="end"><svg><use href="#stop"/></svg><span id="endText">Завершить</span></button>
-        </div>
-      </div>
-    </section>
+    <p id="privacy"></p>
   </div>
-  <footer>
-    <div id="studioExtra">
-      <div id="welcomeBar"><div class="friendsArt" aria-hidden="true"><svg><use href="#peopleIcon"/></svg></div>
-      <div><b id="introTitle">Смотрите вместе</b><p id="introDetail">Создайте профиль, чтобы приглашать друзей без ссылок.</p></div>
-      <button id="introAction">Создать профиль<svg><use href="#arrow"/></svg></button></div>
-      <div class="metrics" id="metrics" hidden aria-label="Статистика исходящего видео">
-        <div><svg><use href="#peopleIcon"/></svg><span>Зрители</span><b id="viewers">0</b></div>
-        <div><svg><use href="#qualityIcon"/></svg><span>Разрешение</span><b id="outSize">—</b></div>
-        <div><svg><use href="#pulseIcon"/></svg><span>Пинг</span><b id="ping">—</b></div>
-        <div><svg><use href="#fpsIcon"/></svg><span>Кадр/с</span><b id="outFps">—</b></div>
-        <div><svg><use href="#list"/></svg><span>Мбит/с</span><b id="outBitrate">—</b></div>
-        <button id="stats" class="ghost" aria-label="Статистика зрителей" title="Статистика по зрителям" hidden><svg><use href="#list"/></svg></button>
-      </div>
-
-    </div>
-    <div class="footerLine"><svg><use href="#lock"/></svg><div id="privacy"></div><button class="text" id="playerInfo"><svg><use href="#go"/></svg>Плеер по ссылке</button></div>
-  </footer>
+  <div class="sheet-foot"><button class="btn quiet" id="replaceBtn">Сменить источник</button><button data-close class="btn primary">Готово</button></div>
+</dialog>
+<div hidden aria-hidden="true"><div id="targetLine"><select id="target"></select></div><span id="nextTitle"></span><span id="nextDetail"></span><span id="welcomeBar"></span><span id="more"></span></div>
   <dialog id="keysHelp">
     <h2>Горячие клавиши</h2>
     <p>В окне студии и мини-пульта</p>
@@ -282,7 +466,7 @@
   </dialog>
   <dialog id="info">
     <h2>Управление показом</h2>
-    <p>Для показа без ссылок создайте профиль, добавьте друга по его коду и выберите комнату. После запуска нажмите «Пригласить друзей». В открытую комнату все добавленные друзья могут войти сами. Оставьте приложение запущенным для уведомлений.</p>
+    <p>В разделе «Друзья» нажмите «Добавить друга» и обменяйтесь кодами. Затем выберите «Показать экран» или «Показать сайт». Отметьте друзей для личного показа или выберите комнату. В комнате кнопка «Пригласить» доступна во время эфира. По умолчанию ведущий подтверждает каждый вход.</p>
     <div class="shortcuts"><span><kbd>P</kbd> Пауза</span><span><kbd>M</kbd> Звук</span><span><kbd>C</kbd> Копировать ссылку</span></div>
     <p id="globalInfo"></p>
     <p>Клавиши работают в активной панели и мини-пульте, включая русскую раскладку. При показе всего экрана пульт тоже может попасть в кадр.</p>
@@ -291,22 +475,24 @@
       <li>Нажмите «Область» перед запуском и выделите нужный фрагмент. Для смены области в эфире выберите источник заново, затем выделите другой фрагмент.</li>
       <li>Автокачество временно снижает нагрузку для отдельного зрителя. Выбранное разрешение и частота задают верхнюю границу.</li>
       <li>Для iPhone выберите окно видео Riflesso X и нажмите в нём F11. Для фильма на ПК лучше выбрать вкладку со звуком.</li>
-      <li>Проверьте предпросмотр и нажмите «Начать показ». Показ по ссылке доступен при выключенном приватном режиме. Для него нажмите «Копировать для Discord» и вставьте её в личное сообщение. Зрителю лучше использовать Chrome или Edge.</li>
+      <li>Проверьте предпросмотр и нажмите «Начать показ». Показ по ссылке доступен при выключенном приватном режиме. Для него нажмите «Копировать ссылку» и вставьте её в личное сообщение. Зрителю лучше использовать Chrome или Edge.</li>
       <li>Если картинка замирает, не сворачивайте источник и попробуйте HD при 30 кадр/с. Качество можно менять на ходу. Режим задержки выбирается до начала показа.</li>
     </ol>
     <p>Микрофон и камера не используются. При передаче системного звука собеседник может услышать собственный голос. Для отдельного окна звук доступен, если его предлагает браузер. Защищённое видео может отображаться чёрным.</p>
-    <p>Видео передаётся через WebRTC с помощью VDO.Ninja. При прямом соединении собеседнику может быть виден ваш IP-адрес. Закрытие Discord не останавливает эфир. Используйте «Завершить».</p>
+    <p>Видео передаётся через WebRTC с помощью VDO.Ninja. При прямом соединении собеседнику может быть виден ваш IP-адрес. Закрытие Discord не останавливает эфир. Используйте «Остановить показ».</p>
     <button class="main" id="dismiss">Понятно</button>
   </dialog>
   <dialog id="details">
     <h2>Подключения зрителей</h2>
     <p>Отдельная строка для каждой подключённой вкладки. На панели показаны разрешение, частота кадров и пинг первого зрителя. Скорость отправки видео указана суммарно. Пинг измеряет путь сигнала туда и обратно.</p>
-    <div id="rows"></div>
+    <div class="metrics" id="metrics">        <div><svg><use href="#qualityIcon"/></svg><span>Разрешение</span><b id="outSize">—</b></div>
+        <div><svg><use href="#pulseIcon"/></svg><span>Пинг</span><b id="ping">—</b></div>
+        <div><svg><use href="#fpsIcon"/></svg><span>Кадр/с</span><b id="outFps">—</b></div>
+        <div><svg><use href="#list"/></svg><span>Мбит/с</span><b id="outBitrate">—</b></div></div><div id="rows"></div>
     <p>Если нет звука или изображения, попросите друга закрыть лишние вкладки и открыть ссылку в Chrome или Edge.</p>
     <button id="done" class="main">Закрыть</button>
   </dialog>
-</main>
-  <dialog id="safety" aria-labelledby="safetyTitle">
+<dialog id="safety" aria-labelledby="safetyTitle">
     <div class="safeTop"><span class="safeIcon"><svg><use href="#shieldIcon"/></svg></span>
       <div><h2 id="safetyTitle">Безопасность</h2><small id="pathLabel"></small></div>
       <button class="round" id="safeClose" aria-label="Закрыть"><svg><use href="#closeIcon"/></svg></button>

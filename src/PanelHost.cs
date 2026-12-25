@@ -118,8 +118,9 @@ internal class PanelHost {
                     if(path=="session"||path=="hotkeys"){Events(client,s,path=="hotkeys");return;}
                     string file=path==""?"index.html":path;
                     if(file!="index.html"&&file!="player.html"&&file!="help.txt"&&!file.StartsWith("stream/",StringComparison.Ordinal))return;
-                    string type=file.EndsWith(".js")?"text/javascript":file.EndsWith(".css")?"text/css":file.EndsWith(".svg")?"image/svg+xml":file.EndsWith(".txt")?"text/plain":"text/html";
-                    Respond(s,type+"; charset=utf-8",Updates.Resource(file));
+                    string type=file.EndsWith(".js")?"text/javascript":file.EndsWith(".css")?"text/css":file.EndsWith(".svg")?"image/svg+xml":
+                        file.EndsWith(".woff2")?"font/woff2":file.EndsWith(".webp")?"image/webp":file.EndsWith(".txt")?"text/plain":"text/html";
+                    Respond(s,type.StartsWith("text/")?type+"; charset=utf-8":type,Updates.Resource(file));
                 }
             }
         } catch(IOException){} catch(SocketException){} catch(ObjectDisposedException){} catch(UnauthorizedAccessException){}
@@ -186,7 +187,7 @@ internal class PanelHost {
                 if(exe!=null)break;
             }
             if(exe==null)throw new FileNotFoundException();
-            var psi=new ProcessStartInfo(exe,"--app="+url+" --window-size=1160,930");
+            var psi=new ProcessStartInfo(exe,"--app="+url+" --window-size="+Math.Min(1440,Screen.PrimaryScreen.WorkingArea.Width)+","+Math.Min(936,Screen.PrimaryScreen.WorkingArea.Height));
             psi.UseShellExecute=false;psi.WorkingDirectory=AppDomain.CurrentDomain.BaseDirectory;Process.Start(psi);
 #endif
             }

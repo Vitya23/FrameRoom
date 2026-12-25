@@ -33,9 +33,14 @@ using System.Reflection;
         '/r:System.Web.Extensions.dll','/r:System.Windows.Forms.dll',
         "/out:$exe","/resource:$key,public.xml",'/resource:app/index.html,index.html',
         '/resource:app/player.html,player.html','/resource:app/help.txt,help.txt')
-    foreach ($file in 'icon.svg','studio.svg','panel.css','panel.js','watch.js','watch.css','social.css','circle.js',
+    foreach ($file in 'icon.svg','panel.css','lumo.css','desk.css','desk.js','panel.js','watch.js','watch.css','circle.js',
         'security.js','security.css','room-media.js','updates.js','updates.css','vdoninja-sdk.js','LICENSE-vdoninja.txt') {
         $opts += "/resource:app/stream/$file,stream/$file"
+    }
+    $assets = @('race.webp','film.webp','form.webp','night.webp','Onest-cyrillic.woff2',
+        'Onest-latin.woff2','Lucide.txt','Onest.txt') + (0..15 | ForEach-Object { "face-$_.webp" })
+    foreach ($file in $assets) {
+        $opts += "/resource:app/stream/assets/$file,stream/assets/$file"
     }
     if ($TestHost) { $opts += '/target:winexe','/define:TEST','tests\TestFeed.cs' }
     else { $opts += '/target:winexe' }

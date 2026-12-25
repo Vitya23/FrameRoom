@@ -25,7 +25,7 @@ async function run(){
     const wait=s=>page.waitForSelector(s);
     const visible=id=>page.locator('#'+id).isVisible();
     await page.goto(url);await click('tabPeople');
-    await fill('nick','Проверка');await click('createUser');await wait('#codeText');
+    await fill('nick','Проверка');await click('createUser');await wait('#meName:has-text("Проверка")');
     const code=await page.textContent('#codeText');
     assert.equal(code.length,35);
     await click('tabCast');

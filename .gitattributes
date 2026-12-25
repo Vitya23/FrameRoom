@@ -1,5 +1,7 @@
 * text=auto
 *.ico binary
+*.webp binary
+*.woff2 binary
 app/stream/vdoninja-sdk.js -text
 app/stream/LICENSE-vdoninja.txt -text
 app/player.html -text
