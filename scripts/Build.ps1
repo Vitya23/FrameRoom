@@ -44,7 +44,7 @@ using System.Reflection;
     }
     if ($TestHost) { $opts += '/target:winexe','/define:TEST','tests\TestFeed.cs' }
     else { $opts += '/target:winexe' }
-    & $compiler @opts $meta 'src\PanelHost.cs' 'src\ProcessAudio.cs' 'src\Updates.cs'
+    & $compiler @opts $meta 'src\PanelHost.cs' 'src\ProcessAudio.cs' 'src\ScreenAudio.cs' 'src\Updates.cs'
     if ($LASTEXITCODE) { throw 'Compilation failed' }
     Write-Host "FrameRoom $version  $exe"
 } finally { Pop-Location }

@@ -22,6 +22,22 @@ try {
         if ($allowed -ne $sample[2]) {throw "Unexpected audio support for $($sample[0]).$($sample[1])"}
     }
     Write-Host 'Windows 10 22H2 build 19045.4046 audio eligibility boundary OK'
+    # The permanent rule covers all supported desktop Discord processes.
+    $audio = $asm.GetType('ProcessAudio')
+    $flags = [Reflection.BindingFlags]'NonPublic,Static'
+    $rules = $audio.GetMethod('BuildRules',$flags).Invoke($null,(,[string[]]@('Chrome','Player')))
+    foreach ($name in 'discord','DiscordPTB','DiscordCanary','vesktop','CHROME','Player') {
+        if (!$rules.Contains($name)) {throw "Missing audio exclusion $name"}
+    }
+    # Exclude the child of a call and a parent which would also capture it.
+    # Keep the sibling and independent player, without counting a child twice.
+    $parents = [Collections.Generic.Dictionary[int,int]]::new()
+    $parents[1]=0; $parents[2]=1; $parents[3]=2; $parents[4]=1; $parents[5]=4; $parents[6]=0
+    $playing = [Collections.Generic.HashSet[int]]::new([int[]](1,2,3,4,5,6))
+    $denied = [Collections.Generic.HashSet[int]]::new([int[]]@(2))
+    $roots = $audio.GetMethod('SelectRoots',$flags).Invoke($null,@($playing,$parents,$denied))
+    if (!$roots.SetEquals([int[]](4,6))) {throw 'Unexpected process audio selection'}
+    Write-Host 'Discord clients, saved names, child and parent isolation OK'
     $release = @{
         tag_name = 'v1.0.1'
         draft = $false

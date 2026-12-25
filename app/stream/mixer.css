@@ -80,14 +80,22 @@
 #qualityModeHint,#statsMode{margin:6px 0 10px;font-size:13px;line-height:1.4;color:var(--muted)}
 #statsMode{color:var(--accent);font-weight:600}
 #details #captureStats{font-size:14px;margin:0 0 10px;font-weight:600;color:inherit;font-variant-numeric:tabular-nums}
-#mixExcept .mix-example{margin:12px 0 18px}
-#mixExcept label{font-size:14px;font-weight:600}
-#mixExcept .mix-tools{margin:9px 0 13px}
-#mixExcept select{min-width:0;flex:1;height:42px;padding:0 13px;font:inherit;font-size:14px;border-radius:11px;border:1px solid var(--outline);background:var(--ctrl);color:var(--body);cursor:pointer;color-scheme:dark}
-#mixExcept select:focus-visible{outline:2px solid var(--accent)}
-#excludeHint{color:var(--body)}
+#discordRule{display:flex;align-items:center;gap:11px;margin:14px 0 10px;padding:11px 13px;color:var(--body);border-radius:13px;background:var(--ctrl)}
+#discordRule small{font-size:12px}
+#discordRule .mix-icon{background:var(--accent-bg);color:var(--accent)}
+.rule-pill{margin-left:auto;font-size:12px;font-weight:600;color:var(--accent)}
+#mixExcept .mix-tools{margin:12px 0 9px}
+#excludeRows{max-height:clamp(116px,32vh,278px);padding-right:4px}
+#excludeRows .mix-row{cursor:pointer;min-height:51px;padding-block:7px}
+#excludeRows .mix-copy{flex:1}
+#excludeRows .chosen-audio small{color:var(--accent)}
+#excludeRows .mix-empty{margin:14px 0}
+.rule-count{display:flex;align-items:center;gap:6px;justify-content:space-between;margin-top:11px;font-size:13px}
+#excludeReset{font-size:12.5px;min-height:25px;color:var(--accent)}
+#excludeReset:disabled{color:var(--muted)}
+@media(max-height:780px){#excludeRows{max-height:24vh}#discordRule{margin:8px 0;padding-block:7px}}
 #mixTabs:has(#mixExcludeTab:not([hidden])) button{font-size:13px;gap:6px;padding:8px 4px;white-space:nowrap}
-#autoWindowLabel{display:flex;align-items:center;gap:9px;white-space:nowrap}
+#screenAudioLabel,#autoWindowLabel{display:flex;align-items:center;gap:9px;white-space:nowrap}
 @media(max-width:500px){
  #mixTabs:has(#mixExcludeTab:not([hidden])) svg{display:none}
  #mixTabs:has(#mixExcludeTab:not([hidden])) button{font-size:12px}

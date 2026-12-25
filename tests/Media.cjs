@@ -22,7 +22,8 @@ async function run(){
     await p.route('https://**/*',r=>r.abort());
     await p.routeWebSocket('wss://**/*',s=>s.close());
     await p.route('**/audio-list',r=>r.fulfill({json:{supported:true,max:6,apps:[
-      {name:'Discord',key:'call',windows:1},{name:'chrome',key:'browser',windows:2}
+      {name:'Discord',key:'call',windows:1},{name:'chrome',key:'browser',windows:2},
+      {name:'FictionalPlayer',key:'movie',windows:1}
     ]}}));
     for(const route of ['stream','window','exclude'])await p.route('**/audio-'+route,r=>r.abort());
     await p.addInitScript(()=>{
@@ -35,7 +36,8 @@ async function run(){
           return Promise.resolve(Response.json({supported:true,apps:[app]}));
         }
         if(url==='./audio-stream'||url==='./audio-exclude'){
-          audioRequests.push([url,options.headers['X-Frame-Sources']]);
+          const keys=options.headers['X-Frame-Sources'];
+          audioRequests.push([url,url.endsWith('exclude')?JSON.parse(atob(keys)):keys]);
           const stream=new ReadableStream({start(controller){
             controller.enqueue(new Uint8Array([255,1,0,0]));
             window.endAudio=()=>{controller.enqueue(new Uint8Array([0,2,0,0]));controller.close();};
@@ -64,7 +66,7 @@ async function run(){
       }});
     });
     await p.goto(url);
-    await p.evaluate(()=>{
+    const intercept=()=>p.evaluate(()=>{
       const original=FrameMedia.Publisher.prototype.publish;
       FrameMedia.Publisher.prototype.publish=function(...args){
         window.publisher=this;return original.apply(this,args);
@@ -76,12 +78,25 @@ async function run(){
     await p.waitForSelector('#meName:has-text("Тест")');
     await click('tabCast');await click('showDisplay');await click('whoNext');
     await click('useScreen');await p.selectOption('#quickQuality','720-30');
+    assert(await p.isChecked('#screenAudio'));
+    const excluded=name=>p.getByRole('checkbox',{name:'Исключить '+name,exact:true});
+    await click('mixSetup');await p.waitForSelector('#discordRule');
+    await excluded('Google Chrome').check();await excluded('FictionalPlayer').check();
+    await click('mixApply');await click('end');
+    assert.deepEqual(await p.evaluate(()=>audioRequests),[]); // editing a list is not capture
+    await p.reload();await p.waitForSelector('#meName:has-text("Тест")');await intercept();
+    await click('tabCast');await click('showDisplay');await click('whoNext');await click('useScreen');
+    await click('mixSetup');await excluded('Google Chrome').waitFor();
+    assert(await excluded('Google Chrome').isChecked());assert(await excluded('FictionalPlayer').isChecked());
+    await click('excludeReset');await p.keyboard.press('Escape'); // draft changes discarded
     await click('primary');await p.waitForSelector('body[data-state=ready] #video');
+    const selected=['chrome','FictionalPlayer'];
+    assert.deepEqual(await p.evaluate(()=>audioRequests),[['./audio-exclude',selected]]);
     assert(await p.evaluate(()=>{
       const {opts,audio}=requests[0];
       return opts.audio===false&&opts.systemAudio==='exclude'&&opts.windowAudio==='exclude'&&audio.readyState==='ended';
     }));
-    await click('mixSetup');
+    await click('mixSetup');await p.click('[data-mix=apps]');
     for(const name of ['Discord','Google Chrome']){
       const box=p.getByRole('checkbox',{name});
       await box.check();assert(await p.isDisabled('#mixApply'));
@@ -132,13 +147,14 @@ async function run(){
     assert.equal(await p.evaluate(()=>JSON.parse(localStorage.getItem('show-friend.settings.v2')).auto),false);
     await p.evaluate(()=>viewer.disconnect());
 
-    // Screen-wide exclusion requires explicit confirmation. Losing the target
-    // must mute the stream instead of reusing any previous audio source.
+    // Restoring auto reuses stable names. A failed connection cannot
+    // revive the old audio or fall back to system loopback.
     await click('mixLive');await click('mixExcludeTab');
-    await wait(()=>document.getElementById('excludePick').value==='call');
-    assert.deepEqual(await p.evaluate(()=>audioRequests),[]);
+    await excluded('Google Chrome').waitFor();
+    assert(await excluded('Google Chrome').isChecked());
+    await excluded('FictionalPlayer').uncheck();
     await click('mixApply');await wait(()=>publisher.stream.getAudioTracks()[0].enabled);
-    assert.deepEqual(await p.evaluate(()=>audioRequests),[['./audio-exclude','call']]);
+    assert.deepEqual(await p.evaluate(()=>audioRequests.at(-1)),['./audio-exclude',['chrome']]);
     await p.evaluate(()=>endAudio());await wait(()=>!publisher.stream.getAudioTracks()[0].enabled);
     await click('mixLive');await click('mixExcludeTab');await click('mixApply');
     await wait(()=>publisher.stream.getAudioTracks()[0].enabled);
@@ -149,7 +165,7 @@ async function run(){
     };
     await windowPreview();await click('end');
     await wait(()=>publisher.stream.getAudioTracks()[0].enabled);
-    assert.deepEqual(await p.evaluate(()=>audioRequests.map(r=>r[1])),['call','call']);
+    assert.deepEqual(await p.evaluate(()=>audioRequests.map(r=>r[1])),[selected,['chrome'],['chrome']]);
     await windowPreview();await click('primary');
     await wait(()=>publisher.stream.getAudioTracks()[0].enabled);
     assert.deepEqual(await p.evaluate(()=>audioRequests.at(-1)),['./audio-stream','movie']);
@@ -157,7 +173,7 @@ async function run(){
     await p.evaluate(()=>window.fakeWindow='window:4174:0');
     await windowPreview();await click('primary');await wait(()=>document.body.dataset.state==='live');
     assert(!await p.evaluate(()=>publisher.stream.getAudioTracks()[0].enabled));
-    assert.equal(await p.evaluate(()=>audioRequests.length),3);
+    assert.equal(await p.evaluate(()=>audioRequests.length),4);
     await click('mixLive');
     const browserRow=p.getByRole('checkbox',{name:'Google Chrome'});
     await browserRow.waitFor();assert(await browserRow.isChecked());
@@ -166,7 +182,7 @@ async function run(){
     await p.evaluate(()=>window.fakeWindow='unknown');await windowPreview();
     await click('primary');await wait(()=>document.body.dataset.state==='live');
     assert(!await p.evaluate(()=>publisher.stream.getAudioTracks()[0].enabled));
-    assert.equal(await p.evaluate(()=>audioRequests.length),3);
+    assert.equal(await p.evaluate(()=>audioRequests.length),4);
     assert.deepEqual(errors,[]);
     console.log('Screen exclusion, window matching, switching, tab isolation, consent and manual WebRTC quality OK');
   }finally{await browser.close();}

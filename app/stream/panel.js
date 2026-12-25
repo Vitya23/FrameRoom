@@ -25,7 +25,7 @@
     finally { clearTimeout(t); }
   }
   const kinds = {
-    monitor:['Экран','Весь экран','Выберите один из подключённых мониторов.','Выбрать экран','Перед показом экрана','На экране будут видны уведомления. Выберите звук приложений отдельно в микшере.'],
+    monitor:['Экран','Весь экран','Выберите один из подключённых мониторов.','Выбрать экран','Перед показом экрана','На экране будут видны уведомления. Проверьте звук и исключения в микшере.'],
     window:['Окно','Окно приложения','Покажите игру, программу или экран iPhone.','Выбрать окно','Только одно приложение','В списке выберите окно с видео. Для iPhone разверните изображение в Riflesso X клавишей F11.'],
     browser:['Вкладка','Вкладка браузера','Для фильма или сайта со звуком вкладки.','Выбрать вкладку','Для совместного просмотра','Отметьте звук вкладки в окне выбора. Друг будет слышать фильм без системных звуков и разговора в Discord.']
   };
@@ -163,7 +163,7 @@
     const {height,fps}=prefs(),site=mode==='browser';
     $('quickQuality').value=height+'-'+fps;
     $('quickQuality').disabled=busy()||review;
-    $('autoWindow').disabled=$('sourceAudio').disabled=busy();
+    $('screenAudio').disabled=$('autoWindow').disabled=$('sourceAudio').disabled=busy();
     $('mixLive').disabled=$('mixSetup').disabled=$('mixEdit').disabled=busy()||review;
     $('dest').disabled=busy()||review;
     $('cancelX').disabled=$('end').disabled=review&&replacing;
@@ -177,12 +177,15 @@
     const autoAvailable=mode==='window'&&!cur&&!mixer.enabled();
     show('autoWindowLabel',autoAvailable);
     const auto=autoAvailable&&$('autoWindow').checked;
+    const screen=mode==='monitor'&&!cur&&!mixer.enabled();
+    show('screenAudioLabel',screen);
+    const screenOn=screen&&$('screenAudio').checked;
     show('mixSetup',!live);
     const withTab=!cur?site&&$('sourceAudio').checked:kind(cur)==='browser'&&at(cur);
     const label=mixer.label()||(mixer.suggestion()?'Без звука · '+mixer.suggestion()+' требует подтверждения':withTab?'Звук этой вкладки':auto?'Авто · приложение выбранного окна':
-      mode==='monitor'?'Без звука · можно исключить Discord':'Без звука · выбрать приложения или вкладку');
+      screenOn?mixer.screenLabel():'Без звука · выбрать приложения или вкладку');
     say('mixSummary',label);
-    $('mixSetup').classList.toggle('assigned',Boolean(withTab||auto||mixer.enabled()));
+    $('mixSetup').classList.toggle('assigned',Boolean(withTab||auto||screenOn||mixer.enabled()));
     show('webForm',site&&!cur);
     show('audioslot',!!cur&&!live||review);
     show('castPill',inStage);
@@ -206,7 +209,8 @@
     }
     say('captureHint',cur?$('nextDetail').textContent:site?
       (mixer.enabled()?'Выберите вкладку для показа. Звук уже выбран в микшере.':'Для звука фильма включите «Звук вкладки» и выберите вкладку с видео.'):
-      mode==='monitor'?'Чтобы убрать звонок из эфира, нажмите «Звук для зрителей» → «Исключить».':
+      mode==='monitor'?(screenOn?'Звук программ включён. Discord на ПК исключён. Для звонка во вкладке исключите браузер в микшере.':
+        'Перед показом монитора проверьте звук в микшере. В кадре будут видны уведомления.'):
       auto?'Звук приложения подключится сам. Для браузера или звонка выберите звук в микшере.':
       'Покажите игру или программу. Для iPhone выберите окно Riflesso X.');
   }
@@ -388,6 +392,7 @@
       const switching=$('switchSheet').open;
       const tabSound=requested==='browser'&&!mixer.manual()&&(switching?$('switchAudio'):$('sourceAudio')).checked;
       const appSound=requested==='window'&&!mixer.manual()&&(switching?$('switchWindow'):$('autoWindow')).checked;
+      const screenSound=(switching?$('switchScreen'):$('screenAudio')).checked;
       fresh=await navigator.mediaDevices.getDisplayMedia({
         video:{displaySurface:requested,...bounds()},
         audio:tabSound?
@@ -401,6 +406,7 @@
       // Even if a picker unexpectedly returns system audio, a window or screen is video-only.
       if(!tabSound)for(const track of fresh.getAudioTracks()){track.stop();fresh.removeTrack(track);}
       if(tabSound&&!at(fresh))notice('Вкладка без звука. Выберите звук в микшере или повторите захват со звуком вкладки.');
+      if(requested==='monitor'&&!mixer.manual())mixer.prepareScreen(vt(fresh),screenSound);
       if(appSound){
         const warning=await mixer.prepareWindow(vt(fresh));
         if(id!==epoch){stopTracks(fresh);return;}
@@ -713,9 +719,11 @@
     if(busy()||pending)return;
     $('qualityBox').close();$('switchAudio').checked=false;
     $('switchWindow').checked=$('autoWindow').checked;
+    $('switchScreen').checked=$('screenAudio').checked;
+    show('switchScreenLabel',!mixer.manual());
     show('switchAudioLabel',!mixer.manual());show('switchWindowLabel',!mixer.manual());
     show('mixKeep',mixer.manual()||mixer.excluding());
-    say('mixKeep',mixer.excluding()?'Исключение действует только для монитора. При переходе на окно или сайт общий звук отключится.':
+    say('mixKeep',mixer.excluding()?'Список исключений сохранится для показа монитора. Звук нового окна или сайта выбирается отдельно.':
       'Микшер сохранит выбранный вручную звук. Изменить его можно в плеере.');
     $('switchSheet').showModal();
   };
@@ -990,6 +998,7 @@
   mixer=window.createFrameMixer({
     context:()=>{createAudio();return audio;},
     surface:()=>kind(source)||mode,
+    hasSource:()=>!!source,redraw:render,
     embedded:()=>!!at(source)||(!source&&mode==='browser'&&$('sourceAudio').checked),
     dropEmbedded:()=>{
       if(source)for(const t of source.getAudioTracks()){t.stop();source.removeTrack(t);}

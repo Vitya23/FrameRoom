@@ -116,8 +116,11 @@ internal class PanelHost {
                             if(path=="audio-list"||path=="audio-window"){
                                 string handle=path=="audio-window"?windowHandle??"":null;
                                 Respond(s,"application/json; charset=utf-8",ProcessAudio.List(handle));
-                            }else ProcessAudio.Stream(client,s,audioKeys,path=="audio-exclude",
-                                ()=>!restarting && Thread.VolatileRead(ref sessions)>0);
+                            }else{
+                                Func<bool> alive=()=>!restarting && Thread.VolatileRead(ref sessions)>0;
+                                if(path=="audio-exclude")ProcessAudio.Filtered(client,s,audioKeys,alive);
+                                else ProcessAudio.Stream(client,s,audioKeys,alive);
+                            }
                         } catch(Exception) { /* A failed audio source must close its local pipe, never switch devices. */ }
                         return;
                     }

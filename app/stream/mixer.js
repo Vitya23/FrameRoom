@@ -28,6 +28,7 @@ window.createFrameMixer=function(api){
     input.closed=true;clearTimeout(input.timeout);
     input.abort?.abort();tracks(input.media);
     for(const c of input.rows){
+      if(!c)continue;
       c.node?.disconnect();c.gain?.disconnect();
       if(c.node?.port){c.node.port.postMessage('close');c.node.port.close();}
     }
@@ -46,10 +47,12 @@ window.createFrameMixer=function(api){
   function missing(input,id){
     const c=input.rows[id];
     if(!c||c.ended)return;
-    c.ended=true;c.gain.disconnect();c.node.disconnect();c.node.port.postMessage('close');
+    c.ended=true;c.gain.disconnect();c.node.disconnect();c.node.port.postMessage('close');c.node.port.close();
+    if(input.kind==='exclude'){
+      delete input.rows[id];return;
+    }
     if(input.rows.every(row=>row.ended)){
-      fail(input,input.kind==='exclude'?'Исключённая программа закрылась. Звук эфира выключен. Выберите программу заново.':
-        'Звук приложения отключён. Выберите источник в микшере.');return;
+      fail(input,'Звук приложения отключён. Выберите источник в микшере.');return;
     }
     if(feed===input){
       api.change();
@@ -60,7 +63,7 @@ window.createFrameMixer=function(api){
   function label(){
     if(feed?.kind==='tab')return 'Отдельная вкладка';
     const rows=liveRows();
-    if(rows.length&&excluding())return 'Всё, кроме '+pretty(rows[0].name);
+    if(excluding())return summary(feed.names);
     if(rows.length&&feed.kind==='window')return 'Авто · '+pretty(rows[0].name);
     return rows.length===1?pretty(rows[0].name):rows.length?'Приложения · '+rows.length:'';
   }
@@ -86,7 +89,8 @@ window.createFrameMixer=function(api){
       input.timeout=setTimeout(()=>abort.abort(),input.ready?4600:9000);
     };
     pulse();
-    const res=await local(input.kind==='exclude'?'exclude':'stream',abort.signal,input.rows.map(c=>c.key));
+    const filtered=input.kind==='exclude';
+    const res=await local(filtered?'exclude':'stream',abort.signal,filtered?[encodeNames(input.names)]:input.rows.map(c=>c.key));
     if(!res.ok||res.headers.get('content-type')!=='application/octet-stream')throw new Error('stream');
     const reader=res.body.getReader();
     let left=new Uint8Array();
@@ -103,12 +107,18 @@ window.createFrameMixer=function(api){
         if(n>8192)throw new Error('packet');
         const end=at+4+n*4;
         if(end>chunk.length)break;
-        const row=input.rows[id];
+        let row=input.rows[id];
         if(event===1&&id===255&&!input.ready){input.ready=true;ready();}
         else if(!input.ready)throw new Error('open');
-        else if(event===2&&row)missing(input,id);
-        else if(event===0&&row&&!row.ended&&n){
-          if(row.volume>0&&input===feed&&!input.gated){
+        else if(event===2&&(row||filtered))missing(input,id);
+        else if(event===4&&filtered){
+          api.notify('Не все активные программы доступны для захвата. Проверьте звук в микшере.');
+        }else if(event===0&&n&&(row||filtered&&id<24)){
+          if(filtered&&!row&&input===feed&&!input.gated){
+            row=makeRow(input.context,{volume:100});
+            input.rows[id]=row;row.gain.connect(input.context.gain);
+          }
+          if(row&&!row.ended&&row.volume>0&&input===feed&&!input.gated){
             const data=chunk.slice(at+4,end);
             row.node.port.postMessage(new Int16Array(data.buffer),[data.buffer]);
           }
@@ -118,15 +128,17 @@ window.createFrameMixer=function(api){
       left=chunk.slice(at);
     }
   }
+  function makeRow(context,row){
+    const ctx=context.ctx;
+    const node=new AudioWorkletNode(ctx,'frameroom-input',{numberOfInputs:0,numberOfOutputs:1,outputChannelCount:[2]});
+    const c={...row,node,gain:ctx.createGain()};
+    node.connect(c.gain);setGain(c,c.volume);return c;
+  }
   async function connectApplications(input,context,rows){
-    const {ctx}=context;
-    await queueModule(ctx);
+    await queueModule(context.ctx);
     if(input.closed)throw new Error('cancelled');
-    for(const row of rows){
-      const node=new AudioWorkletNode(ctx,'frameroom-input',{numberOfInputs:0,numberOfOutputs:1,outputChannelCount:[2]});
-      const c={...row,node,gain:ctx.createGain()};
-      node.connect(c.gain);setGain(c,c.volume);input.rows.push(c);
-    }
+    input.context=context;
+    for(const row of rows)input.rows.push(makeRow(context,row));
     await new Promise((ok,no)=>{
       readStream(input,ok).catch(err=>{
         if(!input.ready)no(err);
@@ -199,9 +211,14 @@ window.createFrameMixer=function(api){
     planned.set(track,plan);
     return plan.warning;
   }
+  function prepareScreen(track,enabled){
+    planned.set(track,{screen:true,enabled});
+  }
   function previewLabel(track){
-    if(manual()||excluding()&&track.getSettings().displaySurface==='monitor')return label();
-    const app=planned.get(track)?.app;
+    if(manual())return label();
+    const plan=planned.get(track);
+    if(plan?.screen)return plan.enabled?screenLabel():'';
+    const app=plan?.app;
     return app?'Авто · '+pretty(app.name):'';
   }
   // During replacement the previous audio stays gated until the user accepts
@@ -209,7 +226,26 @@ window.createFrameMixer=function(api){
   async function follow(track){
     if(manual())return;
     surfaceChanged(track.getSettings().displaySurface);
-    suggested=planned.get(track)?.suggested||null;
+    const plan=planned.get(track);
+    if(plan?.screen){
+      if(plan.enabled&&excluding())return;
+      detach();
+      remember(plan.enabled);
+      if(!plan.enabled)return;
+      const number=++attempt,next=connecting=newInput('exclude');
+      next.names=saved.slice();
+      try{
+        await connectApplications(next,api.context(),[]);
+        if(number!==attempt||track.readyState!=='live'){dispose(next);return;}
+        if(next.closed)throw new Error('closed');
+        feed=next;
+      }catch{
+        dispose(next);
+        if(number===attempt)api.notify('Автозвук недоступен. Эфир без звука. Выберите программу или вкладку в микшере.');
+      }finally{if(connecting===next)connecting=null;}
+      return;
+    }
+    suggested=plan?.suggested||null;
     const app=planned.get(track)?.app;
     if(!app||track.readyState!=='live')return;
     const next=connecting=newInput('window'),number=++attempt;
@@ -224,34 +260,74 @@ window.createFrameMixer=function(api){
       if(number===attempt)api.notify('Звук окна недоступен. Проверьте источник в микшере. Системный звук выключен.');
     }finally{if(connecting===next)connecting=null;}
   }
-  const excluded=()=>choices.find(c=>c.key===$('excludePick').value&&c.canExclude!==false);
-  function fillExclusions(){
-    const pick=$('excludePick');
-    const candidates=choices.filter(c=>c.canExclude!==false);
-    const calls=candidates.filter(discord);
-    const previous=excluding()?liveRows()[0]?.key:pick.value;
-    pick.replaceChildren(new Option('Выберите программу',''));
-    for(const c of candidates.slice().sort((a,b)=>Number(discord(b))-Number(discord(a))))
-      pick.add(new Option(pretty(c.name),c.key));
-    if(candidates.some(c=>c.key===previous))pick.value=previous;
-    else if(!previous&&calls.length===1)pick.value=calls[0].key;
+  const prefKey='frameroom.screenAudio.v1';
+  const validName=name=>typeof name==='string'&&!!name.trim()&&name.length<=96&&!/[\\/:*?"<>|\x00-\x1f]/.test(name);
+  const encodeNames=names=>btoa(String.fromCharCode(...new TextEncoder().encode(JSON.stringify(names))));
+  let saved=[],rules=new Map(),preferenceError=false;
+  try{
+    const raw=localStorage.getItem(prefKey);
+    if(raw!==null){
+      const value=JSON.parse(raw);
+      if(typeof value.enabled!=='boolean'||!Array.isArray(value.names)||value.names.length>64||
+          !value.names.every(validName)||encodeNames(value.names).length>5000)throw new Error('invalid settings');
+      saved=value.names;$('screenAudio').checked=value.enabled;
+    }
+  }catch{preferenceError=true;$('screenAudio').checked=false;}
+  function remember(enabled,names=saved){
+    saved=names.slice();$('screenAudio').checked=enabled;
+    try{
+      localStorage.setItem(prefKey,JSON.stringify({enabled,names:saved}));
+      preferenceError=false;
+    }catch{
+      preferenceError=true;
+      api.notify('Не удалось сохранить исключения в профиле браузера. Выбор действует в этом окне.');
+    }
   }
-  function explainExclusion(){
-    const app=excluded();
-    $('excludeHint').textContent=loading?'Ищем приложения…':!app?
-      (choices.some(discord)?'Несколько процессов Discord. Оставьте один клиент и обновите список или выберите нужные программы в «Приложениях».':
-       'Для звонка в Discord откройте его на ПК и обновите список. Если звонок в браузере, исключите этот браузер целиком.'):
-      discord(app)?'Исключается Discord на ПК. Звонки из браузера будут слышны. Для них исключите сам браузер.':
-      browser(app.name)?'Все вкладки и окна этого браузера будут без звука. Для фильма откройте его в другом браузере.':
-      'Зрители услышат все звуки, включая Discord, кроме звука приложения «'+pretty(app.name)+'».';
+  const summary=names=>'Без Discord'+(names.length===1?' и '+pretty(names[0]):names.length?' и ещё '+names.length:'');
+  const screenLabel=()=>summary(saved);
+  function fillExclusions(){
+    const list=$('excludeRows');
+    list.replaceChildren();
+    const term=$('excludeFind').value.trim().toLowerCase();
+    const live=new Map();
+    for(const app of choices)if(validName(app.name)&&!discord(app))live.set(app.name.toLowerCase(),app.name);
+    const apps=new Map([...rules,...live]);
+    const visible=Array.from(apps).filter(([,name])=>(pretty(name)+' '+name).toLowerCase().includes(term));
+    visible.sort(([k1,a],[k2,b])=>Number(rules.has(k2))-Number(rules.has(k1))||
+      Number(browser(b))-Number(browser(a))||pretty(a).localeCompare(pretty(b),'ru'));
+    for(const [key,name] of visible){
+      const row=el('label','mix-row'),badge=el('span','mix-badge',Array.from(pretty(name))[0].toUpperCase());
+      const info=el('span','mix-copy'),note=el('small','truncate'),pick=el('input','mix-check');
+      info.append(el('b','truncate',pretty(name)),note);
+      pick.type='checkbox';pick.setAttribute('aria-label','Исключить '+pretty(name));
+      pick.checked=rules.has(key);
+      const paint=()=>{
+        row.classList.toggle('chosen-audio',pick.checked);
+        note.textContent=!live.has(key)?(pick.checked?'Сейчас закрыто · запомнено':'Будет удалено из списка'):browser(name)?'Все окна и вкладки':
+          pick.checked?'Исключено из эфира':'Звук приложения';
+      };
+      pick.onchange=()=>{
+        if(pick.checked){
+          if(rules.size>=64||encodeNames([...rules.values(),name]).length>5000){
+            pick.checked=false;message('Список исключений заполнен. Уберите лишние программы.',true);return;
+          }
+          rules.set(key,name);
+        }else rules.delete(key);
+        message();paint();sync();
+      };
+      row.append(pick,badge,info);list.append(row);paint();
+    }
+    if(!visible.length)list.append(el('p','mix-empty',loading?'Ищем приложения…':
+      term?'Ничего не найдено':'Откройте приложение и обновите список.'));
   }
   function sync(){
     const apps=mode==='apps',exclude=mode==='exclude';
     $('mixWindows').hidden=!apps;$('mixTabHelp').hidden=mode!=='tab';$('mixExcept').hidden=!exclude;
     $('mixExcludeTab').hidden=api.surface()!=='monitor';
-    if(exclude)explainExclusion();
+    $('excludeCount').textContent='Исключено · '+(rules.size+1);
+    $('excludeReset').disabled=!rules.size;
     $('mixExcept').inert=!!connecting;
-    $('excludePick').disabled=$('excludeRefresh').disabled=loading||!!connecting;
+    $('excludeRefresh').disabled=loading||!!connecting;
     for(const b of box.querySelectorAll('[data-mix]')){
       const on=mode===b.dataset.mix;b.classList.toggle('on',on);
       b.setAttribute('aria-pressed',String(on));b.disabled=!!connecting;
@@ -262,9 +338,9 @@ window.createFrameMixer=function(api){
     $('mixConsentText').textContent=risk.some(c=>chat(c.name))?
       'Разрешаю передать звук разговора. Участники могут услышать себя.':
       'Передавать весь браузер, включая звонки в других вкладках';
-    $('mixApply').textContent=connecting?'Подключение…':exclude?'Включить звук':
+    $('mixApply').textContent=connecting?'Подключение…':exclude?'Сохранить':
       apps?'Применить'+(draft.size?' · '+draft.size:''):'Выбрать вкладку';
-    $('mixApply').disabled=!!connecting||exclude&&(loading||api.surface()!=='monitor'||!excluded())||
+    $('mixApply').disabled=!!connecting||exclude&&(loading||api.surface()!=='monitor')||
       apps&&(loading||!draft.size||draft.size>maximum||confirm&&!$('mixConsent').checked);
     $('mixRefresh').disabled=loading||!!connecting;
     $('mixWindows').inert=!!connecting;
@@ -340,7 +416,7 @@ window.createFrameMixer=function(api){
   function cancel(){
     request++;attempt++;dispose(connecting);connecting=null;loading=false;
     draft.clear();savedBefore.clear();choices=[];$('mixRows').replaceChildren();
-    $('excludePick').replaceChildren();
+    $('excludeRows').replaceChildren();rules.clear();
   }
   function finish(){
     if(box.open)box.close();
@@ -349,8 +425,13 @@ window.createFrameMixer=function(api){
     if(box.open||api.blocked())return;
     api.review(true);
     $('mixShield').hidden=!api.guarded();
-    mode=excluding()?'exclude':feed?.kind==='tab'||api.embedded()?'tab':'apps';
-    $('mixActive').textContent=label()||(api.embedded()?'Звук показываемой вкладки':'Без звука');
+    const screen=api.surface()==='monitor';
+    mode=excluding()||screen&&!feed&&$('screenAudio').checked?'exclude':feed?.kind==='tab'||api.embedded()?'tab':'apps';
+    rules=new Map(saved.map(name=>[name.toLowerCase(),name]));
+    $('excludeFind').value='';fillExclusions();
+    $('mixWhen').textContent=api.hasSource()?'Сейчас':'При показе';
+    $('mixActive').textContent=label()||(api.embedded()?'Звук показываемой вкладки':
+      !api.hasSource()&&screen&&$('screenAudio').checked?screenLabel():'Без звука');
     $('mixFind').value='';$('mixConsent').checked=false;
     draft=new Map((excluding()?[]:liveRows()).filter(c=>c.key).map(c=>[c.key,{key:c.key,name:c.name,volume:c.volume}]));
     savedBefore=new Set(draft.keys());
@@ -358,18 +439,24 @@ window.createFrameMixer=function(api){
     // before sending audio from every tab. No pending suggestion is audible.
     if(suggested&&!feed&&api.surface()==='window')draft.set(suggested.key,{...suggested,volume:100});
     box.showModal();refresh();
+    if(screen&&preferenceError)message('Не удалось загрузить сохранённый список. Проверьте настройки звука.',true);
   }
   async function apply(){
     if($('mixApply').disabled||connecting)return;
     const filtered=mode==='exclude';
-    if(filtered&&(api.surface()!=='monitor'||!excluded()))return;
-    const rows=filtered?[{...excluded(),volume:100}]:[...draft.values()];
+    if(filtered&&api.surface()!=='monitor')return;
+    const rows=filtered?[]:[...draft.values()];
+    const names=[...rules.values()];
+    if(filtered&&!api.hasSource()){
+      forget();api.change();remember(true,names);finish();api.redraw();return;
+    }
     if(mode==='apps'&&(feed?.kind==='apps'||feed?.kind==='window')&&rows.length===liveRows().length&&liveRows().every(c=>draft.has(c.key))){
       for(const c of liveRows())setGain(c,draft.get(c.key).volume);
       api.change();finish();return;
     }
     const number=++attempt;
     const next=connecting=newInput(mode);
+    if(filtered)next.names=names;
     sync();message();
     try{
       const context=api.context();
@@ -380,13 +467,15 @@ window.createFrameMixer=function(api){
       forget();feed=next;connecting=null;
       for(const c of liveRows())c.gain.connect(context.gain);
       api.change();finish();
+      if(api.surface()==='monitor')remember(filtered,filtered?names:saved);
     }catch(err){
       dispose(next);
       if(number!==attempt||!box.open)return;
       connecting=null;
+      if(filtered){forget();api.change();}
       if(!['AbortError','NotAllowedError'].includes(err.name)){
         message(mode==='tab'?'Выберите именно вкладку браузера и включите её звук. Прежние настройки сохранены.':
-          mode==='exclude'?'Не удалось исключить приложение. Обновите список. Прежние настройки сохранены.':
+          mode==='exclude'?'Не удалось применить исключения. Проверьте источник звука и повторите выбор.':
           'Не удалось подключить приложение. Обновите список и попробуйте снова. Прежние настройки сохранены.',true);
       }else message('Выбор отменён. Прежние настройки сохранены.');
       sync();
@@ -395,15 +484,21 @@ window.createFrameMixer=function(api){
   for(const b of box.querySelectorAll('[data-mix]'))b.onclick=()=>{mode=b.dataset.mix;sync();};
   for(const id of ['mixSetup','mixLive','mixEdit'])$(id).onclick=open;
   $('mixRefresh').onclick=$('excludeRefresh').onclick=refresh;
-  $('excludePick').onchange=sync;
+  $('excludeFind').oninput=fillExclusions;
+  $('excludeReset').onclick=()=>{rules.clear();$('excludeFind').value='';fillExclusions();sync();};
+  $('screenAudio').onchange=()=>{api.change();remember($('screenAudio').checked);};
   $('mixFind').oninput=displayList;
   $('mixConsent').onchange=sync;
-  $('mixClear').onclick=()=>{forget();$('autoWindow').checked=false;api.change();finish();};
+  $('mixClear').onclick=()=>{
+    forget();$('autoWindow').checked=false;api.change();finish();
+    if(api.surface()==='monitor')remember(false);
+    api.redraw();
+  };
   $('mixApply').onclick=apply;
   box.addEventListener('close',()=>{if(box.open)return;cancel();api.review(false);});
   return {
-    enabled:()=>!!feed, audible:()=>liveRows().some(c=>c.volume>0),
-    label,gate,open,manual,excluding,prepareWindow,previewLabel,follow,surfaceChanged,
+    enabled:()=>!!feed, audible:()=>excluding()||liveRows().some(c=>c.volume>0),
+    label,screenLabel,prepareScreen,gate,open,manual,excluding,prepareWindow,previewLabel,follow,surfaceChanged,
     suggestion:()=>suggested?pretty(suggested.name):'',
     reset:()=>{cancel();detach();finish();}
   };

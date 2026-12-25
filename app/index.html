@@ -407,6 +407,7 @@
       <div class="grow"></div>
       <label id="sourceAudioLabel" hidden><span id="audioLabel">Звук вкладки</span><input type="checkbox" role="switch" id="sourceAudio"></label>
       <label id="autoWindowLabel" hidden><span>Звук окна</span><input type="checkbox" role="switch" id="autoWindow" checked></label>
+      <label id="screenAudioLabel" hidden><span>Звук программ</span><input type="checkbox" role="switch" id="screenAudio" checked></label>
     </div>
     <button id="mixSetup" class="destination" title="Настроить звук для зрителей">
       <span class="mix-icon"><svg><use href="#luAudioLines"/></svg></span>
@@ -424,7 +425,7 @@
 <dialog class="sheet" id="mixBox" aria-labelledby="mixTitle">
   <div class="sheet-heading">
     <span class="mix-icon"><svg><use href="#luAudioLines"/></svg></span>
-    <div><h2 id="mixTitle">Звук для зрителей</h2><small>Сейчас · <span id="mixActive"></span></small></div>
+    <div><h2 id="mixTitle">Звук для зрителей</h2><small><span id="mixWhen">Сейчас</span> · <span id="mixActive"></span></small></div>
     <div class="grow"></div><button data-close class="ib" aria-label="Закрыть">×</button>
   </div>
   <div class="sheet-content scroll">
@@ -445,14 +446,19 @@
       <label id="mixConsentLine" hidden><input type="checkbox" id="mixConsent"><span id="mixConsentText"></span></label>
     </div>
     <div id="mixExcept" hidden>
-      <div class="mix-example"><svg><use href="#luVolumeX"/></svg><div><b>Весь звук, кроме одной программы</b><p>Остальные программы и уведомления будут слышны в эфире. У вас звук останется прежним.</p></div></div>
-      <label for="excludePick">Не передавать зрителям</label>
+      <p class="mix-note">Отметьте, что зрители не должны слышать. Остальные приложения, в том числе открытые позже, подключатся автоматически.</p>
+      <div id="discordRule">
+        <span class="mix-icon"><svg><use href="#luVolumeX"/></svg></span>
+        <div class="mix-copy"><b>Discord на ПК</b><small>Включая PTB, Canary и другие клиенты</small></div>
+        <span class="rule-pill">Исключён</span>
+      </div>
       <div class="mix-tools">
-        <select id="excludePick" aria-describedby="excludeHint"></select>
+        <label class="field"><svg><use href="#luSearch"/></svg><input type="search" id="excludeFind" autocomplete="off" placeholder="Найти приложение" aria-label="Поиск исключений"></label>
         <button class="ib" id="excludeRefresh" title="Обновить список" aria-label="Обновить список"><svg><use href="#luRefreshCw"/></svg></button>
       </div>
-      <p class="mix-note" id="excludeHint"></p>
-      <small class="mix-help">Если исключённая программа закроется, звук трансляции отключится. Чтобы вернуть его, выберите программу заново.</small>
+      <div id="excludeRows" class="scroll" role="group" aria-label="Исключить из трансляции"></div>
+      <div class="rule-count"><b id="excludeCount"></b><button class="text" id="excludeReset">Оставить только Discord</button></div>
+      <small class="mix-help">Список сохранится на этом ПК. Если Discord открыт во вкладке, отметьте весь браузер или выберите «Одна вкладка» для фильма.</small>
     </div>
     <div id="mixTabHelp" hidden>
       <div class="mix-example"><svg><use href="#luGlobe"/></svg><div><b>Только звук фильма</b><p>Выберите вкладку с видео и разрешите передачу её звука. Остальные вкладки останутся у вас.</p></div></div>
@@ -471,6 +477,7 @@
   <div class="sheet-heading"><h2>Сменить источник</h2><div class="grow"></div><button data-close class="ib" aria-label="Закрыть">×</button></div>
   <div class="sheet-content"><p>Сначала выберите новый источник и проверьте изображение. Зрители увидят его после подтверждения.</p>
     <label class="low" id="switchWindowLabel">Звук нового окна<input type="checkbox" id="switchWindow" role="switch" checked></label>
+    <label class="low" id="switchScreenLabel">Экран · звук без Discord<input type="checkbox" id="switchScreen" role="switch" checked></label>
     <label class="low" id="switchAudioLabel">Звук новой вкладки сайта<input type="checkbox" id="switchAudio" role="switch"></label>
     <p id="mixKeep" hidden></p>
     <div class="source-tabs"><button data-swap="window">Окно</button><button data-swap="monitor">Весь экран</button><button data-swap="browser">Сайт</button></div>
@@ -537,7 +544,7 @@
       <li>Проверьте предпросмотр и нажмите «Начать показ». Показ по ссылке доступен при выключенном приватном режиме. Для него нажмите «Копировать ссылку» и вставьте её в личное сообщение. Зрителю лучше использовать Chrome или Edge.</li>
       <li>Если картинка замирает, не сворачивайте источник и попробуйте HD при 30 кадр/с. Качество можно менять на ходу. Режим задержки выбирается до начала показа.</li>
     </ol>
-    <p>Микрофон и камера не используются. Звук окна выбирается автоматически для обычных приложений. При показе экрана откройте «Микшер» → «Исключить» для звонка в приложении Discord. Для разговора в соседней вкладке браузера передавайте звук одной вкладки с фильмом. Защищённое видео может отображаться чёрным.</p>
+    <p>Микрофон и камера не используются. Звук окна выбирается автоматически для обычных приложений. При показе монитора Discord на ПК исключён автоматически. Дополнительные исключения доступны в микшере. Для разговора в соседней вкладке браузера передавайте звук одной вкладки с фильмом. Защищённое видео может отображаться чёрным.</p>
     <p>Видео передаётся через WebRTC с помощью VDO.Ninja. При прямом соединении собеседнику может быть виден ваш IP-адрес. Закрытие Discord не останавливает эфир. Используйте «Остановить показ».</p>
     <button class="main" id="dismiss">Понятно</button>
   </dialog>
