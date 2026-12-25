@@ -14,6 +14,14 @@ try {
         $file = Join-Path $folder '1.0.1/FrameRoom.exe'
         Write-FrameRoomSignature $key $file '1.0.1'
     } finally { $key.Dispose() }
+    # Guard the lower boundary separately from audio device availability on the host.
+    $asm = [Reflection.Assembly]::Load([IO.File]::ReadAllBytes($file))
+    $canTry = $asm.GetType('ProcessAudio').GetMethod('CanTry',[Reflection.BindingFlags]'NonPublic,Static')
+    foreach ($sample in @(@(19044,9999,$false),@(19045,4045,$false),@(19045,4046,$true),@(19045,6000,$true),@(22000,0,$true))) {
+        $allowed = $canTry.Invoke($null,@([uint32]$sample[0],[int]$sample[1]))
+        if ($allowed -ne $sample[2]) {throw "Unexpected audio support for $($sample[0]).$($sample[1])"}
+    }
+    Write-Host 'Windows 10 22H2 build 19045.4046 audio eligibility boundary OK'
     $release = @{
         tag_name = 'v1.0.1'
         draft = $false

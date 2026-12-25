@@ -98,7 +98,10 @@
     }
     applyGate();
   }
-  function hasSound(s){return mixer.enabled()||!!(kind(s)==='browser'&&at(s));}
+  function hasSound(s){
+    if(s&&s===pending)return !!(mixer.previewLabel(vt(s))||kind(s)==='browser'&&at(s));
+    return mixer.enabled()||!!(kind(s)==='browser'&&at(s));
+  }
   function soundEnabled() {
     return hasSound(source)&&(!mixer.enabled()||mixer.audible())&&!muted&&+$('gain').value>0;
   }
@@ -139,7 +142,7 @@
     $('sound').title=!has?'Выберите звук в микшере':on?'Выключить звук для зрителей (M)':'Включить звук для зрителей (M)';
     show('meter',has&&!pending);show('gainLabel',has&&!pending);
     show('soundHint',missing||!!pending);
-    say('soundHint',pending?'Проверка источника':'Выберите источник в микшере');
+    say('soundHint',pending?(mixer.previewLabel(vt(pending))||'Проверка источника'):'Выберите источник в микшере');
     say('level',$('gain').value+'%');
     $('gain').style.setProperty('--fraction',Math.min(100,Number($('gain').value)*100/Number($('gain').max))+'%');
     if(active()&&!pending) say('previewTag',elapsed());
@@ -160,21 +163,26 @@
     const {height,fps}=prefs(),site=mode==='browser';
     $('quickQuality').value=height+'-'+fps;
     $('quickQuality').disabled=busy()||review;
-    $('sourceAudio').disabled=busy();
+    $('autoWindow').disabled=$('sourceAudio').disabled=busy();
     $('mixLive').disabled=$('mixSetup').disabled=$('mixEdit').disabled=busy()||review;
     $('dest').disabled=busy()||review;
     $('cancelX').disabled=$('end').disabled=review&&replacing;
     $('liveSwap').disabled=$('replaceBtn').disabled=busy()||review;
     $('liveSound').disabled=$('sound').disabled;
     $('liveSound').title=$('sound').title;
+    $('mixLive').title=mixer.label()||'Выбрать звук приложений или вкладки';
     $('secondary').title=$('secondaryText').textContent+' (P)';
     show('replaceBtn',!!cur&&!review);
     show('sourceAudioLabel',site&&!cur&&!mixer.enabled());
+    const autoAvailable=mode==='window'&&!cur&&!mixer.enabled();
+    show('autoWindowLabel',autoAvailable);
+    const auto=autoAvailable&&$('autoWindow').checked;
     show('mixSetup',!live);
     const withTab=!cur?site&&$('sourceAudio').checked:kind(cur)==='browser'&&at(cur);
-    const label=mixer.label()||(withTab?'Звук этой вкладки':'Без звука · выбрать приложения или вкладку');
+    const label=mixer.label()||(mixer.suggestion()?'Без звука · '+mixer.suggestion()+' требует подтверждения':withTab?'Звук этой вкладки':auto?'Авто · приложение выбранного окна':
+      mode==='monitor'?'Без звука · можно исключить Discord':'Без звука · выбрать приложения или вкладку');
     say('mixSummary',label);
-    $('mixSetup').classList.toggle('assigned',Boolean(withTab||mixer.enabled()));
+    $('mixSetup').classList.toggle('assigned',Boolean(withTab||auto||mixer.enabled()));
     show('webForm',site&&!cur);
     show('audioslot',!!cur&&!live||review);
     show('castPill',inStage);
@@ -198,8 +206,9 @@
     }
     say('captureHint',cur?$('nextDetail').textContent:site?
       (mixer.enabled()?'Выберите вкладку для показа. Звук уже выбран в микшере.':'Для звука фильма включите «Звук вкладки» и выберите вкладку с видео.'):
-      mode==='monitor'?'Зрители увидят весь экран. В микшере выберите, что они услышат.':
-      'Покажите окно, а в микшере включите звук нужной программы. Для iPhone выберите Riflesso X.');
+      mode==='monitor'?'Чтобы убрать звонок из эфира, нажмите «Звук для зрителей» → «Исключить».':
+      auto?'Звук приложения подключится сам. Для браузера или звонка выберите звук в микшере.':
+      'Покажите игру или программу. Для iPhone выберите окно Riflesso X.');
   }
   function render() {
     const live=active(), paused=stage==='paused', review=!!pending, cur=current();
@@ -301,6 +310,7 @@
     for(const id of ['shareSheet','switchSheet','qualityBox','who'])$(id).close();
     if(document.fullscreenElement===$('preview'))document.exitFullscreen().catch(()=>{});
     $('webURL').value='';$('sourceAudio').checked=false;
+    $('autoWindow').checked=true;
     epoch++;
     const sdk=node;node=null;invite='';stage='idle';
     clearInterval(statsTimer);clearTimeout(copyTimer);
@@ -375,7 +385,9 @@
     picking=true;applyGate();resetStats();notice('');render();
     let fresh;
     try {
-      const tabSound=requested==='browser'&&!mixer.enabled()&&($('switchSheet').open?$('switchAudio'):$('sourceAudio')).checked;
+      const switching=$('switchSheet').open;
+      const tabSound=requested==='browser'&&!mixer.manual()&&(switching?$('switchAudio'):$('sourceAudio')).checked;
+      const appSound=requested==='window'&&!mixer.manual()&&(switching?$('switchWindow'):$('autoWindow')).checked;
       fresh=await navigator.mediaDevices.getDisplayMedia({
         video:{displaySurface:requested,...bounds()},
         audio:tabSound?
@@ -389,6 +401,12 @@
       // Even if a picker unexpectedly returns system audio, a window or screen is video-only.
       if(!tabSound)for(const track of fresh.getAudioTracks()){track.stop();fresh.removeTrack(track);}
       if(tabSound&&!at(fresh))notice('Вкладка без звука. Выберите звук в микшере или повторите захват со звуком вкладки.');
+      if(appSound){
+        const warning=await mixer.prepareWindow(vt(fresh));
+        if(id!==epoch){stopTracks(fresh);return;}
+        if(vt(fresh).readyState!=='live')throw new Error('closed');
+        if(warning)notice(warning);
+      }
       watch(fresh);
       vt(fresh).contentHint=adaptive()?'motion':'detail';
       if(active()) pending=fresh;
@@ -396,6 +414,8 @@
         createAudio();
         const old=source;source=fresh;release(old);
         stage='ready';mode=kind(source);save();
+        await mixer.follow(vt(fresh));
+        if(id!==epoch||source!==fresh)return;
         routeAudio(source);
       }
       preview(fresh);
@@ -424,7 +444,11 @@
         if(pc&&pc.connectionState!=='closed'&&pc.getSenders().some(s=>s.track===prevTrack)) throw new Error('replace failed');
       }
       source=next;pending=null;mode=kind(source);save();
-      hiddenPreview=mode==='monitor';release(old);replacing=false;
+      hiddenPreview=mode==='monitor';release(old);
+      if(mode==='window')$('autoWindow').checked=$('switchWindow').checked;
+      await mixer.follow(vt(next));
+      if(sdk!==node)return;
+      replacing=false;
       routeAudio(source);resetAdaptation();resetStats();render();
       renewMedia(sdk).catch(()=>{if(sdk===node)notice('Не все параметры видео приняты. Проверьте статистику.');});
     } catch {
@@ -670,7 +694,7 @@
   }
   for(const el of document.querySelectorAll('[data-kind]')) el.onclick=()=>{
     if(stage!=='idle'||busy())return;
-    mode=el.dataset.kind;$('sourceAudio').checked=false;notice('');save();render();
+    mode=el.dataset.kind;mixer.surfaceChanged(mode);$('sourceAudio').checked=false;notice('');save();render();
   };
   $('primary').onclick=()=>{
     if(pending)commit();
@@ -688,8 +712,11 @@
   $('liveSwap').onclick=$('replaceBtn').onclick=$('swapSource').onclick=()=>{
     if(busy()||pending)return;
     $('qualityBox').close();$('switchAudio').checked=false;
-    show('switchAudioLabel',!mixer.enabled());show('mixKeep',mixer.enabled());
-    say('mixKeep','Микшер сохранит выбранный звук. Изменить его можно в плеере.');
+    $('switchWindow').checked=$('autoWindow').checked;
+    show('switchAudioLabel',!mixer.manual());show('switchWindowLabel',!mixer.manual());
+    show('mixKeep',mixer.manual()||mixer.excluding());
+    say('mixKeep',mixer.excluding()?'Исключение действует только для монитора. При переходе на окно или сайт общий звук отключится.':
+      'Микшер сохранит выбранный вручную звук. Изменить его можно в плеере.');
     $('switchSheet').showModal();
   };
   for(const b of document.querySelectorAll('[data-swap]'))b.onclick=()=>{
@@ -712,7 +739,7 @@
   };
   $('liveSound').onclick=toggleSound;
   $('reveal').onclick=()=>held()?pause():$('hidePreview').click();
-  $('sourceAudio').onchange=()=>{notice('');render();};
+  $('autoWindow').onchange=$('sourceAudio').onchange=()=>{notice('');render();};
   $('sound').onclick=toggleSound;
   $('gain').oninput=()=>{muted=false;applyGate();updateSource();};
   $('hidePreview').onclick=()=>{hiddenPreview=!hiddenPreview;render();};
@@ -962,6 +989,7 @@
 
   mixer=window.createFrameMixer({
     context:()=>{createAudio();return audio;},
+    surface:()=>kind(source)||mode,
     embedded:()=>!!at(source)||(!source&&mode==='browser'&&$('sourceAudio').checked),
     dropEmbedded:()=>{
       if(source)for(const t of source.getAudioTracks()){t.stop();source.removeTrack(t);}
@@ -981,7 +1009,7 @@
     }
   });
   social=window.setupCircle({render,busy,copy,kind:()=>kind(source)||mode,
-    configure:m=>{mode=m;notice('');render();},stop:()=>stop('Показ остановлен. Доступ закрыт.')});
+    configure:m=>{mode=m;if(!source)mixer.surfaceChanged(m);notice('');render();},stop:()=>stop('Показ остановлен. Доступ закрыт.')});
   if(hasHost) window.setupUpdates({
     idle:()=>stage==='idle'&&!busy()&&!$('shareSheet').open&&!$('mixBox').open&&!social.viewing()&&!social.joining(),
     notify:social.notifyUpdate

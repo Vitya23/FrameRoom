@@ -27,8 +27,8 @@
 #mixConsent:checked:after,.mix-check:checked:after{content:'';width:8px;height:4px;border-left:2px solid var(--ink);border-bottom:2px solid var(--ink);transform:translateY(-1px) rotate(-45deg)}
 .mix-tools{display:flex;align-items:center;gap:10px;margin:15px 0 10px}
 .mix-tools .field{flex:1}
-#mixRefresh{width:42px;height:42px;border-radius:11px;background:var(--ctrl)}
-#mixRefresh:hover{background:var(--hover);color:white}
+:is(#mixRefresh,#excludeRefresh){width:42px;height:42px;border-radius:11px;background:var(--ctrl)}
+:is(#mixRefresh,#excludeRefresh):hover{background:var(--hover);color:white}
 #mixRows{min-height:80px;max-height:min(302px,34vh);padding-right:4px}
 .mix-empty{margin:24px 13px;text-align:center}
 .mix-row{display:flex;gap:10px;align-items:center;min-height:57px;padding:7px 11px;border-radius:12px}
@@ -80,3 +80,15 @@
 #qualityModeHint,#statsMode{margin:6px 0 10px;font-size:13px;line-height:1.4;color:var(--muted)}
 #statsMode{color:var(--accent);font-weight:600}
 #details #captureStats{font-size:14px;margin:0 0 10px;font-weight:600;color:inherit;font-variant-numeric:tabular-nums}
+#mixExcept .mix-example{margin:12px 0 18px}
+#mixExcept label{font-size:14px;font-weight:600}
+#mixExcept .mix-tools{margin:9px 0 13px}
+#mixExcept select{min-width:0;flex:1;height:42px;padding:0 13px;font:inherit;font-size:14px;border-radius:11px;border:1px solid var(--outline);background:var(--ctrl);color:var(--body);cursor:pointer;color-scheme:dark}
+#mixExcept select:focus-visible{outline:2px solid var(--accent)}
+#excludeHint{color:var(--body)}
+#mixTabs:has(#mixExcludeTab:not([hidden])) button{font-size:13px;gap:6px;padding:8px 4px;white-space:nowrap}
+#autoWindowLabel{display:flex;align-items:center;gap:9px;white-space:nowrap}
+@media(max-width:500px){
+ #mixTabs:has(#mixExcludeTab:not([hidden])) svg{display:none}
+ #mixTabs:has(#mixExcludeTab:not([hidden])) button{font-size:12px}
+}
