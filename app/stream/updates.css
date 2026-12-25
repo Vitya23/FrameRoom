@@ -1,0 +1,25 @@
+#updatesButton{position:relative}
+#updatesButton.hasUpdate{background:#252339;color:#c1b4ff}
+#updatesButton.hasUpdate:after{content:"";height:7px;width:7px;border-radius:50%;margin-left:auto;background:var(--mint);box-shadow:0 0 0 4px #68dfbb11}
+#updateDialog{width:min(430px,92vw);padding:25px 26px 21px;box-shadow:0 25px 80px #0007}
+#updateDialog .updateTop{display:flex;align-items:center;gap:12px}
+#updateDialog .updateTop img{width:40px;height:40px}
+#updateDialog .updateTop strong{font-size:16px}
+#updateDialog .updateTop small{display:block;color:var(--sub);margin-top:3px}
+#updateClose{margin-left:auto;align-self:flex-start;font-size:21px;width:31px;height:31px;padding:0;color:var(--light)}
+#updateDialog h2{font-size:21px;margin:23px 0 7px}
+#updateDialog p{line-height:1.45;margin:0;color:var(--sub);font-size:14px}
+#updateDialog #updateNotes{white-space:pre-wrap;overflow-wrap:anywhere;font-size:14px;line-height:1.55;max-height:26vh;overflow:auto;padding:14px 16px;border-radius:12px;background:#111219;color:var(--light);margin:15px 0}
+#updateDialog .updateButtons{display:flex;flex-direction:column;gap:8px;margin:20px 0 0}
+#updateDialog .updateButtons button{min-height:44px;margin:0;font-size:14px}
+#updateDialog .updateButtons button:not(.main){color:var(--light);background:var(--base2)}
+#updateDialog .updateButtons button:hover:not(:disabled){filter:brightness(1.14)}
+#updateDialog .updateLinks{display:flex;justify-content:space-between;font-size:13px;margin-top:18px}
+#updateDialog a,#playerHelp a{color:var(--accent);text-underline-offset:3px}
+#updateDialog a:not(:hover),#playerHelp a:not(:hover){text-decoration:none}
+#updateDialog[data-state="error"] h2{color:#ffa6af}
+#updateDialog[data-state="current"] h2{color:var(--mint)}
+#updateDialog[data-state="loading"] #updateTitle:before{content:"";display:inline-block;vertical-align:-1px;margin-right:10px;width:14px;height:14px;border-radius:50%;border:2px solid #534577;border-right-color:var(--accent);animation:updateSpin .85s linear infinite}
+@keyframes updateSpin{to{transform:rotate(1turn)}}
+@media(max-width:975px){#updatesButton.hasUpdate:after{position:absolute;top:6px;right:6px}}
+@media(prefers-reduced-motion:reduce){#updateDialog[data-state="loading"] #updateTitle:before{animation:none}}

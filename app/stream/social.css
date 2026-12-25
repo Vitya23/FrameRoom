@@ -1,0 +1,135 @@
+.social input,.social select{font:inherit;color:var(--ink);min-width:0;background:#101520;border:1px solid #38445b;border-radius:10px;padding:11px}
+
+.social input{flex:1}
+.social input::placeholder{color:#8f9bb2}
+.social p,.social small{color:var(--light);font-size:14px;line-height:1.55}
+.social small{font-size:13px}
+.social button{font-size:14px;min-height:39px}
+.socialTop,.socialRow,#addForm,#makeUser,.person,#flash{display:flex;align-items:center;gap:10px}
+.socialTop{margin:19px 0 17px;justify-content:space-between}.socialTop p{margin-top:4px}
+.social .danger{background:#402833;color:#ffc9cb}
+.social h2{font-size:24px}
+.social>h3,#visits h3,#pendingPanel>h3{font-size:16px;margin:22px 0 12px}
+.createBox{max-width:535px;margin:37px auto;padding:30px;gap:15px}
+.circleMark,.avatar{display:grid;place-items:center;background:#273456;color:#c6d4ff;font-weight:600;border-radius:15px;width:45px;height:45px;flex:none}
+.circleMark svg{width:25px;height:25px}
+.friendGrid,.roomGrid{display:grid;gap:14px;grid-template-columns:repeat(2,minmax(0,1fr))}
+.roomGrid{grid-template-columns:repeat(auto-fill,minmax(min(300px,100%),1fr))}
+.room,.codeBox{padding:21px;gap:7px}
+.codeBox p{margin-bottom:8px}
+#myCode{color:var(--mint);border:1px solid #34524d;background:#142f2f;min-height:46px;justify-content:space-between;gap:8px}
+#codeText{font:600 14px/1.5 Consolas,monospace;overflow-wrap:anywhere;white-space:normal;user-select:all;text-align:left}
+#myCode:hover{background:#173d38}
+.room h3,#visits .room h3{font-size:20px;margin:2px 0}
+.room .socialRow{margin-top:auto;padding-top:14px;flex-wrap:wrap}
+.room .green{margin-right:auto}
+.room .type{font-size:12px;font-weight:600;color:#bacbff;display:flex;align-items:center;gap:7px}
+.room .type.live{color:var(--mint)}
+.room.active{border-color:#478678;background:linear-gradient(120deg,#1a3437,#191e2a)}
+.room .type svg{width:16px;height:16px}
+.social .minor{color:var(--light);background:transparent;font-size:13px;padding:7px}
+.social .minor:hover{background:#31394b;color:var(--ink)}
+.peopleList{display:grid;gap:8px}.person,.empty{border:1px solid var(--line);border-radius:15px;background:var(--base);padding:14px 18px}
+.person{gap:14px;flex-wrap:wrap}
+.person .copyName{min-width:115px;flex:1}
+.person p{font-size:13px}
+.empty{color:var(--sub);font-size:14px;text-align:center;padding:25px}
+#noOffers{margin-top:22px}
+dialog.social{max-width:455px}
+dialog.social label{display:flex;flex-direction:column;gap:6px;margin-top:19px}
+dialog.social .socialRow{justify-content:flex-end}
+#signupError{color:#ffbdbd}
+#flash{position:fixed;bottom:24px;right:24px;max-width:min(520px,92vw);background:#252432;border:1px solid #504668;border-radius:18px;padding:15px 17px;box-shadow:0 18px 50px #03071399;z-index:99}
+#flash>div{flex:1;overflow-wrap:anywhere}#flash p{font-size:13px;margin-top:3px}
+#dismissFlash{font-size:22px;padding:0 6px;min-width:30px;background:transparent;color:var(--light)}
+
+.social input,.social select{background:#111219;border-color:#343541;min-height:44px}
+.social input::placeholder{color:#838699}
+.social button.green{width:auto;min-height:41px;font-size:14px}
+.social button{font-size:13px}
+.social p,.social small{color:var(--sub)}
+.socialTop{margin:0 0 21px}.socialTop h2{display:none}
+.socialTop p{margin:0}
+#roomPage,#peoplePage{padding-top:6px}
+.social>h3,#pendingPanel>h3,#visits>h3{font-size:17px;font-weight:600;margin:25px 0 13px}
+#owned,#visiting{grid-template-columns:repeat(auto-fill,minmax(min(300px,100%),1fr));gap:16px}
+.room{position:relative;overflow:hidden;padding:9px 9px 17px;gap:7px}
+.roomArt{isolation:isolate;border-radius:11px;min-height:116px;display:grid;place-items:center;position:relative;overflow:hidden;background:center 42%/cover url('studio.svg?v=5')}
+.roomArt:before{content:"";position:absolute;inset:0;background:linear-gradient(0deg,#17172288,transparent);z-index:-1}
+.roomArt.open{background-position:center 67%;filter:hue-rotate(-36deg)}
+.roomStamp{display:grid;place-items:center;width:48px;height:48px;border:1px solid #ffffff52;border-radius:14px;background:#191a2e47;backdrop-filter:blur(9px);color:white}
+.roomStamp svg{width:25px;height:25px}
+.room .type{font-size:11px;color:white;letter-spacing:.1px;padding:5px 9px;border-radius:8px;background:#19182db5;position:absolute;top:18px;left:18px}
+.room .type.live{background:#102421db}
+.room.active{border-color:#436259;background:#1a2226}
+.room h3,#visits .room h3{margin:7px 9px 0;font-size:19px}
+.room p{margin:0 9px}.room .roomAccess{display:flex;align-items:center;gap:6px}.roomAccess svg{width:15px;height:15px}
+.room .socialRow{margin:0 8px;padding-top:10px;gap:5px}
+.room .socialRow button{font-size:13px;min-height:35px}
+.room .minor{padding:6px}
+#noOffers,.empty{background:#16171d;border:1px dashed #343542}
+.codeBox{padding:20px;gap:8px}.codeBox h3{display:flex;align-items:center;gap:10px}
+.codeBox h3 svg{color:var(--accent)}
+.codeBox p{flex:1;font-size:13px}
+#myCode{border:1px solid #423857;color:#d1c8ff;background:#29253d}
+#myCode:hover{background:#322d4d}
+#codeText{font-size:14px}
+#addForm input{width:90px}
+.person{border-radius:12px;padding:13px 17px}.person .avatar{height:39px;width:39px;border-radius:50%}
+.person .copyName{display:grid;gap:3px}
+.person b{font-size:14px;font-weight:580}
+.person:nth-child(3n+2) .avatar,.railBody button:nth-child(3n+2) .avatar{background:linear-gradient(145deg,#305d67,#204342);color:#96eed5}
+.person:nth-child(3n+3) .avatar,.railBody button:nth-child(3n+3) .avatar{background:linear-gradient(145deg,#855539,#543139);color:#ffbf99}
+.person .watching{font-size:12px;color:var(--mint);background:#1c332f;padding:6px 10px;border-radius:18px}
+.person .minor{font-weight:450;color:#999aaf}
+#railRooms>button>svg,#railOnlineList>button>svg{width:14px;height:14px;color:#89899f;margin-left:auto}
+#railOnlineList>button>svg{color:var(--accent)}
+.railBody .avatar{border-radius:50%;width:26px;height:26px;font-size:12px}
+#railOnlineList>button{padding:7px 10px}
+.liveDot{background:var(--mint);width:7px;height:7px;border-radius:50%;margin-left:auto}
+#rail #keys{margin-left:0}
+.createBox{max-width:532px;margin:clamp(35px,6.5vh,90px) auto;padding:31px;gap:17px;position:relative;overflow:hidden}
+.createBox:before{content:"";display:block;height:146px;background:center 46% /cover url("studio.svg?v=5");margin:-31px -31px 15px}
+.createBox .circleMark{position:absolute;top:119px;left:27px;width:56px;height:56px;border-radius:17px;background:#302748;color:#dfd3ff;border:4px solid var(--base)}
+.createBox p{color:var(--light)}
+.createBox input{width:100px}
+.createBox small{font-size:12px}
+.socialRow button.green,#makeUser button.green,#addForm button.green{min-height:43px}
+#inbox{position:absolute;right:0;top:calc(50% + 24px);max-width:min(355px,93vw);width:100%;border-radius:16px;box-shadow:0 20px 55px #050508a8;background:#1c1d26;border:1px solid #383946;z-index:33;overflow:hidden}
+.inboxHead{display:flex;align-items:center;justify-content:space-between;padding:12px 16px 11px 19px}
+.inboxHead .round{min-height:28px;width:28px;padding:0;border-radius:8px;border:0}
+.inboxHead svg{width:16px}
+#inboxItems{max-height:53vh;overflow:auto;border-top:1px solid var(--line);border-bottom:1px solid var(--line)}
+.zeroInbox{display:flex;align-items:center;flex-direction:column;padding:26px 12px;gap:6px}
+.zeroInbox p{font-size:12px}.zeroInbox svg{width:24px;height:24px;margin-bottom:7px;color:var(--accent)}
+.inboxItem{width:100%;border-radius:0;background:transparent;text-align:left;gap:13px;justify-content:flex-start;white-space:normal}
+.inboxLines{display:grid;flex:1;gap:3px;overflow-wrap:anywhere}
+.inboxLines small{font-size:12px}
+#notifyMe{width:100%;min-height:47px;background:transparent;color:var(--accent)}
+#notifyMe:hover{background:#262636}
+@media(max-width:1100px){#codeText{font-size:12px}.codeBox{padding:16px}.socialTop p{font-size:13px}}
+@media(max-width:870px){.friendGrid{grid-template-columns:1fr}.person{padding:12px;gap:9px}.socialTop{align-items:start;flex-wrap:wrap}}
+@media(max-width:560px){.socialTop{flex-direction:column}.person .copyName{flex-basis:65%}.person .avatar{width:34px;height:34px}#makeUser,#addForm{flex-wrap:wrap}#flash{bottom:12px;right:4%;flex-wrap:wrap}#flashAction{padding:7px}.createBox{margin-block:10px;padding:23px}.createBox input,.createBox button.green{width:100%;min-width:100%}.social .green{font-size:13px}}
+
+.roomArt{background-position:center 47%;min-height:130px}
+.artScene,.miniArt svg{width:100%;height:100%;position:absolute;inset:0;display:block;pointer-events:none}
+.roomStamp{position:relative;z-index:1}
+.room .type{z-index:1}
+.room .socialRow .editIcon{width:39px;min-height:39px;background:#252631;border-radius:10px;border-color:#353641}
+.room .socialRow .editIcon svg{width:18px}
+.person .minor.removeIcon{padding:7px;color:#868797}
+.removeIcon svg{width:17px}.person .minor.removeIcon:hover{color:#ffbac2;background:#3a2631}
+#deleteRoom{margin-right:auto}
+.artOptions{display:flex;gap:10px;flex-wrap:nowrap;margin-top:20px}
+.artOptions legend{font-size:14px;font-weight:400;color:var(--ink)}
+dialog.social .artOptions label{position:relative;width:33.33%;height:64px;display:block;cursor:pointer;margin-top:9px}
+.miniArt{border-radius:9px;display:block;width:100%;height:100%;position:relative;overflow:hidden;background:center/cover url('studio.svg?v=5')}
+.artOptions input{position:absolute;inset:0;cursor:pointer;opacity:0;width:100%;height:100%;margin:0;z-index:1}
+.artOptions input:checked+.miniArt,.artOptions input:focus-visible+.miniArt{outline:2px solid #a891ff;outline-offset:2px}
+.artOptions input:checked+.miniArt:after{content:'✓';position:absolute;bottom:4px;right:4px;width:17px;height:17px;font-size:11px;font-weight:650;border-radius:50%;background:var(--primary);color:white;text-align:center}
+.peopleEmpty{display:grid;justify-items:center;gap:7px;padding:40px 15px}.peopleEmpty svg{width:30px;height:30px;color:var(--accent)}
+.peopleEmpty b{font-size:16px;color:var(--light)}
+#railRooms button.railEmpty>svg{margin-left:0}
+#introDetail{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;word-break:break-word}
+#flash>div{min-width:0}
+#flash{min-width:min(340px,92vw)}

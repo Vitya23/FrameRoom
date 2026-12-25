@@ -1,0 +1,323 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' file:; style-src 'self' file:; img-src 'self' file: data:; connect-src 'self' wss://wss.vdo.ninja https://turnservers.vdo.ninja; media-src 'self' blob:; base-uri 'none'; form-action 'none'; object-src 'none'">
+  <title>FrameRoom · Комнаты</title>
+  <link rel="icon" href="stream/icon.svg">
+  <link rel="stylesheet" href="stream/panel.css?v=5">
+  <script defer src="stream/vdoninja-sdk.js"></script>
+  <link rel="stylesheet" href="stream/social.css?v=5">
+  <script defer src="stream/circle.js?v=5"></script>
+  <script defer src="stream/watch.js?v=5"></script>
+  <link rel="stylesheet" href="stream/updates.css">
+  <script defer src="stream/updates.js"></script>
+  <script defer src="stream/panel.js?v=5"></script>
+</head>
+<body data-state="idle">
+<svg id="sprites" aria-hidden="true" class="sprites" xmlns="http://www.w3.org/2000/svg">
+  <symbol id="window" viewBox="0 0 24 24"><rect x="2.5" y="4" width="19" height="16" rx="3"/><path d="M3 9h18M6 6.5h.2M9 6.5h.2"/></symbol>
+  <symbol id="monitor" viewBox="0 0 24 24"><rect x="2" y="3.5" width="20" height="14" rx="2.5"/><path d="M12 18v3M8 21h8"/></symbol>
+  <symbol id="browser" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="M2 10h9l1.7-3.1H21M6 7h2"/></symbol>
+  <symbol id="volume" viewBox="0 0 24 24"><path d="M3 9v6h4l5 4V5L7 9H3ZM16 8a6 6 0 0 1 0 8m3-11a10 10 0 0 1 0 14"/></symbol>
+  <symbol id="mute" viewBox="0 0 24 24"><path d="M3 9v6h4l5 4V5L7 9H3ZM16 9l6 6m0-6-6 6"/></symbol>
+  <symbol id="link" viewBox="0 0 24 24"><path d="m9 15 6-6m-6 1-1 1-3 3a4 4 0 0 0 5.7 5.7l3.2-3.2M15 14l4-4a4 4 0 0 0-5.7-5.7l-3.2 3.2"/></symbol>
+  <symbol id="go" viewBox="0 0 24 24"><path d="m7 4 13 8-13 8Z" fill="currentColor"/></symbol>
+  <symbol id="check" viewBox="0 0 24 24"><path d="m4 12 5 5L20 6"/></symbol>
+  <symbol id="lock" viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="11" rx="3"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 4v3"/></symbol>
+  <symbol id="pause" viewBox="0 0 24 24"><path d="M8 6v12m8-12v12" stroke-width="4"/></symbol>
+  <symbol id="stop" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2" fill="currentColor"/></symbol>
+  <symbol id="pip" viewBox="0 0 24 24"><path d="M8 18H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h15a2 2 0 0 1 2 2v3"/><rect x="11" y="12" width="11" height="8" rx="1.6"/></symbol>
+  <symbol id="swap" viewBox="0 0 24 24"><path d="M3 8h17l-4-4M21 16H4l4 4"/></symbol>
+  <symbol id="infoIcon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5"/><path d="M9.3 9a2.8 2.8 0 1 1 4.3 2.5Q12 12.5 12 14m0 3h.01"/></symbol>
+  <symbol id="eye" viewBox="0 0 24 24"><path d="M1 12q11-15 22 0Q12 27 1 12Z"/><circle cx="12" cy="12" r="3"/></symbol>
+  <symbol id="hide" viewBox="0 0 24 24"><path d="m3 3 18 18M10 5q7-1 13 7l-3 3m-4 3q-8 3-15-6l4-5"/></symbol>
+  <symbol id="arrow" viewBox="0 0 24 24"><path d="M4 12h16m-6-6 6 6-6 6"/></symbol>
+  <symbol id="crop" viewBox="0 0 24 24"><path d="M6 3v14a1 1 0 0 0 1 1h14M3 6h14a1 1 0 0 1 1 1v14M10 14l11-11"/></symbol>
+  <symbol id="adaptiveIcon" viewBox="0 0 24 24"><path d="M2 18v2M8 14v6M14 10v10M20 5v15M2 11l8-8m-6 0h6v6"/></symbol>
+  <symbol id="list" viewBox="0 0 24 24"><path d="M4 17v3M9 13v7M14 8v12M19 4v16" stroke-width="2.6"/></symbol>
+  <symbol id="bolt" viewBox="0 0 24 24"><path d="M14 2 4 14h7l-1 8 10-13h-7Z"/></symbol>
+  <symbol id="peopleIcon" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.7"/><path d="M2 20v-1q0-5 7-5t7 5v1M16 5q6 .5 3 6l-1 1m0 3q4 0 4 5"/></symbol>
+  <symbol id="roomsIcon" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/></symbol>
+  <symbol id="copyIcon" viewBox="0 0 24 24"><rect x="8" y="8" width="13" height="13" rx="3"/><path d="M16 5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2"/></symbol>
+<symbol id="studioIcon" viewBox="0 0 24 24"><rect x="2.5" y="3.5" width="19" height="15" rx="3"/><path d="M8 21h8M10 8l5 3-5 3Z"/></symbol>
+<symbol id="bellIcon" viewBox="0 0 24 24"><path d="M6 9a6 6 0 1 1 12 0c0 5 2.5 5.5 2.5 7a1 1 0 0 1-1 1h-15a1 1 0 0 1-1-1C3.5 14.5 6 14 6 9m4 11q2 2.3 4 0"/></symbol>
+<symbol id="plusIcon" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></symbol>
+<symbol id="settingsIcon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.3"/><path d="M10 2h4l.9 2.8 2 .9 2.7-1 2 3.4-2 2.3v3.1l2 2.4-2 3.4-2.7-1-2 .9L14 22h-4l-.9-2.8-2-.9-2.7 1-2-3.4 2-2.4v-3l-2-2.4 2-3.4 2.7 1 2-.9Z"/></symbol>
+<symbol id="kbdIcon" viewBox="0 0 24 24"><rect x="1.5" y="5" width="21" height="14" rx="3"/><path d="M6 9h.1M10 9h.1M14 9h.1M18 9h.1M6 12h.1M10 12h.1M14 12h.1M18 12h.1M8 15h8"/></symbol>
+<symbol id="plusUser" viewBox="0 0 24 24"><circle cx="9" cy="8" r="4"/><path d="M2 20q0-6 7-6t7 6m3-14v6m-3-3h6"/></symbol>
+<symbol id="filmIcon" viewBox="0 0 24 24"><path d="M3 10h18v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2ZM3 10l-1-4 18-4 1 4ZM6 5l3 3m4-4 3 3"/></symbol>
+<symbol id="tuneIcon" viewBox="0 0 24 24"><path d="M3 7h3m5 0h10M3 17h10m5 0h3"/><circle cx="8.5" cy="7" r="2.5"/><circle cx="15.5" cy="17" r="2.5"/></symbol>
+<symbol id="dotUser" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21q0-6 8-6t8 6"/></symbol>
+<symbol id="downIcon" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+<symbol id="closeIcon" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
+<symbol id="pencilIcon" viewBox="0 0 24 24"><path d="m4 15 12-12 5 5-12 12-6 1ZM14 5l5 5"/></symbol>
+<symbol id="trashIcon" viewBox="0 0 24 24"><path d="M3 6h18M9 6V3h6v3M5 6l1 14h12l1-14M10 10v6m4-6v6"/></symbol>
+<symbol id="globeIcon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18 14 14 0 0 1 0-18"/></symbol>
+<symbol id="sparkIcon" viewBox="0 0 24 24"><path d="M12 3q0 9 9 9-9 0-9 9 0-9-9-9 9 0 9-9ZM19 3v4m-2-2h4"/></symbol>
+<symbol id="qualityIcon" viewBox="0 0 24 24"><path d="M3 9V4h6m6 0h6v5m0 6v5h-6m-6 0H3v-5"/><rect x="8" y="9" width="8" height="6" rx="1"/></symbol>
+<symbol id="pulseIcon" viewBox="0 0 24 24"><path d="M2 12h5l3-8 4 16 3-8h5"/></symbol>
+<symbol id="fpsIcon" viewBox="0 0 24 24"><path d="M3 15V4h14M7 8h14v12H7Z"/></symbol>
+<defs>
+<linearGradient id="waterSky" x2="0" y2="1"><stop stop-color="#112642"/><stop offset=".55" stop-color="#3b92ab"/><stop offset="1" stop-color="#f8d6bb"/></linearGradient>
+<linearGradient id="deepPurple" x2="0.8" y2="1"><stop stop-color="#171644"/><stop offset=".54" stop-color="#673599"/><stop offset="1" stop-color="#ec8a94"/></linearGradient>
+<linearGradient id="saturn" x2=".9" y2=".5"><stop stop-color="#ffebb8"/><stop offset=".44" stop-color="#ff9b70"/><stop offset=".9" stop-color="#e95688"/><stop offset="1" stop-color="#963788"/></linearGradient>
+<g id="skyStars"><circle cx="140" cy="53" r="1" fill="#fff9e6" opacity=".4"/><circle cx="531" cy="240" r="1" fill="#fff9e6" opacity=".5"/><circle cx="104" cy="204" r="1" fill="#fff9e6" opacity=".5"/><circle cx="181" cy="199" r="1" fill="#fff9e6" opacity=".7"/><circle cx="678" cy="48" r="1" fill="#fff9e6" opacity=".8"/><circle cx="145" cy="84" r="1" fill="#fff9e6" opacity=".3"/><circle cx="173" cy="82" r="1" fill="#fff9e6" opacity=".4"/><circle cx="590" cy="178" r="1" fill="#fff9e6" opacity=".4"/><circle cx="323" cy="210" r="1" fill="#fff9e6" opacity=".4"/><circle cx="375" cy="251" r="1" fill="#fff9e6" opacity=".3"/><circle cx="507" cy="112" r="1" fill="#fff9e6" opacity=".4"/><circle cx="170" cy="55" r="1" fill="#fff9e6" opacity=".4"/><circle cx="124" cy="246" r="1" fill="#fff9e6" opacity=".6"/><circle cx="169" cy="150" r="1" fill="#fff9e6" opacity=".9"/><circle cx="145" cy="149" r="1" fill="#fff9e6" opacity=".6"/><circle cx="784" cy="65" r="1" fill="#fff9e6" opacity=".4"/><circle cx="390" cy="258" r="1" fill="#fff9e6" opacity=".4"/><circle cx="681" cy="34" r="1" fill="#fff9e6" opacity=".3"/><circle cx="407" cy="39" r="1" fill="#fff9e6" opacity=".7"/><circle cx="180" cy="192" r="1" fill="#fff9e6" opacity=".5"/><circle cx="324" cy="89" r="1" fill="#fff9e6" opacity=".4"/><circle cx="764" cy="217" r="1" fill="#fff9e6" opacity=".7"/><circle cx="643" cy="54" r="2" fill="#fff9e6" opacity=".5"/><circle cx="632" cy="30" r="1" fill="#fff9e6" opacity=".3"/><circle cx="464" cy="120" r="1" fill="#fff9e6" opacity=".3"/><circle cx="582" cy="191" r="1" fill="#fff9e6" opacity=".8"/><circle cx="190" cy="134" r="1" fill="#fff9e6" opacity=".7"/><circle cx="414" cy="79" r="1" fill="#fff9e6" opacity=".5"/><circle cx="378" cy="239" r="1" fill="#fff9e6" opacity=".5"/><circle cx="231" cy="70" r="1" fill="#fff9e6" opacity=".4"/><circle cx="7" cy="106" r="1" fill="#fff9e6" opacity=".5"/><circle cx="508" cy="210" r="1" fill="#fff9e6" opacity=".4"/><circle cx="492" cy="178" r="1" fill="#fff9e6" opacity=".5"/><circle cx="70" cy="63" r="1" fill="#fff9e6" opacity=".7"/><circle cx="539" cy="12" r="1" fill="#fff9e6" opacity=".9"/><circle cx="538" cy="216" r="1" fill="#fff9e6" opacity=".9"/><circle cx="331" cy="6" r="1" fill="#fff9e6" opacity=".6"/><circle cx="70" cy="29" r="1" fill="#fff9e6" opacity=".8"/><circle cx="252" cy="243" r="2" fill="#fff9e6" opacity=".7"/><circle cx="514" cy="66" r="1" fill="#fff9e6" opacity=".8"/><circle cx="556" cy="74" r="1" fill="#fff9e6" opacity=".6"/><circle cx="285" cy="246" r="1" fill="#fff9e6" opacity=".3"/><circle cx="488" cy="211" r="1" fill="#fff9e6" opacity=".6"/><circle cx="504" cy="255" r="1" fill="#fff9e6" opacity=".3"/><circle cx="25" cy="144" r="1" fill="#fff9e6" opacity=".3"/><circle cx="195" cy="103" r="1" fill="#fff9e6" opacity=".9"/><circle cx="65" cy="115" r="1" fill="#fff9e6" opacity=".3"/><circle cx="60" cy="198" r="1" fill="#fff9e6" opacity=".6"/><circle cx="46" cy="176" r="1" fill="#fff9e6" opacity=".3"/><circle cx="730" cy="187" r="1" fill="#fff9e6" opacity=".4"/><circle cx="2" cy="141" r="1" fill="#fff9e6" opacity=".6"/><circle cx="10" cy="194" r="1" fill="#fff9e6" opacity=".4"/><circle cx="762" cy="103" r="1" fill="#fff9e6" opacity=".3"/><circle cx="439" cy="34" r="1" fill="#fff9e6" opacity=".8"/><circle cx="644" cy="241" r="1" fill="#fff9e6" opacity=".6"/><circle cx="33" cy="166" r="1" fill="#fff9e6" opacity=".7"/><circle cx="689" cy="196" r="1" fill="#fff9e6" opacity=".3"/><circle cx="306" cy="133" r="1" fill="#fff9e6" opacity=".8"/><circle cx="164" cy="122" r="1" fill="#fff9e6" opacity=".7"/><circle cx="658" cy="49" r="1" fill="#fff9e6" opacity=".5"/><circle cx="158" cy="131" r="1" fill="#fff9e6" opacity=".4"/><circle cx="768" cy="140" r="2" fill="#fff9e6" opacity=".7"/><circle cx="75" cy="8" r="1" fill="#fff9e6" opacity=".8"/><circle cx="80" cy="222" r="1" fill="#fff9e6" opacity=".6"/><circle cx="58" cy="156" r="1" fill="#fff9e6" opacity=".9"/><circle cx="469" cy="115" r="1" fill="#fff9e6" opacity=".8"/><circle cx="653" cy="124" r="1" fill="#fff9e6" opacity=".4"/><circle cx="499" cy="92" r="1" fill="#fff9e6" opacity=".9"/><circle cx="428" cy="136" r="1" fill="#fff9e6" opacity=".9"/><circle cx="120" cy="160" r="1" fill="#fff9e6" opacity=".7"/><circle cx="548" cy="151" r="1" fill="#fff9e6" opacity=".8"/><circle cx="390" cy="98" r="1" fill="#fff9e6" opacity=".3"/><circle cx="739" cy="72" r="1" fill="#fff9e6" opacity=".6"/><circle cx="494" cy="136" r="1" fill="#fff9e6" opacity=".6"/><circle cx="65" cy="61" r="1" fill="#fff9e6" opacity=".9"/><circle cx="299" cy="234" r="1" fill="#fff9e6" opacity=".4"/><circle cx="596" cy="20" r="1" fill="#fff9e6" opacity=".6"/><circle cx="140" cy="254" r="1" fill="#fff9e6" opacity=".4"/><circle cx="274" cy="256" r="1" fill="#fff9e6" opacity=".4"/><circle cx="71" cy="126" r="1" fill="#fff9e6" opacity=".6"/><circle cx="30" cy="34" r="1" fill="#fff9e6" opacity=".4"/><circle cx="455" cy="195" r="1" fill="#fff9e6" opacity=".9"/><circle cx="261" cy="203" r="2" fill="#fff9e6" opacity=".9"/><circle cx="573" cy="37" r="1" fill="#fff9e6" opacity=".3"/><circle cx="204" cy="178" r="1" fill="#fff9e6" opacity=".6"/><circle cx="102" cy="78" r="1" fill="#fff9e6" opacity=".6"/><circle cx="90" cy="27" r="1" fill="#fff9e6" opacity=".8"/><circle cx="109" cy="100" r="1" fill="#fff9e6" opacity=".6"/><circle cx="27" cy="19" r="1" fill="#fff9e6" opacity=".5"/><circle cx="162" cy="224" r="1" fill="#fff9e6" opacity=".7"/><circle cx="306" cy="89" r="1" fill="#fff9e6" opacity=".3"/><circle cx="348" cy="213" r="1" fill="#fff9e6" opacity=".3"/><circle cx="604" cy="237" r="1" fill="#fff9e6" opacity=".3"/><circle cx="262" cy="212" r="1" fill="#fff9e6" opacity=".4"/><circle cx="774" cy="14" r="1" fill="#fff9e6" opacity=".4"/><circle cx="414" cy="180" r="2" fill="#fff9e6" opacity=".7"/><circle cx="9" cy="182" r="1" fill="#fff9e6" opacity=".9"/><circle cx="667" cy="147" r="1" fill="#fff9e6" opacity=".3"/><circle cx="214" cy="173" r="1" fill="#fff9e6" opacity=".4"/><circle cx="735" cy="228" r="1" fill="#fff9e6" opacity=".6"/><circle cx="523" cy="130" r="1" fill="#fff9e6" opacity=".6"/><circle cx="210" cy="171" r="1" fill="#fff9e6" opacity=".8"/><circle cx="182" cy="226" r="1" fill="#fff9e6" opacity=".3"/><circle cx="30" cy="254" r="1" fill="#fff9e6" opacity=".7"/><circle cx="58" cy="177" r="1" fill="#fff9e6" opacity=".3"/><circle cx="325" cy="42" r="1" fill="#fff9e6" opacity=".4"/><circle cx="540" cy="145" r="1" fill="#fff9e6" opacity=".5"/><circle cx="603" cy="58" r="2" fill="#fff9e6" opacity=".6"/><circle cx="16" cy="235" r="1" fill="#fff9e6" opacity=".5"/><circle cx="612" cy="106" r="1" fill="#fff9e6" opacity=".7"/><circle cx="130" cy="92" r="1" fill="#fff9e6" opacity=".5"/><circle cx="493" cy="9" r="1" fill="#fff9e6" opacity=".7"/><circle cx="494" cy="255" r="1" fill="#fff9e6" opacity=".3"/><circle cx="591" cy="202" r="1" fill="#fff9e6" opacity=".8"/><circle cx="603" cy="10" r="1" fill="#fff9e6" opacity=".4"/><circle cx="112" cy="97" r="1" fill="#fff9e6" opacity=".7"/><circle cx="147" cy="77" r="1" fill="#fff9e6" opacity=".8"/><circle cx="399" cy="136" r="1" fill="#fff9e6" opacity=".5"/><circle cx="614" cy="232" r="1" fill="#fff9e6" opacity=".7"/><circle cx="119" cy="198" r="1" fill="#fff9e6" opacity=".3"/><circle cx="376" cy="96" r="1" fill="#fff9e6" opacity=".7"/><circle cx="17" cy="8" r="1" fill="#fff9e6" opacity=".8"/><circle cx="177" cy="197" r="1" fill="#fff9e6" opacity=".9"/><circle cx="649" cy="113" r="1" fill="#fff9e6" opacity=".4"/><circle cx="140" cy="220" r="1" fill="#fff9e6" opacity=".3"/><circle cx="707" cy="224" r="1" fill="#fff9e6" opacity=".5"/><circle cx="641" cy="226" r="2" fill="#fff9e6" opacity=".3"/><circle cx="580" cy="225" r="1" fill="#fff9e6" opacity=".4"/><circle cx="486" cy="172" r="1" fill="#fff9e6" opacity=".7"/><circle cx="797" cy="246" r="1" fill="#fff9e6" opacity=".9"/><circle cx="326" cy="227" r="1" fill="#fff9e6" opacity=".5"/><circle cx="363" cy="162" r="1" fill="#fff9e6" opacity=".8"/><circle cx="67" cy="112" r="1" fill="#fff9e6" opacity=".6"/><circle cx="461" cy="0" r="1" fill="#fff9e6" opacity=".8"/><circle cx="264" cy="58" r="1" fill="#fff9e6" opacity=".5"/><circle cx="687" cy="89" r="1" fill="#fff9e6" opacity=".6"/><circle cx="211" cy="165" r="1" fill="#fff9e6" opacity=".8"/><circle cx="623" cy="66" r="1" fill="#fff9e6" opacity=".4"/><circle cx="550" cy="33" r="1" fill="#fff9e6" opacity=".8"/><circle cx="189" cy="198" r="1" fill="#fff9e6" opacity=".4"/><circle cx="143" cy="66" r="2" fill="#fff9e6" opacity=".9"/><circle cx="392" cy="10" r="1" fill="#fff9e6" opacity=".8"/><circle cx="361" cy="96" r="1" fill="#fff9e6" opacity=".3"/><circle cx="499" cy="87" r="1" fill="#fff9e6" opacity=".4"/><circle cx="646" cy="12" r="1" fill="#fff9e6" opacity=".7"/><circle cx="706" cy="131" r="1" fill="#fff9e6" opacity=".9"/><circle cx="248" cy="124" r="1" fill="#fff9e6" opacity=".4"/><circle cx="383" cy="54" r="1" fill="#fff9e6" opacity=".6"/><circle cx="522" cy="203" r="1" fill="#fff9e6" opacity=".3"/><circle cx="632" cy="73" r="1" fill="#fff9e6" opacity=".8"/><circle cx="24" cy="217" r="2" fill="#fff9e6" opacity=".7"/><circle cx="616" cy="198" r="1" fill="#fff9e6" opacity=".9"/><circle cx="41" cy="17" r="1" fill="#fff9e6" opacity=".4"/><circle cx="569" cy="60" r="1" fill="#fff9e6" opacity=".3"/><circle cx="719" cy="253" r="1" fill="#fff9e6" opacity=".5"/><circle cx="106" cy="241" r="1" fill="#fff9e6" opacity=".5"/><circle cx="234" cy="202" r="2" fill="#fff9e6" opacity=".9"/><circle cx="463" cy="139" r="1" fill="#fff9e6" opacity=".4"/><circle cx="497" cy="94" r="1" fill="#fff9e6" opacity=".6"/><circle cx="309" cy="121" r="2" fill="#fff9e6" opacity=".5"/></g></defs>
+<symbol id="skyline" viewBox="0 0 800 300" preserveAspectRatio="xMidYMid slice">
+<path fill="url(#waterSky)" stroke="none" d="M0 0H800V300H0Z"/>
+<use href="#skyStars" stroke="none"/>
+<circle cx="605" cy="99" r="55" fill="#ffefc1" stroke="none"/>
+<path stroke="#fff0c9" opacity=".39" d="M205 106h117m220-64h-61m-9 37h65m80 39h73"/>
+<g stroke="none"><path d="M0 300V101h65V300ZM64 300V119h37V300ZM100 300V135h62V300ZM161 300V134h37V300ZM197 300V92h28V300ZM224 300V138h58V300ZM281 300V53h53V300ZM333 300V65h57V300ZM389 300V68h62V300ZM450 300V119h29V300ZM463 119v-25h2v25ZM478 300V152h41V300ZM518 300V92h49V300ZM531 92v-25h2v25ZM566 300V120h36V300ZM601 300V155h48V300ZM648 300V118h42V300ZM689 300V43h56V300ZM744 300V100h31V300ZM774 300V128h44V300ZM817 300V131h39V300Z" fill="#385385"/><path d="M0 300V210h50V300ZM49 300V156h56V300ZM104 300V163h61V300ZM164 300V196h63V300ZM226 300V125h33V300ZM258 300V166h45V300ZM302 300V153h35V300ZM315 153v-25h2v25ZM336 300V109h45V300ZM380 300V140h40V300ZM419 300V157h62V300ZM480 300V210h52V300ZM531 300V211h60V300ZM590 300V186h45V300ZM634 300V184h62V300ZM695 300V108h42V300ZM736 300V98h46V300ZM781 300V160h41V300ZM794 160v-25h2v25ZM821 300V142h35V300Z" fill="#20355f"/><path d="M0 300V227h56V300ZM13 227v-25h2v25ZM55 300V188h43V300ZM97 300V202h45V300ZM110 202v-25h2v25ZM141 300V230h42V300ZM182 300V193h42V300ZM223 300V188h37V300ZM259 300V239h42V300ZM272 239v-25h2v25ZM300 300V234h28V300ZM327 300V152h43V300ZM369 300V211h42V300ZM382 211v-25h2v25ZM410 300V186h45V300ZM454 300V274h50V300ZM467 274v-25h2v25ZM503 300V234h34V300ZM536 300V260h42V300ZM577 300V189h48V300ZM590 189v-25h2v25ZM624 300V238h33V300ZM656 300V214h62V300ZM717 300V189h63V300ZM779 300V166h38V300ZM792 166v-25h2v25ZM816 300V275h50V300Z" fill="#111932"/><path fill="#ffbd81" d="M23 248h3v4h-3ZM31 248h3v4h-3ZM31 259h3v4h-3ZM39 237h3v4h-3ZM47 281h3v4h-3ZM62 253h3v4h-3ZM62 286h3v4h-3ZM70 242h3v4h-3ZM70 264h3v4h-3ZM78 220h3v4h-3ZM78 264h3v4h-3ZM78 286h3v4h-3ZM86 231h3v4h-3ZM86 286h3v4h-3ZM86 297h3v4h-3ZM94 242h3v4h-3ZM94 286h3v4h-3ZM104 223h3v4h-3ZM104 234h3v4h-3ZM112 212h3v4h-3ZM120 289h3v4h-3ZM128 223h3v4h-3ZM128 245h3v4h-3ZM136 267h3v4h-3ZM156 240h3v4h-3ZM156 251h3v4h-3ZM164 284h3v4h-3ZM189 269h3v4h-3ZM197 203h3v4h-3ZM205 225h3v4h-3ZM213 214h3v4h-3ZM213 236h3v4h-3ZM213 247h3v4h-3ZM213 280h3v4h-3ZM230 242h3v4h-3ZM238 198h3v4h-3ZM238 231h3v4h-3ZM238 286h3v4h-3ZM246 253h3v4h-3ZM246 275h3v4h-3ZM266 271h3v4h-3ZM266 293h3v4h-3ZM282 249h3v4h-3ZM290 249h3v4h-3ZM290 260h3v4h-3ZM307 255h3v4h-3ZM315 255h3v4h-3ZM315 299h3v4h-3ZM323 244h3v4h-3ZM334 162h3v4h-3ZM334 184h3v4h-3ZM334 206h3v4h-3ZM342 162h3v4h-3ZM342 184h3v4h-3ZM342 250h3v4h-3ZM342 272h3v4h-3ZM350 173h3v4h-3ZM358 239h3v4h-3ZM358 294h3v4h-3ZM366 239h3v4h-3ZM400 232h3v4h-3ZM425 207h3v4h-3ZM425 218h3v4h-3ZM433 295h3v4h-3ZM441 251h3v4h-3ZM441 284h3v4h-3ZM449 295h3v4h-3ZM469 284h3v4h-3ZM510 244h3v4h-3ZM510 288h3v4h-3ZM526 277h3v4h-3ZM543 281h3v4h-3ZM559 292h3v4h-3ZM584 243h3v4h-3ZM584 265h3v4h-3ZM592 210h3v4h-3ZM592 254h3v4h-3ZM592 265h3v4h-3ZM592 287h3v4h-3ZM600 243h3v4h-3ZM608 232h3v4h-3ZM608 276h3v4h-3ZM616 243h3v4h-3ZM616 298h3v4h-3ZM631 281h3v4h-3ZM631 292h3v4h-3ZM639 281h3v4h-3ZM639 292h3v4h-3ZM663 224h3v4h-3ZM679 224h3v4h-3ZM679 268h3v4h-3ZM687 257h3v4h-3ZM695 257h3v4h-3ZM695 268h3v4h-3ZM703 246h3v4h-3ZM703 279h3v4h-3ZM711 235h3v4h-3ZM711 246h3v4h-3ZM724 210h3v4h-3ZM732 287h3v4h-3ZM740 243h3v4h-3ZM740 276h3v4h-3ZM748 232h3v4h-3ZM748 243h3v4h-3ZM748 254h3v4h-3ZM756 254h3v4h-3ZM756 276h3v4h-3ZM756 287h3v4h-3ZM764 199h3v4h-3ZM764 276h3v4h-3ZM772 199h3v4h-3ZM772 254h3v4h-3ZM772 287h3v4h-3ZM786 231h3v4h-3ZM786 242h3v4h-3ZM794 275h3v4h-3ZM802 176h3v4h-3ZM802 187h3v4h-3ZM802 220h3v4h-3ZM802 253h3v4h-3ZM810 176h3v4h-3ZM810 231h3v4h-3ZM810 253h3v4h-3ZM810 264h3v4h-3ZM839 296h3v4h-3ZM847 296h3v4h-3ZM855 285h3v4h-3ZM855 296h3v4h-3Z"/></g>
+<path d="M105 255v-96h8v96m5-2v-95h9v98m-24-70h24m-24 8h24m-24 24h24M685 244v-130h9v130m10 0V114h8v130m-27-110h28m-27 7h23m-23 32h26M0 240h800v8H0Z" fill="#0e1028" stroke="#101327"/>
+<path d="M-20 243Q64 210 115 165Q400 310 694 118q52 58 135 76" stroke="#ffb974" stroke-dasharray="3 5" stroke-width="3" fill="none"/>
+<path d="M-20 246Q64 213 115 168Q400 313 694 121q52 58 135 76" stroke="#0e1527" stroke-width="4" fill="none"/>
+</symbol>
+<symbol id="orbit" viewBox="0 0 800 300" preserveAspectRatio="xMidYMid slice">
+<path fill="url(#deepPurple)" stroke="none" d="M0 0H800V300H0Z"/><use href="#skyStars" stroke="none"/>
+<g transform="translate(590 128) rotate(-21)" stroke="none">
+<ellipse rx="235" ry="38" fill="none" stroke="#f1b0b4" stroke-width="16"/>
+<circle r="116" fill="url(#saturn)"/>
+<path d="M-110-34q90 33 220 0M-103-50q100 19 200 0M-72-88Q0-74 84-80M-94 68q87 29 188 0" fill="none" stroke="#ffdec2" stroke-width="8" opacity=".22"/>
+<path d="M-235 0a235 38 0 0 0 470 0" fill="none" stroke="#ffc3c2" stroke-width="16"/>
+<ellipse rx="255" ry="47" stroke="#ffe9bb" fill="none" stroke-width="2"/>
+</g>
+<circle cx="194" cy="124" r="32" fill="url(#saturn)" stroke="none"/>
+<path d="m0 195 94 34 68-9 157 44 110-21 43 11 122-6 99 5 107-43v90H0Z" fill="#26183c" stroke="none"/>
+</symbol>
+</svg>
+<main>
+  <aside id="rail">
+    <div class="brand"><img src="stream/icon.svg?v=5" alt="" width="34" height="34"><b>FrameRoom</b></div>
+    <nav id="nav" aria-label="Разделы">
+      <button id="tabCast" data-page="cast" aria-pressed="true"><svg><use href="#studioIcon"/></svg>Студия</button>
+      <button id="tabRooms" data-page="rooms" aria-pressed="false"><svg><use href="#roomsIcon"/></svg>Комнаты<span class="badge" id="rBadge" hidden></span></button>
+      <button id="tabPeople" data-page="people" aria-pressed="false"><svg><use href="#peopleIcon"/></svg>Друзья<span class="badge" id="pBadge" hidden></span></button>
+    </nav>
+    <div class="railBody">
+      <div class="railSection"><div class="railLabel">Мои комнаты<button id="railPlus" title="Создать комнату" aria-label="Создать комнату"><svg><use href="#plusIcon"/></svg></button></div>
+      <div id="railRooms"></div></div>
+      <div class="railSection" id="railFriendsWrap" hidden><div class="railLabel" id="railOnline">Друзья в сети</div><div id="railOnlineList"></div></div>
+    </div>
+    <div class="railEnd">
+      <button id="updatesButton" title="Проверить обновления" aria-label="Проверить обновления" hidden><svg viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 14v4a3 3 0 0 0 3 3h10a3 3 0 0 0 3-3v-4"/></svg><span id="updatesText">Обновления</span></button>
+      <button id="keys"><svg><use href="#kbdIcon"/></svg>Горячие клавиши</button>
+      <button id="help"><svg><use href="#infoIcon"/></svg>Справка</button>
+      <button id="meBtn"><span class="myAvatar"><span id="userLetter"><svg><use href="#dotUser"/></svg></span><i id="dot"></i></span><span class="meBlock"><b id="meName">Гость</b><small id="meStatus">Создать профиль</small></span><svg><use href="#settingsIcon"/></svg></button>
+    </div>
+  </aside>
+  <header>
+    <h1 id="pageTitle">Студия</h1>
+    <button id="status" title="Вернуться в студию"><i></i><span id="statusText">Не в эфире</span></button>
+    <div class="headerTools">
+      <button id="mini" class="ghost" title="Пульт поверх окон" hidden><svg><use href="#pip"/></svg>Мини-пульт</button>
+      <button id="topAdd" class="topAction"><svg><use href="#plusUser"/></svg><span>Добавить друга</span></button>
+      <button id="bell" class="round" aria-label="Уведомления" title="Уведомления" aria-expanded="false"><svg><use href="#bellIcon"/></svg><i hidden id="bellDot"></i></button>
+    </div>
+    <aside id="inbox" hidden class="social">
+      <div class="inboxHead"><h3>Уведомления</h3><button class="round" id="closeInbox" aria-label="Закрыть"><svg><use href="#closeIcon"/></svg></button></div>
+      <div id="inboxItems"></div>
+      <button id="notifyMe">Включить уведомления</button>
+    </aside>
+  </header>
+  <aside class="social" id="signup" hidden>
+    <article class="card createBox">
+      <div class="circleMark"><svg><use href="#peopleIcon"/></svg></div>
+      <h2>Смотрите вместе</h2>
+      <p>Придумайте имя. Приложение создаст личный код, по которому друзья смогут добавить вас один раз.</p>
+      <form id="makeUser"><input id="nick" maxlength="24" placeholder="Ваше имя" aria-label="Ваше имя" autocomplete="off" required><button class="green" id="createUser">Создать профиль</button></form>
+      <small>Профиль хранится в этом браузере на ПК. Если удалить данные сайта или сменить браузер, код изменится. При прямом соединении вашему собеседнику может быть виден IP-адрес.</small>
+      <p role="alert" id="signupError" hidden></p>
+    </article>
+  </aside>
+  <section class="social" id="roomPage" hidden>
+    <div class="socialTop"><div><h2>Комнаты</h2><p>Создайте комнату для просмотра или присоединитесь к друзьям.</p></div><button class="green" id="createRoom"><svg><use href="#plusIcon"/></svg>Создать комнату</button></div>
+    <div id="visits" hidden><h3>Приглашения и открытые эфиры</h3><div class="roomGrid" id="visiting"></div></div>
+    <h3>Мои комнаты</h3><div class="roomGrid" id="owned"></div>
+    <div id="noOffers" class="empty">Когда друзья запустят эфир, здесь появятся их комнаты и приглашения.</div>
+  </section>
+  <section class="social" id="peoplePage" hidden>
+    <div class="socialTop"><div><h2>Друзья</h2><p id="availability">Подключаемся…</p></div><button id="quickAlerts" class="subBtn"><svg><use href="#bellIcon"/></svg>Уведомления</button></div>
+    <div class="friendGrid">
+      <article class="card codeBox"><h3><svg><use href="#copyIcon"/></svg>Мой код</h3><p>Отправьте этот код другу в личном сообщении один раз.</p>
+        <button id="myCode" title="Скопировать код"><span id="codeText"></span><svg><use href="#copyIcon"/></svg></button>
+      </article>
+      <article class="card codeBox"><h3><svg><use href="#plusUser"/></svg>Добавить друга</h3><p>Вставьте код из его профиля.</p>
+        <form id="addForm"><input id="friendCode" aria-label="Код друга" autocomplete="off" maxlength="65" placeholder="Код друга" required><button class="green" id="sendReq">Добавить</button></form>
+      </article>
+    </div>
+    <div id="pendingPanel" hidden><h3>Заявки</h3><div id="requestList" class="peopleList"></div></div>
+    <h3 id="friendsCount">Мои друзья</h3><div id="friendList" class="peopleList"></div>
+  </section>
+  <aside class="social" id="flash" role="status" hidden><div><b id="flashHead"></b><p id="flashText"></p></div><button class="green" id="flashAction" hidden></button><button id="dismissFlash" aria-label="Скрыть уведомление">×</button></aside>
+  <dialog class="social" id="editRoom">
+    <form id="roomForm">
+      <h2 id="roomFormTitle">Новая комната</h2>
+      <label>Название<input id="roomName" required maxlength="32" autocomplete="off" placeholder="Например, Вечер кино"></label>
+      <fieldset class="artOptions"><legend>Обложка комнаты</legend>
+<label><input type="radio" name="theme" value="sunset" aria-label="Горы"><span class="miniArt"></span></label>
+<label><input type="radio" name="theme" value="city" aria-label="Город"><span class="miniArt"><svg><use href="#skyline"/></svg></span></label>
+<label><input type="radio" name="theme" value="planet" aria-label="Космос"><span class="miniArt"><svg><use href="#orbit"/></svg></span></label>
+</fieldset><label>Кто может войти<select id="access"><option value="private">Только приглашённые</option><option value="open">Все мои друзья</option></select></label>
+      <p id="roomHint">Приглашения можно отправить после начала показа.</p>
+      <div class="socialRow"><button type="button" id="deleteRoom" class="danger" title="Удалить комнату" aria-label="Удалить комнату" hidden><svg><use href="#trashIcon"/></svg></button><button id="cancelRoom" type="button">Отмена</button><button class="green" id="saveRoom">Сохранить</button></div>
+    </form>
+  </dialog>
+  <dialog class="social" id="profileBox">
+    <h2>Мой профиль</h2>
+    <form id="renameForm">
+      <label>Имя<input id="editName" maxlength="24" autocomplete="off" required></label>
+      <p>Профиль и список друзей хранятся на этом компьютере в текущем профиле браузера. Используйте один и тот же запускатель.</p>
+      <div class="socialRow"><button type="button" id="cancelName">Закрыть</button><button class="green" id="rename">Сохранить</button></div>
+    </form>
+  </dialog>
+  <dialog class="social" id="confirmSocial"><h2 id="confirmTitle"></h2><p id="confirmText"></p><div class="socialRow"><button id="confirmNo">Отмена</button><button class="danger" id="confirmYes">Удалить</button></div></dialog>
+  <div class="layout" id="studio">
+    <section class="stage card" aria-label="Источник видео">
+      <div id="preview">
+        <video id="video" autoplay muted playsinline disablepictureinpicture hidden></video>
+        <div id="splash" role="button" aria-label="Выбрать источник" tabindex="0">
+          <img id="screenArt" src="stream/studio.svg" alt="">
+          <div class="artTag"><i></i>Предпросмотр</div>
+          <div class="artCaption"><h2 id="splashTitle">Весь экран</h2>
+          <p id="splashText">Выберите один из подключённых мониторов.</p></div>
+        </div>
+        <div class="tag" id="previewTag" hidden>Предпросмотр</div>
+        <div id="cover" hidden><svg><use id="coverIcon" href="#pause"/></svg><h2 id="coverTitle"></h2><p id="coverText"></p></div>
+        <button id="hidePreview" aria-label="Скрыть предпросмотр" hidden><svg><use id="hideIcon" href="#hide"/></svg></button>
+      </div>
+      <div id="modes" class="modes" role="group" aria-label="Что показывать">
+        <button id="useScreen" data-kind="monitor" aria-pressed="true"><svg><use href="#monitor"/></svg>Весь экран</button>
+        <button id="useWindow" data-kind="window" aria-pressed="false"><svg><use href="#window"/></svg>Окно</button>
+        <button id="useTab" data-kind="browser" aria-pressed="false"><svg><use href="#browser"/></svg>Вкладка</button>
+      </div>
+      <div id="picked" hidden>
+        <div><svg><use id="sourceIcon" href="#window"/></svg><strong id="size"></strong></div>
+        <button class="text" id="cropBtn" title="Выделить часть изображения"><svg><use href="#crop"/></svg><span id="cropLabel">Область</span></button>
+        <button id="swapSource" class="text"><svg><use href="#swap"/></svg>Сменить источник</button>
+      </div>
+      <div class="source">
+        <button class="text" id="sound" disabled><svg><use id="soundIcon" href="#mute"/></svg><span id="soundText">Звук источника</span></button>
+        <meter id="meter" min="0" max="100" value="0" aria-label="Уровень звука" hidden></meter>
+        <p id="soundHint">Выбирается в Chrome</p>
+        <label id="gainLabel" hidden><input type="range" min="0" max="100" step="1" value="100" id="gain" aria-label="Громкость у зрителя"><output id="level" for="gain">100%</output></label>
+      </div>
+      <div id="instructions" aria-live="polite"><svg><use href="#infoIcon"/></svg><h3 id="nextTitle"></h3><p id="nextDetail"></p></div>
+    </section>
+    <section class="panel card" aria-label="Настройки показа">
+      <div class="panelHeading"><svg><use href="#tuneIcon"/></svg>Настройки эфира</div>
+      <label class="target" id="targetLine"><span>Доступ к эфиру</span><span class="selectWrap"><svg><use id="targetIcon" href="#link"/></svg><select id="target" aria-label="Доступ к эфиру"><option value="link">По ссылке</option><option value="create">Создать комнату</option></select><svg><use href="#downIcon"/></svg></span></label>
+      <fieldset id="options">
+        <legend>Качество видео</legend>
+        <div class="switch quality">
+          <label><input type="radio" name="height" value="720"><span>HD<small>720p</small></span></label>
+          <label><input type="radio" name="height" value="1080" checked><span>Full HD<small>1080p</small></span></label>
+          <label><input type="radio" name="height" value="1440"><span>2K<small>1440p</small></span></label>
+        </div>
+        <h3>Частота кадров</h3>
+        <div class="switch">
+          <label><input type="radio" name="fps" value="30"><span>30 кадр/с</span></label>
+          <label><input type="radio" name="fps" value="60" checked><span>60 кадр/с</span></label>
+        </div>
+        <label class="low" title="Уменьшать нагрузку при потерях и восстанавливать качество после стабилизации"><svg><use href="#adaptiveIcon"/></svg><span id="autoLabel">Автокачество</span><input type="checkbox" id="adaptive" checked role="switch"></label>
+        <label class="low" title="Работает со следующего запуска показа"><svg><use href="#bolt"/></svg>Минимальная задержка<input type="checkbox" id="fast" checked role="switch"></label>
+      </fieldset>
+      <p id="alert" role="alert" hidden></p>
+      <div id="actions">
+        <button class="main" id="primary"><span id="primaryText">Выбрать экран</span><svg><use id="primaryIcon" href="#arrow"/></svg></button>
+        <div class="row" id="more" hidden>
+          <button id="secondary"><svg><use id="secondaryIcon" href="#pause"/></svg><span id="secondaryText">Пауза</span></button>
+          <button id="end"><svg><use href="#stop"/></svg><span id="endText">Завершить</span></button>
+        </div>
+      </div>
+    </section>
+  </div>
+  <footer>
+    <div id="studioExtra">
+      <div id="welcomeBar"><div class="friendsArt" aria-hidden="true"><svg><use href="#peopleIcon"/></svg></div>
+      <div><b id="introTitle">Смотрите вместе</b><p id="introDetail">Создайте профиль, чтобы приглашать друзей без ссылок.</p></div>
+      <button id="introAction">Создать профиль<svg><use href="#arrow"/></svg></button></div>
+      <div class="metrics" id="metrics" hidden aria-label="Статистика исходящего видео">
+        <div><svg><use href="#peopleIcon"/></svg><span>Зрители</span><b id="viewers">0</b></div>
+        <div><svg><use href="#qualityIcon"/></svg><span>Разрешение</span><b id="outSize">—</b></div>
+        <div><svg><use href="#pulseIcon"/></svg><span>Пинг</span><b id="ping">—</b></div>
+        <div><svg><use href="#fpsIcon"/></svg><span>Кадр/с</span><b id="outFps">—</b></div>
+        <div><svg><use href="#list"/></svg><span>Мбит/с</span><b id="outBitrate">—</b></div>
+        <button id="stats" class="ghost" aria-label="Статистика зрителей" title="Статистика по зрителям" hidden><svg><use href="#list"/></svg></button>
+      </div>
+
+    </div>
+    <div class="footerLine"><svg><use href="#lock"/></svg><div id="privacy"></div><button class="text" id="playerInfo"><svg><use href="#go"/></svg>Плеер по ссылке</button></div>
+  </footer>
+  <dialog id="keysHelp">
+    <h2>Горячие клавиши</h2>
+    <p>В окне студии и мини-пульта</p>
+    <div class="keyRows"><div>Пауза и продолжение<kbd>P</kbd></div><div>Включить или выключить звук<kbd>M</kbd></div><div>Ссылка или приглашение<kbd>C</kbd></div><div>Справка<kbd>?</kbd></div></div>
+    <p>В любом окне Windows во время эфира</p>
+    <div class="keyRows"><div>Звук<kbd>Ctrl + Shift + F8</kbd></div><div>Пауза и продолжение<kbd>Ctrl + Shift + F9</kbd></div><div>Завершить показ<kbd>Ctrl + Shift + F10</kbd></div></div>
+    <p id="keyAvailability"></p>
+    <button id="keysDone" class="main">Понятно</button>
+  </dialog>
+  <dialog id="region">
+    <div class="regionTop"><h2>Выделите область</h2><span id="rectSize">Протяните мышью по кадру</span></div>
+    <canvas id="slice" aria-label="Нарисуйте прямоугольник поверх изображения"></canvas>
+    <p>Зритель увидит выделенную часть. Область закреплена на экране. Звук передаётся от всего источника.</p>
+    <div class="regionBtns"><button id="noCrop">Весь кадр</button><button id="backCrop">Отмена</button><button class="main" id="applyCrop" disabled>Применить</button></div>
+  </dialog>
+  <dialog id="playerHelp">
+    <h2>Плеер друга</h2>
+    <p>В комнате плеер откроется сам. Для просмотра по ссылке можно <a download="FrameRoom Player.html" href="./player.html">скачать отдельный плеер</a> и отправить его другу один раз. Ссылки на ваш эфир внутри нет.</p>
+    <p>Друг открывает файл в Chrome или Edge, вставляет ссылку из Discord и нажимает «Смотреть». Двойной щелчок по видео или клавиша F разворачивает его на весь экран.</p>
+    <p>Можно также открыть саму ссылку в браузере. Закройте лишний плеер, чтобы не расходовать канал дважды.</p>
+    <button class="main" id="closePlayerHelp">Понятно</button>
+  </dialog>
+  <dialog id="info">
+    <h2>Управление показом</h2>
+    <p>Для показа без ссылок создайте профиль, добавьте друга по его коду и выберите комнату. После запуска нажмите «Пригласить друзей». В открытую комнату все добавленные друзья могут войти сами. Оставьте приложение запущенным для уведомлений.</p>
+    <div class="shortcuts"><span><kbd>P</kbd> Пауза</span><span><kbd>M</kbd> Звук</span><span><kbd>C</kbd> Копировать ссылку</span></div>
+    <p id="globalInfo"></p>
+    <p>Клавиши работают в активной панели и мини-пульте, включая русскую раскладку. При показе всего экрана пульт тоже может попасть в кадр.</p>
+    <ol>
+      <li>Выберите один монитор, приложение или вкладку. Переключаться между ними можно кнопкой «Сменить источник» без новой ссылки.</li>
+      <li>Нажмите «Область» перед запуском и выделите нужный фрагмент. Для смены области в эфире выберите источник заново, затем выделите другой фрагмент.</li>
+      <li>Автокачество временно снижает нагрузку для отдельного зрителя. Выбранное разрешение и частота задают верхнюю границу.</li>
+      <li>Для iPhone выберите окно видео Riflesso X и нажмите в нём F11. Для фильма на ПК лучше выбрать вкладку со звуком.</li>
+      <li>Проверьте предпросмотр и нажмите «Начать показ». Для режима «По ссылке» нажмите «Копировать для Discord» и вставьте её в личное сообщение. Зрителю лучше использовать Chrome или Edge.</li>
+      <li>Если картинка замирает, не сворачивайте источник и попробуйте HD при 30 кадр/с. Качество можно менять на ходу. Режим задержки выбирается до начала показа.</li>
+    </ol>
+    <p>Микрофон и камера не используются. При передаче системного звука собеседник может услышать собственный голос. Для отдельного окна звук доступен, если его предлагает браузер. Защищённое видео может отображаться чёрным.</p>
+    <p>Видео передаётся через WebRTC с помощью VDO.Ninja. При прямом соединении собеседнику может быть виден ваш IP-адрес. Закрытие Discord не останавливает эфир. Используйте «Завершить».</p>
+    <button class="main" id="dismiss">Понятно</button>
+  </dialog>
+  <dialog id="details">
+    <h2>Подключения зрителей</h2>
+    <p>Отдельная строка для каждой подключённой вкладки. На панели показаны разрешение, частота кадров и пинг первого зрителя. Скорость отправки видео указана суммарно. Пинг измеряет путь сигнала туда и обратно.</p>
+    <div id="rows"></div>
+    <p>Если нет звука или изображения, попросите друга закрыть лишние вкладки и открыть ссылку в Chrome или Edge.</p>
+    <button id="done" class="main">Закрыть</button>
+  </dialog>
+</main>
+  <dialog id="updateDialog" aria-labelledby="updateTitle">
+    <div class="updateTop">
+      <img src="stream/icon.svg" alt="">
+      <div><strong>FrameRoom</strong><small id="currentVersion">Обновления приложения</small></div>
+      <button id="updateClose" aria-label="Закрыть">×</button>
+    </div>
+    <div aria-live="polite">
+      <h2 id="updateTitle">Обновления</h2>
+      <p id="updateHint"></p>
+      <p id="updateNotes" hidden></p>
+    </div>
+    <div class="updateButtons">
+      <button id="installButton" class="main" hidden>Обновить и перезапустить</button>
+      <button id="checkButton" class="main">Проверить обновления</button>
+    </div>
+    <div class="updateLinks">
+      <a href="./help.txt" target="_blank" rel="noopener noreferrer">Инструкция</a>
+      <a href="https://github.com/Vitya23/FrameRoom/releases/latest" target="_blank" rel="noopener noreferrer">Релиз на GitHub ↗</a>
+    </div>
+  </dialog>
+</body>
+</html>

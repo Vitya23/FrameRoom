@@ -1,0 +1,44 @@
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+:host{color-scheme:dark;--mint:#97f3da;--ink:#f1f4fc;--light:#bac4dd}
+:host{color:var(--ink);font:15px/1.5 "Segoe UI",sans-serif}
+button,input{font:inherit;accent-color:var(--mint);color:inherit}
+button{display:inline-flex;align-items:center;justify-content:center;gap:8px;font-weight:600;border:0;background:#30394e;border-radius:12px;padding:12px 19px;cursor:pointer}button:hover{background:#47536b}
+button:focus-visible,input:focus-visible{outline:3px solid #9baaff;outline-offset:3px}
+svg{width:23px;height:23px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+#unlock{background:#8769fa;color:white}#unlock:hover{background:#9a81fa}
+#theater{background:#000;position:fixed;inset:0;overflow:hidden;user-select:none;touch-action:manipulation}
+video{display:block;width:100%;height:100%;object-fit:contain;position:absolute;inset:0}
+#hud,#top{position:absolute;display:flex;align-items:center;gap:14px;inset:auto 0 0;padding:58px 23px 19px;background:linear-gradient(transparent,#000d);transition:opacity .17s}
+#top{inset:0 0 auto;padding:22px 25px 54px;background:linear-gradient(#000c,transparent);pointer-events:none;font-variant-numeric:tabular-nums}
+#state{color:var(--mint);font-weight:650}#resolution{color:#d3daf2}
+#hud button{background:#171c27d9;min-width:43px;padding:10px}#hud button:hover{background:#384359}
+#volume{width:clamp(72px,17vw,157px);margin:0;cursor:pointer}
+#vol{color:#dbe5ff;font-size:14px;min-width:35px}
+#leave{margin-left:auto;color:#ffc9c1}
+#center{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;pointer-events:none}
+#notice{font-size:18px;background:#111622e6;text-align:center;border-radius:12px;padding:14px 22px;max-width:85vw}
+#unlock{pointer-events:auto}
+.quiet{cursor:none}.quiet #hud,.quiet #top{opacity:0;pointer-events:none}
+@media(max-width:550px){form{padding:24px}#hud{padding:40px 10px 12px;gap:7px}#vol,#pip{display:none}#top{padding:15px 14px 25px;font-size:13px}#volume{max-width:25vw}}
+
+#theater{z-index:450}#showTitle{overflow:hidden;text-overflow:ellipsis;max-width:50vw;white-space:nowrap}
+:host{font:14px/1.45 "Segoe UI Variable Text","Segoe UI",Arial,sans-serif;color:#f6f5fe}
+#theater{background:#06060a}
+#top{gap:13px;padding:24px clamp(18px,2.5vw,42px) 70px;background:linear-gradient(#05050adb,transparent);text-shadow:0 2px 6px #000b}
+#showTitle{font-size:17px;font-weight:600;letter-spacing:-.2px}
+#state{display:flex;align-items:center;gap:7px;flex-shrink:0;font-size:12px;line-height:1.3;font-weight:600;border:1px solid #ffffff1f;border-radius:20px;padding:6px 11px;background:#252633b8;color:#dddcf9;backdrop-filter:blur(9px)}
+#state:before{content:"";display:block;width:6px;height:6px;background:currentColor;border-radius:50%}
+#theater[data-state=live] #state{background:#10342cc9;color:#73efc6}
+#theater[data-state=paused] #state{background:#3c311edb;color:#ffdb96}
+#resolution{margin-left:auto;color:#e2e1ec;font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#hud{gap:9px;background:linear-gradient(transparent,#04040ade);padding:60px clamp(18px,2.5vw,42px) 22px}
+#hud button{background:#181820d1;backdrop-filter:blur(12px);border:1px solid #ffffff20;border-radius:12px;min-height:44px;min-width:44px;padding:10px;color:#fff}
+#hud button svg{width:21px;height:21px}
+#hud button:hover{background:#373742}
+#volume{accent-color:#af96ff;margin:0 5px}#vol{font-size:13px;color:#e1dfec}
+#hud #leave{border-color:#ffb6c026;background:#3e202bd6;color:#ffbdca;gap:8px;padding-inline:15px;font-weight:550}
+#hud #leave:hover{background:#632638}
+#hud #leave svg{width:18px;height:18px}
+#notice{font-size:16px;border:1px solid #ffffff21;background:#181820d1;backdrop-filter:blur(12px)}
+@media(max-width:620px){#resolution{display:none}#top{justify-content:space-between}#showTitle{font-size:15px;max-width:65vw}#hud{gap:7px;padding-inline:11px}#hud #leave{font-size:13px;padding-inline:10px}#hud #leave svg{display:none}#volume{margin:0 2px}}

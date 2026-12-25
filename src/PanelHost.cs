@@ -1,0 +1,221 @@
+// FrameRoom - local Chrome launcher and Windows hotkeys.
+// Only explicit shortcuts registered via RegisterHotKey. No keyboard hooks or startup tasks.
+using System;
+using System.IO;
+using System.Net;
+using System.Net.Sockets;
+using System.Text;
+using System.Threading;
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Windows.Forms;
+
+
+internal class PanelHost {
+    [StructLayout(LayoutKind.Sequential)]
+    struct Msg { public IntPtr wnd; public uint message; public UIntPtr wp; public IntPtr lp; public uint time; public int x,y; public uint priv; }
+    [DllImport("user32.dll",SetLastError=true)] static extern bool RegisterHotKey(IntPtr hwnd, int id, uint modifiers, uint key);
+    [DllImport("user32.dll")] static extern bool UnregisterHotKey(IntPtr hwnd,int id);
+    [DllImport("user32.dll")] static extern bool PeekMessage(out Msg msg,IntPtr hwnd,uint lo,uint hi,uint remove);
+
+    static string Prefix="/"+Guid.NewGuid().ToString("N")+"/";
+    static int sessions;
+    static volatile bool restarting;
+    static int port;
+    static bool Idle() {
+        return !restarting && Thread.VolatileRead(ref sessions)==1 && Thread.VolatileRead(ref controls)==0;
+    }
+    static readonly Stopwatch Clock=Stopwatch.StartNew();
+    static long lastContact=0;
+    static int clients=0, controls=0, opened=0;
+    static string host;
+    static void Write(NetworkStream s,string text){
+        byte[] buf=Encoding.ASCII.GetBytes(text);
+        s.Write(buf,0,buf.Length);
+    }
+    static void Respond(NetworkStream s,string mime,byte[] data){
+        Write(s,"HTTP/1.1 200 OK\r\nContent-Type: "+mime+"\r\nContent-Length: "+data.Length+
+            "\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\nX-Frame-Options: DENY\r\n"+
+            "Cross-Origin-Resource-Policy: same-origin\r\nPermissions-Policy: microphone=(), camera=(), geolocation=()\r\n"+
+            "Cache-Control: no-store\r\nConnection: close\r\n\r\n");
+        s.Write(data,0,data.Length);
+    }
+    static void Events(Socket c,NetworkStream s,bool keys){
+        bool[] ok=new bool[3];
+        string[] actions={"audio","pause","stop"};
+        if(keys&&Interlocked.CompareExchange(ref controls,1,0)!=0)return;
+        if(!keys)Interlocked.Increment(ref sessions);
+        try {
+            Write(s,"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-store\r\nConnection: close\r\nX-Content-Type-Options: nosniff\r\n\r\nretry: 1100\n\n");
+            if(keys) {
+                string ready="";
+                for(int i=0;i<3;i++){
+                    ok[i]=RegisterHotKey(IntPtr.Zero,371+i,0x4006,(uint)(0x77+i));
+                    ready+=ok[i]?"1":"0";
+                }
+                Write(s,"data: ready="+ready+"\n\n");
+            }
+            Interlocked.Exchange(ref opened,1);
+            long pingAt=0;
+            while(!c.Poll(0,SelectMode.SelectRead)){
+                long now=Clock.ElapsedMilliseconds;
+                Interlocked.Exchange(ref lastContact,now);
+                if(now>=pingAt){Write(s,": ok\n\n");pingAt=now+1500;}
+                if(keys) {
+                    Msg msg;
+                    while(PeekMessage(out msg,IntPtr.Zero,0x0312,0x0312,1)){
+                        int i=(int)msg.wp.ToUInt64()-371;
+                        if(i>=0&&i<3&&ok[i])Write(s,"data: "+actions[i]+"\n\n");
+                    }
+                }
+                Thread.Sleep(keys?22:350);
+            }
+        } finally {
+            if(keys) {
+                for(int i=0;i<3;i++)if(ok[i])UnregisterHotKey(IntPtr.Zero,371+i);
+                Interlocked.Exchange(ref controls,0);
+            } else Interlocked.Decrement(ref sessions);
+        }
+    }
+    static void Serve(object arg) {
+        try {
+            using(Socket client=(Socket)arg){
+                client.ReceiveTimeout=2300;client.SendTimeout=2500;client.NoDelay=true;
+                using(NetworkStream s=new NetworkStream(client,false)){
+                    StringBuilder b=new StringBuilder();
+                    while(b.Length<8192){
+                        int v=s.ReadByte();if(v<0)return;
+                        b.Append((char)v);
+                        int n=b.Length;
+                        if(n>3&&v==10&&b[n-2]=='\r'&&b[n-3]=='\n'&&b[n-4]=='\r')break;
+                    }
+                    if(b.Length>=8192)return;
+                    string[] lines=b.ToString().Split(new string[]{"\r\n"},StringSplitOptions.None);
+                    string[] req=lines[0].Split(' ');
+                    if(req.Length!=3||(req[0]!="GET"&&req[0]!="POST")||!req[1].StartsWith(Prefix,StringComparison.Ordinal))return;
+                    bool validHost=false, validOrigin=false, intent=false;
+                    string target=null;
+                    foreach(string line in lines){
+                        if(line.StartsWith("Host:",StringComparison.OrdinalIgnoreCase))validHost=line.Substring(5).Trim()==host;
+                        if(line.StartsWith("Origin:",StringComparison.OrdinalIgnoreCase)){
+                            if(line.Substring(7).Trim()!="http://"+host)return;
+                            validOrigin=true;
+                        }
+                        if(line.Equals("X-Update: 1",StringComparison.OrdinalIgnoreCase))intent=true;
+                        if(line.StartsWith("X-Version:",StringComparison.OrdinalIgnoreCase))target=line.Substring(10).Trim();
+                    }
+                    if(!validHost)return;
+                    string path=req[1].Substring(Prefix.Length).Split('?')[0];
+                    if(path=="check"||path=="install"||path=="version"){
+                        if(req[0]!="POST"||!validOrigin||!intent||restarting)return;
+                        bool restart;
+                        string reply=Updates.Request(path,target,Prefix,port,Idle,out restart);
+                        try{Respond(s,"application/json; charset=utf-8",Encoding.UTF8.GetBytes(reply));}
+                        finally{if(restart)restarting=true;}
+                        return;
+                    }
+                    if(req[0]!="GET")return;
+                    if(path=="session"||path=="hotkeys"){Events(client,s,path=="hotkeys");return;}
+                    string file=path==""?"index.html":path;
+                    if(file!="index.html"&&file!="player.html"&&file!="help.txt"&&!file.StartsWith("stream/",StringComparison.Ordinal))return;
+                    string type=file.EndsWith(".js")?"text/javascript":file.EndsWith(".css")?"text/css":file.EndsWith(".svg")?"image/svg+xml":file.EndsWith(".txt")?"text/plain":"text/html";
+                    Respond(s,type+"; charset=utf-8",Updates.Resource(file));
+                }
+            }
+        } catch(IOException){} catch(SocketException){} catch(ObjectDisposedException){} catch(UnauthorizedAccessException){}
+        finally {Interlocked.Decrement(ref clients);}
+    }
+    [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr h,int mode);
+    [DllImport("user32.dll")] static extern bool IsIconic(IntPtr h);
+    [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
+    [STAThread]
+    static void Main(string[] args){
+        Socket server=null;
+        try {
+            int threads,io;ThreadPool.GetMinThreads(out threads,out io);
+            if(threads<24)ThreadPool.SetMinThreads(24,io);
+            ServicePointManager.SecurityProtocol=SecurityProtocolType.Tls12;
+            bool resume=args.Length==1&&args[0]=="--resume";
+            foreach(string file in new[]{"index.html","stream/updates.js","stream/panel.js","public.xml"})Updates.Resource(file);
+#if TEST
+            port=0;
+#else
+            port=57861;
+#endif
+            try {
+                if(resume) {
+                    server=Updates.Resume(ref Prefix,ref port);
+                    if(server==null)return;
+                } else {
+                    server=new Socket(AddressFamily.InterNetwork,SocketType.Stream,ProtocolType.Tcp);
+                    server.ExclusiveAddressUse=true;
+                    server.Bind(new IPEndPoint(IPAddress.Loopback,port));
+                    server.Listen(80);
+                }
+            }
+            catch(SocketException){
+#if TEST
+                throw;
+#else
+                IntPtr handle=IntPtr.Zero;
+                foreach(var proc in Process.GetProcessesByName("chrome")){
+                    if(proc.MainWindowTitle.StartsWith("FrameRoom · Комнаты")){handle=proc.MainWindowHandle;break;}
+                }
+                if(handle!=IntPtr.Zero){if(IsIconic(handle))ShowWindow(handle,9);SetForegroundWindow(handle);}
+                else MessageBox.Show("Панель уже открыта или её локальный порт занят. Если только что закрыли панель, подождите несколько секунд и повторите запуск.","FrameRoom",MessageBoxButtons.OK,MessageBoxIcon.Information);
+                return;
+#endif
+            }
+            port=((IPEndPoint)server.LocalEndPoint).Port;
+            host="127.0.0.1:"+port;
+            if(resume)Updates.Cleanup();
+            if(!resume){
+            string url="http://"+host+Prefix;
+#if TEST
+            Console.WriteLine(url);
+#else
+            string[] paths={Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
+                Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData)};
+            string exe=null;
+            foreach(string browser in new string[]{@"Google\Chrome\Application\chrome.exe",@"Microsoft\Edge\Application\msedge.exe"}){
+                foreach(string baseDir in paths){
+                    string candidate=Path.Combine(baseDir,browser);
+                    if(File.Exists(candidate)){exe=candidate;break;}
+                }
+                if(exe!=null)break;
+            }
+            if(exe==null)throw new FileNotFoundException();
+            var psi=new ProcessStartInfo(exe,"--app="+url+" --window-size=1160,930");
+            psi.UseShellExecute=false;psi.WorkingDirectory=AppDomain.CurrentDomain.BaseDirectory;Process.Start(psi);
+#endif
+            }
+            while(!restarting&&Clock.ElapsedMilliseconds-Interlocked.Read(ref lastContact)<(Thread.VolatileRead(ref opened)==1?3500:45000)){
+                if(server.Poll(0,SelectMode.SelectRead)){
+                    Socket c=server.Accept();
+                    if(Interlocked.Increment(ref clients)>64){Interlocked.Decrement(ref clients);c.Close();}
+                    else ThreadPool.QueueUserWorkItem(Serve,c);
+                }else Thread.Sleep(40);
+            }
+        }
+#if TEST
+        catch(Exception error){
+            Console.Error.WriteLine(error.Message);
+            Environment.ExitCode=2;
+#else
+        catch(Exception){
+            MessageBox.Show("Проверьте наличие Chrome или Edge и запустите приложение ещё раз.","FrameRoom",MessageBoxButtons.OK,MessageBoxIcon.Warning);
+#endif
+        } finally {
+            if(restarting){
+                try {Updates.Handoff(server);}
+                catch(Exception){
+#if !TEST
+                    MessageBox.Show("Новая версия установлена. Закройте окно и откройте FrameRoom.exe снова.","FrameRoom");
+#endif
+                }
+            }
+            if(server!=null)server.Dispose();
+        }
+    }
+}

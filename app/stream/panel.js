@@ -1,0 +1,789 @@
+/* FrameRoom • показ экрана в комнатах.
+   User gesture -> system picker -> preview -> explicit publish/replace.
+   No microphone, camera, account access or persistent stream links. */
+(() => {
+  'use strict';
+  const $ = id => document.getElementById(id);
+  const put = (el,text) => { if(el.textContent !== String(text)) el.textContent=String(text); };
+  const say = (id,text) => put($(id),text);
+  const show = (id,on) => { $(id).hidden = !on; };
+  const icon = (id,name) => $(id).setAttribute('href','#'+name);
+  const notice = text => { say('alert',text); show('alert',!!text); };
+  const stopTracks = s => s?.getTracks().forEach(t=>t.stop());
+  const disconnect = sdk => { if(sdk) sdk.disconnect().catch(()=>{}); };
+  const newID = n => Array.from(crypto.getRandomValues(new Uint8Array(n)),x=>x.toString(16).padStart(2,'0')).join('');
+  const fmt = (w,h) => w && h ? w+'×'+h : '—';
+  const num = x => x.toFixed(1).replace('.',',');
+  const ping = r => !Number.isFinite(r) ? '—' : r<.001 ? '<1 мс' : Math.round(1000*r)+' мс';
+  const delay = ms => new Promise(resolve=>setTimeout(resolve,ms));
+  async function limit(p,ms) {
+    let t;
+    try { return await Promise.race([p,new Promise((_,reject)=>{t=setTimeout(()=>reject(new Error('timeout')),ms);})]); }
+    finally { clearTimeout(t); }
+  }
+  const kinds = {
+    monitor:['Экран','Весь экран','Выберите один из подключённых мониторов.','Выбрать экран','Перед показом экрана','На экране будут видны уведомления. При передаче системного звука друг может слышать себя.'],
+    window:['Окно','Окно приложения','Покажите игру, программу или экран iPhone.','Выбрать окно','Только одно приложение','В списке выберите окно с видео. Для iPhone разверните изображение в Riflesso X клавишей F11.'],
+    browser:['Вкладка','Вкладка браузера','Для фильма или сайта со звуком вкладки.','Выбрать вкладку','Для совместного просмотра','Отметьте звук вкладки в окне выбора. Друг будет слышать фильм без системных звуков и разговора в Discord.']
+  };
+  let mode='monitor', source=null, pending=null, outgoing=null, node=null, invite='';
+  let stage='idle', picking=false, replacing=false, editing=false, epoch=0, pictureOK=false;
+  let audio=null, muted=false, hiddenPreview=false, mini=null, connecting=false, copied=false;
+  let copyTimer, statsTimer, meterTimer, liveSince=0, viewerSeq=0, statSeq=0;
+  let social=null;
+  const peers=new Map();
+  const prior=new Map();
+  const active=()=>stage==='live'||stage==='paused';
+  const held=()=>active() && (stage==='paused'||picking||!!pending||replacing);
+  const busy=()=>picking||replacing||stage==='starting'||editing;
+  const current=()=>pending||source;
+  const vt=s=>s?.getVideoTracks()[0];
+  const at=s=>s?.getAudioTracks().find(t=>t.readyState==='live');
+  const kind=s=>vt(s)?.getSettings().displaySurface;
+  const chosen=name=>Number(document.querySelector('input[name="'+name+'"]:checked').value);
+  const check=(key,val)=>{const el=document.querySelector('input[name="'+key+'"][value="'+val+'"]');if(el)el.checked=true;};
+  const prefsKey='show-friend.settings.v2';
+  try {
+    const p=JSON.parse(localStorage.getItem(prefsKey)||'{}');
+    if([720,1080,1440].includes(p.height)) check('height',p.height);
+    if([30,60].includes(p.fps)) check('fps',p.fps);
+    if(typeof p.auto==='boolean') $('adaptive').checked=p.auto;
+    if(typeof p.fast==='boolean') $('fast').checked=p.fast;
+    if(Object.hasOwn(kinds,p.mode)) mode=p.mode;
+  } catch {}
+  function prefs() {
+    const height=chosen('height'), fps=chosen('fps');
+    const kbits={720:[2700,4300],1080:[6800,14000],1440:[14000,22000]}[height][fps===60?1:0];
+    return {height,width:Math.round(height*16/9),fps,kbits,fast:$('fast').checked};
+  }
+  function save() {
+    const {height,fps,fast}=prefs();
+    try {localStorage.setItem(prefsKey,JSON.stringify({height,fps,fast,mode,auto:adaptive()}));} catch {}
+  }
+  function bounds() {
+    const {width,height,fps}=prefs();
+    return {width:{ideal:width,max:width},height:{ideal:height,max:height},frameRate:{ideal:fps,max:fps}};
+  }
+  function encoding() {
+    return {video:profile(0),audio:{maxBitrate:160000}};
+  }
+  // Keep one outbound stereo track, even when changing from a silent window to a tab with audio.
+  function createAudio() {
+    if(audio) {audio.ctx.resume().catch(()=>{});return;}
+    const ctx=new AudioContext({latencyHint:'interactive'});
+    const gain=ctx.createGain(), meter=ctx.createAnalyser(), dst=ctx.createMediaStreamDestination();
+    meter.fftSize=1024;gain.connect(meter);meter.connect(dst);
+    audio={ctx,gain,meter,dst,track:at(dst.stream),input:null,bins:new Float32Array(meter.fftSize)};
+    ctx.resume().catch(()=>{});
+    meterTimer=setInterval(()=>{
+      if(!audio || !source) return;
+      let peak=0;
+      if(soundEnabled() && !held()) {
+        audio.meter.getFloatTimeDomainData(audio.bins);
+        for(const val of audio.bins) peak=Math.max(peak,Math.abs(val));
+      }
+      $('meter').value=Math.min(100,Math.sqrt(peak)*110);
+    },100);
+  }
+  function routeAudio(s) {
+    if(!audio) return;
+    audio.input?.disconnect();audio.input=null;
+    const track=at(s);
+    if(track) {
+      audio.input=audio.ctx.createMediaStreamSource(new MediaStream([track]));
+      audio.input.connect(audio.gain);
+    }
+    applyGate();
+  }
+  function soundEnabled() {return !!at(source) && !muted && +$('gain').value>0;}
+  function applyGate() {
+    const pass=!held();
+    if(vt(outgoing) && vt(outgoing).enabled!==pass) vt(outgoing).enabled=pass;
+    if(audio) {
+      const on=pass && soundEnabled();
+      audio.track.enabled=on;
+      audio.gain.gain.value=on?Number($('gain').value)/100:0;
+    }
+  }
+  function destroyAudio() {
+    clearInterval(meterTimer);
+    if(!audio) return;
+    audio.input?.disconnect();audio.gain.disconnect();audio.meter.disconnect();
+    audio.track.stop();audio.ctx.close().catch(()=>{});audio=null;
+  }
+  function elapsed() {
+    const n=Math.max(0,Math.floor((Date.now()-liveSince)/1000));
+    return [Math.floor(n/3600),Math.floor(n/60)%60,n%60].slice(n<3600?1:0).map(x=>String(x).padStart(2,'0')).join(':');
+  }
+  function updateSource() {
+    const s=current(), t=vt(display(s)), has=!!at(s);
+    const type=kinds[kind(s)]||kinds[mode];
+    if(t) {
+      const {width,height}=t.getSettings();
+      icon('sourceIcon',kind(s)||mode);
+      say('size',(areas.has(s)?'Область':type[0])+' '+fmt(width||$('video').videoWidth,height||$('video').videoHeight));
+    }
+    const on=has && !muted && +$('gain').value>0;
+    $('sound').disabled=!has||busy()||!!pending;
+    $('sound').setAttribute('aria-pressed',String(on));
+    icon('soundIcon',on?'volume':'mute');
+    say('soundText',!s?'Звук источника':!has?'Без звука':on?'Звук включён':'Звук выключен');
+    $('sound').title=!has?'Разрешите звук в окне выбора Chrome':on?'Выключить звук для зрителя (M)':'Включить звук для зрителя (M)';
+    show('meter',has&&!pending);show('gainLabel',has&&!pending);
+    show('soundHint',!has||!!pending);
+    say('soundHint',pending?'Проверка источника':s?'Выберите звук в Chrome':'Выбирается в Chrome');
+    say('level',$('gain').value+'%');
+    if(active()&&!pending) say('previewTag',elapsed());
+    updateMini();
+  }
+  function render() {
+    const live=active(), paused=stage==='paused', review=!!pending, cur=current();
+    const preview=stage==='ready'||review;
+    const blocked=busy(), type=kinds[mode];
+    document.body.dataset.state=live&&(picking||review||replacing)?'switching':stage;
+    for(const el of document.querySelectorAll('[data-kind]')){
+      el.setAttribute('aria-pressed',String(el.dataset.kind===mode));
+      el.disabled=blocked;
+    }
+    show('modes',!cur);show('picked',cur);show('splash',!cur);show('video',cur);
+    $('swapSource').disabled=blocked||review;
+    show('cropBtn',canCrop&&preview);
+    $('cropBtn').disabled=blocked||!pictureOK;
+    say('cropLabel',areas.has(cur)?'Изменить':'Область');
+    qualityText();
+    $('options').disabled=blocked||review;
+    $('fast').disabled=live;
+    $('fast').parentElement.title=live?'Задержка выбирается до начала эфира':'Уменьшает буфер плеера. При рывках выключите перед запуском.';
+    $('gain').disabled=blocked||review;
+    show('mini',live && 'documentPictureInPicture' in window);
+    $('mini').disabled=blocked||review;
+    show('stats',live);show('metrics',live);show('welcomeBar',!live);
+    $('splash').tabIndex=blocked?-1:0;
+    show('previewTag',cur);show('hidePreview',live&&!review&&!held());
+    const cover=live&&!review&&(held()||hiddenPreview);
+    show('cover',cover);
+    if(cover) {
+      icon('coverIcon',held()?'pause':'hide');
+      say('coverTitle',held()?'Показ на паузе':'Предпросмотр скрыт');
+      say('coverText',held()?'Видео и звук не передаются.':'Зрители по-прежнему видят выбранный источник.');
+    }
+    icon('hideIcon',hiddenPreview?'eye':'hide');
+    $('hidePreview').title=hiddenPreview?'Показать предпросмотр':'Скрыть предпросмотр только у себя';
+    $('hidePreview').setAttribute('aria-label',$('hidePreview').title);
+    say('splashTitle',type[1]);say('splashText',type[2]);
+    if(!live||review) say('previewTag',review?'Только вы видите новый источник':'Предпросмотр');
+    say('viewers',peers.size);
+    let status='Не в эфире',title=type[4],detail=type[5],action=type[3],glyph='arrow';
+    if(picking||replacing) {
+      status=live?'На паузе':'Выбор источника';action=replacing?'Переключаем…':'Выберите источник…';
+      title='Выбор источника';detail=live?'Передача приостановлена до подтверждения.':'Проверьте изображение перед началом показа.';
+    } else if(stage==='starting') {
+      status='Подключение';title=social?.selected()?'Открываем комнату':'Создаём ссылку';detail='Когда ссылка будет готова, отправьте её другу в личном сообщении.';action='Подключение…';glyph='link';
+    } else if(preview) {
+      status=review?'На паузе':'Предпросмотр';
+      title=review?'Заменить источник?':'Проверьте картинку';
+      detail=review?(paused?'После замены эфир останется на паузе.':'После подтверждения зрители увидят новый источник по той же ссылке.'):'Сейчас картинку видите только вы. Ссылка появится после запуска.';
+      if(kind(cur)==='monitor') detail+=' На экране будут видны уведомления.';
+      if(kind(cur)==='monitor'&&at(cur)) detail+=' Со звуком системы друг может слышать себя.';
+      if(!at(cur)) detail+=' Звук не захвачен.';
+      action=!pictureOK?'Ждём изображение…':review?(paused?'Заменить на паузе':'Показать новый источник'):'Начать показ';
+      glyph=review?'swap':'go';
+    } else if(live) {
+      status=paused?'На паузе':peers.size?'В эфире':connecting?'Переподключение':'Ждём зрителя';
+      title=paused?'Видео и звук на паузе':peers.size>1?'Несколько подключений':peers.size?'Зритель подключён':'Отправьте ссылку другу';
+      detail=paused?'Ссылка остаётся активной. Нажмите «Продолжить», когда будете готовы.':peers.size>1?'Каждая вкладка считается отдельно. Нажмите на значок статистики для просмотра по зрителям.':peers.size?'Можно менять источник и качество без новой ссылки. Для управления поверх окон откройте мини-пульт.':'Вставьте ссылку в личный чат Discord. Попросите друга открыть её в Chrome или Edge.';
+      if(connecting&&!peers.size) detail='Восстанавливаем соединение с VDO.Ninja…';
+      action=copied?'Ссылка скопирована':'Копировать для Discord';glyph=copied?'check':'link';
+    }
+    const room=social?.selected();
+    icon('targetIcon',room?(room.open?'peopleIcon':'lock'):'link');
+    if(room){
+      if(stage==='starting')detail='Открываем комнату «'+room.name+'».';
+      if(stage==='ready'&&!picking&&!replacing){
+        title='Проверьте картинку';
+        detail='Комната «'+room.name+'». '+(room.open?'После старта смогут войти все друзья.':'После старта пригласите друзей.')+
+          (kind(cur)==='monitor'?' Уведомления могут попасть в кадр.':'')+(!at(cur)?' Без звука.':'');
+      }
+      if(live&&!review&&!picking&&!replacing){
+        action='Пригласить друзей';glyph='peopleIcon';
+        title='Комната «'+room.name+'»';
+        detail=paused?'Показ на паузе. Продолжите, когда будете готовы.':
+          room.open?'Все ваши друзья могут войти через «Комнаты». Можно также отправить приглашение.':
+          'Вход только по приглашению. Нажмите «Пригласить друзей» и выберите, кому отправить уведомление.';
+      }
+    }
+    say('statusText',status);say('nextTitle',title);say('nextDetail',detail);
+    say('primaryText',action);icon('primaryIcon',glyph);
+    $('primary').disabled=blocked||(preview&&!pictureOK);
+    show('more',!!cur);show('secondary',live);
+    $('secondary').disabled=blocked;
+    say('secondaryText',review?'Назад':paused?'Продолжить':'Пауза');
+    icon('secondaryIcon',review?'swap':paused?'go':'pause');
+    say('endText',live?'Завершить':'Отменить');
+    say('privacy',live?'По ссылке может смотреть любой получатель. Закрытие Discord не останавливает эфир.':'До начала эфира изображение видите только вы.');
+    if(room)say('privacy',(room.open?'Доступ для всех друзей.':'Доступ по приглашению.')+' Голос остаётся в Discord. Чтобы закрыть комнату, завершите эфир.');
+    social?.update(stage,peers.size,held());
+    updateSource();
+  }
+
+  function stop(message='') {
+    epoch++;
+    const sdk=node;node=null;invite='';stage='idle';
+    clearInterval(statsTimer);clearTimeout(copyTimer);
+    picking=replacing=editing=pictureOK=connecting=muted=copied=hiddenPreview=false;
+    stopTracks(outgoing);release(source);release(pending);
+    $('region').close();forgetShot();$('playerHelp').close();
+    outgoing=source=pending=null;
+    destroyAudio();disconnect(sdk);
+    if(mini&&!mini.closed) mini.close();
+    mini=null;
+    $('video').srcObject=null;$('meter').value=0;$('gain').value='100';
+    $('details').close();$('info').close();
+    peers.clear();viewerSeq=0;resetStats();social?.end();
+    notice(message);render();hotkeys();
+  }
+  function pause() {
+    if(!active()||busy()||pending) return;
+    stage=stage==='paused'?'live':'paused';
+    applyGate();resetStats();render();
+  }
+  function toggleSound() {
+    if($('sound').disabled) return;
+    if(+$('gain').value===0) { $('gain').value='100';muted=false; }
+    else muted=!muted;
+    applyGate();updateSource();
+  }
+  function checkPreview() {
+    const v=$('video'), t=vt(display(current()));
+    const ready=!!(t&&v.srcObject===display(current())&&t.readyState==='live'&&!t.muted&&v.readyState>=2&&v.videoWidth);
+    if(ready!==pictureOK){pictureOK=ready;render();}
+    else updateSource();
+  }
+  function preview(s) {
+    pictureOK=false;
+    $('video').srcObject=display(s);
+    $('video').play().then(checkPreview).catch(()=>{});
+    checkPreview();
+  }
+  async function back() {
+    if(!pending||replacing) return;
+    const discarded=pending, id=epoch;
+    pending=null;replacing=true;
+    release(discarded);preview(source);render();
+    // Clear unconfirmed frames from the preview before resuming a shared monitor.
+    if(kind(source)==='monitor') await delay(180);
+    if(id!==epoch) return;
+    replacing=false;applyGate();resetStats();render();
+  }
+  function watch(s) {
+    const track=vt(s);
+    track.addEventListener('ended',()=>{
+      if(source===s) stop('Захват остановлен. Показ завершён.');
+      else if(pending===s) {
+        if(replacing) stop('Новый источник закрыт во время смены. Показ завершён.');
+        else {back();notice('Новый источник закрыт. Сохранён предыдущий.');}
+      }
+    });
+    at(s)?.addEventListener('ended',()=>{
+      if(source===s){routeAudio(s);render();}
+      if(pending===s) render();
+    });
+    track.addEventListener('mute',checkPreview);
+    track.addEventListener('unmute',checkPreview);
+  }
+  async function selectSource() {
+    if(busy()||pending) return;
+    if(!navigator.mediaDevices?.getDisplayMedia||!window.isSecureContext) {
+      notice('Откройте файл «index.html» в настольном Chrome или Edge.');return;
+    }
+    const id=epoch;
+    picking=true;applyGate();resetStats();notice('');render();
+    let fresh;
+    try {
+      fresh=await navigator.mediaDevices.getDisplayMedia({
+        video:{displaySurface:kind(source)||mode,...bounds()},
+        audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false,suppressLocalAudioPlayback:false},
+        windowAudio:'window',systemAudio:'include',monitorTypeSurfaces:'include',
+        selfBrowserSurface:'exclude',surfaceSwitching:'exclude'
+      });
+      if(id!==epoch) {stopTracks(fresh);return;}
+      if(vt(fresh)?.readyState!=='live'||!Object.hasOwn(kinds,kind(fresh))) throw new Error('unavailable');
+      watch(fresh);
+      vt(fresh).contentHint='motion';
+      if(active()) pending=fresh;
+      else {
+        createAudio();
+        const old=source;source=fresh;release(old);
+        stage='ready';mode=kind(source);save();
+        routeAudio(source);
+      }
+      preview(fresh);
+    } catch(err) {
+      if(fresh&&fresh!==source&&fresh!==pending) stopTracks(fresh);
+      if(id!==epoch) return;
+      if(fresh===source||fresh===pending) {stop('Не удалось подготовить источник. Повторите выбор в Chrome.');return;}
+      if(!['AbortError','NotAllowedError'].includes(err.name)) notice('Не удалось открыть источник. Проверьте, что окно доступно, и повторите выбор в Chrome.');
+      else if(!source) notice('Выбор отменён или захват запрещён. Можно выбрать источник ещё раз.');
+    } finally {
+      if(id===epoch) {picking=false;applyGate();render();}
+    }
+  }
+  async function commit() {
+    if(!pending||!active()||busy()||!pictureOK) return;
+    const sdk=node, old=source, next=pending, prevTrack=vt(outgoing), track=vt(display(next));
+    track.enabled=stage==='live';track.contentHint='motion';
+    replacing=true;applyGate();render();
+    try {
+      await limit(sdk.replaceTrack(prevTrack,track),9500);
+      if(node!==sdk) {track.stop();return;}
+      if(track.readyState!=='live'||vt(outgoing)!==track) throw new Error('no track');
+      for(const group of sdk.connections.values()) {
+        const pc=group.publisher?.pc;
+        if(pc&&pc.connectionState!=='closed'&&pc.getSenders().some(s=>s.track===prevTrack)) throw new Error('replace failed');
+      }
+      source=next;pending=null;mode=kind(source);save();
+      hiddenPreview=mode==='monitor';release(old);replacing=false;
+      routeAudio(source);resetAdaptation();resetStats();render();
+      sdk.updatePublisherMedia({media:encoding()}).catch(()=>{});
+    } catch {
+      track.stop();prevTrack.stop();
+      if(sdk===node) stop('Не удалось переключить видео для всех зрителей. Показ завершён. Запустите новый показ.');
+    }
+  }
+  async function tune() {
+    if(busy()||pending) return;
+    save();notice('');
+    if(!source) return;
+    const id=epoch;
+    editing=true;resetAdaptation();render();
+    try {
+      await limit(vt(source).applyConstraints(bounds()),5000);
+      if(id!==epoch)return;
+      if(active()) await limit(node.updatePublisherMedia({media:encoding()}),6500);
+    } catch {
+      if(id===epoch) notice('Браузер применил не все параметры. Проверьте «Отправку» и уменьшите разрешение или частоту кадров.');
+    } finally {
+      if(id===epoch) {editing=false;resetStats();render();}
+    }
+  }
+  function makeLink(streamID,password) {
+    const url=new URL('https://vdo.ninja/');
+    // The receiver must allow later quality increases. The publisher enforces the selected bitrate.
+    const q={view:streamID,wss2:'wss.vdo.ninja',scale:'100',vb:'22000',autostart:'1',videocontrols:'1'};
+    if(prefs().fast) Object.assign(q,{lowlatency:'1',buffer:'0'});
+    url.search=new URLSearchParams(q).toString();
+    url.hash='password='+password;
+    return url.href;
+  }
+  async function copy(from=window) {
+    if(social?.active()){social.invite();return;}
+    const link=invite;
+    if(!link||!active()||pending||busy()) return;
+    let ok=false;
+    try {await from.navigator.clipboard.writeText(link);ok=true;}
+    catch {
+      if(invite!==link) return;
+      const box=from.document.createElement('textarea');
+      box.className='clip';box.value=link;box.readOnly=true;
+      const focus=from.document.activeElement;
+      try {
+        from.document.body.append(box);box.select();
+        ok=from.document.execCommand('copy');
+      } catch {} finally {box.remove();focus?.focus();}
+    }
+    if(invite!==link) return;
+    if(!ok) {notice('Браузер не дал скопировать ссылку. Нажмите «Копировать для Discord» в основной панели.');return;}
+    clearTimeout(copyTimer);copied=true;render();
+    copyTimer=setTimeout(()=>{copied=false;render();},2300);
+  }
+
+  async function start() {
+    if(stage!=='ready'||busy()||!pictureOK||vt(source)?.readyState!=='live') return;
+    if(!window.VDONinjaSDK) {notice('Не найдена библиотека. Проверьте папку stream рядом с файлом панели.');return;}
+    const roomChoice=social?.selected();
+    const id=++epoch, streamID=newID(12), password=newID(20);
+    const sdk=new VDONinjaSDK({host:'wss://wss.vdo.ninja',salt:'vdo.ninja',password,debug:false});
+    node=sdk;stage='starting';notice('');render();
+    const valid=()=>sdk===node&&epoch===id;
+    const on=(name,fn)=>sdk.addEventListener(name,e=>{if(valid()) fn(e.detail);});
+    on('peerConnected',d=>{
+      if(!peers.has(d.uuid)) peers.set(d.uuid,{n:++viewerSeq,level:0,bad:0,good:0,after:Date.now()+5700});
+      peers.get(d.uuid).recovering=false;render();listStats();
+    });
+    on('peerDisconnected',d=>{
+      peers.delete(d.uuid);prior.delete(d.uuid);
+      if(!peers.size) resetStats();
+      render();listStats();
+    });
+    for(const ev of ['connectionRecovering','connectionRecovered']) on(ev,d=>{
+      if(peers.has(d.uuid)) {peers.get(d.uuid).recovering=ev==='connectionRecovering';listStats();}
+    });
+    on('reconnecting',()=>{connecting=true;render();});
+    on('reconnected',()=>{connecting=false;render();});
+    on('reconnectFailed',()=>stop('Связь с VDO.Ninja потеряна. Запустите показ заново.'));
+    try {
+      createAudio();
+      // Cloning the capture track prevents Chrome from increasing its resolution during a stream.
+      outgoing=new MediaStream([vt(display(source)),audio.track]);
+      vt(outgoing).contentHint='motion';applyGate();
+      await limit(sdk.connect(),16000);
+      if(!valid()){disconnect(sdk);return;}
+      await limit(sdk.publish(outgoing,{streamID,media:encoding()}),12000);
+      if(!valid()){disconnect(sdk);return;}
+      if(roomChoice)social.live(roomChoice,streamID,password,prefs().fast);
+      else invite=makeLink(streamID,password);
+      stage='live';hiddenPreview=kind(source)==='monitor';liveSince=Date.now();
+      render();hotkeys();tick();statsTimer=setInterval(tick,1200);
+    } catch {
+      if(!valid()){disconnect(sdk);return;}
+      stop('Не удалось подключиться к VDO.Ninja. Проверьте интернет и повторите попытку.');
+    }
+  }
+  function listStats() {
+    if(!$('details').open)return;
+    const rows=$('rows');rows.replaceChildren();
+    if(!peers.size) {put(rows,'Пока никто не подключился.');return;}
+    for(const peer of peers.values()) {
+      const block=document.createElement('section'),title=document.createElement('b'),info=document.createElement('p');
+      title.textContent='Зритель '+peer.n+(peer.level?' · автокачество снижено':'');
+      const s=peer.stats;
+      info.textContent=held()?'Показ приостановлен':peer.recovering?'Восстановление связи…':!s?'Собираем данные…':
+        [s.size,s.fps+' кадр/с',s.ping,s.rate===null?'—':num(s.rate)+' Мбит/с'].join('   ·   ');
+      block.append(title,info);rows.append(block);
+    }
+  }
+  function resetStats() {
+    statSeq++;prior.clear();
+    for(const p of peers.values()) delete p.stats;
+    for(const name of ['ping','outSize','outFps','outBitrate']) say(name,'—');
+    listStats();
+  }
+  function statsFor(id,report) {
+    const transport=report.find(s=>s.type==='transport'&&s.selectedCandidatePairId);
+    const pair=report.find(s=>s.type==='candidate-pair'&&(transport?s.id===transport.selectedCandidatePairId:s.nominated&&s.state==='succeeded'));
+    const rtt=pair?.currentRoundTripTime??report.find(s=>s.type==='remote-inbound-rtp'&&s.kind==='video')?.roundTripTime;
+    const video=report.find(s=>s.type==='outbound-rtp'&&s.kind==='video'&&s.connectionType==='publisher');
+    const last=prior.get(id);
+    let rate=null,fps=video?.framesPerSecond;
+    if(video) {
+      prior.set(id,video);
+      if(last&&video.id===last.id&&video.timestamp>last.timestamp&&video.bytesSent>=last.bytesSent) {
+        const dt=(video.timestamp-last.timestamp)/1000;
+        rate=(video.bytesSent-last.bytesSent)*8/dt/1000000;
+        fps??=(video.framesEncoded-last.framesEncoded)/dt;
+      }
+    }
+    return {size:fmt(video?.frameWidth,video?.frameHeight),ping:ping(rtt),fps:Number.isFinite(fps)?Math.round(fps):'—',rate};
+  }
+  async function tick() {
+    const sdk=node;
+    if(!sdk||!active())return;
+    updateSource();
+    if(!peers.size||held()||editing) {resetStats();return;}
+    const ticket=++statSeq;
+    try {
+      const all=await sdk.getStats();
+      if(ticket!==statSeq||sdk!==node||held()) return;
+      let first=null,total=null;
+      for(const [id,p] of peers) {
+        adapt(id,p,all[id]||[]);
+        const s=p.stats=statsFor(id,all[id]||[]);
+        first??=s;
+        if(s.rate!==null) total=(total||0)+s.rate;
+      }
+      say('outSize',first?.size??'—');say('ping',first?.ping??'—');say('outFps',first?.fps??'—');
+      say('outBitrate',total===null?'—':num(total));listStats();
+    } catch {if(ticket===statSeq&&sdk===node)resetStats();}
+  }
+  function updateMini() {
+    if(!mini||mini.closed) return;
+    const bar=id=>mini.document.getElementById(id);
+    if(!bar('barPause')) return;
+    put(bar('barState'),held()?'На паузе':peers.size?'В эфире':'Ждём зрителя');
+    put(bar('barTime'),(copied?'Скопировано':'Зрители '+peers.size)+'  ·  '+elapsed());
+    put(bar('barPause'),stage==='paused'?'Продолжить':'Пауза');
+    put(bar('barAudio'),!at(source)?'Нет звука':soundEnabled()?'Выключить звук':'Включить звук');
+    bar('barPause').disabled=busy()||!!pending;
+    bar('barAudio').disabled=$('sound').disabled;
+  }
+  async function openMini() {
+    if(!active()||busy()||pending) return;
+    if(mini&&!mini.closed) {mini.focus();return;}
+    const id=epoch;
+    try {
+      const win=await window.documentPictureInPicture.requestWindow({width:376,height:106});
+      if(id!==epoch) {win.close();return;}
+      mini=win;
+      const doc=win.document;
+      doc.documentElement.lang='ru';doc.title='FrameRoom';doc.body.className='bar';
+      const style=doc.createElement('link');style.rel='stylesheet';
+      style.href=document.querySelector('link[rel=stylesheet]').href;doc.head.append(style);
+      const add=(parent,tag,id)=>{const el=doc.createElement(tag);el.id=id;parent.append(el);return el;};
+      const top=add(doc.body,'div','barHead'),buttons=add(doc.body,'div','barRow');
+      add(top,'b','barState');add(top,'output','barTime');
+      add(buttons,'button','barPause').onclick=pause;
+      add(buttons,'button','barAudio').onclick=toggleSound;
+      const end=add(buttons,'button','barStop');end.textContent='Завершить';end.onclick=()=>stop();
+      win.addEventListener('keydown',keys);
+      win.addEventListener('pagehide',()=>{if(mini===win)mini=null;},{once:true});
+      updateMini();
+    } catch {if(id===epoch) notice('Не удалось открыть мини-пульт. Управление доступно в основной панели.');}
+  }
+  function keys(e) {
+    if(social?.viewing()||e.target.matches?.('input[type=text], input:not([type]), textarea, select'))return;
+    if(e.repeat||e.ctrlKey||e.metaKey||e.altKey||e.isComposing||e.target.isContentEditable) return;
+    if(e.currentTarget===window&&document.querySelector('dialog[open]')) return;
+    if(e.key==='?'&&e.currentTarget===window) {$('info').showModal();return;}
+    if(!active()||busy()||pending) return;
+    if(e.code==='KeyP')pause();
+    else if(e.code==='KeyM')toggleSound();
+    else if(e.code==='KeyC')copy(e.currentTarget);
+    else return;
+    e.preventDefault();
+  }
+  for(const el of document.querySelectorAll('[data-kind]')) el.onclick=()=>{
+    if(stage!=='idle'||busy())return;
+    mode=el.dataset.kind;notice('');save();render();
+  };
+  $('primary').onclick=()=>{
+    if(pending)commit();
+    else if(stage==='idle')selectSource();
+    else if(stage==='ready')start();
+    else if(active())copy();
+  };
+  $('secondary').onclick=()=>pending?back():pause();
+  $('end').onclick=()=>stop();
+  $('swapSource').onclick=selectSource;
+  $('sound').onclick=toggleSound;
+  $('gain').oninput=()=>{muted=false;applyGate();updateSource();};
+  $('hidePreview').onclick=()=>{hiddenPreview=!hiddenPreview;render();};
+  $('mini').onclick=openMini;
+  $('options').onchange=tune;
+  $('stats').onclick=()=>{$('details').showModal();listStats();};
+  $('done').onclick=()=>$('details').close();
+  $('help').onclick=()=>$('info').showModal();
+  $('keys').onclick=()=>{
+    $('keyAvailability').textContent=hasHost&&!active()?'Эти сочетания включаются при запуске эфира.':$('globalInfo').textContent;
+    $('keysHelp').showModal();
+  };
+  $('keysDone').onclick=()=>$('keysHelp').close();
+  $('splash').onclick=()=>{if(stage==='idle'&&!busy())selectSource();};
+  $('splash').onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();$('splash').click();}};
+  $('dismiss').onclick=()=>$('info').close();
+  for(const event of ['resize','playing','loadeddata']) $('video').addEventListener(event,checkPreview);
+  window.addEventListener('keydown',keys);
+  window.addEventListener('pagehide',()=>{stop();localSession?.close();localSession=null;});
+  window.addEventListener('pageshow',hotkeys);
+
+  // Restrict frames at capture time. Never substitute the full source on a crop failure.
+  const areas=new Map();
+  const canCrop=['VideoFrame','MediaStreamTrackProcessor','MediaStreamTrackGenerator'].every(n=>n in window);
+  const display=s=>areas.get(s)?.stream||s;
+  function dropCrop(s){
+    const item=areas.get(s);
+    if(item){areas.delete(s);item.close();}
+  }
+  function release(s) {dropCrop(s);stopTracks(s);}
+  let shot=null,chosenRect=null,anchor=null,selecting=null;
+  function drawSlice() {
+    const c=$('slice'),g=c.getContext('2d'),r=chosenRect;
+    g.drawImage(shot,0,0,c.width,c.height);
+    const ok=!!r&&r.w>=64&&r.h>=64;
+    $('applyCrop').disabled=!ok;
+    say('rectSize',!r?'Протяните мышью по кадру':fmt(r.w,r.h)+(ok?'':' · минимум 64×64'));
+    if(!r)return;
+    g.beginPath();g.rect(0,0,c.width,c.height);g.rect(r.x,r.y,r.w,r.h);
+    g.fillStyle='rgba(4,8,19,.68)';g.fill('evenodd');
+    g.strokeStyle=ok?'#97f3da':'#ff959a';g.lineWidth=Math.max(2,c.width/460);
+    g.strokeRect(r.x,r.y,r.w,r.h);
+  }
+  function point(e){
+    const c=$('slice'),r=c.getBoundingClientRect();
+    const even=(x,max)=>Math.floor(Math.max(0,Math.min(max,x))/2)*2;
+    return {x:even((e.clientX-r.left)*c.width/r.width,c.width),y:even((e.clientY-r.top)*c.height/r.height,c.height)};
+  }
+  function drag(e){
+    if(!anchor||anchor.id!==e.pointerId)return;
+    const b=point(e),a=anchor;
+    chosenRect={x:Math.min(a.x,b.x),y:Math.min(a.y,b.y),w:Math.abs(a.x-b.x),h:Math.abs(a.y-b.y)};
+    drawSlice();
+  }
+  $('slice').onpointerdown=e=>{
+    if(!e.isPrimary||e.button!==0)return;
+    e.currentTarget.setPointerCapture(e.pointerId);anchor={...point(e),id:e.pointerId};drag(e);
+  };
+  $('slice').onpointermove=drag;
+  $('slice').onpointerup=e=>{drag(e);anchor=null;};
+  $('slice').onpointercancel=()=>{anchor=null;};
+  function forgetShot(){
+    anchor=shot=chosenRect=selecting=null;
+    $('slice').width=1;$('slice').height=1;
+  }
+  async function areaEditor(){
+    if(busy()||!current()||!pictureOK||(active()&&!pending))return;
+    const s=current(),id=epoch;
+    const v=document.createElement('video');
+    editing=true;render();notice('');
+    try {
+      v.muted=true;v.srcObject=s;
+      await limit(v.play(),3500);
+      if(id!==epoch||s!==current())return;
+      selecting=s;shot=document.createElement('canvas');
+      const c=$('slice');shot.width=c.width=v.videoWidth;shot.height=c.height=v.videoHeight;
+      if(!c.width||!c.height)throw new Error('no image');
+      shot.getContext('2d').drawImage(v,0,0);
+      chosenRect=areas.get(s)?.rect||null;
+      drawSlice();$('region').showModal();
+    } catch {if(id===epoch)notice('Не удалось получить кадр. Разверните источник и повторите выбор области.');}
+    finally {v.srcObject=null;if(id===epoch){editing=false;render();}}
+  }
+  function cropStream(s,rect,baseWidth,baseHeight){
+    const input=new MediaStreamTrackProcessor({track:vt(s),maxBufferSize:1}).readable.getReader();
+    const track=new MediaStreamTrackGenerator({kind:'video'});
+    track.contentHint='motion';
+    const writer=track.writable.getWriter();
+    let closed=false;
+    const item={stream:new MediaStream([track]),rect,close(){
+      if(closed)return;
+      closed=true;input.cancel().catch(()=>{});writer.abort().catch(()=>{});track.stop();
+    }};
+    const x0=rect.x/baseWidth,y0=rect.y/baseHeight,x1=(rect.x+rect.w)/baseWidth,y1=(rect.y+rect.h)/baseHeight;
+    (async()=>{
+      try {
+        while(!closed){
+          const {done,value:frame}=await input.read();
+          if(done)break;
+          let cropped;
+          try {
+            if(closed)break;
+            const v=frame.visibleRect;
+            if(Math.abs((frame.displayWidth/frame.displayHeight)/(baseWidth/baseHeight)-1)>.012) throw new Error('aspect changed');
+            const x=2*Math.ceil((v.x+x0*v.width)/2),y=2*Math.ceil((v.y+y0*v.height)/2);
+            const width=2*Math.floor((v.x+x1*v.width+.0001)/2)-x,height=2*Math.floor((v.y+y1*v.height+.0001)/2)-y;
+            if(width<2||height<2)throw new Error('empty');
+            cropped=new VideoFrame(frame,{visibleRect:{x,y,width,height},displayWidth:width,displayHeight:height});
+          }finally{frame.close();}
+          try{await writer.write(cropped);}finally{cropped.close();}
+        }
+      }catch{}finally{
+        if(!closed&&areas.get(s)===item) {
+          if(s===pending){back();notice('Не удалось сохранить область. Возвращён прежний источник.');}
+          else if(s===source)stop('Источник закрыт или изменились пропорции кадра. Для защиты области показ остановлен. Выберите её заново.');
+        }
+      }
+    })();
+    return item;
+  }
+  function setArea(use){
+    const s=selecting;
+    if(s!==current()||!s||busy()||(active()&&!pending))return;
+    const r=chosenRect;
+    if(use&&(!r||r.w<64||r.h<64))return;
+    try {
+      const item=use?cropStream(s,r,shot.width,shot.height):null;
+      dropCrop(s);if(item)areas.set(s,item);
+      preview(s);notice('');
+    }catch {notice('Браузер не смог выделить область. Проверьте предпросмотр перед показом.');}
+    $('region').close();forgetShot();render();
+  }
+  $('region').oncancel=forgetShot;
+  $('noCrop').onclick=()=>setArea(false);
+  $('backCrop').onclick=()=>{$('region').close();forgetShot();};
+  $('applyCrop').onclick=()=>setArea(true);
+  $('cropBtn').onclick=areaEditor;
+
+  // Adapt only the struggling viewer. No new capture or playback queues.
+  const adaptive=()=>$('adaptive').checked;
+  function qualityText() {
+    const reduced=Array.from(peers.values()).filter(p=>p.level>0).length;
+    say('autoLabel',adaptive()&&reduced?'Авто · снижено для '+reduced:'Автокачество');
+  }
+  function profile(level) {
+    const {kbits,height,fps}=prefs();
+    const target=[height,Math.min(height,1080),Math.min(height,720),Math.min(height,540)][level];
+    return {maxBitrate:Math.round(kbits*1000*[1,.63,.37,.19][level]),
+      maxFramerate:level?Math.min(fps,level===3?24:30):fps,
+      scaleResolutionDownBy:height/target};
+  }
+  function resetAdaptation(){
+    for(const p of peers.values()) {
+      p.level=0;p.bad=p.good=0;p.after=Date.now()+5700;
+    }
+    qualityText();
+  }
+  async function adapt(id,p,report) {
+    if(!adaptive()||p.adjusting||!active()||held()||editing||p.after>Date.now())return;
+    const v=report.find(x=>x.type==='outbound-rtp'&&x.kind==='video'&&x.connectionType==='publisher');
+    const last=prior.get(id);
+    if(!v||!last||v.id!==last.id||v.framesEncoded<=last.framesEncoded)return;
+    const r=report.find(x=>x.type==='remote-inbound-rtp'&&x.kind==='video'&&(!x.localId||x.localId===v.id));
+    const sent=v.packetsSent-last.packetsSent;
+    const wait=sent>0?(v.totalPacketSendDelay-last.totalPacketSendDelay)/sent:0;
+    const loss=r?.fractionLost||0;
+    const pressure=loss>.045||wait>.065||v.qualityLimitationReason==='cpu'||
+      (v.qualityLimitationReason==='bandwidth'&&(loss>.01||wait>.022||r?.roundTripTime>.18||v.framesPerSecond<prefs().fps*.62));
+    p.bad=pressure?p.bad+1:0;
+    p.good=!pressure&&loss<.015&&!(wait>.03)&&v.qualityLimitationReason!=='bandwidth'?p.good+1:0;
+    const next=p.bad>=2?Math.min(3,p.level+1):p.good>=9?Math.max(0,p.level-1):p.level;
+    if(p.level===next) return;
+    const sdk=node,pc=sdk.connections.get(id)?.publisher?.pc;
+    const sender=pc?.getSenders().find(s=>s.track?.kind==='video');
+    if(!sender)return;
+    p.adjusting=true;
+    try {
+      const params=sender.getParameters();
+      if(!params.encodings?.length)return;
+      Object.assign(params.encodings[0],profile(next));
+      await sender.setParameters(params);
+      if(sdk===node&&adaptive()&&!editing){
+        p.level=next;p.bad=p.good=0;p.after=Date.now()+4000;qualityText();
+      }
+    }catch {p.after=Date.now()+6000;}
+    finally {p.adjusting=false;}
+  }
+
+  let localKeys=null,localSession=null;
+  const hasHost=location.hostname==='127.0.0.1'&&location.protocol==='http:';
+  function hotkeys(){
+    if(!hasHost) {
+      say('globalInfo','Для клавиш поверх игры откройте «FrameRoom.exe» из папки приложения.');
+      return;
+    }
+    if(!localSession){
+      localSession=new EventSource('./session');
+      localSession.onerror=()=>say('globalInfo','Помощник Windows недоступен. Перезапустите «FrameRoom.exe» после эфира.');
+    }
+    if(!active()){
+      localKeys?.close();localKeys=null;
+      say('globalInfo','Во время эфира по всей Windows работают Ctrl + Shift + F8 для звука, F9 для паузы и F10 для завершения. Для всех трёх удерживайте Ctrl + Shift.');
+      return;
+    }
+    if(localKeys)return;
+    const events=localKeys=new EventSource('./hotkeys');
+    events.onerror=()=>{if(localKeys===events)say('globalInfo','Нет связи с глобальными клавишами. Управляйте показом из панели.');};
+    events.onmessage=e=>{
+      if(localKeys!==events||!active())return;
+      if(e.data.startsWith('ready=')){
+        const keys=e.data.slice(6);
+        const names=['F8 — звук','F9 — пауза','F10 — завершить'];
+        const actions=names.map((name,i)=>name+(keys[i]==='1'?'':' (занято)'));
+        say('globalInfo','Глобальные сочетания с Ctrl + Shift. '+actions.join(', ')+'.');
+        if(keys!=='111')notice('Часть глобальных клавиш занята. Проверьте доступные сочетания в справке.');
+      }else if(e.data==='stop')stop();
+      else if(!busy()&&!pending){
+        if(e.data==='pause')pause();
+        if(e.data==='audio')toggleSound();
+      }
+    };
+  }
+  $('playerInfo').onclick=()=>$('playerHelp').showModal();
+  $('closePlayerHelp').onclick=()=>$('playerHelp').close();
+
+  social=window.setupCircle({render});
+  if(hasHost) window.setupUpdates({
+    idle:()=>stage==='idle'&&!busy()&&!social.viewing()&&!social.joining(),
+    notify:social.notifyUpdate
+  });
+  hotkeys();
+  render();
+})();

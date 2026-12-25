@@ -1,0 +1,12 @@
+/dist/
+/test-output/
+*.dpapi
+*.pfx
+*.pem
+*.key
+*.exe
+*.sig
+*.user
+.env*
+.vs/
+.idea/
