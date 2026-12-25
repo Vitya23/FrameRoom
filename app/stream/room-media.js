@@ -80,14 +80,56 @@ class Endpoint extends EventTarget {
     for(const id of this.connections.keys())this.drop(id);
   }
 }
+// Serialize parameter changes per sender so an in-flight automatic reduction
+// cannot overwrite a later manual selection. Start each write with a fresh
+// transactionId. Some engines only implement the resolution preference.
+const jobs=new WeakMap(),applied=new WeakMap();
+const fixed='maintain-framerate-and-resolution';
+function matchesVideo(sender,profile,auto){
+  const pref=applied.get(sender);
+  if(!pref||pref.auto!==auto)return false;
+  const actual=sender.getParameters(),enc=actual.encodings?.[0];
+  return !!enc&&(!pref.choice||actual.degradationPreference===pref.choice)&&
+    enc.maxFramerate===profile.maxFramerate&&enc.maxBitrate===profile.maxBitrate&&
+    Math.abs((enc.scaleResolutionDownBy??1)-profile.scaleResolutionDownBy)<.00001;
+}
+function setVideo(sender,profile,auto){
+  const run=async()=>{
+    if(!sender.track||sender.track.readyState!=='live')return;
+    const hint=auto?'motion':'detail';
+    if(sender.track.contentHint!==hint)sender.track.contentHint=hint;
+    const prior=applied.get(sender);
+    if(matchesVideo(sender,profile,auto))return prior.choice;
+    let choices=auto?['maintain-framerate',null]:[fixed,'maintain-resolution',null];
+    if(prior&&prior.auto===auto&&choices.includes(prior.choice))choices=choices.slice(choices.indexOf(prior.choice));
+    for(const choice of choices){
+      const params=sender.getParameters();
+      if(!params.encodings?.length)return;
+      if(choice)params.degradationPreference=choice;
+      Object.assign(params.encodings[0],profile);
+      try{
+        await sender.setParameters(params);
+      }catch(e){
+        if(!choice||!['TypeError','NotSupportedError','InvalidModificationError','OperationError'].includes(e.name))throw e;
+        continue;
+      }
+      if(choice&&sender.getParameters().degradationPreference!==choice)continue;
+      applied.set(sender,{auto,choice});return choice;
+    }
+  };
+  const next=(jobs.get(sender)||Promise.resolve()).then(run,run);
+  jobs.set(sender,next);return next;
+}
 class Publisher extends Endpoint {
   async connect(){}
-  async publish(stream,{media}){this.stream=stream;this.media=media;}
+  async publish(stream,{media,adaptive=true}){this.stream=stream;this.media=media;this.adaptive=adaptive;}
   async admit(id,transport){
     const entry=this.create(id,'publisher',transport),pc=entry.pc;
     for(const track of this.stream.getTracks()){
-      pc.addTransceiver(track,{direction:'sendonly',streams:[this.stream],
+      const {sender}=pc.addTransceiver(track,{direction:'sendonly',streams:[this.stream],
         sendEncodings:[{...this.media[track.kind]}]});
+      if(track.kind==='video')await setVideo(sender,this.media.video,this.adaptive).catch(()=>{});
+      if(entry.closed)return;
     }
     await pc.setLocalDescription(await pc.createOffer());
     if(!entry.closed)entry.describe();
@@ -98,11 +140,12 @@ class Publisher extends Endpoint {
       Promise.all(p.pc.getSenders().filter(s=>s.track===prev).map(s=>s.replaceTrack(next)
           .catch(e=>{if(!p.closed)throw e;})))));
   }
-  async updatePublisherMedia({media}){
-    this.media=media;
+  async updatePublisherMedia({media,adaptive=this.adaptive}){
+    this.media=media;this.adaptive=adaptive;
     const work=[];
     for(const {publisher} of this.connections.values())for(const sender of publisher.pc.getSenders()){
       if(!sender.track)continue;
+      if(sender.track.kind==='video'){work.push(setVideo(sender,media.video,adaptive));continue;}
       const params=sender.getParameters();
       if(!params.encodings?.length)continue;
       Object.assign(params.encodings[0],media[sender.track.kind]);
@@ -128,5 +171,5 @@ class Viewer extends Endpoint {
     this.signal=entry.signal;
   }
 }
-window.FrameMedia={Publisher,Viewer};
+window.FrameMedia={Publisher,Viewer,setVideo,matchesVideo,fixed};
 })();

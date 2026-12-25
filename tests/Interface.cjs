@@ -32,7 +32,9 @@ async function run(){
           if(t.readyState==='ended')clearInterval(timer);
           else ctx.fillRect(0,0,24,24);
         },65);
-        window.sample={track:t,opts};return stream;
+        const ac=window.silence??=new AudioContext(),dest=ac.createMediaStreamDestination();
+        const audio=dest.stream.getAudioTracks()[0];stream.addTrack(audio);
+        window.sample={track:t,opts,audio,dest};return stream;
       }});
     });
     await p.goto(url);
@@ -58,6 +60,9 @@ async function run(){
     await p.click('#primary');await p.waitForSelector('body[data-state=ready] #video');
     assert.equal(await p.evaluate(()=>sample.opts.video.height.max),1440);
     assert.equal(await p.evaluate(()=>sample.opts.audio),false);
+    assert.equal(await p.evaluate(()=>sample.opts.windowAudio),'exclude');
+    assert.equal(await p.evaluate(()=>sample.opts.systemAudio),'exclude');
+    assert.equal(await p.evaluate(()=>sample.audio.readyState),'ended');
     await p.click('#end');
     assert.equal(await p.evaluate(()=>sample.track.readyState),'ended');
     await p.setViewportSize({width:960,height:700});

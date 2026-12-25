@@ -94,7 +94,8 @@ internal class PanelHost {
                     string[] req=lines[0].Split(' ');
                     if(req.Length!=3||(req[0]!="GET"&&req[0]!="POST")||!req[1].StartsWith(Prefix,StringComparison.Ordinal))return;
                     bool validHost=false, validOrigin=false, intent=false;
-                    string target=null;
+                    string target=null,audioKeys=null;
+                    bool audioIntent=false;
                     foreach(string line in lines){
                         if(line.StartsWith("Host:",StringComparison.OrdinalIgnoreCase))validHost=line.Substring(5).Trim()==host;
                         if(line.StartsWith("Origin:",StringComparison.OrdinalIgnoreCase)){
@@ -103,9 +104,19 @@ internal class PanelHost {
                         }
                         if(line.Equals("X-Update: 1",StringComparison.OrdinalIgnoreCase))intent=true;
                         if(line.StartsWith("X-Version:",StringComparison.OrdinalIgnoreCase))target=line.Substring(10).Trim();
+                        if(line.Equals("X-Frame-Audio: 1",StringComparison.OrdinalIgnoreCase))audioIntent=true;
+                        if(line.StartsWith("X-Frame-Sources:",StringComparison.OrdinalIgnoreCase))audioKeys=line.Substring(16).Trim();
                     }
                     if(!validHost)return;
                     string path=req[1].Substring(Prefix.Length).Split('?')[0];
+                    if(path=="audio-list"||path=="audio-stream"){
+                        if(req[0]!="POST"||!validOrigin||!audioIntent||restarting||Thread.VolatileRead(ref sessions)<1)return;
+                        try {
+                            if(path=="audio-list")Respond(s,"application/json; charset=utf-8",ProcessAudio.List());
+                            else ProcessAudio.Stream(client,s,audioKeys,()=>!restarting && Thread.VolatileRead(ref sessions)>0);
+                        } catch(Exception) { /* A failed audio source must close its local pipe, never switch devices. */ }
+                        return;
+                    }
                     if(path=="check"||path=="install"||path=="version"){
                         if(req[0]!="POST"||!validOrigin||!intent||restarting)return;
                         bool restart;

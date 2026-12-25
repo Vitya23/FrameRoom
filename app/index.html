@@ -18,8 +18,10 @@
   <script defer src="stream/watch.js?v=5"></script>
   <link rel="stylesheet" href="stream/updates.css">
   <script defer src="stream/updates.js"></script>
+  <script defer src="stream/mixer.js"></script>
   <script defer src="stream/panel.js?v=5"></script>
   <link rel="stylesheet" href="stream/desk.css">
+  <link rel="stylesheet" href="stream/mixer.css">
 </head>
 <body data-state="idle">
 <svg id="sprites" aria-hidden="true" class="sprites" xmlns="http://www.w3.org/2000/svg">
@@ -370,6 +372,7 @@
           <button id="secondary" class="ib pausebtn"><svg><use id="secondaryIcon" href="#pause"/></svg><span id="secondaryText" class="sr"></span></button>
           <button class="ib" id="liveSwap" title="Сменить источник"><svg class="icon" aria-hidden="true" width="17" height="17" viewBox="0 0 24 24"><use href="#luArrowRightLeft"/></svg><span>Сменить источник</span></button>
           <button class="ib" id="liveSound" title="Звук источника"><svg><use id="liveSpeaker" href="#volume"/></svg></button>
+          <button id="mixLive" class="ib" title="Выбрать звук приложений или вкладки"><svg><use href="#luAudioLines"/></svg><span>Микшер</span></button>
           <div class="grow"></div>
           <button id="stats" title="Фактическое качество у каждого зрителя" class="ib quality"><span class="bars"><i></i><i></i><i></i><i></i></span><span id="liveQuality"></span></button>
           <button id="hidePreview" class="ib" aria-label="Скрыть предпросмотр" hidden><svg><use id="hideIcon" href="#hide"/></svg></button>
@@ -388,8 +391,9 @@
       <div class="source">
         <button class="text" id="sound" disabled><svg><use id="soundIcon" href="#mute"/></svg><span id="soundText">Звук источника</span></button>
         <meter id="meter" min="0" max="100" value="0" aria-label="Уровень звука" hidden></meter>
-        <p id="soundHint">Выбирается в Chrome</p>
+        <p id="soundHint">Без звука</p>
         <label id="gainLabel" hidden><input type="range" min="0" max="100" step="1" value="100" id="gain" aria-label="Громкость у зрителя"><output id="level" for="gain">100%</output></label>
+        <button id="mixEdit" class="ib" title="Микшер звука" aria-label="Микшер звука"><svg><use href="#luAudioLines"/></svg></button>
       </div>
     </div>
     <p class="notice" id="captureHint"></p>
@@ -401,8 +405,13 @@
       </select></label>
       <button class="ib" id="qualityBtn" title="Подробные настройки"><svg class="icon" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24"><use href="#luSettings2"/></svg></button>
       <div class="grow"></div>
-      <label id="sourceAudioLabel"><span id="audioLabel">Звук окна</span><input type="checkbox" role="switch" id="sourceAudio"></label>
+      <label id="sourceAudioLabel" hidden><span id="audioLabel">Звук вкладки</span><input type="checkbox" role="switch" id="sourceAudio"></label>
     </div>
+    <button id="mixSetup" class="destination" title="Настроить звук для зрителей">
+      <span class="mix-icon"><svg><use href="#luAudioLines"/></svg></span>
+      <span class="mix-copy"><b>Звук для зрителей</b><small class="truncate" id="mixSummary">Без звука</small></span>
+      <span class="change">Микшер <svg><use href="#luChevronRight"/></svg></span>
+    </button>
     <p id="alert" role="alert" hidden></p>
   </div>
   <div class="sheet-foot">
@@ -411,10 +420,46 @@
     <button class="btn primary" id="primary"><svg><use id="primaryIcon" href="#arrow"/></svg><span id="primaryText">Выбрать окно</span></button>
   </div>
 </dialog>
+<dialog class="sheet" id="mixBox" aria-labelledby="mixTitle">
+  <div class="sheet-heading">
+    <span class="mix-icon"><svg><use href="#luAudioLines"/></svg></span>
+    <div><h2 id="mixTitle">Звук для зрителей</h2><small>Сейчас · <span id="mixActive"></span></small></div>
+    <div class="grow"></div><button data-close class="ib" aria-label="Закрыть">×</button>
+  </div>
+  <div class="sheet-content scroll">
+    <p id="mixShield" hidden>Показ монитора на паузе до закрытия микшера.</p>
+    <div class="seg" id="mixTabs">
+      <button data-mix="apps"><svg><use href="#luAppWindow"/></svg>Приложения</button>
+      <button data-mix="tab"><svg><use href="#luGlobe"/></svg>Одна вкладка</button>
+    </div>
+    <div id="mixWindows">
+      <p class="mix-note">Отметьте только то, что должен слышать зритель. Оставьте Discord выключенным. У вас звук не изменится.</p>
+      <div class="mix-tools">
+        <label class="field"><svg><use href="#luSearch"/></svg><input id="mixFind" type="search" autocomplete="off" placeholder="Найти приложение" aria-label="Найти приложение"></label>
+        <button class="ib" id="mixRefresh" title="Обновить список" aria-label="Обновить"><svg><use href="#luRefreshCw"/></svg></button>
+      </div>
+      <div class="scroll" id="mixRows"></div>
+      <small class="mix-help">Слышны все окна и дочерние процессы выбранной программы. Для Discord в браузере выберите «Одна вкладка».</small>
+      <label id="mixConsentLine" hidden><input type="checkbox" id="mixConsent"><span id="mixConsentText"></span></label>
+    </div>
+    <div id="mixTabHelp" hidden>
+      <div class="mix-example"><svg><use href="#luGlobe"/></svg><div><b>Только звук фильма</b><p>Выберите вкладку с видео и разрешите передачу её звука. Остальные вкладки останутся у вас.</p></div></div>
+      <p class="mix-note">Картинка трансляции останется прежней. Браузер попросит разрешение на показ вкладки, но FrameRoom возьмёт из неё только звук.</p>
+    </div>
+    <p id="mixError" role="status" hidden></p>
+  </div>
+  <div class="sheet-foot">
+    <button id="mixClear" class="btn cancelbtn"><svg><use href="#luVolumeX"/></svg>Без звука</button>
+    <div class="grow"></div>
+    <button class="btn cancelbtn" id="mixDismiss" data-close>Отмена</button>
+    <button id="mixApply" class="btn primary" disabled>Применить</button>
+  </div>
+</dialog>
 <dialog class="sheet" id="switchSheet">
   <div class="sheet-heading"><h2>Сменить источник</h2><div class="grow"></div><button data-close class="ib" aria-label="Закрыть">×</button></div>
   <div class="sheet-content"><p>Сначала выберите новый источник и проверьте изображение. Зрители увидят его после подтверждения.</p>
-    <label class="low">Звук нового источника<input type="checkbox" id="switchAudio" role="switch"></label>
+    <label class="low" id="switchAudioLabel">Звук новой вкладки сайта<input type="checkbox" id="switchAudio" role="switch"></label>
+    <p id="mixKeep" hidden></p>
     <div class="source-tabs"><button data-swap="window">Окно</button><button data-swap="monitor">Весь экран</button><button data-swap="browser">Сайт</button></div>
   </div>
 </dialog>
@@ -435,6 +480,7 @@
           <label><input type="radio" name="fps" value="60" checked><span>60 кадр/с</span></label>
         </div>
         <label class="low" title="Уменьшать нагрузку при потерях и восстанавливать качество после стабилизации"><svg><use href="#adaptiveIcon"/></svg><span id="autoLabel">Автокачество</span><input type="checkbox" id="adaptive" checked role="switch"></label>
+        <p id="qualityModeHint"></p>
         <label class="low" title="Работает со следующего запуска показа"><svg><use href="#bolt"/></svg>Минимальная задержка<input type="checkbox" id="fast" checked role="switch"></label>
       </fieldset>
     <p id="privacy"></p>
@@ -454,7 +500,7 @@
   <dialog id="region">
     <div class="regionTop"><h2>Выделите область</h2><span id="rectSize">Протяните мышью по кадру</span></div>
     <canvas id="slice" aria-label="Нарисуйте прямоугольник поверх изображения"></canvas>
-    <p>Зритель увидит выделенную часть. Область закреплена на экране. Звук передаётся от всего источника.</p>
+    <p>Зритель увидит выделенную часть. Область закреплена на экране. Обрезка не меняет выбранный звук.</p>
     <div class="regionBtns"><button id="noCrop">Весь кадр</button><button id="backCrop">Отмена</button><button class="main" id="applyCrop" disabled>Применить</button></div>
   </dialog>
   <dialog id="playerHelp">
@@ -478,18 +524,20 @@
       <li>Проверьте предпросмотр и нажмите «Начать показ». Показ по ссылке доступен при выключенном приватном режиме. Для него нажмите «Копировать ссылку» и вставьте её в личное сообщение. Зрителю лучше использовать Chrome или Edge.</li>
       <li>Если картинка замирает, не сворачивайте источник и попробуйте HD при 30 кадр/с. Качество можно менять на ходу. Режим задержки выбирается до начала показа.</li>
     </ol>
-    <p>Микрофон и камера не используются. При передаче системного звука собеседник может услышать собственный голос. Для отдельного окна звук доступен, если его предлагает браузер. Защищённое видео может отображаться чёрным.</p>
+    <p>Микрофон и камера не используются. В «Микшере» отметьте только нужные программы. Для разговора в соседней вкладке браузера передавайте звук одной вкладки с фильмом. Защищённое видео может отображаться чёрным.</p>
     <p>Видео передаётся через WebRTC с помощью VDO.Ninja. При прямом соединении собеседнику может быть виден ваш IP-адрес. Закрытие Discord не останавливает эфир. Используйте «Остановить показ».</p>
     <button class="main" id="dismiss">Понятно</button>
   </dialog>
   <dialog id="details">
     <h2>Подключения зрителей</h2>
-    <p>Отдельная строка для каждой подключённой вкладки. На панели показаны разрешение, частота кадров и пинг первого зрителя. Скорость отправки видео указана суммарно. Пинг измеряет путь сигнала туда и обратно.</p>
+    <p id="statsMode"></p>
+    <p id="captureStats" hidden></p>
+    <p>Ниже показана отправка первому зрителю и общая скорость передачи. Подробности по каждому зрителю — в отдельной строке.</p>
     <div class="metrics" id="metrics">        <div><svg><use href="#qualityIcon"/></svg><span>Разрешение</span><b id="outSize">—</b></div>
         <div><svg><use href="#pulseIcon"/></svg><span>Пинг</span><b id="ping">—</b></div>
         <div><svg><use href="#fpsIcon"/></svg><span>Кадр/с</span><b id="outFps">—</b></div>
         <div><svg><use href="#list"/></svg><span>Мбит/с</span><b id="outBitrate">—</b></div></div><div id="rows"></div>
-    <p>Если нет звука или изображения, попросите друга закрыть лишние вкладки и открыть ссылку в Chrome или Edge.</p>
+    <p>На неподвижном экране частота кадров может снижаться. Если нет звука, проверьте источники в микшере.</p>
     <button id="done" class="main">Закрыть</button>
   </dialog>
 <dialog id="safety" aria-labelledby="safetyTitle">

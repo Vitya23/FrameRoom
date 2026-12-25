@@ -33,7 +33,7 @@ using System.Reflection;
         '/r:System.Web.Extensions.dll','/r:System.Windows.Forms.dll',
         "/out:$exe","/resource:$key,public.xml",'/resource:app/index.html,index.html',
         '/resource:app/player.html,player.html','/resource:app/help.txt,help.txt')
-    foreach ($file in 'icon.svg','panel.css','lumo.css','desk.css','desk.js','panel.js','watch.js','watch.css','circle.js',
+    foreach ($file in 'icon.svg','panel.css','mixer.css','mixer.js','pcm.js','lumo.css','desk.css','desk.js','panel.js','watch.js','watch.css','circle.js',
         'security.js','security.css','room-media.js','updates.js','updates.css','vdoninja-sdk.js','LICENSE-vdoninja.txt') {
         $opts += "/resource:app/stream/$file,stream/$file"
     }
@@ -44,7 +44,7 @@ using System.Reflection;
     }
     if ($TestHost) { $opts += '/target:winexe','/define:TEST','tests\TestFeed.cs' }
     else { $opts += '/target:winexe' }
-    & $compiler @opts $meta 'src\PanelHost.cs' 'src\Updates.cs'
+    & $compiler @opts $meta 'src\PanelHost.cs' 'src\ProcessAudio.cs' 'src\Updates.cs'
     if ($LASTEXITCODE) { throw 'Compilation failed' }
     Write-Host "FrameRoom $version  $exe"
 } finally { Pop-Location }
