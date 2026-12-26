@@ -14,7 +14,7 @@ const shape=(w,h)=>Number.isInteger(w)&&Number.isInteger(h)&&w>=2&&h>=2&&!(w%2)&
 class Source {
   constructor({profile,output,error}){
     this.profile=profile;this.output=output;this.error=error;
-    this.codec='';this.session=null;
+    this.codec='';this.session=null;this.inputFrames=0;
   }
   get rateMode(){
     const s=this.session;
@@ -28,6 +28,7 @@ class Source {
       ![30,60].includes(fps)||!(kbits>0&&kbits<=22000))throw Error('Invalid relay source');
     const reader=new MediaStreamTrackProcessor({track,maxBufferSize:1}).readable.getReader();
     const s=this.session={track,reader,width,height,fps,kbits,last:-Infinity,keyAt:-Infinity,
+      nextAt:-Infinity,nextStamp:-Infinity,
       force:true,constant:this.profile.constant===true,attempt:0,codec:null,cached:null,timer:0,watchdog:0};
     s.mute=()=>this.clear(s);
     track.addEventListener('mute',s.mute);
@@ -36,7 +37,7 @@ class Source {
   clear(s){
     clearTimeout(s.timer);clearTimeout(s.watchdog);s.timer=s.watchdog=0;
     const old=s.codec;s.codec=null;closeCodec(old);
-    s.cached?.close();s.cached=null;s.force=true;s.pending=false;s.keyAt=s.last=-Infinity;
+    s.cached?.close();s.cached=null;s.force=true;s.pending=false;s.keyAt=s.nextAt=s.nextStamp=-Infinity;
   }
   stop(){
     const s=this.session;if(!s)return;
@@ -56,8 +57,9 @@ class Source {
       try{
         if(s!==this.session)return;
         if(!clean(s.track)){this.clear(s);continue;}
+        this.inputFrames++;
         const now=performance.now();
-        if(!s.force&&now-s.submitted<800/s.fps&&frame.timestamp-s.last<800000/s.fps)continue;
+        if(!s.force&&now<s.nextAt&&frame.timestamp/1000<s.nextStamp)continue;
         s.cached?.close();s.cached=frame.clone();s.cachedAt=now;
         this.encode(s,false);
       }finally{frame.close();}
@@ -140,12 +142,23 @@ class Source {
       s.pending=s.codec.encodeQueueSize>=2;
       if(s.pending)return;
       const keyFrame=s.force||now-s.keyAt>=2000;
-      let ts=Math.max(0,frame.timestamp);
+      // An unmuted track may restart its clock. Preserve the spacing as well
+      // as increasing timestamps for the remainder of this capture.
+      if(s.nextStamp===-Infinity)s.shift=Math.max(0,s.last+1-frame.timestamp);
+      let ts=Math.max(0,frame.timestamp+s.shift);
       if(replay)ts+=Math.round(1000*(now-s.cachedAt));
       if(ts<=s.last)ts=s.last+1;
       if(ts!==frame.timestamp)copy=new VideoFrame(frame,{timestamp:ts});
       s.codec.encode(copy||frame,{keyFrame});
-      s.last=ts;s.submitted=now;
+      s.last=ts;
+      // Keep the original cadence across early/late pairs. Start with 40%
+      // jitter tolerance and rebase after a missed slot instead of catching up.
+      // Retrying a rejected encoding must not consume a second input slot.
+      if(!replay||s.nextStamp===-Infinity){
+        const step=1000/s.fps,stamp=frame.timestamp/1000;
+        s.nextAt=now>=s.nextAt+step?now+.6*step:s.nextAt+step;
+        s.nextStamp=stamp>=s.nextStamp+step?stamp+.6*step:s.nextStamp+step;
+      }
       if(keyFrame){
         s.force=false;s.keyAt=now;clearTimeout(s.timer);s.timer=0;
       }
@@ -158,6 +171,7 @@ class Sink {
     this.error=error;this.needKey=needKey;
     this.track=new MediaStreamTrackGenerator({kind:'video'});
     this.writer=this.track.writable.getWriter();
+    this.decoded=0;this.overloads=0;
     this.closed=false;this.decoder=null;this.lastKey=-Infinity;this.stamp=0;
     this.failures=0;this.pending=null;this.writing=false;
   }
@@ -189,7 +203,7 @@ class Sink {
     }
     try{
       const config=codec+'/'+width+'/'+height;
-      if(this.decoder?.decodeQueueSize>5)this.clear();
+      if(this.decoder?.decodeQueueSize>5){this.overloads++;this.clear();}
       if(!this.decoder||this.config!==config){
         if(!key){this.recover();return false;}
         this.clear();this.config=config;
@@ -199,7 +213,7 @@ class Sink {
             if(frame.displayWidth!==width||frame.displayHeight!==height){
               frame.close();this.recover(Error('Unexpected relay dimensions'));return;
             }
-            this.failures=0;this.present(frame);
+            this.failures=0;this.decoded++;this.present(frame);
           },
           error:e=>{if(this.decoder===next)this.recover(e);}
         });

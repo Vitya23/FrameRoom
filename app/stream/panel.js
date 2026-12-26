@@ -705,7 +705,11 @@
       show('captureStats',true);
       say('captureStats','Кодирование · '+(node.running&&node.encodedRate!=null?num(node.encodedRate)+' Мбит/с':'—')+
         (rateMode==='constant'?' · CBR':rateMode==='variable'?' · CBR недоступен, переменный битрейт':''));
-      FrameRelaySettings.status('Скорость — суммарная отдача видео с вашего ПК. Частота — у кодировщика. Пинг — до первого зрителя по каналу звука. В списке — приём у зрителей.');
+      const low=node.lowPoint;
+      const summary=low?'Вход кодировщика '+node.inputFps+' кадр/с. Минимум за 30 с · '+
+        Math.round((performance.now()-low.at)/1000)+' с назад · вход '+low.input+' → закодировано '+low.fps+
+        ' кадр/с · '+num(low.mbps)+' Мбит/с. ':'';
+      FrameRelaySettings.status(summary+'Скорость — суммарная отдача видео. Пинг — до первого зрителя по каналу звука. В списке — приём у зрителей.');
       return;
     }
     FrameRelaySettings.status('');

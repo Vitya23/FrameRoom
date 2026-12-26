@@ -44,6 +44,32 @@ async function checkFrames(){
   await r.submit(first);r.reader.reset();await r.submit(first);
   assert.deepEqual(r.times(),[1]);
   const second=await frame(2,false);
+  // A lost delta is detected on the ordered verification queue. By then
+  // reassembly may already hold the first fragment of the recovery key.
+  const overlap=receiver(publicKey);
+  const [thirdDelta,fourthKey,fifthDelta]=await Promise.all([frame(3,false),frame(4),frame(5,false)]);
+  await overlap.submit(first);
+  const discard=overlap.submit(thirdDelta);
+  overlap.reader.push(fourthKey[0]);
+  await discard;
+  await overlap.submit(fourthKey.slice(1));
+  await overlap.submit(fifthDelta);
+  assert.deepEqual(overlap.times(),[1,4,5],'a late gap must preserve the next fragmented keyframe');
+  const early=receiver(publicKey);
+  await early.submit(first);
+  early.reader.push(second[0]);early.reader.push(second[1]);early.reader.push(second[1]);
+  assert.equal(early.requests(),0,'a duplicate is harmless');
+  early.reader.push(second[3]);
+  assert.equal(early.requests(),1,'a skipped fragment must request recovery immediately');
+  await early.submit(fourthKey);
+  early.reader.push(fifthDelta[0]);
+  const sixthDelta=await frame(6,false);
+  early.reader.push(sixthDelta[0]);
+  assert.equal(early.requests(),2,'a missing final fragment must not wait for the next complete delta');
+  const seventhKey=await frame(7);
+  await early.submit(seventhKey);
+  assert.equal(early.requests(),2,'a replacement key does not need another request');
+  assert.deepEqual(early.times(),[1,4,7]);
   await r.submit(second);
   assert.deepEqual(r.times(),[1]); // reset needs a fresh keyframe
   await r.submit(await frame(3));
@@ -78,6 +104,19 @@ async function checkFrames(){
   await r.submit([...batch[0],...batch[1],...batch[1],...batch[2],...batch[3]]);
   assert.deepEqual(r.times(),[1,3,4,7,12,13,14,15]);
   assert.equal(r.reader.pending,0);
+  const burst=receiver(publicKey);
+  const packed=await Promise.all(Array.from({length:11},(_,i)=>frame(i+1,i===0||i===8||i===9)));
+  await burst.submit(packed.slice(0,9).flat());
+  await burst.submit(await frame(10,false));
+  assert.deepEqual(burst.times(),[1,2,3,4,5,6,7,8,9,10]);
+  const bounded=receiver(publicKey);
+  const full=bounded.submit(packed.flat());
+  assert.equal(bounded.reader.pending,9);
+  await full;
+  assert.deepEqual(bounded.times(),[1,2,3,4,5,6,7,8,9]);
+  assert.equal(bounded.reader.discarded,2);
+  bounded.reader.reset();
+  assert.equal(bounded.reader.discarded,0);
   console.log('WebCrypto, fragmented forwarding, duplicates, loss, reset, ordered recovery and host change OK');
   return host;
 }

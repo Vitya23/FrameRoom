@@ -33,13 +33,34 @@
   }
   const measuring=()=>sdk&&playing&&!paused&&!stopped&&!recovering&&!routePending&&!sdk.waiting&&!v.paused&&v.videoWidth;
   const number=(value,digits=0)=>Number.isFinite(value)?value.toFixed(digits).replace('.',','):'—';
+  // The host feedback loop runs every 1.6 s. Read independent cumulative
+  // counters here so the entire row covers the same interval as the player.
+  function relayTitle(state,session,screenRate){
+    const now=session.videoCounters(),prev=state.last;
+    state.last={...now,at:state.at};
+    if(!prev||prev.generation!==now.generation||!screenRate||state.at<=prev.at){
+      state.history=[];return screenRate;
+    }
+    const seconds=(state.at-prev.at)/1000;
+    const delta=key=>now[key]-prev[key];
+    const sample={fps:state.fps,received:delta('frames')/seconds,decoded:delta('decoded')/seconds,
+      mbps:delta('bytes')*8/seconds/1e6,drops:state.drops,discarded:delta('discarded'),
+      requests:delta('requests'),overloads:delta('overloads')};
+    const low=FrameMedia.recentLow(state.history,state.at,sample);
+    const details=s=>'До декодера отброшено '+s.discarded+' · Перегрузки декодера '+s.overloads+
+      ' · Пропуски плеера '+s.drops+' · Запросы ключевого кадра '+s.requests;
+    return [screenRate,'Получено '+number(sample.received)+' кадр/с',
+      'Декодировано '+number(sample.decoded)+' кадр/с',
+      'Битрейт '+number(sample.mbps,2)+' Мбит/с','Цель '+number(session.kbits/1000,1)+' Мбит/с',
+      details(sample),...(low?['','Минимум за 30 с · '+number((state.at-low.at)/1000)+' с назад',
+        'Приём '+number(low.received)+' → декодировано '+number(low.decoded)+' → на экране '+number(low.fps)+' FPS',
+        'Битрейт '+number(low.mbps,2)+' Мбит/с · '+details(low)]:[])].join('\n');
+  }
   // Only retain video counters. No candidate pairs, addresses or raw reports.
   async function inbound(state,session){
     const at=state.at,screenRate=fps.textContent?'На экране '+fps.textContent:'';
     if(session.distributed){
-      const report=session.received;
-      resolution.title=report?[screenRate,'Получено '+number(report.fps)+' кадр/с',
-        'Битрейт '+number(report.mbps,2)+' Мбит/с','Цель '+number(session.kbits/1000,1)+' Мбит/с'].join('\n'):screenRate;
+      resolution.title=relayTitle(state,session,screenRate);
       return;
     }
     const pc=session.connections?.values().next().value?.viewer?.pc;

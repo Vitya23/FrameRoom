@@ -97,11 +97,15 @@ class Reader {
   reset(){
     this.generation++;this.partial=null;this.ready=false;
     this.pending=0;this.queue=Promise.resolve();
+    this.discarded=0;
+  }
+  discard(){
+    this.discarded++;this.needKey();
   }
   miss(){
-    this.partial=null;
-    if(!this.ready)return this.needKey();
-    this.ready=false;this.needKey();
+    // This callback runs on the verification queue. The ordered channel
+    // may already be assembling a newer frame, including our recovery IDR.
+    this.ready=false;this.discard();
   }
   // Ordered, expiring SCTP messages. A missing fragment invalidates its
   // frame. One partial frame, bounded parallel verification, ordered output.
@@ -113,18 +117,29 @@ class Reader {
     if(pos===0){
       if(seq<=this.seq)return;
       if(h.getUint32(prefix)!==seq||h.getUint8(prefix+4)>1)return;
+      // A newer delta cannot complete the unfinished frame. Request a
+      // refresh now, without waiting for that delta to finish verification.
+      if(this.partial&&seq>this.partial.seq){
+        this.discarded++;
+        if(!h.getUint8(prefix+4))this.needKey();
+      }
       this.partial={seq,frame:new Uint8Array(size),start:performance.now(),at:0};
     }
     const part=this.partial;
-    if(!part||part.seq!==seq||part.at!==pos||size!==part.frame.length)return;
-    if(performance.now()-part.start>550){this.partial=null;this.needKey();return;}
+    if(!part||part.seq!==seq||size!==part.frame.length||pos<part.at)return;
+    // Ordered delivery means skipped bytes cannot arrive later. Duplicates
+    // behind the cursor are harmless and must not cause a request.
+    if(pos>part.at||performance.now()-part.start>550){this.partial=null;this.discard();return;}
     // Start the second hop before decoding. Only the signed origin channel
     // may have outgoing children and all recipients verify independently.
     this.forward(packet);
     part.frame.set(new Uint8Array(packet,prefix),pos);part.at+=packet.byteLength-prefix;
     if(part.at!==size)return;
     this.partial=null;
-    if(this.pending>=8){this.needKey();return;}
+    // Reserve one bounded slot for a refresh frame during a burst. The
+    // untrusted key flag never bypasses normal ordered signature verification.
+    const slots=part.frame[4]===1?9:8;
+    if(this.pending>=slots){this.discard();return;}
     const version=this.generation;
     const checked=crypto.subtle.verify(signature,this.publicKey,part.frame.subarray(-sigSize),part.frame.subarray(0,-sigSize)).catch(()=>false);
     this.pending++;

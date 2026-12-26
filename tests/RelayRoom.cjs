@@ -211,6 +211,7 @@ async function run(){
       await host.waitForSelector('#captureStats');
       assert.match(await host.textContent('#statsMode'),/4,3\s*Мбит\/с/);
       assert.match(await host.textContent('#captureStats'),/\d\s*Мбит\/с/);
+      assert.match(await host.textContent('#relayStats'),/Минимум за 30 с .*вход \d+ → закодировано \d+/);
       await host.click('#done');
     }else{
       step='check relay route';
@@ -221,8 +222,11 @@ async function run(){
     }
     await leaf.waitForFunction(()=>{
       const ui=document.getElementById('roomWatch').shadowRoot;
+      const title=ui.getElementById('resolution').title;
       return /[1-9]\d* FPS/.test(ui.getElementById('watchFps').textContent)&&
-        /Битрейт [\d,]+ Мбит\/с\nЦель /.test(ui.getElementById('resolution').title);
+        /Битрейт [\d,]+ Мбит\/с\nЦель /.test(title)&&
+        /Минимум за 30 с[\s\S]*Приём \d+ → декодировано \d+ → на экране \d+ FPS/.test(title)&&
+        /Декодировано [1-9]\d* кадр/.test(title)&&/Запросы ключевого кадра \d+/.test(title);
     });
     assert(await host.evaluate(()=>[...caster.connections.values()].every(({publisher})=>
       publisher.pc.getSenders().every(s=>s.track?.kind!=='video'))));

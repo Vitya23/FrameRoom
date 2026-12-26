@@ -39,7 +39,7 @@ class Publisher extends FrameMedia.Publisher {
     this.distributed=true;this.profile={...profile};this.limit=limit;this.budget=new W.Budget(limit);
     this.parents=new Map();this.edges=new Map();this.blocked=new Set();
     this.generation=0;this.sentBytes=0;this.encodedFrames=0;this.queue=Promise.resolve();this.queued=0;
-    this.running=false;this.allowed=true;this.bytes=0;this.prev=null;
+    this.running=false;this.allowed=true;this.bytes=0;this.prev=null;this.history=[];
     this.addEventListener('peerPauseChanged',()=>this.route());
   }
   async publish(stream,options){
@@ -61,6 +61,8 @@ class Publisher extends FrameMedia.Publisher {
     const run=!this.closed&&!this.failed&&!!this.allowed&&this.parents.size>0&&track?.enabled;
     if(!!run===this.running)return;
     this.generation++;this.running=!!run;this.queued=0;this.queue=Promise.resolve();
+    this.waitKey=false;this.prev=null;this.encodedRate=null;
+    this.history.length=0;this.lowPoint=null;this.inputFps=null;
     if(!run)this.source?.stop();
     else try{this.source.start(track);}catch{this.fatal();}
   }
@@ -74,7 +76,13 @@ class Publisher extends FrameMedia.Publisher {
     if(!this.running)return;
     const seq=++this.encodedFrames,version=this.generation;
     this.lastMeta=meta;this.bytes+=data.length;
-    if(this.queued>=3){this.source.keyframe();return;}
+    // A dropped prediction invalidates its followers. Do not spend upload
+    // on them. Allow a single recovery frame through a full signing queue.
+    if(this.waitKey&&!meta.key)return;
+    if(this.queued>=(meta.key?4:3)){
+      this.waitKey=true;this.source.keyframe();return;
+    }
+    this.waitKey=false;
     this.queued++;
     const current=()=>!this.closed&&version===this.generation&&this.running;
     this.queue=this.queue.then(async()=>{
@@ -215,10 +223,17 @@ class Publisher extends FrameMedia.Publisher {
   }
   stats(){
     const now=performance.now(),last=this.prev;
-    this.prev={now,frames:this.encodedFrames,bytes:this.sentBytes,encoded:this.bytes};
+    const input=this.source?.inputFrames??0;
+    this.prev={now,frames:this.encodedFrames,bytes:this.sentBytes,encoded:this.bytes,input};
     const elapsed=last?(now-last.now)/1000:0;
     this.encodedRate=elapsed>0?(this.bytes-last.encoded)*8/elapsed/1e6:null;
     const fps=elapsed>0?Math.round((this.encodedFrames-last.frames)/elapsed):0;
+    if(this.running&&elapsed>0&&elapsed<=2.5){
+      this.inputFps=Math.round((input-last.input)/elapsed);
+      this.lowPoint=FrameMedia.recentLow(this.history,now,{fps,input:this.inputFps,mbps:this.encodedRate});
+    }else{
+      this.history.length=0;this.lowPoint=null;this.inputFps=null;
+    }
     const rate=elapsed>0?(this.sentBytes-last.bytes)*8/elapsed/1e6:0;
     const roots=[...this.parents.values()].filter(p=>p===null).length;
     return {roots,via:this.parents.size-roots,rate,fps,meta:this.lastMeta};
@@ -233,6 +248,7 @@ class Viewer extends FrameMedia.Viewer {
     this.upload=directOnly?0:budgetOf(upload);this.budget=new W.Budget(this.upload);
     this.edges=new Map();this.input=null;this.forwardedBytes=0;
     this.frames=0;this.bytes=0;this.last=performance.now();this.keyTime=-Infinity;
+    this.rxFrames=0;this.rxBytes=0;this.keyRequests=0;
     this.sink=new codec.Sink({error:()=>this.drop(id,'lost'),needKey:()=>this.keyframe()});
     const entry=this.entry=this.connections.get(id).viewer;
     entry.pc.ontrack=e=>{if(e.track.kind==='audio')this.emit('track',{track:e.track});};
@@ -263,18 +279,32 @@ class Viewer extends FrameMedia.Viewer {
     if(!this.readySent||this.entry.paused)return;
     const now=performance.now(),dt=(now-this.last)/1000;
     if(dt>0){
-      this.received={mbps:this.bytes*8/dt/1e6,fps:this.frames/dt};
-      this.send({op:'report',...this.received});
+      this.send({op:'report',mbps:this.bytes*8/dt/1e6,fps:this.frames/dt});
     }
     this.last=now;this.frames=this.bytes=0;
   }
   keyframe(){
-    if(this.entry.paused||performance.now()-this.keyTime<360)return;
-    this.keyTime=performance.now();this.send({op:'key'});
+    if(this.entry.paused||this.entry.closed||this.holding||this.keyTimer)return;
+    const now=performance.now(),wait=360-(now-this.keyTime);
+    // Keep one deferred request when the only indication of loss occurs
+    // inside the cooldown, even if a static screen sends no further deltas.
+    if(wait>0){
+      this.keyTimer=setTimeout(()=>{this.keyTimer=null;this.keyframe();},Math.ceil(wait));
+      return;
+    }
+    this.keyTime=now;this.keyRequests++;this.send({op:'key'});
+  }
+  cancelKey(){
+    clearTimeout(this.keyTimer);this.keyTimer=null;
   }
   reset(){
-    this.reader?.reset();this.sink.reset();this.received=null;
+    this.cancelKey();this.reader?.reset();this.sink.reset();
     this.last=performance.now();this.frames=this.bytes=0;
+  }
+  videoCounters(){
+    return {generation:this.reader?.generation,frames:this.rxFrames,bytes:this.rxBytes,
+      discarded:this.reader?.discarded??0,decoded:this.sink.decoded,overloads:this.sink.overloads,
+      requests:this.keyRequests};
   }
   change(input){
     clearTimeout(this.startup);this.input=input;this.reset();this.info();
@@ -318,7 +348,9 @@ class Viewer extends FrameMedia.Viewer {
     if(this.entry.closed)return;
     this.reader=new W.Reader(key,(data,meta)=>{
       if(this.entry.closed||this.entry.paused||this.holding||!this.input)return false;
+      this.rxFrames++;this.rxBytes+=data.length;
       if(!this.sink.push(data,meta))return false;
+      if(meta.key)this.cancelKey();
       this.frames++;this.bytes+=data.length;
       clearTimeout(this.startup);
       return true;
@@ -391,7 +423,7 @@ class Viewer extends FrameMedia.Viewer {
   }
   drop(id,reason){
     if(!this.connections.has(id))return;
-    clearInterval(this.reportTimer);clearTimeout(this.startup);
+    this.cancelKey();clearInterval(this.reportTimer);clearTimeout(this.startup);
     for(const key of this.edges.keys())this.cut(key);
     this.reader?.reset();this.sink?.close();
     super.drop(id,reason);
