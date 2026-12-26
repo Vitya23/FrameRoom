@@ -36,6 +36,11 @@ const {maxSourceMs:ms,maxArrivalMs:ma,...afterIdle}=clock.sample(3600);
 assert.deepEqual(afterIdle,{sourceFps:30,arrivalFps:30,driftMs:0,ageMs:0,skipped:0});
 close(ms,1000/30);close(ma,1000/30);
 
+clock.reset();frame(1,20000,100);
+clock.sample(550);assert.equal(clock.sample(1550).ageMs,1450);
+frame(2,40000,1657);frame(3,60000,1667);
+assert.equal(clock.sample(1700).maxArrivalMs,1557);
+
 // A new keyframe is allowed to jump directly over missing signed sequences.
 clock.reset();
 for(const i of [0,1,4,5,9,10])frame(1+i,50000*i,50*i);

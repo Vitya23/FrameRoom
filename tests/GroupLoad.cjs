@@ -158,18 +158,37 @@ async function run(){
     };
     await measure('auto');
 
-    const select=async value=>{
-      await p.selectOption('#options #videoBudget',value);
-      await p.waitForFunction(()=>!document.getElementById('options').disabled);
+    const changeQuality=async edit=>{
+      await click('adjust');
+      await p.waitForSelector('#qualityBox[open] #options:enabled');
+      await edit();
+      assert.equal(await p.textContent('#qualityDone'),'Применить в эфире');
+      await click('qualityDone');
+      await p.waitForSelector('#qualityBox',{state:'hidden'});
     };
+    const select=value=>changeQuality(()=>p.selectOption('#options #videoBudget',value));
+    const toggleAuto=()=>changeQuality(async()=>{
+      await click('adaptive');
+      assert.equal(await p.isHidden('#videoRate'),await p.isChecked('#adaptive'));
+    });
+    const setRate=value=>changeQuality(async()=>{
+      assert(await p.isHidden('#steadyBox'));
+      await p.selectOption('#videoRate',value);
+    });
     await click('adjust');
+    for(const mode of ['balanced','economy','cinema','games','movies','manual'])
+      assert(await p.isEnabled('#videoModes input[value="'+mode+'"]'));
+    await p.click('#videoModes input[value="cinema"]');
+    assert.equal(await p.textContent('#qualityDone'),'Применить в эфире');
+    await p.keyboard.press('Escape');
+    await p.waitForSelector('#qualityBox',{state:'hidden'});
+    await expectBudget(5,1080000);
     await select('off');
     await expectBudget(5,2700000);
     await measure('no shared cap');
     await select('auto');
     await expectBudget(5,1080000);
-    await click('adaptive');
-    await p.waitForFunction(()=>!document.getElementById('options').disabled);
+    await toggleAuto();
     assert(!await p.isChecked('#adaptive'));
     await expectBudget(5,2700000,{manual:true});
     await select('10');
@@ -219,27 +238,23 @@ async function run(){
     await select('off');await expectBudget(5,2700000,{manual:true});
     // Check the sender requests for Full HD 60. Physical capture remains
     // the synthetic 720p30 canvas, so this isn't a decoded 60 FPS benchmark.
-    const choose=async(name,value)=>{
-      await p.locator('#options input[name="'+name+'"][value="'+value+'"]').evaluate(el=>el.click());
-      await p.waitForFunction(()=>!document.getElementById('options').disabled);
-    };
-    await choose('height',1080);await choose('fps',60);
+    await changeQuality(async()=>{
+      await p.click('#options input[name=height][value="1080"]');
+      await p.click('#options input[name=fps][value="60"]');
+      await expectBudget(5,2700000,{manual:true});
+    });
     await expectBudget(5,14000000,{manual:true,fps:60});
     assert.equal(await p.evaluate(()=>publisher.stream.getVideoTracks()[0].contentHint),'motion');
     await select('30');await expectBudget(5,6000000,{manual:true,fps:60});
     await select('auto');await expectBudget(5,14000000,{manual:true,fps:60});
-    assert(await p.isHidden('#steadyBox'));
-    await p.selectOption('#videoRate','22000');
+    await setRate('22000');
     await expectBudget(5,22000000,{manual:true,fps:60});
-    await click('adaptive');
-    await p.waitForFunction(()=>!document.getElementById('options').disabled);
-    assert(await p.isHidden('#videoRate'));
+    await toggleAuto();
     await expectBudget(5,5600000);
     assert.match(await p.textContent('#budgetHint'),/5,6 Мбит.*28 Мбит/);
-    await click('adaptive');
-    await p.waitForFunction(()=>!document.getElementById('options').disabled);
+    await toggleAuto();
     await expectBudget(5,22000000,{manual:true,fps:60});
-    await p.selectOption('#videoRate','profile');
+    await setRate('profile');
     await expectBudget(5,14000000,{manual:true,fps:60});
     await select('10');await expectBudget(5,2000000,{manual:true,fps:60});
     await p.evaluate(ids=>Promise.all(ids.map(leaveLocal)),peers);
@@ -257,15 +272,14 @@ async function run(){
           framesPerSecond:testRate,qualityLimitationReason:'none',totalPacketSendDelay:0,frameWidth:1920,frameHeight:1080}
       ]});
     });
-    await click('adaptive');
+    await toggleAuto();
     await p.waitForFunction(()=>Math.abs(snapshot()[0]?.scale-1.2)<.001&&snapshot()[0].fps===60);
     await p.evaluate(()=>{window.testRate=3;});
     await p.waitForFunction(()=>snapshot()[0]?.scale===1.5&&snapshot()[0].fps===30);
-    await click('adaptive');
+    await toggleAuto();
     await expectBudget(1,10000000,{manual:true,fps:60});
     console.log('Auto maintains 60 fps target before severe collapse, full restoration of manual 1080p60 OK');
     await p.evaluate(()=>leaveLocal('one'));
-    await p.keyboard.press('Escape');
     await click('panic');await click('finishLive');await p.waitForSelector('body[data-state=idle]');
     assert.deepEqual(errors,[]);
     console.log('Group budget, manual profile, per-viewer audio/video pause and restoration OK');

@@ -45,6 +45,13 @@ struct Graphics {
     com_ptr<ID3D11ComputeShader> cs;
     Preview preview;
 
+    // WGC and Desktop Duplication can stop delivering frames on a still
+    // screen. Report the last asynchronous flip on the existing policy poll.
+    int poll(Consumer consume,int& width,int& height,int& fps){
+        auto request=preview.begin();
+        return consume(nullptr,request.existing?-2:0,0,&width,&height,&fps);
+    }
+
     explicit Graphics(IDXGIAdapter* adapter=nullptr) {
         check_hresult(D3D11CreateDevice(adapter,adapter?D3D_DRIVER_TYPE_UNKNOWN:D3D_DRIVER_TYPE_HARDWARE,nullptr,
             D3D11_CREATE_DEVICE_BGRA_SUPPORT,nullptr,0,D3D11_SDK_VERSION,device.put(),nullptr,ctx.put()));
@@ -269,7 +276,7 @@ void monitor10(HMONITOR monitor,Consumer consume){
     Pacer pacer;
     int width=0,height=0,fps=0;
     bool ready=false;
-    while(consume(nullptr,0,0,&width,&height,&fps)){
+    while(gpu.poll(consume,width,height,fps)){
         pacer.wait(fps);
         DXGI_OUTDUPL_FRAME_INFO frame{};
         com_ptr<IDXGIResource> resource;
@@ -353,7 +360,7 @@ void run(void* handle,int window,Consumer consume) {
     while(!closed->load()) {
         auto now=steady_clock::now();
         if(now>=check) {
-            int requested=consume(nullptr,0,0,&width,&height,&fps);
+            int requested=gpu.poll(consume,width,height,fps);
             if(!requested)break;
             setRate();
             if(requested!=policy){

@@ -41,7 +41,7 @@ using System.Reflection;
         '/resource:app/player.html,player.html','/resource:app/help.txt,help.txt')
     foreach ($file in 'icon.svg','panel.css','gallery.css','gallery.js','frames.js','mixer.css','mixer.js','pcm.js','lumo.css','desk.css','desk.js','panel.js','watch.js','watch.css','circle.js',
         'security.js','security.css','room-media.js','hevc.js','native-player.js','native-preview.js','relay-codec.js','relay-plan.js','relay-wire.js','relay-timing.js','relay-rtp.js','relay-media.js','relay-settings.js',
-        'updates.js','updates.css','vdoninja-sdk.js','LICENSE-vdoninja.txt') {
+        'quality.js','updates.js','updates.css','vdoninja-sdk.js','LICENSE-vdoninja.txt') {
         $opts += "/resource:app/stream/$file,stream/$file"
     }
     $assets = @('race.webp','film.webp','form.webp','night.webp','Onest-cyrillic.woff2',

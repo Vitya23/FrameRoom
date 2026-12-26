@@ -98,29 +98,53 @@ function send(link,packet,budget,kbits,needKey){
   catch{link.accept=0;link.waitKey=true;link.requested=performance.now();needKey();return 0;}
 }
 // Direct RTP only. The existing ordered video channel is idle on this route.
-// A four-byte request names one missing picture. Reply with a zero prefix
-// (never a valid SCTP fragment) and the same signed bytes, or just the number
-// on a cache miss. Never keep raw pixels, keyframes or another peer's frames.
-const retrySize=48*1024,retrySpacing=250;
+// One uint32 per missing picture. A pair needs explicit support at both
+// ends. Keep each reply below 64 KiB, with the usual zero prefix and
+// signed bytes, or just the first number if the set is unavailable.
+const retrySize=48*1024,pairSize=60*1024;
+class RepairLimit {
+  constructor(){this.history=[];}
+  take(now,count,pair,bytes=0){
+    const h=this.history;
+    while(h.length&&now-h[0].at>=1000)h.shift();
+    // Allow nearby losses while keeping the old ceiling of four pictures
+    // and 192 KiB of payload per second. The upload budget still applies.
+    if(h.length&&now-h[h.length-1].at<(pair?80:250))return false;
+    if(h.reduce((n,x)=>n+x.count,count)>4||h.reduce((n,x)=>n+x.bytes,bytes)>4*retrySize)return false;
+    h.push({at:now,count,bytes});return true;
+  }
+}
 class RepairCache {
-  constructor(){this.recent=new Map();this.last=-Infinity;}
+  constructor(pair=false){this.recent=new Map();this.pair=pair;this.limit=new RepairLimit();}
   remember(frame,at){
-    if(frame[4]||frame.length>retrySize)return;
+    if(frame[4]||frame.length>(this.pair?pairSize:retrySize))return;
     const seq=new DataView(frame.buffer,frame.byteOffset).getUint32(0);
     this.recent.set(seq,{frame,at});
     if(this.recent.size>10)this.recent.delete(this.recent.keys().next().value);
   }
   resend(dc,request,budget){
-    if(!(request instanceof ArrayBuffer)||request.byteLength!==4||dc.readyState!=='open'||dc.bufferedAmount>0)return 0;
-    const seq=new DataView(request).getUint32(0),now=performance.now();
-    if(!seq||now-this.last<retrySpacing)return 0;
-    this.last=now;
-    const hit=this.recent.get(seq);
-    const bytes=hit&&now-hit.at<=220?hit.frame:new Uint8Array(request);
-    if(!budget.take(bytes.length+4))return 0;
-    const reply=new Uint8Array(4+bytes.length);
-    reply.set(bytes,4);
-    try{dc.send(reply.buffer);return reply.length;}catch{return 0;}
+    if(!(request instanceof ArrayBuffer)||dc.readyState!=='open'||dc.bufferedAmount>0)return 0;
+    const count=request.byteLength/4;
+    if(count!==1&&!(this.pair&&count===2))return 0;
+    const view=new DataView(request),seq=view.getUint32(0),now=performance.now();
+    if(!seq||count===2&&view.getUint32(4)!==seq+1)return 0;
+    const frames=[];
+    for(let i=0;i<count;i++){
+      const hit=this.recent.get(seq+i);
+      if(!hit||now-hit.at>220){frames.length=0;break;}
+      frames.push(hit.frame);
+    }
+    const size=frames.reduce((n,x)=>n+x.length,0);
+    if(!this.limit.take(now,count,this.pair,size))return 0;
+    if(!frames.length)frames.push(new Uint8Array(request,0,4));
+    if(!budget.take(size?size+4*count:8))return 0;
+    let sent=0;
+    for(const bytes of frames){
+      const reply=new Uint8Array(4+bytes.length);
+      reply.set(bytes,4);
+      try{dc.send(reply.buffer);sent+=reply.length;}catch{break;}
+    }
+    return sent;
   }
 }
 class Reader {
@@ -131,7 +155,8 @@ class Reader {
   }
   reset(){
     this.retry?.finish(null);
-    this.lastRetry=-Infinity;this.recovered=0;this.attempts=0;this.keyPending=0;this.releasedAt=0;
+    this.limit=new RepairLimit();this.recovered=0;this.attempts=0;this.keyPending=0;this.releasedAt=0;
+    this.repairs={multiGap:0,tooWide:0,rateLimited:0,noRepair:0,cacheMiss:0,timedOut:0,keyQueued:0};
     this.generation++;this.partial=null;this.ready=false;
     this.pending=0;this.pendingBytes=0;this.queue=Promise.resolve();
     this.payloadBytes=0;this.expired=0;
@@ -142,10 +167,10 @@ class Reader {
     this.drops[reason]++;this.discarded++;
     if(request)this.needKey();
   }
-  miss(reason){
+  miss(reason,request=true){
     // This callback runs on the verification queue. The ordered channel
     // may already be assembling a newer frame, including our recovery IDR.
-    this.ready=false;this.discard(reason);
+    this.ready=false;this.discard(reason,request);
   }
   // Ordered, expiring SCTP messages. A missing fragment invalidates its
   // frame. One partial frame, bounded parallel verification, ordered output.
@@ -190,27 +215,43 @@ class Reader {
     const seq=new DataView(frame.buffer,frame.byteOffset).getUint32(0);
     if(seq<=this.seq)return;
     this.payloadBytes+=frame.length;
-    if(seq===this.retry?.seq){this.retry.finish(frame);return;}
+    if(this.retry?.add(seq,frame))return;
     this.complete(frame,seq,performance.now(),true);
   }
   reply(packet){
-    if(!this.retry||!(packet instanceof ArrayBuffer)||packet.byteLength<8||packet.byteLength>retrySize+4)return;
+    if(!this.retry||!(packet instanceof ArrayBuffer)||packet.byteLength<8||
+        packet.byteLength>(this.repairPair?pairSize:retrySize)+4)return;
     const view=new DataView(packet);
-    if(view.getUint32(0)!==0||view.getUint32(4)!==this.retry.seq)return;
-    if(packet.byteLength===8){this.retry.finish(null);return;}
+    const seq=view.getUint32(4);
+    if(view.getUint32(0)!==0)return;
+    if(packet.byteLength===8){
+      if(seq===this.retry.seq){this.repairs.cacheMiss++;this.retry.finish(null);}
+      return;
+    }
     if(packet.byteLength<=4+header+sigSize||view.getUint8(8)!==0)return;
-    this.payloadBytes+=packet.byteLength-4;
-    this.retry.finish(new Uint8Array(packet,4));
+    if(this.retry.add(seq,new Uint8Array(packet,4)))this.payloadBytes+=packet.byteLength-4;
   }
-  request(dc,seq){
-    this.lastRetry=performance.now();this.attempts++;
+  request(seq,count){
+    const dc=this.repair;
+    if(count>1)this.repairs.multiGap++;
+    if(this.keyPending>=seq+count){this.repairs.keyQueued++;return null;}
+    if(dc?.readyState!=='open'||dc.bufferedAmount){this.repairs.noRepair++;return null;}
+    if(count>(this.repairPair?2:1)){this.repairs.tooWide++;return null;}
+    if(!this.limit.take(performance.now(),count,this.repairPair)){this.repairs.rateLimited++;return null;}
+    this.attempts+=count;
     return new Promise(resolve=>{
-      const finish=frame=>{clearTimeout(timer);this.retry=null;resolve(frame);};
-      const timer=setTimeout(()=>finish(null),65);
-      this.retry={seq,finish};
-      const packet=new ArrayBuffer(4);
-      new DataView(packet).setUint32(0,seq);
-      try{dc.send(packet);}catch{finish(null);}
+      const frames=new Array(count).fill(null);
+      const finish=result=>{clearTimeout(timer);this.retry=null;resolve(result);};
+      const timer=setTimeout(()=>{this.repairs.timedOut++;finish(null);},65);
+      this.retry={seq,finish,add:(n,frame)=>{
+        if(n<seq||n>=seq+count)return false;
+        frames[n-seq]??=frame;
+        if(frames.every(Boolean))finish(frames);
+        return true;
+      }};
+      const packet=new DataView(new ArrayBuffer(4*count));
+      for(let i=0;i<count;i++)packet.setUint32(4*i,seq+i);
+      try{dc.send(packet.buffer);}catch{this.repairs.noRepair++;finish(null);}
     });
   }
   verify(frame){
@@ -237,32 +278,36 @@ class Reader {
       this.discard('full');return;
     }
     const version=this.generation;
-    if(key){this.keyPending=seq;this.retry?.finish(null);}
+    if(key){
+      this.keyPending=seq;
+      if(this.retry){this.repairs.keyQueued++;this.retry.finish(null);}
+    }
     const checked=this.verify(frame);
     this.pending++;this.pendingBytes+=size;
     this.queue=this.queue.then(async()=>{
       if(this.generation!==version||seq<=this.seq)return;
-      if(!key&&!this.ready){this.miss('waiting');return;}
+      if(!key&&!this.ready){this.miss('waiting',this.keyPending<seq);return;}
       const valid=await checked;
       if(this.generation!==version)return;
       if(!valid){this.miss('invalid');return;}
-      // Wait only for a single gap on a negotiated direct connection. Later
-      // frames stay on the same bounded queue. A new IDR cancels the wait.
-      if(!key&&rtp&&seq===this.seq+2&&this.keyPending<seq&&this.repair?.readyState==='open'&&
-          !this.repair.bufferedAmount&&performance.now()-this.lastRetry>=retrySpacing){
-        const missing=await this.request(this.repair,seq-1);
+      // One deadline for both pictures. Verify the entire set before
+      // forwarding or decoding either of them. An IDR supersedes the wait.
+      if(!key&&rtp&&seq>this.seq+1){
+        const missing=await this.request(this.seq+1,seq-this.seq-1);
         if(this.generation!==version)return;
         if(missing){
-          const ok=await this.verify(missing);
+          const ok=await Promise.all(missing.map(f=>this.verify(f)));
           if(this.generation!==version)return;
-          if(!ok){this.miss('invalid');return;}
+          if(!ok.every(Boolean)){this.miss('invalid');return;}
           this.releasedAt=performance.now();
-          this.accept(missing,seq-1,this.releasedAt,true);
-          if(!this.ready){this.miss('waiting');return;}
-          this.recovered++;
+          for(const part of missing){
+            this.accept(part,this.seq+1,this.releasedAt,true);
+            if(!this.ready){this.miss('waiting');return;}
+            this.recovered++;
+          }
         }
       }
-      if(!key&&seq!==this.seq+1){this.miss('gap');return;}
+      if(!key&&seq!==this.seq+1){this.miss('gap',this.keyPending<seq);return;}
       this.accept(frame,seq,assembledAt,rtp);
     }).catch(()=>{if(this.generation===version)this.miss('invalid');}).finally(()=>{
       if(this.generation===version){this.pending--;this.pendingBytes-=size;}

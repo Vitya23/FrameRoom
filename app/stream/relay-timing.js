@@ -7,7 +7,7 @@ window.FrameRelayTiming=class FrameRelayTiming {
   constructor(){this.reset();}
   reset(){
     this.first=this.last=null;
-    this.intervals=0;this.fresh=false;
+    this.intervals=0;
     this.maxSourceMs=this.maxArrivalMs=null;
   }
   frame(seq,ts,assembledAt,codec,width,height){
@@ -30,7 +30,7 @@ window.FrameRelayTiming=class FrameRelayTiming {
       if(seq===prev.seq+1)this.maxSourceMs=Math.max(this.maxSourceMs,(ts-prev.ts)/1000);
       this.maxArrivalMs=Math.max(this.maxArrivalMs,assembledAt-prev.at);
     }
-    this.last=point;this.fresh=true;
+    this.last=point;
   }
   sample(now){
     const result={sourceFps:null,arrivalFps:null,driftMs:null,ageMs:null,skipped:null};
@@ -38,10 +38,10 @@ window.FrameRelayTiming=class FrameRelayTiming {
     if(!b)return result;
     if(!Number.isFinite(now)||now<b.at){this.reset();return result;}
     result.ageMs=now-b.at;
-    // One shared boundary frame for adjacent samples. After a silent sample
-    // retain only the age reference, so recovery starts a new measurement.
-    this.first=this.fresh&&result.ageMs<2000?b:null;
-    this.intervals=0;this.fresh=false;
+    // A whole second can pass without a delivery. Retain the boundary for
+    // the first frame after a short outage or its gap vanishes from the log.
+    this.first=result.ageMs<2000?b:null;
+    this.intervals=0;
     const {maxSourceMs,maxArrivalMs}=this;
     this.maxSourceMs=this.maxArrivalMs=null;
     if(!n||result.ageMs>=2000)return result;

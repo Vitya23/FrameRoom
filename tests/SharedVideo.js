@@ -1,11 +1,19 @@
 // Invoked by SharedCapture.ps1 -Video, -Direct or -Hevc. Synthetic frames only.
 async function measureVideo(stream,meta,web,direct,hevc){
   if(!direct&&!FrameRelayRtp.supported())throw Error('RTP transforms unavailable in WebView2');
-  const profile=hevc?{mode:'manual',fast:true,height:1080,width:1920,fps:60,kbits:14000,
+  const profile=window.testLiveProfile?{mode:'manual',fast:true,height:1080,width:1920,fps:60,kbits:14000,
+    constant:true,priority60:true,videoCodec:hevc?'hevc':'h264'}:window.testAdaptation?{...FrameQuality.choose('balanced'),fast:true,videoCodec:'auto',
+    constant:true,priority60:true,adaptiveQuality:true}:window.recoveryRate?{mode:'manual',fast:true,height:1080,width:1920,fps:60,kbits:window.recoveryRate,
+    constant:true,priority60:true,videoCodec:'h264'}:hevc?{mode:'manual',fast:true,height:1080,width:1920,fps:60,kbits:window.testRepairPair?22000:14000,
     constant:true,priority60:false,videoCodec:'hevc'}:
     {mode:'games',fast:true,height:1440,width:2560,fps:60,kbits:22000,constant:true,priority60:true,videoCodec:'auto'};
   const {width,height}=profile;
   const pub=direct?new FrameMedia.Publisher({profile}):new FrameRelay.Publisher({profile,directOnly:true,limit:30});
+  if(window.testLiveProfile){
+    const context=new AudioContext(),output=context.createMediaStreamDestination();
+    const silent=context.createConstantSource();silent.offset.value=0;silent.connect(output);silent.start();
+    stream.addTrack(output.stream.getAudioTracks()[0]);window.liveAudio=context;
+  }
   stream.getVideoTracks()[0].contentHint='motion';
   await pub.publish(stream,{media:{audio:{maxBitrate:160000},video:{maxFramerate:60,maxBitrate:profile.kbits*1000,scaleResolutionDownBy:1}}});
   let submitted=0;

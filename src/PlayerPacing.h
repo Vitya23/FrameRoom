@@ -13,7 +13,7 @@ class PlayerPacing {
     int64_t deltas[window]{},sum=0;
     unsigned count=0,cursor=0;
     int64_t lastPts=0,lastArrival=0,media=0,path=0,due=0;
-    int64_t budget=floorUs,hold=0;
+    int64_t budget=floorUs,hold=0,lateFor=0,lateTransit=0;
     bool started=false;
 
     // Integrate a short rolling cadence estimate instead of snapping PTS to
@@ -47,9 +47,10 @@ public:
     }
     int64_t schedule(int64_t ptsUs,int64_t arrivalUs){
         const int64_t dt=ptsUs-lastPts,elapsed=arrivalUs-lastArrival;
-        // A still image, a new sender clock or a long interruption starts
-        // a fresh timeline. Do not accumulate credit while nothing moves.
-        if(!started||dt<=1||dt>100000||elapsed<0||elapsed>250000){
+        // A pause in arrivals alone does not reset a continuous source clock.
+        // A repaired burst may contain hundreds of ms of old pictures. Keep
+        // their deadlines in the past instead of queuing them as fresh frames.
+        if(!started||dt<=1||dt>100000||elapsed<0||elapsed>2000000){
             reset();started=true;
             lastPts=media=ptsUs;lastArrival=arrivalUs;
             path=arrivalUs-media;
@@ -63,6 +64,17 @@ public:
         // for clock skew or a path change. Keep 10 ms of room for decoding.
         const int64_t transit=arrivalUs-media;
         path=(std::min)(transit,path+elapsed/250);
+        // A lasting path change is different from a backlog. Count only
+        // time spent receiving late frames, never the original outage.
+        if(transit-path>ceilingUs){
+            if(!lateFor||elapsed>=100000||lateTransit-transit>50000){
+                lateFor=1;lateTransit=transit;
+            }else lateFor+=elapsed;
+            if(lateFor>=500000){
+                path=transit;
+                lateFor=0;
+            }
+        }else lateFor=0;
         const int64_t jitter=transit-path;
         const int64_t wanted=std::clamp(jitter+10000,floorUs,ceilingUs);
         if(wanted>=budget){

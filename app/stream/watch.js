@@ -129,13 +129,13 @@
     copyHint.textContent=text;resize();
     clearTimeout(copiedTimer);copiedTimer=setTimeout(()=>{copyHint.textContent='';resize();},2200);
   }
-  resolution.onclick=async()=>{
-    const session=sdk,h=meter?.history;
-    if(!session?.distributed||!h?.length||!measuring())return;
+  function relayRows(session,h){
     const rows=['FrameRoom · '+dimensions()+' · '+FrameRelayCodec.label(session.sink?.codec)+
-      (native?' · Direct3D 11 · буфер '+native.delay+' мс · макс. интервал вывода '+Math.max(...h.map(x=>x.outputGap||0))+' мс':'')+
+      (native?' · Direct3D 11 · целевое смещение '+native.delay+' мс · макс. интервал вывода '+Math.max(...h.map(x=>x.outputGap||0))+' мс':'')+
       ' · цель '+number(session.kbits/1000,1)+' Мбит/с · '+h.at(-1).transport,
-      'с от конца | FPS метки/приём/декодер/'+(native?'вывод DXGI':'экран/на отрисовку')+' | Мбит/с фрагменты/видео | изменение задержки, мс | возраст кадра, мс | пропуски номеров/неполные/из них по времени/ожидание ключа/очередь/ошибки проверки/перегрузка декодера/пропуски плеера | разрывы/повторы запрошены/восстановлено/запросы ключа | макс. интервал меток/приёма'+(native?'/вывода DXGI':'')+', мс'];
+      'с от конца | FPS метки/приём/декодер/'+(native?'вывод DXGI':'экран/на отрисовку')+' | Мбит/с фрагменты/видео | изменение задержки, мс | с последнего приёма, мс | пропуски номеров/неполные/из них по времени/ожидание ключа/очередь/ошибки проверки/перегрузка декодера/пропуски плеера | разрывы/кадров запрошено повторно/кадров восстановлено/запросы ключа | макс. интервал меток/приёма в JS'+(native?'/вывода DXGI':'')+', мс'+
+      ' | RTP отправлено NACK/получено повторных пакетов (RTX) | джиттер/среднее время в буфере RTP/макс. интервал приёма RTP, мс | самая долгая задача главного потока зрителя (от 50 мс) | самый крупный кадр, КиБ'+
+      ' | разрывы от 2 кадров/из них сверх лимита/лимит частоты/канал занят или недоступен/отказ отправителя/тайм-аут/ключевой кадр вместо повтора'];
     for(const s of h){
       const t=s.timing;
       rows.push([number((s.at-h.at(-1).at)/1000,1),
@@ -143,8 +143,31 @@
         number(s.incoming,2)+'/'+number(s.mbps,2),number(t?.driftMs),number(t?.ageMs),
         [t?.skipped,s.incomplete,s.expired,s.waiting,s.full,s.invalid,s.overloads,s.drops].map(n=>number(n)).join('/'),
         [s.gap,s.attempts,s.recovered,s.requests].map(n=>number(n)).join('/'),
-        [t?.maxSourceMs,t?.maxArrivalMs,...(native?[s.outputGap]:[])].map(n=>number(n)).join('/')].join(' | '));
+        [t?.maxSourceMs,t?.maxArrivalMs,...(native?[s.outputGap]:[])].map(n=>number(n)).join('/'),
+        [s.rtp?.nack,s.rtp?.rtx].map(n=>number(n)).join('/'),
+        [s.rtp?.jitterMs,s.rtp?.meanBufferMs,s.rtp?.maxReceiveMs].map(n=>number(n,1)).join('/'),
+        number(s.taskMs),number(s.peakBytes/1024,1),
+        [s.multiGap,s.tooWide,s.rateLimited,s.noRepair,s.cacheMiss,s.timedOut,s.keyQueued].map(n=>number(n)).join('/')].join(' | '));
     }
+    return rows;
+  }
+  const rtcMode=()=>low?'WebRTC · режим низкой задержки':'WebRTC · обычный режим';
+  function rtcRows(h){
+    const rows=['FrameRoom · '+rtcMode(),
+      'с от конца | размер | кодек | FPS приём/декодер/экран/на отрисовку | Мбит/с | пакеты получены/изменение потерь/NACK/повторные (RTX) | джиттер/среднее время в буфере/декодирование кадра, мс | пропуски WebRTC/плеера | зависания/длительность, мс | паузы видео/длительность, мс | самая долгая задача главного потока зрителя (от 50 мс)'];
+    const group=(...values)=>values.map(n=>number(n)).join('/');
+    for(const s of h){
+      rows.push([number((s.at-h.at(-1).at)/1000,1),s.size,s.codec||'—',
+        group(s.received,s.decoded,s.compositor?0:s.fps,s.submitted),number(s.mbps,2),
+        group(s.packets,s.loss,s.nack,s.rtx),[s.jitterMs,s.bufferMs,s.decodeMs].map(n=>number(n,1)).join('/'),
+        group(s.discarded,s.drops),group(s.freezes,s.freezeMs),group(s.pauses,s.pauseMs),number(s.taskMs)].join(' | '));
+    }
+    return rows;
+  }
+  resolution.onclick=async()=>{
+    const session=sdk,h=meter?.history;
+    if(!session||!h?.length||!measuring())return;
+    const rows=session.distributed?relayRows(session,h):rtcRows(h);
     let ok=false;
     try{await navigator.clipboard.writeText(rows.join('\n'));ok=true;}catch{}
     if(sdk!==session||!measuring())return;
@@ -152,16 +175,36 @@
   };
   function resetMeter(){
     if(meter?.callback!=null)v.cancelVideoFrameCallback?.(meter.callback);
+    meter?.observer?.disconnect();
     enableCopy(false);
     meter=null;fps.textContent='';resolution.removeAttribute('title');
   }
   const measuring=()=>sdk&&playing&&!paused&&!stopped&&!recovering&&!routePending&&!sdk.waiting&&(native?native.shown:!v.paused&&v.videoWidth);
   const number=(value,digits=0)=>Number.isFinite(value)?value.toFixed(digits).replace('.',','):'—';
+  function takeLongTask(state){
+    if(!state.taskProbe){
+      state.taskProbe=true;
+      if(!window.PerformanceObserver?.supportedEntryTypes?.includes('longtask'))return;
+      try{
+        state.observer=new PerformanceObserver(list=>{
+          for(const t of list.getEntries())state.longest=Math.max(state.longest,t.duration);
+        });
+        state.observer.observe({type:'longtask'});state.longest=0;
+      }catch{state.observer=null;}
+    }
+    if(!state.observer)return;
+    for(const t of state.observer.takeRecords())state.longest=Math.max(state.longest,t.duration);
+    const ms=state.longest;state.longest=0;return ms;
+  }
   // The host feedback loop runs every 1.6 s. Read independent cumulative
   // counters here so the entire row covers the same interval as the player.
   function relayTitle(state,session,screenRate){
     const now=session.videoCounters(),prev=state.last;
     const timing=session.timing?.sample(state.at);
+    const taskMs=takeLongTask(state);
+    if(!prev||prev.generation!==now.generation)state.epoch={};
+    const link=(session.input==='host'?session:session.edges.get(session.input))?.video;
+    const transportStats=link?.probe?.sample(state.epoch);
     state.last={...now,at:state.at};
     if(!prev||prev.generation!==now.generation||!screenRate||state.at<=prev.at){
       state.history=[];return screenRate;
@@ -171,8 +214,10 @@
     const sample={fps:state.fps,compositor:state.compositor,submitted:state.submitted,outputGap:state.outputGap,
       received:delta('frames')/seconds,decoded:delta('decoded')/seconds,
       mbps:delta('bytes')*8/seconds/1e6,drops:state.drops,discarded:delta('discarded'),
-      incoming:delta('payloadBytes')*8/seconds/1e6,expired:delta('expired'),timing,
+      incoming:delta('payloadBytes')*8/seconds/1e6,expired:delta('expired'),timing,taskMs,rtp:transportStats,peakBytes:now.peakBytes,
       transport:now.transport,attempts:delta('attempts'),recovered:delta('recovered'),
+      multiGap:delta('multiGap'),tooWide:delta('tooWide'),rateLimited:delta('rateLimited'),noRepair:delta('noRepair'),
+      cacheMiss:delta('cacheMiss'),timedOut:delta('timedOut'),keyQueued:delta('keyQueued'),
       requests:delta('requests'),overloads:delta('overloads'),incomplete:delta('incomplete'),
       full:delta('full'),gap:delta('gap'),waiting:delta('waiting'),invalid:delta('invalid')};
     const low=FrameMedia.recentLow(state.history,state.at,sample);
@@ -181,13 +226,13 @@
       Number.isFinite(t.arrivalFps)?'Поступление '+number(t.arrivalFps)+' кадр/с':'',
       Number.isFinite(t.driftMs)?'Изменение задержки '+(t.driftMs>=0?'+':'')+number(t.driftMs)+' мс':'',
       t.skipped?'Пропущено номеров '+number(t.skipped):'',
-      t.ageMs>=100?'С последнего кадра '+number(t.ageMs)+' мс':''
+      t.ageMs>=100?'С последнего приёма '+number(t.ageMs)+' мс':''
     ].filter(Boolean).join(' · ');
     const details=s=>'Входящие фрагменты '+number(s.incoming,2)+' Мбит/с'+
       (s.expired?' · Превышений 550 мс при сборке '+s.expired:'')+'\n'+
       [timingLine(s.timing),'До декодера отброшено '+s.discarded].filter(Boolean).join('\n')+' · Перегрузки декодера '+s.overloads+
       ' · Пропуски плеера '+s.drops+' · Запросы ключевого кадра '+s.requests+
-      (s.attempts||s.recovered?' · Запрошено повторов '+s.attempts+' · Восстановлено кадров '+s.recovered:'')+
+      (s.attempts||s.recovered?' · Повторно запрошено кадров '+s.attempts+' · Восстановлено кадров '+s.recovered:'')+
       (s.discarded?'\nНеполные кадры '+s.incomplete+' · Очередь заполнена '+s.full+
         ' · Разрывы последовательности '+s.gap+' · В ожидании ключевого '+s.waiting+' · Ошибки проверки '+s.invalid:'');
     const rtp=(session.input==='host'?session:session.edges.get(session.input))?.video?.ready;
@@ -198,6 +243,24 @@
       details(sample),...(low?['','Минимум за 30 с · '+number((state.at-low.at)/1000)+' с назад',
         'Приём '+number(low.received)+' → декодировано '+number(low.decoded)+(native?' → вывод DXGI ':low.compositor?' → на отрисовку ':' → на экране ')+number(low.fps)+' FPS',
         'Битрейт '+number(low.mbps,2)+' Мбит/с · '+details(low)]:[])].join('\n');
+  }
+  function rtcTitle(screenRate,s,lowPoint){
+    const idle=s.fps!==0?'':s.decoded>0?'Декодер выдаёт кадры, на экране пока нет новых.':
+      s.received>0?'Кадры поступают, декодер пока не выдал новых.':
+      'Нет новых кадров. На неподвижном экране это нормально.';
+    return [rtcMode(),screenRate,...(idle?[idle]:[]),
+      'Получено '+number(s.received)+' кадр/с',
+      'Декодировано '+number(s.decoded)+' кадр/с',
+      'Битрейт '+number(s.mbps,2)+' Мбит/с',
+      'Кодек '+(s.codec||'—')+' · RTP',
+      'Пропущено WebRTC '+number(s.discarded)+' кадров · Потери пакетов за интервал '+number(s.loss),
+      'Декодирование '+number(s.decodeMs,2)+' мс/кадр',
+      'Время в буфере '+number(s.bufferMs)+' мс · Джиттер '+number(s.jitterMs)+' мс',
+      ...(lowPoint?['','Минимум за 30 с · '+number((s.at-lowPoint.at)/1000)+' с назад',
+        'Приём '+number(lowPoint.received)+' → декодировано '+number(lowPoint.decoded)+(lowPoint.compositor?' → на отрисовку ':' → на экране ')+number(lowPoint.fps)+' FPS',
+        'Потери пакетов '+number(lowPoint.loss)+' · Пропуски плеера '+number(lowPoint.drops)+' · Зависания '+number(lowPoint.freezes)]:[]),
+      'Нажмите на FPS, чтобы скопировать статистику за 30 с.'
+    ].join('\n');
   }
   // Only retain video counters. No candidate pairs, addresses or raw reports.
   async function inbound(state,session){
@@ -213,52 +276,53 @@
       }else{enableCopy(false);resolution.title=title;}
       return;
     }
+    // Record playback even if getStats is unavailable or has stopped advancing.
+    const taskMs=takeLongTask(state);
+    let s,lowPoint;
+    if(screenRate){
+      lowPoint=FrameMedia.recentLow(state.history,at,{fps:state.fps,compositor:state.compositor,
+        submitted:state.submitted,drops:state.drops,size:dimensions(),taskMs});
+      s=state.history.at(-1);
+      enableCopy(true);
+    }
     const pc=session.connections?.values().next().value?.viewer?.pc;
     if(state.reading||!pc||pc.connectionState==='closed'){
-      if(screenRate)resolution.title=screenRate;
+      if(s)resolution.title=rtcTitle(screenRate,s,lowPoint);
+      state.last=null;
       return;
     }
     state.reading=true;
-    let title=screenRate;
     try{
       const receiver=pc.getReceivers?.().find(r=>r.track?.kind==='video');
       const report=await (receiver?.getStats?receiver.getStats():pc.getStats());
-      if(state!==meter||session!==sdk||!measuring())return;
-      const video=Array.from(report.values()).find(x=>x.type==='inbound-rtp'&&x.kind==='video');
+      if(state!==meter||session!==sdk||!measuring()||at!==state.at)return;
+      const video=Array.from(report.values()).find(x=>x.type==='inbound-rtp'&&(x.kind||x.mediaType)==='video');
       if(!video){state.last=null;return;}
       const {id,timestamp,framesReceived,framesDecoded,framesDropped,bytesReceived,totalDecodeTime,codecId,
-        jitterBufferDelay,jitterBufferEmittedCount,freezeCount,packetsLost}=video;
+        jitterBufferDelay,jitterBufferEmittedCount,freezeCount,totalFreezesDuration,pauseCount,totalPausesDuration,
+        packetsLost,packetsReceived,nackCount,retransmittedPacketsReceived}=video;
       const last=state.last;
       state.last={id,timestamp,framesReceived,framesDecoded,framesDropped,bytesReceived,totalDecodeTime,codecId,
-        jitterBufferDelay,jitterBufferEmittedCount,freezeCount,packetsLost};
-      if(!last||id!==last.id||codecId!==last.codecId||timestamp<=last.timestamp||timestamp-last.timestamp>2000){
-        state.history=[];return;
-      }
-      if(at!==state.at||!fps.textContent)return;
+        jitterBufferDelay,jitterBufferEmittedCount,freezeCount,totalFreezesDuration,pauseCount,totalPausesDuration,
+        packetsLost,packetsReceived,nackCount,retransmittedPacketsReceived};
+      if(!s)return;
+      s.codec=report.get(codecId)?.mimeType?.match(/^video\/(H26[45]|VP[89]|AV1X?)$/i)?.[1]?.toUpperCase();
+      s.jitterMs=video.jitter*1000;
+      if(!last||id!==last.id||codecId!==last.codecId||timestamp<=last.timestamp||timestamp-last.timestamp>2000)return;
       const seconds=(timestamp-last.timestamp)/1000;
       const delta=k=>state.last[k]>=last[k]?state.last[k]-last[k]:NaN;
-      const decoded=delta('framesDecoded'),received=delta('framesReceived')/seconds;
-      const emitted=delta('jitterBufferEmittedCount');
-      const bufferMs=emitted?1000*delta('jitterBufferDelay')/emitted:NaN;
-      const lowPoint=FrameMedia.recentLow(state.history,at,{fps:state.fps,compositor:state.compositor,received,decoded:decoded/seconds,
-        drops:state.drops,loss:delta('packetsLost'),freezes:delta('freezeCount')});
-      const codec=report.get(codecId)?.mimeType?.match(/^video\/(H26[45]|VP[89]|AV1X?)$/i)?.[1]?.toUpperCase();
-      title=[
-        screenRate,
-        'Получено '+number(received)+' кадр/с',
-        'Декодировано '+number(decoded/seconds)+' кадр/с',
-        'Битрейт '+number(delta('bytesReceived')*8/seconds/1e6,2)+' Мбит/с',
-        'Кодек '+(codec||'—')+' · RTP',
-        'Пропущено WebRTC '+number(delta('framesDropped')/seconds,1)+' кадр/с',
-        'Декодирование '+number(decoded?delta('totalDecodeTime')*1000/decoded:NaN,2)+' мс/кадр',
-        'Буфер '+number(bufferMs)+' мс · Джиттер '+number(video.jitter*1000)+' мс',
-        ...(lowPoint?['','Минимум за 30 с · '+number((at-lowPoint.at)/1000)+' с назад',
-          'Приём '+number(lowPoint.received)+' → декодировано '+number(lowPoint.decoded)+(lowPoint.compositor?' → на отрисовку ':' → на экране ')+number(lowPoint.fps)+' FPS',
-          'Потери пакетов '+number(lowPoint.loss)+' · Пропуски плеера '+number(lowPoint.drops)+' · Зависания '+number(lowPoint.freezes)]:[])
-      ].join('\n');
+      const decoded=delta('framesDecoded'),emitted=delta('jitterBufferEmittedCount');
+      Object.assign(s,{received:delta('framesReceived')/seconds,decoded:decoded/seconds,
+        mbps:delta('bytesReceived')*8/seconds/1e6,discarded:delta('framesDropped'),
+        decodeMs:decoded?delta('totalDecodeTime')*1000/decoded:NaN,
+        bufferMs:emitted?1000*delta('jitterBufferDelay')/emitted:NaN,
+        packets:delta('packetsReceived'),loss:packetsLost-last.packetsLost,
+        nack:delta('nackCount'),rtx:delta('retransmittedPacketsReceived'),
+        freezes:delta('freezeCount'),freezeMs:1000*delta('totalFreezesDuration'),
+        pauses:delta('pauseCount'),pauseMs:1000*delta('totalPausesDuration')});
     }catch{state.last=null;}finally{
       state.reading=false;
-      if(title&&meter===state&&at===state.at&&measuring()&&resolution.title!==title)resolution.title=title;
+      if(s&&meter===state&&at===state.at&&measuring())resolution.title=rtcTitle(screenRate,s,lowPoint);
     }
   }
   // A WebView2 surface may report every frame as dropped even though
@@ -353,7 +417,15 @@
     note(stopped?'Пауза у вас':paused?'Ведущий приостановил показ':sdk.waiting?'Ждём свободную отдачу или помощника…':playing?'':'Ждём видео…');
     resolution.hidden=!playing||!dimensions();
     $('watchSize').textContent=dimensions();
-    $('watchLatency').hidden=!low&&!native;
+    const latency=$('watchLatency');
+    if(!sdk.distributed){
+      latency.textContent='WebRTC';
+      latency.title='Обычный плеер. Для Direct3D 11 ведущий может выбрать «Игры · 1080p», «Экономный» или «Видео» до старта.';
+    }else if(!native){
+      latency.textContent=engine.hidden?'Web · '+FrameRelayCodec.label(sdk.sink?.codec):'Низкая задержка';
+      latency.title=engine.hidden?'Воспроизведение через браузер. Нативный плеер поддерживает H.264 и HEVC.':'';
+    }else latency.title='Целевая задержка вывода Direct3D 11';
+    latency.hidden=!!sdk.distributed&&!low&&!native&&!engine.hidden;
     if(!meter||!measuring())sample();
   }
   function tuneReceivers(session,restore=false){

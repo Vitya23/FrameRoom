@@ -33,7 +33,11 @@ sealed class SharedCapture : Form {
     CaptureBridge bridge;
     PlayerBridge player;
     static readonly bool native=Array.IndexOf(Environment.GetCommandLineArgs(),"--player")>=0;
-    static readonly bool extended=native&&Array.IndexOf(Environment.GetCommandLineArgs(),"--long")>=0;
+    static readonly bool adaptive=Array.IndexOf(Environment.GetCommandLineArgs(),"--adaptive")>=0;
+    static readonly bool liveProfile=Array.IndexOf(Environment.GetCommandLineArgs(),"--live-profile")>=0;
+    static readonly int recoveryRate=Array.IndexOf(Environment.GetCommandLineArgs(),"--recovery-2700")>=0?2700:
+        Array.IndexOf(Environment.GetCommandLineArgs(),"--recovery-14000")>=0?14000:0;
+    static readonly bool extended=adaptive||native&&Array.IndexOf(Environment.GetCommandLineArgs(),"--long")>=0;
     bool visiblePlayer;
     readonly Dictionary<int,double> cpu=new Dictionary<int,double>();
     readonly Stopwatch interval=new Stopwatch();
@@ -82,7 +86,8 @@ sealed class SharedCapture : Form {
     }
     // 60 fps generator. Sequence number at the beginning of the Y plane.
     void Produce(){
-        int W=hevc?1920:2560,H=hevc?1080:1440;
+        bool fullHD=hevc||recoveryRate!=0||adaptive||liveProfile;
+        int W=fullHD?1920:2560,H=fullHD?1080:1440;
         var timer=new FrameTimer();
         IntPtr pixels=Marshal.AllocHGlobal(W*H*3/2);
         try{
@@ -128,7 +133,9 @@ sealed class SharedCapture : Form {
     async void Initialize(object sender,EventArgs args){
         try{
             timeout.Start();
-            var opt=new CoreWebView2EnvironmentOptions("--disable-background-networking --disable-component-update --disable-sync --no-first-run");
+            // There is no user gesture to start the silent test source.
+            var opt=new CoreWebView2EnvironmentOptions("--disable-background-networking --disable-component-update --disable-sync --no-first-run"+
+                (liveProfile?" --autoplay-policy=no-user-gesture-required":""));
             var profile=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"profile-"+Guid.NewGuid().ToString("N"));
             var env=await CoreWebView2Environment.CreateAsync(null,profile,opt);
             await web.EnsureCoreWebView2Async(env);
@@ -143,6 +150,8 @@ sealed class SharedCapture : Form {
                 if(msg=="start"&&!started){
                     started=true;
                     new Thread(Produce){IsBackground=true}.Start();
+                }else if(msg.StartsWith("live ")&&liveProfile){
+                    Console.WriteLine(msg);
                 }else if(msg.StartsWith("bench ")&&native){
                     Benchmark(env,msg.Substring(6));
                 }else if(msg=="hide-test"&&native){
@@ -225,11 +234,16 @@ fetch=async(url,options)=>{
                 if(video){
                     html=html.Substring(0,html.IndexOf("  const reader=new",StringComparison.Ordinal));
                     var code=new StringBuilder();
-                    if(hevc){
+                    if(hevc||recoveryRate!=0||adaptive||liveProfile)
                         html=html.Replace("144060.off.shared","108060.off.shared").Replace("height:{max:1440}","height:{max:1080}");
+                    if(recoveryRate!=0)code.AppendLine("window.recoveryRate="+recoveryRate+";");
+                    if(adaptive)code.AppendLine("window.testAdaptation=true;");
+                    if(liveProfile)code.AppendLine("window.testLiveProfile=true;");
+                    if(Array.IndexOf(Environment.GetCommandLineArgs(),"--repair-pair")>=0)code.AppendLine("window.testRepairPair=true;");
+                    if(hevc){
                         code.AppendLine("window.frameRoomHevc=true;").AppendLine(File.ReadAllText("app/stream/hevc.js"));
                     }
-                    foreach(string name in new[]{"room-media","relay-codec","relay-plan","relay-wire","relay-timing","relay-rtp","relay-media"})
+                    foreach(string name in new[]{"room-media","relay-codec","relay-plan","quality","relay-wire","relay-timing","relay-rtp","relay-media"})
                         code.AppendLine(File.ReadAllText("app/stream/"+name+".js"));
                     if(native){
                         html=html.Replace("<!doctype html>","<!doctype html><style>body{margin:0}input{display:none}</style><div id=watchMedia></div>");

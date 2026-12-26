@@ -54,17 +54,28 @@ class NativeHevc {
     this.state='configured';
     this.post('open',width,height,framerate,Math.round(bitrate/1000));
   }
+  // WGC usually supplies native-size NV12. During a live change the input
+  // can still be larger than the encoder, including a cached still picture.
+  // Draw only mismatches and keep a single surface per encoder.
+  fit(frame){
+    const {width,height}=this;
+    if(frame.visibleRect?.width===width&&frame.visibleRect?.height===height)return frame;
+    this.scaler??=new OffscreenCanvas(width,height).getContext('2d',{alpha:false});
+    this.scaler.drawImage(frame,0,0,width,height);
+    return new VideoFrame(this.scaler.canvas,{timestamp:frame.timestamp,alpha:'discard'});
+  }
   encode(frame,{keyFrame}){
     if(this.state!=='configured'||!this.free.length)throw Error('HEVC busy');
-    const slot=this.free.pop(),copy=frame.clone(),timestamp=copy.timestamp;
+    const slot=this.free.pop(),input=frame.clone(),timestamp=input.timestamp;
     this.inflight.add(slot);
     this.tail=this.tail.then(async()=>{
+      let copy;
       try{
         await this.opened;
         if(this.state!=='configured')return;
         const width=this.width,height=this.height;
+        copy=this.fit(input);
         const fmt=formats.get(copy.format);
-        if(copy.visibleRect?.width!==width||copy.visibleRect?.height!==height)throw Error('HEVC size');
         const format=fmt??3,opts=fmt===undefined?{format:'RGBA'}:{};
         const size=copy.allocationSize(opts);
         if(size!==(format<2?width*height*1.5:width*height*4))throw Error('HEVC layout');
@@ -76,7 +87,7 @@ class NativeHevc {
            (format===1&&(layout[2].offset!==width*height*1.25||layout[2].stride!==width/2)))
           throw Error('HEVC plane layout');
         this.post('push',slot,timestamp,keyFrame?1:0,format);
-      }finally{copy.close();}
+      }finally{if(copy!==input)copy?.close();input.close();}
     }).catch(()=>this.fail());
   }
   fail(){
@@ -85,7 +96,7 @@ class NativeHevc {
   }
   close(){
     if(this.state==='closed')return;
-    this.state='closed';this.resolve();
+    this.state='closed';this.resolve();this.scaler=null;
     web.removeEventListener('message',this.onMessage);
     web.removeEventListener('sharedbufferreceived',this.onBuffer);
     try{this.post('close');}catch{}

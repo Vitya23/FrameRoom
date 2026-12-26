@@ -50,7 +50,7 @@ global.VideoFrame=class {
   }
   close(){}
 };
-for(const file of ['room-media','relay-codec','relay-plan','relay-wire','relay-rtp','relay-media'])
+for(const file of ['room-media','relay-codec','relay-plan','quality','relay-wire','relay-rtp','relay-media'])
   require('../app/stream/'+file+'.js');
 const R=FrameRelayRtp,W=FrameRelayWire;
 const configuration={iceServers:[],iceTransportPolicy:'relay'};
@@ -233,6 +233,11 @@ async function checkRepair(host){
       assert(frames.slice(1).every(f=>f[1]===now));
     }else if(!['reset','refresh'].includes(action))assert(keys.length>0);
     if(action==='invalid')assert.equal(reader.drops.invalid,1);
+    if(action==='timeout')assert.equal(reader.repairs.timedOut,1);
+    if(action==='unavailable')assert.equal(reader.repairs.cacheMiss,1);
+    if(action==='largeGap')assert.equal(reader.repairs.tooWide,1);
+    if(action==='legacy')assert.equal(reader.repairs.noRepair,1);
+    if(action==='refresh'){assert.equal(reader.repairs.keyQueued,1);assert.equal(keys.length,0);}
   }
   const cache=new W.RepairCache();
   cache.remember(first,now);cache.remember(new Uint8Array(48*1024+1),now);
@@ -245,6 +250,131 @@ async function checkRepair(host){
   noSend.bufferedAmount=0;
   assert.equal(cache.resend(noSend,request,new W.Budget(0)),0);
 }
+async function checkPair(host){
+  const key=await W.importKey(host.publicKey);
+  const large=n=>W.sign(host.privateKey,n,new Uint8Array(54*1024),metadata(n,false));
+  const [first,a,b,c,d,e,f]=await Promise.all([sign(host,1),large(2),large(3),sign(host,4,false),
+    sign(host,5,false),sign(host,6,false),sign(host,7,false)]);
+  const awaitedKey=await sign(host,8);
+  const legacy=new W.RepairCache();
+  legacy.remember(a,now);assert.equal(legacy.recent.size,0);
+  const budget=new W.Budget(Infinity);
+  for(const action of ['pair','late','invalid','miss','partial','queued','wide','cooldown','reset']){
+    now+=1500;
+    const cache=new W.RepairCache(true),replies=[],received=[],forwarded=[];
+    let keys=0;
+    const reader=new W.Reader(key,(_d,_m,n)=>{received.push(n);return true;},()=>keys++,
+      ()=>assert.fail(),(_f,n)=>forwarded.push(n));
+    const sender={readyState:'open',bufferedAmount:0,send:p=>replies.push(p)};
+    cache.remember(a,now);if(action!=='miss')cache.remember(b,now);
+    reader.repairPair=true;
+    reader.repair={readyState:'open',send:req=>{
+      cache.resend(sender,req,budget);
+      queueMicrotask(()=>{
+        now+=20;
+        if(action==='reset'){reader.reset();return;}
+        if(action==='miss'){reader.reply(replies[0]);return;}
+        if(action==='invalid')new Uint8Array(replies[1])[120]^=1;
+        reader.reply(replies[1]);reader.reply(replies[1]);
+        if(action==='late')reader.whole(a);
+        else if(action!=='partial')reader.reply(replies[0]);
+      });
+    }};
+    reader.whole(first);await reader.queue;
+    reader.whole(action==='wide'?d:c);
+    if(action==='queued')reader.whole(awaitedKey);
+    await reader.queue;
+    const ok=['pair','late','cooldown'].includes(action);
+    if(action==='cooldown'){
+      reader.whole(e);await reader.queue;
+      assert.equal(reader.repairs.rateLimited,1);
+    }
+    const expected=ok?[1,2,3,4]:action==='queued'?[1,8]:[1];
+    assert.deepEqual(received,expected,action);assert.deepEqual(forwarded,expected);
+    assert.equal(reader.recovered,ok?2:0);assert.equal(reader.retry??null,null);
+    if(action==='pair'||action==='late')assert.equal(keys,0);
+    if(action==='partial')assert.equal(reader.repairs.timedOut,1);
+    if(action==='invalid')assert.equal(reader.drops.invalid,1);
+    if(action==='miss')assert.equal(reader.repairs.cacheMiss,1);
+    if(action==='wide')assert.equal(reader.repairs.tooWide,1);
+    if(action==='queued'){assert.equal(keys,0);assert.equal(reader.repairs.keyQueued,1);}
+  }
+  const request=(...seqs)=>{
+    const v=new DataView(new ArrayBuffer(4*seqs.length));
+    seqs.forEach((n,i)=>v.setUint32(4*i,n));return v.buffer;
+  };
+  const sender={readyState:'open',bufferedAmount:0,send:()=>{}};
+  {
+    const cache=new W.RepairCache(true);
+    for(const x of [a,b,c,d,e,f])cache.remember(x,now);
+    const send=(...ns)=>cache.resend(sender,request(...ns),budget);
+    assert.equal(send(3,5),0);assert.equal(send(3,4,5),0);
+    assert(send(3,4)>8);now+=90;assert(send(5,6)>8);now+=90;assert.equal(send(7),0);
+    now+=1000;cache.remember(f,now);assert(send(7)>8);
+    const third=await large(9),fourth=await large(10);
+    now+=1000;
+    for(const frame of [a,b,third,fourth])cache.remember(frame,now);
+    assert(send(2,3)>8);now+=90;assert.equal(send(9,10),0); // bytes before count
+  }
+}
+async function checkFeedback(host){
+  const messages=[];
+  const viewer=new FrameRelay.Viewer('host',{configuration,send:m=>{messages.push(m.mesh);return true;}},0,true);
+  try{
+    viewer.entry.pc.ondatachannel({channel:{label:'fr-video-v1',readyState:'open'}});
+    await viewer.init({key:host.publicKey,rtp:1,kbits:14000,adaptive:1});
+    viewer.control({op:'direct'});
+    const p=new FrameRelay.Publisher({directOnly:true,profile:{...FrameQuality.choose('balanced'),adaptiveQuality:true}});
+    const changes=[],e={send:()=>{}};
+    p.connections.set('guest',{publisher:e});p.parents.set('guest',null);
+    p.running=true;p.controller=new FrameQuality.Controller(p.profile);
+    p.source={setQuality:quality=>changes.push(quality.kbits)};
+    // A burst catch-up masks the gaps in both average FPS and consecutive
+    // timestamps. The next two reports must still lower the common rate.
+    const report=async(breaks,waiting)=>{
+      now+=1600;p.encodedFrames+=80;viewer.frames=80;
+      viewer.reader.drops.gap+=breaks;viewer.reader.drops.waiting+=waiting;
+      viewer.report();
+      const row=messages.at(-1);
+      assert.equal(row.breaks,breaks);assert.equal(row.waiting,waiting);
+      assert.equal(row.gapMs,0);assert.equal(row.fps,50);
+      p.control('guest',e,row);await flush();
+    };
+    await report(0,0);await report(2,23);assert.deepEqual(changes,[]);
+    await report(3,24);assert.deepEqual(changes,[6800]);
+    await report(0,0);viewer.reset();await report(0,0);
+    assert.deepEqual(changes,[6800]);
+  }finally{await viewer.disconnect();}
+}
+async function checkReceiveProbe(){
+  const epoch={};
+  let values={nackCount:13,retransmittedPacketsReceived:4,jitterBufferDelay:1,jitterBufferEmittedCount:120};
+  const receiver={async getStats(){
+    return [{type:'candidate-pair',address:'private'}, {type:'inbound-rtp',kind:'audio',jitter:999},
+      {type:'inbound-rtp',kind:'video',id:'private',jitter:.003,...values}];
+  }};
+  const probe=new R.ReceiveProbe(receiver);
+  const initial=probe.sample(epoch);await flush();
+  assert.equal(initial.nack,undefined);
+  probe.frame({getMetadata(){throw Error('unsupported');}});
+  for(const receiveTime of [500,516,566,588])probe.frame({getMetadata:()=>({receiveTime})});
+  values={nackCount:17,retransmittedPacketsReceived:7,jitterBufferDelay:1.25,jitterBufferEmittedCount:130};
+  const row=probe.sample(epoch);await flush();
+  assert.deepEqual(row,{maxReceiveMs:50,jitterMs:3,nack:4,rtx:3,meanBufferMs:25});
+  assert(!JSON.stringify(probe.previous).includes('private'));
+  values={nackCount:1};
+  const reset=probe.sample(epoch);await flush();
+  assert.equal(reset.nack,undefined);assert.equal(reset.rtx,undefined);assert.equal(reset.meanBufferMs,undefined);
+  const fresh=probe.sample({});await flush();
+  assert.equal(fresh.nack,undefined);assert.equal(fresh.maxReceiveMs,undefined);
+  let complete;
+  receiver.getStats=()=>new Promise(resolve=>{complete=resolve;});
+  const late=probe.sample(epoch);
+  probe.sample({});complete([{type:'inbound-rtp',kind:'video',jitter:1}]);await flush();
+  assert.equal(late.jitterMs,undefined);
+  receiver.getStats=()=>Promise.reject(Error('closed'));
+  probe.sample(epoch);await flush();assert(!probe.busy);
+}
 async function checkViewer(host){
   const frames=await sign(host,1),messages=[];
   const transport={configuration,relay:true,send:m=>{messages.push(m.mesh);return true;}};
@@ -255,6 +385,7 @@ async function checkViewer(host){
     await viewer.init({key:host.publicKey,rtp:1,kbits:22000});
     assert.equal(messages[0].rtp,1);
     assert.equal(messages[0].repair,1);
+    assert.equal(messages[0].repairPair,1);
     const token=crypto.randomUUID();
     viewer.control({op:'direct',rtp:1,token});
     assert(!viewer.reader.repair);
@@ -274,8 +405,9 @@ async function checkViewer(host){
   }finally{await viewer.disconnect();}
 }
 (async()=>{
-  checkSignal();checkPublisher();
+  checkSignal();checkPublisher();await checkReceiveProbe();
   const host=await W.identity();
   await checkReader(host);await checkLink(host);await checkViewer(host);await checkRepair(host);
+  await checkPair(host);await checkFeedback(host);
   console.log('Relay RTP framing, signatures, sequence, pause, TURN, congestion, fallback and opt-out OK');
 })().catch(e=>{console.error(e);process.exitCode=1;});

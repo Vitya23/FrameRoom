@@ -72,7 +72,7 @@ class Source {
     this.profile=profile;this.output=output;this.error=error;
     this.preferred=extra(profile.videoCodec)?profile.videoCodec:null;
     this.fallbackReason='';
-    this.codec='';this.session=null;this.inputFrames=0;
+    this.codec='';this.session=null;this.inputFrames=0;this.lastStamp=-Infinity;
   }
   get rateMode(){
     const s=this.session;
@@ -89,11 +89,55 @@ class Source {
     this.preferred=null;this.fallbackReason=reason;
     const s=this.session;
     if(!s)return;
-    clearTimeout(s.watchdog);clearTimeout(s.timer);s.timer=s.watchdog=0;
-    const old=s.codec;s.codec=null;closeCodec(old);
+    this.retire(s);
     s.attempt=0;s.constant=this.profile.constant===true;
-    s.force=true;s.pending=false;
     if(s.cached)this.encode(s,true);
+  }
+  retire(s){
+    clearTimeout(s.watchdog);clearTimeout(s.timer);s.timer=s.watchdog=0;
+    // Invalidate callbacks before closing: a late dequeue or async error
+    // belongs to the old encoder, even when the picture size is unchanged.
+    const old=s.codec;s.codec=null;closeCodec(old);
+    s.force=true;s.pending=false;s.waitingSince=null;
+  }
+  replay(s){
+    s.timer=setTimeout(()=>{
+      s.timer=0;
+      if(s===this.session&&s.force&&s.cached)this.encode(s,true);
+    },45);
+  }
+  switchSettings(s,{width,height,fps,kbits}){
+    Object.assign(s,{width,height,fps,kbits});
+    if(!clean(s.track)){this.clear(s);return;}
+    this.retire(s);
+    s.nextAt=s.nextStamp=-Infinity;
+    // Prefer the next live picture. If the screen has stopped changing,
+    // submit only this session's approved frame, after the caller commits.
+    if(s.cached)this.replay(s);
+  }
+  // An explicit profile replaces the ceiling used by setQuality. Negotiated
+  // codec and any driver/compatibility fallback survive the switch.
+  setProfile(profile){
+    const {width,height,fps,kbits,constant,priority60}=profile||{};
+    if(!shape(width,height)||![30,60].includes(fps)||!Number.isInteger(kbits)||kbits<1||kbits>22000||
+       (constant!==undefined&&typeof constant!=='boolean')||
+       (priority60!==undefined&&typeof priority60!=='boolean'))return false;
+    const {videoCodec,...settings}=profile;
+    const previous=this.profile;
+    this.profile={...previous,...settings};
+    const s=this.session;
+    if(s){
+      if(previous.constant!==this.profile.constant)s.constant=this.profile.constant===true;
+      this.switchSettings(s,this.profile);
+    }
+    return true;
+  }
+  setQuality({width,height,kbits,fps}){
+    const s=this.session,p=this.profile;
+    if(!s||!shape(width,height)||width>p.width||height>p.height||fps!==p.fps||
+       !Number.isInteger(kbits)||kbits<2700||kbits>p.kbits)return false;
+    this.switchSettings(s,{width,height,kbits,fps});
+    return true;
   }
   start(track){
     this.stop();
@@ -101,7 +145,7 @@ class Source {
     if(!supported()||track?.kind!=='video'||track.readyState!=='live'||!shape(width,height)||
       ![30,60].includes(fps)||!(kbits>0&&kbits<=22000))throw Error('Invalid relay source');
     const reader=new MediaStreamTrackProcessor({track,maxBufferSize:1}).readable.getReader();
-    const s=this.session={track,reader,width,height,fps,kbits,last:-Infinity,keyAt:-Infinity,
+    const s=this.session={track,reader,width,height,fps,kbits,last:this.lastStamp,keyAt:-Infinity,
       nextAt:-Infinity,nextStamp:-Infinity,
       force:true,constant:this.profile.constant===true,attempt:0,codec:null,cached:null,timer:0,watchdog:0};
     s.mute=()=>this.clear(s);
@@ -109,13 +153,12 @@ class Source {
     this.read(s).catch(e=>this.fail(s,e));
   }
   clear(s){
-    clearTimeout(s.timer);clearTimeout(s.watchdog);s.timer=s.watchdog=0;
-    const old=s.codec;s.codec=null;closeCodec(old);
-    s.cached?.close();s.cached=null;s.force=true;s.pending=false;s.keyAt=s.nextAt=s.nextStamp=-Infinity;
+    this.retire(s);
+    s.cached?.close();s.cached=null;s.shift=null;s.keyAt=s.nextAt=s.nextStamp=-Infinity;
   }
   stop(){
     const s=this.session;if(!s)return;
-    this.session=null;this.codec='';
+    this.session=null;this.codec='';this.lastStamp=s.last;
     s.track.removeEventListener('mute',s.mute);
     this.clear(s);s.reader.cancel().catch(()=>{});
     // The host owns the track, including the local preview and its lifetime.
@@ -133,6 +176,7 @@ class Source {
         if(!clean(s.track)){this.clear(s);continue;}
         this.inputFrames++;
         const now=performance.now();
+        this.onInput?.(now);
         if(!s.force&&now<s.nextAt&&frame.timestamp/1000<s.nextStamp)continue;
         s.cached?.close();s.cached=frame.clone();s.cachedAt=now;
         this.encode(s,false);
@@ -155,10 +199,7 @@ class Source {
         s.timer=setTimeout(request,Math.max(5,cooldown+5-(performance.now()-s.keyAt)));return;
       }
       s.force=true;
-      s.timer=setTimeout(()=>{
-        s.timer=0;
-        if(s===this.session&&s.force&&s.cached)this.encode(s,true);
-      },45);
+      this.replay(s);
     };
     request();
   }
@@ -172,11 +213,14 @@ class Source {
     const valid=()=>s===this.session&&s.codec===enc;
     const fail=e=>{if(valid())this.fallback(s,e);};
     const Encoder=this.preferred==='hevc'&&window.FrameHevc?window.FrameHevc:VideoEncoder;
+    let first=true;
     const enc=s.codec=new Encoder({
       error:fail,
       output:chunk=>{
         if(!valid())return;
         if(!clean(s.track)){this.clear(s);return;}
+        if(first&&chunk.type!=='key'){s.force=true;return;}
+        first=false;
         clearTimeout(s.watchdog);s.watchdog=0;s.waitingSince=null;
         if(chunk.byteLength>maxBytes||!chunk.byteLength){fail(Error('Invalid relay frame size'));return;}
         try{
@@ -239,7 +283,7 @@ class Source {
       const keyFrame=s.force||(!this.onDemandKeys&&now-s.keyAt>=2000);
       // An unmuted track may restart its clock. Preserve the spacing as well
       // as increasing timestamps for the remainder of this capture.
-      if(s.nextStamp===-Infinity)s.shift=Math.max(0,s.last+1-frame.timestamp);
+      if(s.shift==null)s.shift=Math.max(0,s.last+1-frame.timestamp);
       let ts=Math.max(0,frame.timestamp+s.shift);
       if(replay)ts+=Math.round(1000*(now-s.cachedAt));
       if(ts<=s.last)ts=s.last+1;

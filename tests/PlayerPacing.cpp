@@ -72,6 +72,53 @@ void continuity(){
     p.reset();assert(p.delayMs()==17);
     assert(p.schedule(base,epoch)==epoch+16667);
 }
+// Reproduce a 406 ms receive gap without a single missing sequence number.
+// The first picture in the burst is already stale. The last few are fresh.
+void receiveGap(int hz,int frames){
+    PlayerPacing p;
+    const int64_t gap=stamp(frames,hz),at=epoch+gap;
+    int64_t due=0;
+    for(int i=-hz;i<=0;++i)due=p.schedule(base+stamp(i,hz),epoch+stamp(i,hz));
+    int stale=0,queued=0,duplicates=0;
+    for(int i=1;i<=frames;++i){
+        auto next=p.schedule(base+stamp(i,hz),at);
+        assert(next>=due&&next<=at+85000);
+        if(next<at)++stale;
+        else {++queued;if(next==due)++duplicates;}
+        due=next;
+    }
+    std::printf("%lld ms at %d fps: stale %d, queued %d, duplicate future deadlines %d\n",
+        static_cast<long long>(gap/1000),hz,stale,queued,duplicates);
+    assert(stale>0&&queued>0&&queued<=6&&duplicates==0);
+    for(int i=1;i<hz;++i){
+        const int64_t now=at+stamp(i,hz);
+        const auto next=p.schedule(base+gap+stamp(i,hz),now);
+        assert(next>=now+75000&&next<=now+85000);
+        assert(std::abs(next-due-stamp(1,hz))<1000);
+        due=next;
+    }
+}
+void prolongedRecovery(){
+    // 50 fps content, no incoming frames for 1557 ms, then 89 fps.
+    PlayerPacing p;
+    for(int i=-50;i<=0;++i)p.schedule(base+i*20000LL,epoch+i*20000LL);
+    const int64_t gap=1557000;
+    for(int i=1;i<=200;++i){
+        const auto pts=base+i*20000LL;
+        const auto at=epoch+(std::max)(int64_t(i)*20000,gap+stamp(i-1,89));
+        const auto due=p.schedule(pts,at);
+        // During catch-up even a long burst must stay on the original clock.
+        if(i<155)assert(due<at);
+        if(i>180)assert(due>=at+75000&&due<=at+85000);
+    }
+    // A lasting change with no catch-up must eventually get a buffer again.
+    for(int i=201;i<=300;++i){
+        const auto at=epoch+i*20000LL+350000;
+        const auto due=p.schedule(base+i*20000LL,at);
+        if(i>280)assert(due>=at+16000&&due<=at+85000);
+    }
+    std::puts("1557 ms outage, 89 fps catch-up and lasting change in transit time OK");
+}
 void randomJitter(){
     PlayerPacing p;
     std::vector<int64_t> errors;
@@ -109,5 +156,6 @@ int main(){
     for(int hz:{24,30,50,60,90,120})regular(hz,0);
     regular(60,11000);regular(60,-11000);
     batches();randomJitter();continuity();clockSkew();
+    receiveGap(32,13);receiveGap(60,24);receiveGap(30,11);receiveGap(50,78);prolongedRecovery();
     std::puts("Bounded pacing, jumps, stalls, switch, idle, reset and clock drift OK.");
 }

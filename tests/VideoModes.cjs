@@ -33,6 +33,11 @@ async function run(){
         const canvas=document.createElement('canvas'),ctx=canvas.getContext('2d');
         canvas.width=video.width.max;canvas.height=video.height.max;
         const stream=canvas.captureStream(15),track=stream.getVideoTracks()[0];
+        window.captureChanges=[];
+        track.applyConstraints=async bounds=>{
+          window.captureChanges.push([bounds.height.max,bounds.frameRate.max]);
+          if(window.rejectQuality){window.rejectQuality=false;throw Error('Synthetic capture refusal');}
+        };
         const read=track.getSettings.bind(track);
         track.getSettings=()=>({...read(),displaySurface:'monitor'});
         const timer=setInterval(()=>track.readyState==='ended'?clearInterval(timer):ctx.fillRect(0,0,32,32),65);
@@ -45,12 +50,21 @@ async function run(){
       await click('tabCast');await click('showDisplay');await click('whoNext');await click('useScreen');
     };
     const read=()=>p.evaluate(k=>JSON.parse(localStorage.getItem(k)),key);
+    const apply=async()=>{
+      assert.match(await p.textContent('#qualityDone'),/Применить в эфире/);
+      await click('qualityDone');await p.waitForSelector('#qualityBox',{state:'hidden'});
+      assert(await p.isVisible('body[data-state=live],body[data-state=paused]'));
+    };
     await p.goto(site+'/');
     await click('tabPeople');await p.fill('#nick','Тест');await click('createUser');
     await open();
-    assert.equal(await p.inputValue('#quickQuality'),'games');
+    assert.equal(await p.inputValue('#quickQuality'),'balanced');
     await click('qualityBtn');
     assert(await p.isHidden('#manualVideo'));
+    assert.match(await p.textContent('#modeSummary'),/1920×1080 · 60 FPS · 14 Мбит/);
+    assert.match(await p.textContent('#budgetHint'),/лимите — 2/);
+    assert(await p.isHidden('#fixedGameBox'));
+    await select('games');
     assert.match(await p.textContent('#modeSummary'),/2560×1440 · 60 FPS · 22 Мбит/);
     assert(!await p.isChecked('#fixedGame'));
     await click('fixedGame');
@@ -58,6 +72,12 @@ async function run(){
     assert.equal((await read()).fixedGame,true);
     assert.equal(await p.inputValue('#quickQuality'),'games-fixed');
     assert(!await p.isChecked('#relayCast'));
+    await select('economy');
+    assert(await p.isHidden('#fixedGameBox'));
+    assert.equal(await p.inputValue('#quickQuality'),'economy');
+    assert.match(await p.textContent('#modeSummary'),/1280×720 · 60 FPS · 4,3 Мбит/);
+    await select('games');
+    assert(await p.isChecked('#fixedGame'));
     await click('fixedGame');
     await select('movies');
     assert.match(await p.textContent('#modeSummary'),/2560×1440 · 30 FPS · 14 Мбит/);
@@ -91,6 +111,7 @@ async function run(){
     await p.evaluate(()=>{
       const publish=FrameMedia.Publisher.prototype.publish;
       FrameMedia.Publisher.prototype.publish=function(stream,options){
+        window.currentHost=this;
         window.actual={mode:this.rtpMode,hint:stream.getVideoTracks()[0].contentHint,video:options.media.video,
           adaptive:options.adaptive,distributed:!!this.distributed};
         return publish.call(this,stream,options);
@@ -103,7 +124,14 @@ async function run(){
     assert.equal(actual.mode,'games');
     assert.equal(actual.hint,'motion');assert(actual.adaptive);assert(!actual.distributed);
     assert.equal(actual.video.maxFramerate,60);assert.equal(actual.video.maxBitrate,10000000);
-    assert(await p.isDisabled('#videoModes input[value=movies]'));
+    await click('adjust');await select('movies');
+    assert.equal((await read()).videoMode,'games');
+    assert.equal(await p.evaluate(()=>currentHost.rtpMode),'games');
+    await apply();
+    assert.equal((await read()).videoMode,'movies');
+    assert.deepEqual(await p.evaluate(()=>[currentHost.rtpMode,currentHost.media.video.maxFramerate,captureChanges]),['movies',30,[[1440,30]]]);
+    await click('adjust');await select('balanced');await apply();
+    assert.deepEqual(await p.evaluate(()=>[!!currentHost.distributed,currentHost.rtpMode,currentHost.media.video.maxFramerate]),[false,'games',60]);
     await p.reload();await open();
     await p.selectOption('#quickQuality','games-fixed');
     await click('qualityBtn');assert(await p.isChecked('#fixedGame'));
@@ -113,6 +141,7 @@ async function run(){
     await p.evaluate(()=>{
       const start=FrameRelay.Publisher.prototype.publish;
       FrameRelay.Publisher.prototype.publish=function(stream,options){
+        window.session={host:this,audio:stream.getAudioTracks()[0],video:stream.getVideoTracks()[0]};
         window.actual={profile:this.profile,limit:this.limit,direct:this.directOnly};
         return start.call(this,stream,options);
       };
@@ -123,8 +152,77 @@ async function run(){
     assert.equal(game.direct,true);assert.equal(game.limit,30);
     assert.equal(game.profile.height,1440);assert.equal(game.profile.kbits,22000);
     assert(game.profile.priority60&&game.profile.constant&&game.profile.fps===60);
+    assert(!game.profile.adaptiveQuality);
+    await click('adjust');await select('economy');await click('cancelQuality');
+    assert.equal((await read()).videoMode,'games');
+    await click('adjust');assert(await p.isChecked('#videoModes input[value=games]'));
+    await select('economy');await apply();
+    assert.deepEqual(await p.evaluate(()=>[session.host.automatic,session.host.profile.kbits,captureChanges]),[true,4300,[[720,60]]]);
+    await click('adjust');await select('manual');
+    assert(await p.isDisabled('#videoCodec'));assert(await p.isDisabled('#steadyRate'));
+    assert(await p.isEnabled('#videoRate'));assert(await p.isEnabled('#videoBudget'));
+    await p.click('input[name=fps][value="30"]');
+    await p.selectOption('#videoRate','14000');await p.selectOption('#videoBudget','10');
+    assert(await p.isDisabled('#qualityDone'));assert.match(await p.textContent('#liveChange'),/отдачу/);
+    assert.equal((await read()).videoMode,'economy');
+    await p.selectOption('#videoBudget','30');await apply();
+    assert.deepEqual(await p.evaluate(()=>[session.host.automatic,session.host.profile.fps,session.host.profile.kbits,captureChanges]),
+      [false,30,14000,[[720,60],[1080,30]]]);
+    await click('adjust');await p.selectOption('#videoRate','6800');await apply();
+    assert.deepEqual(await p.evaluate(()=>[session.host.profile.kbits,captureChanges.length]),[6800,2]);
+    await click('adjust');await select('balanced');
+    await p.evaluate(()=>window.rejectQuality=true);await click('qualityDone');
+    await p.waitForSelector('#liveChange.problem');
+    assert.match(await p.textContent('#liveChange'),/прежними настройками/);
+    assert.equal((await read()).videoMode,'manual');
+    assert.equal(await p.evaluate(()=>session.host.profile.kbits),6800);
+    await apply();
+    assert(await p.evaluate(()=>session.host.automatic&&session.host.profile.kbits===14000&&
+      session.host.capture.getAudioTracks()[0]===session.audio&&session.host.capture.getVideoTracks()[0]===session.video&&
+      session.video.readyState==='live'&&session.audio.readyState==='live'));
+    await click('secondary');await p.waitForSelector('body[data-state=paused]');
+    await click('adjust');await select('cinema');await apply();
+    assert(await p.evaluate(()=>document.body.dataset.state==='paused'&&!session.video.enabled&&!session.audio.enabled&&session.host.profile.fps===30));
+    await click('secondary');await p.waitForSelector('body[data-state=live]');
+    await p.evaluate(({key,legacy})=>localStorage.setItem(key,JSON.stringify(legacy)),{key,legacy});
+    for(const [id,mode,width,fps,kbits,cap,limit] of [
+      ['balanced','games',1920,60,14000,'auto',33],
+      ['economy','games',1280,60,4300,'auto',11],
+      ['cinema','movies',1920,30,6800,'auto',17],
+      ['balanced','games',1920,60,6800,'10',10],
+      ['cinema','movies',1920,30,2700,'5',5],
+      ['balanced','games',1920,60,2700,'5',5]
+    ]){
+      await p.reload();await open();
+      await p.selectOption('#quickQuality',id);
+      await click('qualityBtn');await p.selectOption('#videoBudget',cap);
+      assert(await p.isChecked('#videoModes input[value='+id+']'));
+      assert(await p.isHidden('#fixedGameBox'));
+      assert.match(await p.textContent('#modeSummary'),/один поток для всех/i);
+      const saved=await read();
+      assert.equal(saved.videoMode,id);assert.equal(saved.videoBudget,cap);
+      assert.equal(saved.videoRate,legacy.videoRate);assert.equal(saved.videoCodec,legacy.videoCodec);
+      await p.reload();await open();
+      assert.equal(await p.inputValue('#quickQuality'),id);
+      await p.evaluate(()=>{
+        const start=FrameRelay.Publisher.prototype.publish;
+        FrameRelay.Publisher.prototype.publish=function(stream,options){
+          window.actual={profile:this.profile,limit:this.limit,direct:this.directOnly,hint:stream.getVideoTracks()[0].contentHint};
+          return start.call(this,stream,options);
+        };
+      });
+      await click('primary');await p.waitForSelector('body[data-state=ready] #primary:enabled');
+      assert.deepEqual(await p.evaluate(()=>[constraints.width.max,constraints.frameRate.max]),[width,fps]);
+      await click('primary');await p.waitForSelector('body[data-state=live]');
+      const cast=await p.evaluate(()=>window.actual);
+      assert(cast.direct&&cast.profile.adaptiveQuality&&cast.profile.constant);
+      assert.equal(cast.profile.mode,mode);assert.equal(cast.profile.kbits,kbits);
+      assert.equal(cast.profile.fps,fps);assert.equal(cast.profile.priority60,fps===60);
+      assert.equal(cast.hint,fps===60?'motion':'detail');assert.equal(cast.limit,limit);
+      assert.match(await p.textContent('#statsMode'),/адаптивное качество/);
+    }
     assert.deepEqual(errors,[]);
-    console.log('Games, movies, manual migration, privacy defaults, RTP startup and upload limits OK');
+    console.log('Adaptive presets, 2K, manual migration, privacy defaults, RTP startup and upload limits OK');
   }finally{await browser.close();}
 }
 run().catch(e=>{console.error(e.stack);process.exitCode=1;});

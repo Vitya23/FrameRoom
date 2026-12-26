@@ -369,14 +369,14 @@ class Publisher extends Endpoint {
       Promise.all(p.pc.getSenders().filter(s=>s.track===prev).map(s=>enqueue(s,()=>s.replaceTrack(next))
           .catch(e=>{if(!p.closed)throw e;})))));
   }
-  async updatePublisherMedia({media,adaptive=this.adaptive,profile}){
+  async updatePublisherMedia({media,adaptive=this.adaptive,profile,videoOnly=false}){
     if(profile)this.rtpMode=profile.mode;
     this.media=media;this.adaptive=adaptive;
     const work=[];
     for(const {publisher} of this.connections.values())for(const sender of publisher.pc.getSenders()){
       if(!sender.track)continue;
       if(sender.track.kind==='video'){work.push(setVideo(sender,media.video,adaptive,this.rtpMode));continue;}
-      work.push(setEncoding(sender,media[sender.track.kind]));
+      if(!videoOnly)work.push(setEncoding(sender,media[sender.track.kind]));
     }
     await Promise.all(work);
   }

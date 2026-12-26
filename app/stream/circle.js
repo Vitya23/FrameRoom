@@ -708,7 +708,8 @@ window.setupCircle=function(opts){
     const token=m.token,session=ad.session;
     try{
       const transportInfo=transport(id,session,token);
-      const motion=$('priority60').checked||document.querySelector('input[name="videoMode"]:checked')?.value==='games';
+      const mode=document.querySelector('input[name="videoMode"]:checked')?.value;
+      const motion=$('priority60').checked||mode==='games'||FrameQuality.presets[mode]?.fps===60;
       const receiver=distributed?new FrameRelay.Viewer(id,transportInfo,upload,directOnly,motion):new FrameMedia.Viewer(id,transportInfo,{fast:!!m.fast});
       watching={id,session,token,receiver};
       window.openRoomPlayer({receiver,fast:!!m.fast,paused:!!m.paused,playback:saved?.playback,title:ad.name+'  ·  '+book.contacts[id].name},

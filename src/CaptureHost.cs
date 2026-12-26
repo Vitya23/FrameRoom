@@ -279,7 +279,9 @@ internal static class CaptureHost {
             bool first=true,border=true;
             bool win10=Compatibility(),compat=false,switching=false;
 #if DESKTOP
-            using(var preview=shared==null?null:PreviewBridge.Attach(item.key)){
+            // The authenticated capture owns the texture regardless of how
+            // its NV12 frames reach the publisher (shared memory or HTTP).
+            using(var preview=PreviewBridge.Attach(item.key)){
 #endif
             Consume write=delegate(IntPtr pixels,int w,int h,ref int width,ref int height,ref int fps){
                 try {
@@ -291,6 +293,9 @@ internal static class CaptureHost {
                         int owner;
                         if(item.window?(GetWindowThreadProcessId(item.handle,out owner)==0||owner!=item.pid):!item.Valid())return 0;
                         if(win10&&compat==settings.border){switching=true;return 0;}
+#if DESKTOP
+                        if(w==-2&&preview!=null)preview.CheckStatus();
+#endif
                         return settings.border?1:2;
                     }
                     if(first){
@@ -303,17 +308,17 @@ internal static class CaptureHost {
                     // lifetime/consent check. Only the pixels take a shorter path.
                     if(shared!=null){
                         if(!shared(pixels,w,h,border))return 0;
-#if DESKTOP
-                        if(preview!=null)preview.Offer();
-#endif
-                        return 1;
+                    }else{
+                        int count=w*h*3/2;
+                        if(buffer==null||buffer.Length!=count+4)buffer=new byte[count+4];
+                        buffer[0]=(byte)w;buffer[1]=(byte)(w>>8);
+                        buffer[2]=(byte)h;buffer[3]=(byte)(h>>8);
+                        Marshal.Copy(pixels,buffer,4,count);
+                        stream.Write(buffer,0,buffer.Length);
                     }
-                    int count=w*h*3/2;
-                    if(buffer==null||buffer.Length!=count+4)buffer=new byte[count+4];
-                    buffer[0]=(byte)w;buffer[1]=(byte)(w>>8);
-                    buffer[2]=(byte)h;buffer[3]=(byte)(h>>8);
-                    Marshal.Copy(pixels,buffer,4,count);
-                    stream.Write(buffer,0,buffer.Length);
+#if DESKTOP
+                    if(preview!=null)preview.Offer();
+#endif
                     return 1;
                 }catch(Exception){return 0;}
             };

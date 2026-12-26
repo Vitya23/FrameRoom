@@ -46,13 +46,25 @@ internal sealed class PreviewBridge : IDisposable {
         internal readonly PreviewBridge Owner;
         internal readonly string Id;
         volatile Request requested;
+        Request previous;
         Surface panel;
         internal Feed(PreviewBridge owner,string id){Owner=owner;Id=id;}
+        internal void CheckStatus(){
+            var r=requested;
+            if(r!=null&&r==previous&&r.Status==0)Report(r);
+        }
         // Capture thread. A new Request also invalidates callbacks queued by
         // a previous view of the same capture, including a late first flip.
         internal void Offer(){
             var r=requested;
-            if(r==null)return;
+            // A fast close/open can happen between two captured frames. Give
+            // the presenter one callback with no target to retire the old
+            // picture (or error) before reusing the same HWND.
+            if(previous!=null&&previous!=r){previous=null;return;}
+            previous=r;
+            if(r!=null)Report(r);
+        }
+        void Report(Request r){
             int state;
             try{state=CaptureHost.PreviewTarget(r.Window);}
             catch(Exception){state=-1;}

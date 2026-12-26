@@ -16,6 +16,7 @@
   <script defer src="stream/native-player.js"></script>
   <script defer src="stream/relay-codec.js"></script>
   <script defer src="stream/relay-plan.js"></script>
+  <script defer src="stream/quality.js"></script>
   <script defer src="stream/relay-wire.js"></script>
   <script defer src="stream/relay-timing.js"></script>
   <script defer src="stream/relay-rtp.js"></script>
@@ -581,7 +582,11 @@
           <div class="artCaption"><span id="sourceGlyph"></span><h2 id="splashTitle"></h2><p id="splashText"></p></div>
         </div>
         <div class="shade"></div>
-        <div class="onair"><span class="live-pill" id="castPill"><i></i><span id="liveText">ВЫ В ЭФИРЕ</span></span><span class="timer" id="previewTag" hidden></span></div>
+        <div class="onair">
+          <span class="live-pill" id="castPill"><i></i><span id="liveText">ВЫ В ЭФИРЕ</span></span>
+          <span class="timer" id="previewTag" hidden></span>
+          <button class="timer" type="button" id="previewEngine" hidden></button>
+        </div>
         <button id="liveAudience" class="views" title="Управлять зрителями"><svg class="icon" aria-hidden="true" width="17" height="17" viewBox="0 0 24 24"><use href="#luEye"/></svg><span id="viewers">0</span></button>
         <div id="cover" class="paused-overlay" hidden><svg><use id="coverIcon" href="#pause"/></svg><h2 id="coverTitle"></h2><p id="coverText"></p><button class="btn quiet" id="reveal">Продолжить</button></div>
         <div class="player-controls" id="broadcastControls">
@@ -632,7 +637,10 @@
       <strong>Выбрать</strong>
     </button>
     <div class="sourcePrefs">
-      <label>Качество <select id="quickQuality" aria-label="Качество">
+      <label>Качество <select id="quickQuality" aria-label="Качество" aria-describedby="quickRate">
+        <option value="balanced">Игры · 1080p 60 FPS</option>
+        <option value="economy">Экономный · 720p 60 FPS</option>
+        <option value="cinema">Видео · 1080p 30 FPS</option>
         <option value="games">Игры · 2K 60 FPS</option>
         <option id="quickFixed" value="games-fixed">Игры · 2K 60 FPS · фикс.</option>
         <option value="movies">Фильмы · 2K 30 FPS</option>
@@ -647,6 +655,10 @@
       <label id="sourceAudioLabel" hidden><span id="audioLabel">Звук вкладки</span><input type="checkbox" role="switch" id="sourceAudio"></label>
       <label id="autoWindowLabel" hidden><span>Звук окна</span><input type="checkbox" role="switch" id="autoWindow" checked></label>
       <label id="screenAudioLabel" hidden><span>Звук программ</span><input type="checkbox" role="switch" id="screenAudio" checked></label>
+    </div>
+    <div id="quickRate" class="notice" hidden>
+      <span id="quickRateText"></span>
+      <button type="button" id="useProfileRate" class="btn quiet"></button>
     </div>
     <button id="mixSetup" class="destination" title="Настроить звук для зрителей">
       <span class="mix-icon"><svg><use href="#luAudioLines"/></svg></span>
@@ -766,7 +778,16 @@
       <fieldset id="options">
         <legend>Режим показа</legend>
         <div class="switch" id="videoModes" role="radiogroup" aria-label="Режим показа" aria-describedby="modeSummary">
-          <label><input type="radio" name="videoMode" value="games" checked>
+          <label><input type="radio" name="videoMode" value="balanced" checked>
+            <span><svg aria-hidden="true"><use href="#luGamepad2"/></svg>Игры<small>1080p · 60 FPS</small></span>
+          </label>
+          <label><input type="radio" name="videoMode" value="economy">
+            <span><svg aria-hidden="true"><use href="#luWifi"/></svg>Экономный<small>720p · 60 FPS</small></span>
+          </label>
+          <label><input type="radio" name="videoMode" value="cinema">
+            <span><svg aria-hidden="true"><use href="#luMonitorPlay"/></svg>Видео<small>1080p · 30 FPS</small></span>
+          </label>
+          <label><input type="radio" name="videoMode" value="games">
             <span><svg aria-hidden="true"><use href="#luGamepad2"/></svg>Игры<small>2K · 60 FPS</small></span>
           </label>
           <label><input type="radio" name="videoMode" value="movies">
@@ -891,7 +912,12 @@
     </label>
     <p id="privacy"></p>
   </div>
-  <div class="sheet-foot"><button class="btn quiet" id="replaceBtn">Сменить источник</button><button data-close class="btn primary">Готово</button></div>
+  <div id="liveChange" role="status" hidden></div>
+  <div class="sheet-foot">
+    <button class="btn quiet" id="replaceBtn">Сменить источник</button>
+    <button class="btn quiet" id="cancelQuality" data-close hidden>Отменить</button>
+    <button id="qualityDone" class="btn primary">Готово</button>
+  </div>
 </dialog>
 <div hidden aria-hidden="true"><div id="targetLine"><select id="target"></select></div><span id="nextTitle"></span><span id="nextDetail"></span><span id="welcomeBar"></span><span id="more"></span></div>
   <dialog id="keysHelp">

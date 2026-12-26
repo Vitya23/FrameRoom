@@ -6,8 +6,8 @@
 #include "PreviewShader.h"
 
 namespace {
-// A request is valid only on the capture thread and only for the current
-// non-empty callback. No global target can redirect another capture session.
+// A request is scoped to one callback on the capture thread. Only a frame
+// callback can submit a new picture. Idle polls can just read its status.
 struct PreviewRequest {
     inline static thread_local PreviewRequest* current=nullptr;
     PreviewRequest* previous=current;
@@ -121,11 +121,12 @@ class Preview {
                 if(!display)display=std::make_unique<Presenter>();
                 display->attach(p);
                 display->copy();
-                if(p!=std::atomic_load(&mailbox)||done.load())continue;
+                // copy() consumed the frame-latency signal. If the target
+                // changed before Present, the next picture needs a new chain.
+                if(p!=std::atomic_load(&mailbox)||done.load()){display.reset();continue;}
                 HRESULT hr=display->chain->Present(1,0);
                 winrt::check_hresult(hr);
-                if(hr==S_OK)++p->presented;
-                p->status.store(1);
+                if(hr==S_OK){++p->presented;p->status.store(1);}
             }catch(...){p->status.store(-1);display.reset();}
         }
     }

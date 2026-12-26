@@ -228,7 +228,9 @@ async function run(){
     if(direct){
       assert(await host.evaluate(()=>caster.distributed&&caster.directOnly===true&&caster.limit===20&&
         caster.profile.constant===true&&caster.profile.kbits===4300));
-      for(const field of ['#steadyRate','#videoRate','#videoBudget','#quickQuality'])assert(await host.isDisabled(field));
+      for(const field of ['#steadyRate','#videoCodec','#quickQuality'])assert(await host.isDisabled(field));
+      for(const field of ['#videoRate','#videoBudget','input[name=height][value="1080"]','input[name=fps][value="60"]'])
+        assert(await host.isEnabled(field));
       assert(!await host.isChecked('#relayCast'));
     }else assert(await host.evaluate(()=>caster.distributed&&caster.limit===10));
 
@@ -385,6 +387,45 @@ async function run(){
       }
       console.log('Host update reload restored the original monitor and two admitted viewers automatically');
     }
+    if(direct){
+      step='apply a live bitrate and upload cap without replacing direct connections';
+      await host.evaluate(()=>{
+        window.beforeQuality={caster,track:fixtureTrack,peers:Array.from(caster.connections,
+          ([id,{publisher}])=>[id,publisher.pc])};
+      });
+      for(const p of [helper,leaf])await p.evaluate(()=>{
+        const v=document.getElementById('roomWatch').shadowRoot.getElementById('film');
+        window.beforeQuality={receiver,pc:receiver.entry.pc,stream:v.srcObject};
+      });
+      await host.click('#adjust');
+      await host.selectOption('#videoRate','6800');
+      await host.selectOption('#videoBudget','5');
+      assert(await host.isDisabled('#qualityDone'),'insufficient upload cap for both admitted viewers');
+      await host.selectOption('#videoBudget','30');
+      assert.equal(await host.textContent('#qualityDone'),'Применить в эфире');
+      assert(await host.evaluate(()=>caster.limit===20&&caster.profile.kbits===4300));
+      await host.click('#qualityDone');
+      await host.waitForSelector('#qualityBox',{state:'hidden'});
+      assert(await host.evaluate(()=>caster===beforeQuality.caster&&fixtureTrack===beforeQuality.track&&
+        fixtureTrack.readyState==='live'&&caster.directOnly&&caster.limit===30&&caster.profile.kbits===6800&&
+        caster.parents.size===2&&!caster.edges.size&&beforeQuality.peers.length===2&&
+        beforeQuality.peers.every(([id,pc])=>caster.connections.get(id)?.publisher.pc===pc&&pc.connectionState==='connected')));
+      for(const p of [helper,leaf]){
+        await p.waitForFunction(()=>receiver.kbits===6800);
+        await p.evaluate(()=>new Promise((resolve,reject)=>{
+          const v=document.getElementById('roomWatch').shadowRoot.getElementById('film');
+          const stop=setTimeout(()=>reject(Error('No new frames after quality change')),8500);
+          v.requestVideoFrameCallback(()=>v.requestVideoFrameCallback(()=>{clearTimeout(stop);resolve();}));
+        }));
+        assert(await p.evaluate(()=>{
+          const v=document.getElementById('roomWatch').shadowRoot.getElementById('film');
+          return receiver===beforeQuality.receiver&&receiver.entry.pc===beforeQuality.pc&&
+            beforeQuality.pc.connectionState==='connected'&&v.srcObject===beforeQuality.stream&&
+            !v.paused&&v.srcObject.getAudioTracks().some(t=>t.readyState==='live')&&
+            receiver.input==='host'&&!receiver.forwardedBytes;
+        }));
+      }
+    }
     step=direct?'remove one direct viewer and keep streaming':'remove helper and recover direct route';
     await host.click('#audienceBtn');await host.click('#audienceList .safeItem:has-text("Helper") .reject');
     await host.click('#safeClose');await helper.waitForSelector('#watchSlot',{state:'hidden'});
@@ -401,7 +442,7 @@ async function run(){
     await leaf.waitForSelector('#watchSlot',{state:'hidden'});
     assert.deepEqual(errors,[]);
     console.log(direct?
-      'Manual 4.3 Mbit/s target, encoder statistics, two direct 720p viewers with audio, no forwarding, removal and shutdown OK':
+      'Live 4.3 to 6.8 Mbit/s change, encoder statistics, two direct 720p viewers with audio, no forwarding, removal and shutdown OK':
       'Three real isolated profiles, consent, approval, indirect 720p playback, helper removal, recovery and shutdown OK');
   }catch(e){
     console.error('RelayRoom failed at',step,errors);

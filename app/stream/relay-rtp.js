@@ -72,9 +72,56 @@ function unwrap(buffer){
   if(frames.length<2)return null;
   return {clock:buffer.slice(0,pos),frames};
 }
+// The RTP clock carries one or more signed pictures. Observe this video
+// receiver directly, never the room's separate audio/control connection.
+class ReceiveProbe {
+  constructor(receiver){this.receiver=receiver;}
+  frame(f){
+    try{
+      const t=f.getMetadata?.()?.receiveTime;
+      if(!Number.isFinite(t))return;
+      if(t>this.last)this.gap=Math.max(this.gap||0,t-this.last);
+      this.last=t;
+    }catch{} // Optional browser metadata must never affect delivery.
+  }
+  sample(epoch){
+    // Keep the result object in its history row. getStats resolves off the
+    // media path, possibly after a newer sample or a pause.
+    if(epoch!==this.epoch){
+      this.epoch=epoch;this.last=this.gap=this.previous=undefined;
+    }
+    const row={maxReceiveMs:this.gap};
+    this.gap=undefined;
+    if(this.busy){this.previous=undefined;this.skip=true;return row;}
+    this.busy=true;
+    this.poll(epoch,row).finally(()=>{this.busy=this.skip=false;});
+    return row;
+  }
+  async poll(epoch,row){
+    try{
+      const stats=await this.receiver.getStats();
+      if(epoch!==this.epoch||this.skip)return;
+      const prev=this.previous;
+      this.previous=undefined;
+      for(const r of stats.values()){
+        if(r.type!=='inbound-rtp'||r.kind!=='video')continue;
+        const {nackCount,retransmittedPacketsReceived,jitterBufferDelay,jitterBufferEmittedCount}=r;
+        const next=this.previous={nackCount,retransmittedPacketsReceived,jitterBufferDelay,jitterBufferEmittedCount};
+        if(Number.isFinite(r.jitter))row.jitterMs=r.jitter*1000;
+        if(!prev)return;
+        const delta=k=>Number.isFinite(next[k])&&Number.isFinite(prev[k])&&next[k]>=prev[k]?next[k]-prev[k]:undefined;
+        row.nack=delta('nackCount');row.rtx=delta('retransmittedPacketsReceived');
+        const count=delta('jitterBufferEmittedCount'),delay=delta('jitterBufferDelay');
+        if(count&&delay!==undefined)row.meanBufferMs=1000*delay/count;
+        return;
+      }
+    }catch{this.previous=undefined;}
+  }
+}
 class Link {
-  constructor({transport,out,kbits,send,onReady,onFail,receive,needKey,active}){
+  constructor({transport,out,kbits,send,onReady,onFail,receive,needKey,active,directOnly=false}){
     this.out=out;this.onFail=onFail;this.onReady=onReady;this.receive=receive;
+    this.directOnly=directOnly;
     this.active=active;this.needKey=needKey;this.kbits=kbits;
     this.queue=[];this.bytes=0;this.waitKey=true;this.count=0;
     this.endpoint=new FrameMedia.Endpoint();
@@ -87,6 +134,9 @@ class Link {
     // including overhead. Let the RTP pacer drain a large refresh while
     // deltas arrive. Source bitrate and per-machine Budget still apply.
     const start=Math.ceil((kbits+160)*1.15);
+    // Direct streams can move above their initial rate without a new SDP.
+    // Their current ceiling lives on the sender, not in the one-time offer.
+    const ceiling=';x-google-max-bitrate='+Math.ceil((directOnly?22000:kbits)*1.35);
     this.entry=this.endpoint.create('video',out?'publisher':'viewer',{
       configuration:{...transport.configuration,encodedInsertableStreams:true},relay:transport.relay,
       send:data=>{
@@ -96,7 +146,7 @@ class Link {
         if(data.description){
           const d=data.description;
           data={description:{type:d.type,sdp:d.sdp.replace(/^a=rtpmap:(\d+) VP8\/90000\r\n/im,
-            '$&a=fmtp:$1 x-google-start-bitrate='+start+';x-google-max-bitrate='+Math.ceil(kbits*1.35)+'\r\n')}};
+            '$&a=fmtp:$1 x-google-start-bitrate='+start+ceiling+'\r\n')}};
         }
         return send(data);
       }
@@ -109,9 +159,11 @@ class Link {
       this.attached=true;
       try{
         e.receiver.jitterBufferTarget=0;e.receiver.playoutDelayHint=0;
+        this.probe=new ReceiveProbe(e.receiver);
         this.pipe(e.receiver,f=>{
           const msg=unwrap(f.data);
           if(msg){
+            this.probe.frame(f);
             f.data=msg.clock;
             if(msg.frames)for(const frame of msg.frames)this.receive(frame);
             else this.receive(msg.frame);
@@ -135,6 +187,7 @@ class Link {
     this.pixels=new Uint8Array(32*32*3/2);
     const tx=pc.addTransceiver(this.clock,{direction:'sendonly',
       sendEncodings:[{maxBitrate:Math.ceil(this.kbits*1350),maxFramerate:120}]});
+    this.sender=tx.sender;
     tx.setCodecPreferences(RTCRtpSender.getCapabilities('video').codecs.filter(c=>/^video\/(vp8|rtx)$/i.test(c.mimeType)));
     this.pipe(tx.sender,f=>{
       if(this.warming){
@@ -157,6 +210,45 @@ class Link {
   signal(data){
     const clean=signal(data);
     if(!this.closed&&clean&&this.count++<256)this.entry.signal(clean);
+  }
+  async setBitrate(kbits){
+    if(this.closed||!this.ready||!this.out||!this.directOnly||this.writingRate||
+       !Number.isInteger(kbits)||kbits<2700||kbits>22000)return false;
+    if(kbits===this.kbits)return true;
+    this.writingRate=true;
+    try{
+      const params=this.sender.getParameters();
+      if(params.encodings?.length!==1)return false;
+      // Match the initial pacer's allowance for packetization and repairs.
+      // Only the source and the machine-wide budget admit actual media.
+      params.encodings[0].maxBitrate=Math.ceil(kbits*1350);
+      await this.sender.setParameters(params);
+      if(this.closed)return false;
+      this.kbits=kbits;this.previousSend=null;
+      return true;
+    }catch{return false;}finally{this.writingRate=false;}
+  }
+  // Sample the actual video path, which has its own pacer and ICE pair.
+  // No addresses, candidate IDs or raw RTCStats reports leave this call.
+  async pressure(){
+    if(this.closed||!this.out||!this.ready||this.reading)return;
+    this.reading=true;
+    try{
+      const stats=await this.entry.pc.getStats();
+      if(this.closed)return;
+      const video=Array.from(stats.values()).find(x=>x.type==='outbound-rtp'&&x.kind==='video');
+      if(!video)return;
+      const remote=stats.get(video.remoteId),transport=stats.get(video.transportId);
+      const pair=stats.get(transport?.selectedCandidatePairId);
+      const prev=this.previousSend;
+      const {packetsSent,totalPacketSendDelay}=video;
+      this.previousSend={packetsSent,totalPacketSendDelay};
+      return {loss:remote?.fractionLost,
+        rttMs:(pair?.currentRoundTripTime??remote?.roundTripTime)*1000,
+        availableMbps:pair?.availableOutgoingBitrate/1e6,
+        waitMs:prev&&packetsSent>prev.packetsSent&&totalPacketSendDelay>=prev.totalPacketSendDelay?
+          (totalPacketSendDelay-prev.totalPacketSendDelay)*1000/(packetsSent-prev.packetsSent):undefined};
+    }catch{this.previousSend=null;}finally{this.reading=false;}
   }
   reset(){
     this.repair?.recent.clear();
@@ -212,5 +304,5 @@ class Link {
     this.writer?.abort().catch(()=>{});this.clock?.stop();this.endpoint.disconnect();
   }
 }
-window.FrameRelayRtp={supported,signal,Link,wrap,unwrap};
+window.FrameRelayRtp={supported,signal,Link,wrap,unwrap,ReceiveProbe};
 })();

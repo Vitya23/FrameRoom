@@ -52,6 +52,8 @@ void play(HWND window,int codec,int w,int h,HANDLE wake,Next take,Report report)
     std::deque<Stamp> stamps;
     int decoded=0,shown=0,skipped=0,maxGap=0;
     int64_t reported=0,lastFlip=0,busy=0;
+    int64_t drainUntil=0;
+    unsigned draining=0;
     bool dirty=false,repaint=false;
     const uint8_t* src=nullptr;
     int length=0,key=0,slot=-1;
@@ -93,6 +95,15 @@ void play(HWND window,int codec,int w,int h,HANDLE wake,Next take,Report report)
             texture.Reset();++count;++decoded;progress=dirty=true;
         }
         int64_t now=nowUs();
+        // A repaired burst can contain many expired pictures. Decode their
+        // references, then coalesce them below before waiting for VSync.
+        // take() is nonblocking. Stop immediately on empty input, a future
+        // picture or backpressure and bound the work even on a busy stream.
+        if(progress&&!src&&count&&pool[(head+count-1)%pool.size()].due<now-2000){
+            if(!draining)drainUntil=now+4000;
+            if(++draining<pool.size()&&now<drainUntil){busy=0;continue;}
+        }
+        draining=0;
         // While resizing or showing controls, the next scheduled picture also
         // redraws the surface. Don't consume its VSync slot on the old one.
         if((count&&pool[head].due<=now+400)||(!count&&!src&&repaint&&last)){

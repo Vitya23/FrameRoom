@@ -1,8 +1,13 @@
 # Run from a checkout after a desktop build. Synthetic NV12 only.
-param([switch]$Video,[switch]$Direct,[switch]$Hevc,[switch]$Jitter,[switch]$NativePlayer,[switch]$Long)
+param([switch]$Video,[switch]$Direct,[switch]$Hevc,[switch]$Jitter,[switch]$NativePlayer,[switch]$Long,
+    [ValidateSet(2700,14000)][int]$RecoveryRate,[switch]$Adaptive,[switch]$RepairPair,[switch]$LiveProfile)
 $ErrorActionPreference='Stop'
 Push-Location (Split-Path $PSScriptRoot)
 try {
+    if($RecoveryRate -and (!$NativePlayer -or $Hevc -or $Direct)){throw 'Use -RecoveryRate with -NativePlayer and H.264'}
+    if($Adaptive -and (!$NativePlayer -or $Hevc -or $Direct -or $RecoveryRate)){throw 'Use -Adaptive with -NativePlayer and H.264'}
+    if($RepairPair -and (!$NativePlayer -or !$Hevc -or $Direct)){throw 'Use -RepairPair with -NativePlayer -Hevc'}
+    if($LiveProfile -and (!$NativePlayer -or $Direct -or $Adaptive -or $RecoveryRate -or $RepairPair)){throw 'Use -LiveProfile with -NativePlayer and optionally -Hevc'}
     $folder=[IO.Directory]::CreateDirectory((Join-Path (Get-Location) 'test-output/capture-bench')).FullName
     $native='dist/desktop/native'
     foreach($dll in 'Microsoft.Web.WebView2.Core.dll','Microsoft.Web.WebView2.WinForms.dll','WebView2Loader.dll'){
@@ -17,6 +22,10 @@ try {
     if($NativePlayer){
         Copy-Item -LiteralPath (Join-Path $native 'Player.dll') -Destination $folder -Force
         $flags=@('--video','--player')
+        if($RecoveryRate){$flags+="--recovery-$RecoveryRate"}
+        if($Adaptive){$flags+='--adaptive'}
+        if($RepairPair){$flags+='--repair-pair'}
+        if($LiveProfile){$flags+='--live-profile'}
         if($Long){$flags+='--long'}
         if($Hevc){$flags+='--hevc'}
         if($Jitter){$flags+='--jitter'}
