@@ -33,6 +33,8 @@ const chatStore=(()=>{
   return {name:safeName(f.name),size:f.size,type:[...images,...voiceTypes].includes(f.type)?f.type:'application/octet-stream'};
  };
  const pending=new Map(),unsaved=new Map(),saved=new Set(),seen=new Set(),rx=new Map(),jobs=new Map();
+ // A restored outbox preserves the message and badge, never a live alert.
+ const liveMentions=new WeakSet();
  const links=new Set();
  let db,key,ready=false,dead=false,damaged=false,writing=null,dirty=false,timer,reminder,previous='',repaintTimer;
  const utf8=new TextEncoder();
@@ -64,7 +66,7 @@ const chatStore=(()=>{
    if(r.kind!=='direct'&&!own(r)?.gid)continue;
    const {name,kind,dm,g,owner,gid,cid,version,retired,audience}=r;
    histories.push({k,name,kind,dm,g,owner,gid,cid,version,retired,audience,people:r.people,friendsOpen:r.friendsOpen,
-    draft:S.drafts[k],reply:S.replies[k],pin:S.pins.has(k),messages:r.messages.map(m=>{
+    draft:S.drafts[k],draftMentions:mentions.draft(k),reply:S.replies[k],pin:S.pins.has(k),messages:r.messages.map(m=>{
      const {local,show,...data}=m;return data;
     })});
   }
@@ -77,14 +79,17 @@ const chatStore=(()=>{
   const indices=data.people.map(remember),remap=i=>indices[i],renamed=new Map();
   for(const g of data.groups)groups.push({...g,members:(g.members||[]).map(remap)});
   for(const entry of data.histories){
-   const {k:old,draft,reply,pin,...r}=entry;
+   const {k:old,draft,draftMentions,reply,pin,...r}=entry;
    r.people=r.people.map(remap);r.voice=[];
    if(r.dm!=null){r.dm=remap(r.dm);r.name=people[r.dm].display||people[r.dm].name;}
    const k=r.dm!=null?'dm'+r.dm:old;
-   for(const m of r.messages)m.user=remap(m.user);
+   for(const m of r.messages){
+    m.user=remap(m.user);
+    if(m.unread)mentions.count(k,m,1);
+   }
    rooms[k]=r;renamed.set(old,k);
    if(pin)S.pins.add(k);
-   if(draft)S.drafts[k]=draft;
+   if(draft){S.drafts[k]=draft;mentions.restore(k,draft,draftMentions);}
    if(reply!=null)S.replies[k]=reply;
    S.unread[k]=r.messages.filter(m=>m.unread).length;
   }
@@ -186,8 +191,9 @@ const chatStore=(()=>{
 
  function enqueue(to,body,fileId=''){
   if(!friend(to))return;
-  const tag=nonce();
-  pending.set(tag,{tag,to,body,fileId});
+  const tag=nonce(),q={tag,to,body,fileId};
+  if(body.mentions&&!body.quiet&&online(index(to)))liveMentions.add(q);
+  pending.set(tag,q);
  }
  function remove(tag){
   const q=pending.get(tag);
@@ -269,7 +275,10 @@ const chatStore=(()=>{
  function onlineChanged(){
   if(!ready||dead)return;
   let changed=false;
-  for(const q of pending.values())if(!friend(q.to)){remove(q.tag);changed=true;}
+  for(const q of pending.values()){
+   if(!friend(q.to)){remove(q.tag);changed=true;}
+   else if(!online(index(q.to)))liveMentions.delete(q);
+  }
   for(const g of [...groups,...Object.values(rooms).filter(r=>r.kind==='group')]){
    if(!g.gid||g.owner!==self())continue;
    const k=g.channels?'members':'people',ids=g[k].filter(i=>friend(uid(i)));
@@ -301,6 +310,7 @@ const chatStore=(()=>{
  function append(r,b,raw,fileId){
   const m={id:b.id,user:index(b.author),text:b.text,time:time(b.at),at:b.at,reactions:{},unread:b.author!==self(),
     targets:b.targets,delivered:[],read:[],reply:b.reply?r.messages.findIndex(v=>v.id===b.reply):undefined};
+  if(b.mentions)m.mentions=b.mentions;
   if(raw){
    m.file=b.file;m.fileId=fileId;
    if(b.voice){m.voice=b.voice;m.levels=b.levels;}
@@ -309,7 +319,7 @@ const chatStore=(()=>{
   }
   r.messages.push(m);
   const k=keyOf(r);
-  if(m.unread)S.unread[k]=(S.unread[k]||0)+1;
+  if(m.unread){S.unread[k]=(S.unread[k]||0)+1;mentions.count(k,m,1);}
   if(r.g==null)promote(k);
   return m;
  }
@@ -331,6 +341,11 @@ const chatStore=(()=>{
   changeReaction(m,self(),emoji,on);
   route(r,{kind:'react',a:address(k),id:m.id,author:self(),targets,emoji,on});
   commit();render();
+ }
+ function fresh(b){
+  if(b.quiet||!Number.isSafeInteger(b.at))return false;
+  const age=Date.now()-b.at;
+  return age>=-60000&&age<=90000;
  }
  function apply(from,b,raw){
   if(b?.kind==='group'||b?.kind==='retire')return manifest(from,b);
@@ -355,6 +370,10 @@ const chatStore=(()=>{
      if(Array.isArray(b.levels)&&b.levels.length===47&&b.levels.every(n=>Number.isInteger(n)&&n>=0&&n<=24))msg.levels=b.levels;
     }
    }else if(!msg.text||b.file)return false;
+   if(!msg.voice&&msg.text&&msg.text===b.text){
+    mentions.attach(r,msg,b.mentions);
+    if(msg.mentions&&!fresh(b))msg.quiet=true;
+   }
    const added=append(r,msg,raw,fileId);
    if(relay)route(r,msg,fileId);
    receipt(r,added,'delivered');
@@ -382,6 +401,7 @@ const chatStore=(()=>{
   if(!writable(r)){toast('Переписка недоступна. Текст остался в черновике.');return false;}
   const b={kind:'message',id:nonce(),a:address(k),at:Date.now(),author:self(),text:clean(text,3000),
     targets:r.people.map(uid),reply:r.messages[S.replies[k]]?.id};
+  if(!details.voice)mentions.attach(r,b,mentions.outgoing(k,text));
   let raw,fileId='';
   if(attachment){
    b.file=asFile(attachment);
@@ -435,7 +455,9 @@ const chatStore=(()=>{
   if(j.offset<0){
    if(q.fileId&&!j.bytes)j.bytes=await get(q.fileId);
    if(dead||jobs.get(to)!==j||!pending.has(tag))return;
-   if(!emit(to,{op:'begin',tag,body})){j.due=Date.now()+240;return;}
+   const packet=body.mentions&&!liveMentions.has(q)?{...body,quiet:true}:body;
+   if(!emit(to,{op:'begin',tag,body:packet})){j.due=Date.now()+240;return;}
+   liveMentions.delete(q);
    j.offset=0;
   }
   if(j.bytes){
@@ -466,9 +488,15 @@ const chatStore=(()=>{
      emit(from,{op:'reject',tag});return;
     }
     seen.add(token);if(seen.size>4096)seen.delete(seen.values().next().value);
+    // Only a newly appended, addressed message can notify. An ACK retry
+    // with a new tag, receipts, history restoration and relays cannot.
+    const ping=typeof result==='string'&&fresh(body)&&mentions.mine(rooms[result].messages.at(-1));
     const tail=$('.history'),bottom=result===S.room&&(!tail||tail.scrollHeight-tail.scrollTop-tail.clientHeight<90);
     renderSoon(bottom);
     if(!await commit())return;
+    if(ping&&!dead&&!signal.aborted){
+     try{soundMention(body.author+body.id);}catch{} // Sound must never prevent an ACK.
+    }
    }else if(damaged&&!await commit())return;
    emit(from,{op:'ack',tag});
   }finally{pendingAcks.delete(token);}
@@ -526,7 +554,7 @@ const chatStore=(()=>{
    const m=r.messages[i];if(!m.unread)continue;
    const box=$('#m-'+i)?.getBoundingClientRect();
    if(!box||box.bottom<=rect.top||box.top>=rect.bottom)continue;
-   m.unread=false;receipt(r,m,'read');changed=true;
+   m.unread=false;mentions.count(k,m,-1);receipt(r,m,'read');changed=true;
   }
   if(changed){S.unread[k]=r.messages.filter(m=>m.unread).length;commit();renderSoon();}
  }
@@ -537,7 +565,8 @@ const chatStore=(()=>{
   if(!targets.length)return;
   if(!pending.size||![...pending.values()].some(q=>q.body.id===m.id)){
    route(r,{kind:'message',a:address(k),id:m.id,at:m.at,text:m.text,author:self(),targets:m.targets,
-    file:m.file,voice:m.voice,levels:m.levels,transcript:m.transcript,reply:r.messages[m.reply]?.id},m.fileId);
+    file:m.file,voice:m.voice,levels:m.levels,transcript:m.transcript,reply:r.messages[m.reply]?.id,
+    mentions:m.mentions,quiet:true},m.fileId);
   }
   for(const q of pending.values())if(q.body.id===m.id)jobs.delete(q.to);
   m.failed=m.delayed=false;commit();render();

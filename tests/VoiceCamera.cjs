@@ -20,6 +20,7 @@ const controls={
   mic(on){effects.push({mic:on});}
 };
 const page={
+  soundVoice(){},soundLeaveSelf(){},
   S,people:[self,friend],rooms,friends:[1],byUid:new Map([[A,0],[B,1]]),SELF:0,dialog,
   signal:{aborted:false},online:i=>i===1,personIndex:()=>1,chatAddress:()=>'',dm:()=>S.room,
   api:{voice:()=>({}),log:()=>history,saveLog:data=>{history=data;}},

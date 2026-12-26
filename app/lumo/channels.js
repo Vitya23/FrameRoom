@@ -80,9 +80,9 @@ function occupantsHtml(list,local=false){
  if(!list.length)return '';
  return '<div class="channel-people" aria-label="В разговоре">'+list.map(p=>{
   const tag=p.i!=null?'button':'span';
-  return '<'+tag+' class="channel-person" '+(p.i!=null?act('profile',p.i)+(local?' data-seated="'+p.i+'"':''):'')+'>'+
+  return '<'+tag+' class="channel-person" '+(p.i!=null?participantTrigger(p.i,local?'seated':'channel')+(local?' data-seated="'+p.i+'"':''):'')+'>'+
    channelFace(p,23)+'<span class="truncate">'+esc(p.name)+'</span>'+
-   (p.muted?icon('MicOff',14):'')+'</'+tag+'>';
+   (p.muted?icon('MicOff',14):'')+(local?participantMutedIcon(p.i):'')+'</'+tag+'>';
  }).join('')+'</div>';
 }
 let channelPublic=false;
@@ -97,19 +97,34 @@ function channelAccessLabel(open){
   (open?'Участники группы и друзья того, кто начал разговор':'Только группа и приглашённые')+'">'+
   icon(open?'UsersRound':'LockKeyhole',13)+(open?'Открытый':'Закрытый')+'</span>';
 }
+function channelSections(g,side){
+ const sections=[['text','Текстовые каналы'],['voice','Голосовые каналы'],['stream','Трансляции']];
+ return sections.map(([kind,label])=>{
+  const ids=g.channels.filter(k=>rooms[k]?.kind===kind);
+  if(!ids.length)return '';
+  return '<section class="channel-section '+kind+'" aria-label="'+label+'"><h4>'+label+'</h4>'+
+   ids.map(k=>channelRow(k,side)).join('')+'</section>';
+ }).join('');
+}
 function channelRow(key,side){
  const r=rooms[key],on=roomOpen()&&S.room===key;
  const entry=findChannel(key),voice=r.kind==='voice',live=stream(key);
  const list=rosterFor(key,entry),n=inCall(key)?list.length:entry?.count||0;
  const open=entry?.access?entry.access==='friends':r.friendsOpen===true;
- const status=live?'<i class="hot"></i>':'';
+ const unread=S.unread[key]||0;
+ const status=(live?'<i class="hot"></i>':'')+mentionBadge(key)+
+  (unread?'<span class="channel-unread" aria-label="Непрочитанных сообщений: '+unread+'">'+(unread>99?'99+':unread)+'</span>':'');
  const edit=voice&&manageChat(r)?ib('channelAccess','Settings','Доступ к каналу',key,'channel-config',15):'';
- const quick=voice&&n&&!inCall(key)&&n<6?ib('join','Headphones','Войти в разговор',key,'channel-join',16):'';
+ const quick=voice?ib('channelChat','MessageCircleMore','Открыть чат канала',key,'channel-chat',16):'';
+ const watch=voice&&live&&!inCall(key)?ib('room','MonitorPlay','Открыть показ без входа в разговор',key,'channel-watch',17):'';
+ const jump=voice&&!inCall(key)?'join':'room';
+ const title=jump==='join'?(n>=6?'Канал заполнен':('Войти в «'+r.name+'» с выключенным микрофоном')):r.name;
  return '<div class="channel-item"><div class="channel-row">'+
-  '<button class="jump '+(side?'channel ':'')+(on?'active':'')+'" '+act('room',key)+'>'+
-  icon(roomIcon(r),18)+'<span class="truncate">'+esc(r.name)+'</span><span class="grow"></span>'+status+
-  (voice?channelAccessLabel(open):'')+(n?'<small class="seat-count">'+n+'/6</small>':'')+
-  '</button>'+quick+edit+'</div>'+occupantsHtml(list,inCall(key))+'</div>';
+  '<button class="jump '+(side?'channel ':'')+(on?'active':'')+'" '+act(jump,key,title)+(on?' aria-current="page"':'')+'>'+
+  icon(roomIcon(r),18)+'<span class="channel-summary"><span class="truncate">'+esc(r.name)+'</span>'+
+  (voice?'<span class="channel-meta">'+channelAccessLabel(open)+(n?'<small class="seat-count">'+n+'/6</small>':'')+'</span>':'')+
+  '</span>'+status+
+  '</button>'+watch+quick+edit+'</div>'+occupantsHtml(list,inCall(key))+'</div>';
 }
 function friendsDirectory(side=false){
  const rooms=friendRooms().filter(c=>c.sid!==S.call?.sid);
@@ -124,6 +139,9 @@ function friendsDirectory(side=false){
 }
 function channelAction(a,v,button){
  switch(a){
+ case 'channelChat':
+  if(rooms[v]?.kind==='voice'&&!rooms[v].guest)room(v,false,true);
+  break;
  case 'toggleAccess':
   channelPublic=!channelPublic;
   button.closest('.channel-access').outerHTML=accessChoice();

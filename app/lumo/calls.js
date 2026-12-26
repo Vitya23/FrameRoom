@@ -7,7 +7,7 @@ const voiceLogLabels={
 function historyCalls(){navigate('calls');}
 function recordCall({key,type,video,start=0}){
  const r=rooms[key];
- if(!r||!people[SELF]?.uid)return;
+ if(!privateCallRoom(r)||!people[SELF]?.uid)return;
  const uid=r.kind==='direct'?people[r.dm]?.uid:'',address=uid?'':chatAddress(key);
  if(!uid&&!address)return;
  const at=Date.now(),seconds=start?Math.max(1,Math.round((at-start)/1000)):0;
@@ -22,7 +22,7 @@ function voiceHistory(){
   if(!item||!Object.hasOwn(voiceLogLabels,item.type)||!Number.isSafeInteger(item.at)||item.at<=0)continue;
   const id=byUid.get(item.uid);
   const key=item.uid?(friends.includes(id)?dm(id):''):chatLookup(item.address);
-  if(!key||!rooms[key])continue;
+  if(!key||!privateCallRoom(rooms[key]))continue;
   const date=new Date(item.at),today=date.toDateString()===new Date().toDateString();
   const time=date.toLocaleString('ru-RU',{hour:'2-digit',minute:'2-digit',...(today?{}:{day:'numeric',month:'short'})});
   const s=Number.isSafeInteger(item.seconds)&&item.seconds>0?item.seconds:0;

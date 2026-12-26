@@ -70,7 +70,7 @@ window.createFrameVoice=function(api){
     if(closed)return;
     const peers=call&&Array.from(call.peers.values(),p=>({
       ...profile(p.id),id:p.id,phase:p.phase,muted:p.muted,deaf:p.deaf,
-      volume:p.volume,speaking:p.speaking,screen:p.phase==='active'&&api.screen(p.id),
+      volume:p.volume,restoreVolume:p.restoreVolume,speaking:p.speaking,screen:p.phase==='active'&&api.screen(p.id),
       secure:!!p.secure,verificationCode:p.secure?p.verificationCode:'',
       video:p.video,camera:p.secure&&p.showCamera&&!p.videoTrack?.muted?p.remoteCamera:null
     }));
@@ -232,7 +232,7 @@ window.createFrameVoice=function(api){
     audio.resume();
   }
   function add(id,phase){
-    const p={id,phase,joined:false,volume:1,muted:true,deaf:false,speaking:false};
+    const p={id,phase,joined:false,volume:audio.volumes?.get(id)??1,restoreVolume:1,muted:true,deaf:false,speaking:false};
     call.peers.set(id,p);
     p.timer=setTimeout(()=>fail(p,phase==='invited'?'Нет ответа. Убедитесь, что у друга FrameRoom 2.3.0 или новее.':failed),
       phase==='invited'?ringMs:connectMs);
@@ -859,7 +859,13 @@ window.createFrameVoice=function(api){
     deafen:on=>{if(call)audio.deafen(on);},
     volume:(id,v)=>{
       const p=call?.peers.get(id);
-      if(p&&Number.isFinite(v)){p.volume=Math.min(1,Math.max(0,v));audio.setVolume(id,p.volume);}
+      if(!p||p.phase!=='active'||!Number.isFinite(v))return;
+      const level=Math.min(1,Math.max(0,v));
+      if(level===p.volume)return;
+      if(!level)p.restoreVolume=p.volume;
+      p.volume=level;audio.setVolume(id,level);
+      // Local playback only. Update the view without signalling the peer.
+      if(surface)refresh();
     },
     share:()=>{
       if(!call)return;

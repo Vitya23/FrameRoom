@@ -5,6 +5,8 @@ let voiceRenderPending=false,voiceClosing=false,voiceAudience='',voiceRoster='',
 let voiceDialList=null,voiceDeclined='',voiceIncomingKey='',voiceDestroyed=false;
 const voiceFeeds=new Map(),voicePeers=new Map();
 const inCall=(k=S.room)=>!!S.call&&S.call.key===k;
+const privateCallRoom=r=>r?.kind==='direct'||r?.kind==='group';
+const voiceRoom=r=>privateCallRoom(r)||r?.kind==='voice';
 const voiceUids=k=>[...new Set((rooms[k]?.people||[]).map(i=>people[i]?.uid).filter(uid=>uid&&uid!==people[SELF]?.uid))];
 const voiceOpenChannel=k=>findChannel(k);
 const voiceSeats=()=>voiceModel?.call?.canInvite&&voiceModel.call.phase==='active'?voiceModel.call.free:0;
@@ -33,8 +35,9 @@ function callMembers(){
   const p=voicePeer(i),level=Math.round(100*(p?.volume??1));
   const gain=active&&i!==SELF&&p?.phase==='active'
    ?`<label class="member-volume">${icon('Volume2',17)}<input type="range" data-gain="${i}" min="0" max="100" value="${level}" aria-label="Громкость · ${nameOf(i)}" style="--fraction:${level}%"><output>${level}%</output></label>`:'';
-  return `<div class="listline voice-person" data-voice-person="${i}">${ava(i,40)}
-    <span class="friend-info"><b>${i===SELF?'Вы':displayName(i)}</b><small>${active?voiceMemberStatus(i):'В разговоре'}</small></span>${gain}</div>`;
+  return `<div class="listline voice-person" data-voice-person="${i}">
+    <button class="participant-identity" ${participantTrigger(i,active?'members':'roster')}>${ava(i,40)}
+    <span class="friend-info"><b class="truncate">${i===SELF?'Вы':displayName(i)}</b><small>${active?voiceMemberStatus(i):'В разговоре'}</small></span></button>${gain}</div>`;
  }).join('');
  present('callList','В разговоре · '+members.length,`<div class="picker-list scroll">${rows}</div>`,
   active?`<button class="btn primary" ${act('voiceInvite')} ${voiceSeats()?'':'disabled'}>${icon('UserRoundPlus',17)}Пригласить</button>`:'','picker');
@@ -42,35 +45,36 @@ function callMembers(){
 function tile(id,small=false){
  const selected=S.spot===id,p=voicePeer(id),waiting=p?.phase&&p.phase!=='active';
  const info=waiting?voiceMemberStatus(id):S.cam&&id!==SELF&&p?.video===false?'Только звук':'';
- return `<button class="tile sound ${selected?'pinned':''} tone-${id%6}" data-camera="${id}" ${act(small?'callList':'spot',id)}
-    aria-label="${nameOf(id)} · ${small?'Участники':selected?'Снять закрепление':'Закрепить'}">
+ return `<button class="tile sound ${selected?'pinned':''} tone-${id%6}" data-camera="${id}" ${participantTrigger(id,'tile')}>
   ${ava(id,small?40:94)}
   ${info?`<span class="camera-wait">${info}</span>`:''}
-  <span class="tile-id">${icon(p?.deaf?'HeadphoneOff':voiceMuted(id)?'MicOff':'Mic',15)}<b class="truncate">${id===SELF?'Вы':nameOf(id)}</b></span>
+  <span class="tile-id">${icon(p?.deaf?'HeadphoneOff':voiceMuted(id)?'MicOff':'Mic',15)}<b class="truncate">${id===SELF?'Вы':nameOf(id)}</b>${participantMutedIcon(id)}</span>
   <span class="tile-bars">${levels()}</span>
-  ${small?'':`<span class="tile-pin">${icon(selected?'PinOff':'Pin',17)}</span>`}
+  ${S.call?.others.length?`<span class="tile-pin" ${act('spot',id,selected?'Открепить':'Закрепить')}>${icon(selected?'PinOff':'Pin',17)}</span>`:''}
  </button>`;
 }
 function videoGrid(small=false){
  const ids=listeners(),n=ids.length,cap=small?5:6;
  if(!n)return '';
+ if(small&&S.spot!=null&&ids.includes(S.spot))ids.unshift(...ids.splice(ids.indexOf(S.spot),1));
  if(S.spot!=null&&!small&&n>1)return `<div class="speaker-grid">${tile(S.spot)}<div class="strip">${ids.filter(i=>i!==S.spot).map(id=>tile(id)).join('')}</div></div>`;
  return `<div class="${small?'filmstrip':'video-grid'} count-${n}" style="--cols:${n>=5?3:n===1?1:2}">${ids.slice(0,n>cap?cap-1:cap).map(id=>tile(id,small)).join('')}${n>cap?`<button class="tile more-tile" ${act('callList')}>+${n-cap+1}</button>`:''}</div>`;
 }
 function callHeading(){
  const r=here();
  return `<header class="call-heading">
- ${ib('minCall','ChevronDown','Свернуть звонок','','',23)}
+ ${r.g!=null?ib('collapse','PanelLeftOpen','Открыть список каналов','','open-side',20):''}
+ ${ib('minCall','ChevronDown',r.kind==='voice'?'Свернуть канал':'Свернуть звонок','','',23)}
  <button class="call-context" ${act('callList')}><b class="truncate">${esc(r.name)}</b><span><i></i>${S.call.connected?`<time data-start="${S.call.start}">${formatTime(S.call.start)}</time>`:'Подключение…'}</span></button><span class="grow"></span>
- <button ${act('callList','','Участники звонка')} class="party">${icon('UsersRound',18)} ${1+S.call.others.filter(i=>voicePeer(i)?.phase==='active').length}</button>
- ${!stream()&&listeners().length>1?ib('layout',S.spot!=null?'Grid2X2':'LayoutPanelTop',S.spot!=null?'Показать сетку':'Выделить участника') :''}
+ <button ${act('callList','','Участники разговора')} class="party">${icon('UsersRound',18)} ${1+S.call.others.filter(i=>voicePeer(i)?.phase==='active').length}</button>
+ ${!activeShow(stream())&&listeners().length>1?ib('layout',S.spot!=null?'Grid2X2':'LayoutPanelTop',S.spot!=null?'Показать сетку':'Выделить участника') :''}
  ${ib('voicePrivacy','Shield','Защита звонка')}
  ${ib('voiceSettings','Settings','Настройки звонка')}
  ${ib('focus',S.focus?'Minimize':'Maximize',S.focus?'Вернуть размер':'На весь экран (F)')}
  </header>`
 }
 function compactButtons(){
- return `<div class="compact-tools">${ib('mic',S.mic?'Mic':'MicOff',S.mic?'Выключить микрофон':'Включить микрофон','','',17)}${ib('cam',S.cam?'Video':'VideoOff',S.cam?'Выключить камеру':'Включить камеру','','',18)}${ib('leave','PhoneOff','Завершить звонок','','hang',16)}</div>`
+ return `<div class="compact-tools">${ib('mic',S.mic?'Mic':'MicOff',S.mic?'Выключить микрофон':'Включить микрофон','','',17)}${rooms[S.call.key].kind==='voice'?ib('ears',S.ears?'Headphones':'HeadphoneOff',S.ears?'Отключить звук':'Включить звук','','',18):ib('cam',S.cam?'Video':'VideoOff',S.cam?'Выключить камеру':'Включить камеру','','',18)}${ib('leave','PhoneOff','Выйти из разговора','','hang',16)}</div>`
 }
 function dockKey(action,sym,title,tip,tone=''){
  // Audio and video can start arriving before the local connection state
@@ -89,29 +93,34 @@ function callDock(){
  ${dockKey('voiceInvite','UserRoundPlus','Пригласить',voiceSeats()?'Пригласить в разговор':'Нет свободных мест или идёт подключение')}
  ${here()?.guest?'':dockKey('toggleChat','MessageCircleMore','Чат',S.callChat?'Скрыть чат':'Открыть чат',S.callChat?'active':'')}
  <i></i>
- ${dockKey('leave','PhoneOff','Завершить','Выйти из разговора','danger')}
+ ${dockKey('leave','PhoneOff',here().kind==='voice'?'Выйти':'Завершить','Выйти из разговора','danger')}
  </div></div>`
 }
 function callRoom(){
- const live=stream();
- return `<div class="call-body ${live?'on-air':''}">${live?`<div class="shared-frame"><div class="stage-media">${player()}</div></div>${videoGrid(true)}`:videoGrid()}</div>${callDock()}`
+ const live=stream(),playing=activeShow(live),waiting=live&&shareState.grant===live.id;
+ // An invitation should not replace the participants before the viewer joins.
+ const offer=live&&!playing?`<div class="call-offer">${icon('ScreenShare',20)}
+  <b class="truncate">${nameOf(live.host)} · ${waiting?'Ждём разрешения':live.paused?'Показ на паузе':'Показывает экран'}</b>
+  ${waiting?`<button class="btn quiet" ${act('cancelWatch')}>Отменить</button>`:
+   `<button class="btn primary" ${act('watchShare',live.id)}>Смотреть</button>${live.invite?ib('declineShare','X','Отклонить показ',live.id):''}`}
+ </div>`:'';
+ return `<div class="call-body ${playing?'on-air':''}">${playing?`<div class="shared-frame"><div class="stage-media">${player()}</div></div>${videoGrid(true)}`:offer+videoGrid()}</div>${callDock()}`
 }
 function lobby(){
  const entry=findChannel(S.room),list=rosterFor(S.room,entry),n=entry?.count||0,full=n>=6;
  return `<div class="voice-lobby"><div class="lobby-cover">${n?levels():icon('Headphones',31)}<h2>${esc(here().name)}</h2>
  ${channelAccessLabel(entry?.access?entry.access==='friends':here().friendsOpen)}
  <span>${n?countName(n)+' в разговоре':'В канале пока тихо'}</span>
- <div class="lobby-people">${list.map(p=>`<button ${p.i!=null?act('profile',p.i):'disabled'}>${channelFace(p,54)}<b class="truncate">${esc(p.name)}</b></button>`).join('')}</div>
+ <div class="lobby-people">${list.map(p=>`<button ${p.i!=null?participantTrigger(p.i,'lobby'):'disabled'}>${channelFace(p,54)}<b class="truncate">${esc(p.name)}</b></button>`).join('')}</div>
  <div class="lobby-tools"><button class="btn primary" ${act('join',S.room)} ${full?'disabled':''}>${icon('Headphones',18)}${full?'Канал заполнен':'Войти в разговор'}</button>${full?'':ib('video','Video','Войти с видео',S.room,'lobby-video')}</div>
- <small>Микрофон при входе выключен</small></div>
- <div class="start-tools">${shareTools()}</div></div>`
+ <small>Микрофон при входе выключен</small></div></div>`
 }
 function sharedStage(){
  const live=stream(),own=live.host===SELF,voice=here().kind==='voice';
  return `<div class="shared-wrap scroll"><div class="shared-box"><div class="stage-media">${player()}</div>${streamInfo()}
  <div class="shared-controls">${voice?`<button class="identity" ${act('callList')}><span class="avatar-stack">${listeners().slice(0,4).map(id=>ava(id,32)).join('')}</span>${voiceOpenChannel(S.room)?.count||0} в разговоре</button>`:''}
  <span class="grow"></span>${own?`<button class="btn halt" ${act('stop')}>${icon('ScreenShareOff',18)}Остановить показ</button>`:''}
- ${voice||(!isPrivate()&&here().kind!=='stream')?`<button class="btn primary" ${act('join',S.room)}>${icon('Headphones',18)}Войти в разговор</button>${ib('video','Video','Войти с видео',S.room,'lobby-video')}`:''}</div></div></div>`
+ ${voice?`<button class="btn primary" ${act('join',S.room)}>${icon('Headphones',18)}Войти в разговор</button>${ib('video','Video','Войти с видео',S.room,'lobby-video')}`:''}</div></div></div>`
 }
 
 
@@ -248,7 +257,7 @@ function voiceDismiss(){
   if(preview?.incoming&&preview.sid===voiceModel?.incoming?.sid){
    voiceDeclined=preview.sid;
    voiceActions.decline();
-  }else if(S.dialog==='outgoing'&&voiceModel?.call?.phase==='outgoing')voiceActions.hangup();
+  }else if(S.dialog==='outgoing'&&voiceModel?.call?.phase==='outgoing'){soundLeaveSelf();voiceActions.hangup();}
  }finally{voiceClosing=false;}
 }
 function voiceCloseDialog(){
@@ -266,8 +275,10 @@ function outgoing(key,video,offline){
 }
 function requestCall(key,video=false,selected=null){
  const r=rooms[key];
- if(!r||!voiceActions||!api.voice()){toast('Откройте профиль для звонка');return;}
+ if(!voiceRoom(r)||r.retired)return;
+ if(!voiceActions||!api.voice()){toast('Откройте профиль для звонка');return;}
  if(inCall(key)){room(key);return;}
+ if(r.kind==='voice'&&voiceOpenChannel(key)?.count>=6){toast('Канал заполнен. В разговоре уже 6 человек.');return;}
  if(voiceModel.incoming)return;
  if(S.call){
   voiceSwitch={key,video};
@@ -288,7 +299,7 @@ function voiceCandidates(key){
 }
 function beginVoice(key,video,incoming,ids){
  const r=rooms[key],control=api.voice();
- if(!r||!control||S.call)return false;
+ if(!voiceRoom(r)||r.retired||!control||S.call)return false;
  voiceIntent={key,direction:incoming?'in':'out',video:video||!!incoming?.video};
  try{
   if(incoming)return voiceActions.accept();
@@ -307,7 +318,7 @@ function beginVoice(key,video,incoming,ids){
   if(!voiceModel.call&&!voiceModel.error)toast('Не удалось начать звонок. Проверьте подключение.');
  }
 }
-function leaveVoice(){if(S.call)voiceActions.hangup();}
+function leaveVoice(){if(S.call){soundLeaveSelf();voiceActions.hangup();}}
 function toggleVideo(){
  if(!S.call)return;
  if(S.cam)voiceActions.camera(null,S.call.sid);
@@ -391,7 +402,7 @@ function queueVoiceRender(){
 function voiceKey(profile){
  const i=personIndex(profile),address=profile.roomKey;
  const k=address&&chatLookup(address);
- return k&&rooms[k]?.people.includes(i)?k:dm(i);
+ return k&&voiceRoom(rooms[k])&&rooms[k].people.includes(i)?k:dm(i);
 }
 function voiceUpdate(model,control,command=''){
  if(command==='destroy'){voiceDispose();return;}
@@ -399,6 +410,7 @@ function voiceUpdate(model,control,command=''){
  voiceDestroyed=false;
  const previous=voiceModel;
  voiceModel=model;voiceActions=control;
+ soundVoice(model);
  const {call,incoming}=model;
  if(model.error&&model.error!==previous?.error){
   if(S.dialog==='voiceSettings')voiceSettingsError(model.error);
@@ -442,12 +454,13 @@ function voiceUpdate(model,control,command=''){
  const fresh=!S.call||S.call.sid!==call.sid;
  if(fresh){
   const contact=call.peers[0];
-  const key=voiceIntent?.key||(call.roomKey&&chatLookup(call.roomKey))||(contact?dm(personIndex(contact)):S.room);
+  const target=call.roomKey&&chatLookup(call.roomKey);
+  const key=voiceIntent?.key||(voiceRoom(rooms[target])&&target)||(contact?dm(personIndex(contact)):S.room);
   if(!rooms[key])return;
   S.call={sid:call.sid,key,start:Date.now(),connected:false,direction:voiceIntent?.direction||'out',
    video:!!voiceIntent?.video||call.video,others:[],channel:call.channel};
   S.miniCall=false;S.spot=null;
-  S.callChat=!rooms[key].guest&&innerWidth>=1270&&(!stream(key)||innerWidth>=1400)&&rooms[key].kind!=='direct';
+  S.callChat=rooms[key].kind==='group'&&innerWidth>=1270&&(!stream(key)||innerWidth>=1400);
  }
  if(call.startedAt){S.call.start=call.startedAt;S.call.connected=true;}
  S.mic=model.mic&&!model.deaf;S.cam=!!call.camera;S.ears=!model.deaf;
@@ -480,6 +493,7 @@ function voiceUpdate(model,control,command=''){
  }else paintSpeakers();
 }
 function voiceDispose(){
+ soundVoice(null);
  voiceDestroyed=true;
  discardCamera(voicePreview);voicePreview=null;voiceIntent=null;voiceSwitch=null;voiceOptions=null;
  for(const [i,v] of voiceFeeds)releaseFeed(i,v);
@@ -498,7 +512,7 @@ function showVoicePicker(group=false){
  S.selected=new Set();
  const limit=group?5:voiceSeats();
  const caption=group?'Выберите до пяти друзей из этой беседы.':'Каждый участник может пригласить своих друзей. Приглашение не открывает переписку или показ экрана.';
- present(group?'voiceGroup':'voiceInvite',group?'Участники звонка':'Пригласить в разговор',
+ present(group?'voiceGroup':'voiceInvite',group?'Участники разговора':'Пригласить в разговор',
   `<p class="notice">${caption}</p>${queryField('Найти друга')}<div id="results" class="picker-list scroll"></div>`,
   actions('addToVoice',group?'Далее':'Пригласить',true,'close','primary',`<small id="seatCount">0 из ${limit}</small>`),'picker');
  refreshVoiceInvite();

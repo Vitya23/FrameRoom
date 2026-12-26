@@ -57,7 +57,8 @@ async function run(){
   if(out)await loc(p,sel).first().screenshot({path:out+'/'+name+'.png',animations:'disabled'});
  };
  async function create(name){
-  const p=await participant(name);await action(p,'setup');await p.fill('#nickname',name);await action(p,'saveIdentity');
+  const p=await participant(name);await action(p,'setup');await action(p,'avatar',String(({Алиса:3,Борис:1,Соня:7})[name]));
+  await p.fill('#nickname',name);await action(p,'saveIdentity');
   await p.waitForFunction(()=>!!window.discovery?.name);await nav(p,'friends');return p;
  }
  async function add(a,b){
@@ -74,6 +75,7 @@ async function run(){
  }
  const leave=p=>click(p,'.dock [data-do=leave]');
  const channel='.group-indent .channel-item:has-text("Игровая")';
+ const text='.group-indent .channel-section.text', cinema='.group-indent .channel-section.stream';
  try{
   const [a,b,c]=await Promise.all(['Алиса','Борис','Соня'].map(create));
   await add(a,b);await add(a,c);
@@ -101,10 +103,41 @@ async function run(){
   phase='closed';
   for(const tab of [a,b,c])await nav(tab,'channels');
   await action(a,'newgroup');await a.fill('#newName','Друзья');await action(a,'saveName');
-  await groupMember(a,'Борис');await click(a,'.group-block [data-do=newchannel]');
+  await groupMember(a,'Борис');
+  phase='text and broadcast are separate';
+  await visible(a,'.main-chat');await visible(b,text);
+  assert.equal(await loc(a,'.topbar .dial-tools,.topbar [data-do=join],.topbar [data-do=video]').count(),0);
+  await action(a,'more');
+  assert.equal(await loc(a,'#popup [data-do=share],#popup [data-do=site]').count(),0);
+  await a.keyboard.press('Escape');await action(a,'info');await visible(a,'.info-pane');
+  assert.equal(await loc(a,'.info-pane [data-do=share],.info-pane [data-do=site]').count(),0);
+  await click(a,'.info-pane [data-do=info]');
+  await click(a,'.group-block [data-do=newchannel]');await action(a,'kind','stream');
+  await a.fill('#newName','Кинозал');await action(a,'saveName');
+  await visible(a,'.no-broadcast [data-do=share]');await visible(a,cinema);
+  assert.equal(await loc(a,'.workspace [data-do=join],.workspace [data-do=video],.dock').count(),0);
+  await click(a,'.group-block [data-do=newchannel]');
   await action(a,'kind','voice');await a.fill('#newName','Игровая');
   assert.equal(await loc(a,'#dialog [data-do=toggleAccess]').getAttribute('aria-checked'),'false');
-  await action(a,'saveName');await action(a,'join');await visible(a,'.dock');
+  await action(a,'saveName');await visible(a,'.voice-lobby');
+  await click(a,channel+' .jump');await visible(a,'.dock');await hidden(a,'.rail-chat');
+  await visible(a,'.sidebar .channel-section.voice');
+  await click(a,text+' .jump');await visible(a,'.session-strip');await visible(a,'.main-chat');
+  assert.equal(await loc(a,'.dial-tools').count(),0);
+  await a.fill('#compose','@Бо');await visible(a,'#mentionList [aria-selected=true]');
+  await shot(a,'mention-picker','#app');
+  await a.press('#compose','Enter');assert.match(await a.inputValue('#compose'),/^@Борис /);
+  await a.keyboard.insertText('заходи в «Игровую»');await a.press('#compose','Enter');
+  await visible(b,text+' .mention-badge');
+  await click(b,text+' .jump');await visible(b,'.mention-self');await hidden(b,text+' .mention-badge');
+  await visible(a,'.entry:has-text("заходи")');
+  await action(a,'theme');await shot(a,'text-channel','#app');
+  await click(a,channel+' .jump');await visible(a,'.dock');
+  await click(a,channel+' [data-do=channelChat]');await visible(a,'.rail-chat');
+  await click(a,'.dock [data-do=toggleChat]');await hidden(a,'.rail-chat');
+  await click(b,channel+' [data-do=channelChat]');await visible(b,'.rail-chat');await visible(b,'.voice-lobby');
+  assert.equal(await loc(b,'.dock,.session-strip,.voice-lobby [data-do=share]').count(),0);
+  console.log('Channels OK: text only, stream only, voice in one click, optional chat, tagged recipient, background voice');
   await visible(b,channel+' .channel-person:has-text("Алиса")');assert.equal(await loc(c,'[data-do=joinFriend]').count(),0);
   phase='public';
   await nav(a,'channels');await toggle(a);
@@ -116,12 +149,70 @@ async function run(){
   await visible(a,channel+' .channel-person:has-text("Соня")');await shot(a,'roster','.sidebar');
   await leave(c);await connected(a,1);await visible(c,'.channel-hub [data-do=joinFriend]');
   await toggle(a);await hidden(c,'[data-do=joinFriend]');
+  phase='watch window in voice channel';
+  await click(a,channel+' .jump');await visible(a,'.dock');await visible(b,'.dock');await connected(b,1);
+  // Keep the exact original voice transport, not a count that can include
+  // a new audio receiver created by screen sharing.
+  const voice=await b.evaluateHandle(()=>fixture.pcs.find(pc=>pc.connectionState==='connected'&&
+   pc.getReceivers().some(t=>t.track.kind==='audio')));
+  const sameVoice=async()=>assert(await voice.evaluate(pc=>pc.connectionState==='connected'&&
+   pc.getReceivers().some(t=>t.track.kind==='audio'&&t.track.readyState==='live')));
+  await click(a,'.dock [data-do=share]');await visible(a,'#dialog .destination:has-text("Борис")');
+  await click(a,'#dialog [data-do=systemSource]');await visible(a,'.fr-preview');
+  await click(a,'#dialog [data-do=start]');await visible(a,'.fr-player');
+  await click(b,'.call-body [data-do=watchShare]');
+  if(await Promise.race([b.waitForSelector('#relayNotice').then(()=>true),a.waitForSelector('.fr-request').then(()=>false)]))
+   await b.click('#relayJoinAccept');
+  await click(a,'.fr-player .fr-request');await click(a,'#dialog [data-do=admitShare]');
+  if(await loc(a,'#dialog[open]').isVisible())await a.keyboard.press('Escape');
+  const playing=()=>b.waitForFunction(()=>{const v=fixture.film();return v&&v.currentTime>.4&&v.readyState>=2&&v.videoWidth>0;});
+  await playing();await sameVoice();await b.bringToFront();
+  if(!await loc(b,'.rail-chat').isVisible())await click(b,'.dock [data-do=toggleChat]');
+  await visible(b,'.rail-chat');
+  const full=async()=>{
+   await b.waitForFunction(()=>{
+    const r=document.getElementById('frameLumo').shadowRoot.querySelector('.fr-player')?.getBoundingClientRect();
+    return document.fullscreenElement===document.documentElement&&r&&Math.abs(r.x)<1&&Math.abs(r.y)<1&&
+     Math.abs(r.width-innerWidth)<1&&Math.abs(r.height-innerHeight)<1;
+   });
+   await sameVoice();
+   const at=await b.evaluate(()=>fixture.film().currentTime);
+   await b.waitForFunction(t=>fixture.film()?.currentTime>t+.12,at);
+  };
+  const normal=async()=>{
+   await b.waitForFunction(()=>!document.fullscreenElement);
+   await visible(b,'.rail-chat');await visible(b,'.dock');await sameVoice();
+  };
+  phase='voice channel fullscreen button and Escape';
+  await loc(b,'.fr-player').hover();await click(b,'.player-controls [data-do=focus]');await full();
+  // Cursor parked over the controls must not leave permanent black bars.
+  await loc(b,'.player-controls').hover();
+  await visible(b,'.fr-player.fr-quiet');
+  await b.waitForFunction(()=>getComputedStyle(document.querySelector('#frameLumo').shadowRoot.querySelector('.player-controls')).opacity==='0');
+  assert.deepEqual(await b.evaluate(()=>fixture.videoProjection.viewport('watch')),[0,0,1440,900,0,0]);
+  await shot(b,'channel-fullscreen','.fr-player');
+  await b.mouse.move(612,410);await visible(b,'.fr-player:not(.fr-quiet)');
+  assert(await b.evaluate(()=>fixture.videoProjection.viewport('watch').slice(4).every(n=>n>0)));
+  await b.keyboard.press('Escape');await normal();await playing();
+  phase='voice channel fullscreen shortcuts';
+  await b.keyboard.press('f');await full();await b.keyboard.press('f');await normal();
+  await b.keyboard.press('F11');await full();await b.keyboard.press('F11');await normal();
+  await loc(b,'.fr-player').dblclick();await full();
+  await b.evaluate(()=>document.exitFullscreen());await normal();
+  phase='stop screen while voice channel is fullscreen';
+  await b.keyboard.press('f');await full();
+  await click(a,'.dock [data-do=stop]');await click(a,'#dialog [data-do=endshare]');
+  await hidden(b,'.fr-player');await normal();await visible(b,'.call-body:not(.on-air)');
+  await connected(a,1);await connected(b,1);await voice.dispose();
+  await nav(a,'channels');await visible(a,'.session-strip');
+  console.log('Voice channel OK: live frames, fullscreen bounds, Escape, F, chat and uninterrupted voice after stop');
+  phase='leave private voice channel';
   await visible(b,'.dock');await leave(b);await click(a,'.session-strip [data-do=leave]');await connected(b,0);
   console.log('Directory OK: group-only, friends of starter, 3 seats, restricted chat, live closing');
   phase='group peers without mutual friendship';
-  await nav(b,'channels');await click(b,channel+' .jump');await click(b,'.voice-lobby [data-do=join]');
+  await nav(b,'channels');await click(b,channel+' .jump');await visible(b,'.dock');
   await visible(a,channel+' .channel-person:has-text("Борис")');
-  await click(a,channel+' .jump');await groupMember(a,'Соня');
+  await click(a,text+' .jump');await groupMember(a,'Соня');
   await visible(c,channel+' .access-badge:has-text("Закрытый")');
   await visible(c,channel+' .channel-person:has-text("Борис")');await click(c,channel+' [data-do=join]');
   await connected(b,1);await connected(c,1);

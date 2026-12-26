@@ -26,7 +26,7 @@ internal sealed class PlayerBridge : IDisposable {
     }
     sealed class Surface : Panel {
         internal Surface(){
-            SetStyle(ControlStyles.Opaque|ControlStyles.UserPaint|ControlStyles.StandardDoubleClick,true);
+            SetStyle(ControlStyles.Opaque|ControlStyles.UserPaint|ControlStyles.StandardClick|ControlStyles.StandardDoubleClick,true);
             TabStop=false;Visible=false;
         }
         protected override void OnPaint(PaintEventArgs e){}
@@ -42,6 +42,7 @@ internal sealed class PlayerBridge : IDisposable {
         internal readonly Surface Video=new Surface();
         internal bool Closed,Redraw,Started,Placed;
         internal long LastMove;
+        internal Point LastPointer;
         internal int Next(out IntPtr bytes,out int length,out long pts,out int key,out long arrival,out int slot){
             bytes=IntPtr.Zero;length=key=slot=0;pts=arrival=0;
             lock(Queue){
@@ -64,6 +65,7 @@ internal sealed class PlayerBridge : IDisposable {
     Session current;
     int workers;
     bool disposed;
+    internal event Action VideoDoubleClick;
     internal PlayerBridge(CoreWebView2 web,Form owner,Control browser,string url){
         core=web;form=owner;view=browser;home=url;
         core.WebMessageReceived+=Message;
@@ -127,15 +129,18 @@ internal sealed class PlayerBridge : IDisposable {
             if(s==null||s.Id!=id)return;
             if(op=="close"){Stop();return;}
             if(op=="hide"){s.Placed=false;s.Video.Hide();return;}
-            if(op=="place"&&p.Length==9){
+            if(op=="place"&&(p.Length==9||p.Length==10)){
                 int x=Number(p[3],32768),y=Number(p[4],32768),w=Number(p[5],16384),h=Number(p[6],16384);
                 int top=Number(p[7],16384),bottom=Number(p[8],16384);
-                if(x==Int32.MinValue||y==Int32.MinValue||w<2||h<2||top<0||bottom<0||top+bottom>=h)return;
+                int right=p.Length==10?Number(p[9],16384):0;
+                if(x==Int32.MinValue||y==Int32.MinValue||w<2||h<2||top<0||bottom<0||top+bottom>=h||right<0||right>=w)return;
                 var r=new Rectangle(x,y,w,h);
-                var clip=Rectangle.Intersect(view.ClientRectangle,new Rectangle(x,y+top,w,h-top-bottom));
+                var clip=Rectangle.Intersect(view.ClientRectangle,new Rectangle(x,y+top,w-right,h-top-bottom));
                 s.Placed=clip.Width>0&&clip.Height>0;
                 if(!s.Placed){s.Video.Hide();return;}
                 clip.Offset(-x,-y);r.Offset(view.Location);
+                // Changing Region under the pointer may create WM_MOUSEMOVE.
+                s.LastPointer=Control.MousePosition;
                 s.Video.Bounds=r;
                 var old=s.Video.Region;
                 s.Video.Region=new Region(clip);if(old!=null)old.Dispose();
@@ -164,6 +169,9 @@ internal sealed class PlayerBridge : IDisposable {
         s.Video.BringToFront();s.Video.Show();
         lock(s.Queue){s.Redraw=true;s.Wake.Set();}
     }
+    bool Interactive(Session s){
+        return !disposed&&!hidden&&current==s&&s.Started&&s.Placed&&!s.Video.IsDisposed&&s.Video.Visible;
+    }
     void Start(Session s){
         current=s;
         try{
@@ -171,10 +179,18 @@ internal sealed class PlayerBridge : IDisposable {
             s.Window=s.Video.Handle;
             s.Video.MouseMove+=(o,e)=>{
                 long t=Stopwatch.GetTimestamp();
-                if(current==s&&t-s.LastMove>Stopwatch.Frequency/5){s.LastMove=t;Send(s.Id,"motion");}
+                if(t-s.LastMove<=Stopwatch.Frequency/5||!Interactive(s))return;
+                var point=Control.MousePosition;
+                if(point==s.LastPointer)return;
+                s.LastPointer=point;s.LastMove=t;Send(s.Id,"motion");
             };
-            s.Video.MouseDown+=(o,e)=>{if(current==s){view.Focus();Send(s.Id,"motion");}};
-            s.Video.MouseDoubleClick+=(o,e)=>{if(current==s)Send(s.Id,"fullscreen");};
+            s.Video.MouseDown+=(o,e)=>{if(Interactive(s)){view.Focus();Send(s.Id,"motion");}};
+            s.Video.MouseDoubleClick+=(o,e)=>{
+                if(e.Button!=MouseButtons.Left||!Interactive(s))return;
+                var notify=VideoDoubleClick;
+                if(notify!=null)notify();
+                if(Interactive(s))Send(s.Id,"fullscreen");
+            };
             using(var buffer=core.Environment.CreateSharedBuffer(Size)){
                 s.Mapping=MapViewOfFile(buffer.FileMappingHandle,4,0,0,(UIntPtr)Size);
                 if(s.Mapping==IntPtr.Zero)throw new InvalidOperationException();

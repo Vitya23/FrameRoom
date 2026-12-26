@@ -2,9 +2,9 @@
 let channelKind='text';
 const recent=[];
 const formats={
- text:['Hash','Текстовый','Переписка участников группы'],
- voice:['Volume2','Голосовой','Аудио, видео и показ экрана'],
- stream:['MonitorPlay','Трансляция','Просмотр эфира и обсуждение']
+ text:['Hash','Текстовый','Сообщения, фото и файлы'],
+ voice:['Volume2','Голосовой','Разговор, камера и показ экрана'],
+ stream:['MonitorPlay','Трансляция','Показ экрана с чатом без звонка']
 };
 const symbols=['🔥','❤️','😂','👍','😍','👏','😮','💯','🙂','👌','🚀','👋','😅','👀','✨','🏁','💚','😎','🙌','🎉','🤔','🙏','💜','🎮'];
 const clockText=()=>new Date().toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit'});
@@ -75,6 +75,7 @@ function createConversation(){
  promote(key);room(key);chatStore.schedule();$('#compose')?.focus()
 }
 function saveDraft(el){
+ mentions.edit(el);
  if((S.drafts[S.room]||'')!==el.value){S.drafts[S.room]=el.value;chatStore.schedule();}
  el.style.height='auto';el.style.height=Math.min(el.scrollHeight,108)+'px'
 }

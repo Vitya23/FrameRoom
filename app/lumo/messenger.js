@@ -165,7 +165,7 @@ function message(m,i,compact){
  ${ref?`<button class="quote" ${act('jumpMessage',reply)}><b>${nameOf(ref.user)}</b><span class="truncate">${esc(ref.text||ref.file?.name||'Фото')}</span></button>`:''}
  ${picture?`<button class="picture" ${act('zoom',i,'Посмотреть фото')}><img loading="lazy" src="${picture}" alt="${esc(file?.name||'Фото из переписки')}"></button>`:''}
  ${line}
- <div class="text-row">${!m.voice&&text?`<span class="body-text">${esc(text)}</span>`:''}<time>${esc(time)}${mine?messageStatus(m,i):''}</time></div>
+ <div class="text-row">${!m.voice&&text?`<span class="body-text">${mentions.html(m)}</span>`:''}<time>${esc(time)}${mine?messageStatus(m,i):''}</time></div>
  ${Object.values(reactions).some(r=>r.count)?`<div class="message-reactions">${Object.entries(reactions).filter(([,r])=>r.count).map(([e,r])=>`<button class="r-chip ${r.mine?'applied':''}" ${act('react',i+'|'+e)} aria-pressed="${r.mine}"><span>${e}</span>${r.count}</button>`).join('')}</div>`:''}
  <div class="actions-msg">${ib('smile','SmilePlus','Добавить реакцию',i,'',16)}${ib('reply','Reply','Ответить',i,'',17)}</div>
  </div></article>`
@@ -178,7 +178,9 @@ function chatPanel(compact){
  <div class="history scroll"><div class="entries">
  ${ms.length?messageDates(ms,compact):`<div class="blank-messages">${icon('MessageCircleMore',40)}<h2>Здесь пока тихо</h2><small>Отправьте первое сообщение</small></div>`}
  </div></div>
- <div class="compose-wrap"><div class="composer">
+ <div class="compose-wrap">
+ <div id="mentionList" class="mention-list scroll" role="listbox" aria-label="Упомянуть участника" hidden></div>
+ <div class="composer">
  ${!chatStore.writable(r)?`<div class="chat-readonly">${chatStore.needsRepair()?option('retrySave','Повторить сохранение','RotateCw'):r.retired?'Доступ к группе закрыт':'Переписка недоступна'}</div>`:`
  ${reply?`<div class="reply-preview">${icon('Reply',18)}<span class="friend-info"><b>Ответ · ${nameOf(reply.user)}</b><small class="truncate">${esc(reply.text||reply.file?.name)}</small></span>${ib('cancelReply','X','Отменить ответ','','',17)}</div>`:''}
  ${file?`<div class="reply-preview">${file.local?`<img src="${file.local}" width="54" height="38">`:icon('FileText')}<span class="truncate">${esc(file.file.name)}</span><span class="grow"></span>${ib('removeFile','X','Убрать вложение')}</div>`:''}
@@ -203,7 +205,7 @@ async function sendMessage(){
  try{
   const ok=await chatStore.post(key,extra?.voice?'Голосовое сообщение':value,extra?.file,extra);
   if(!ok||signal.aborted)return;
-  if(!extra?.voice&&S.drafts[key]===value)delete S.drafts[key];
+  if(!extra?.voice&&S.drafts[key]===value){delete S.drafts[key];mentions.clear(key);}
   if(S.replies[key]===reply)delete S.replies[key];
   if(extra===S.pendingFile[key])removeAttachment(key);
   chatStore.schedule();
@@ -305,9 +307,10 @@ function infoPane(){
 function extraAction(a,v,b){
  const i=+v,r=here();
  switch(a){
+ case 'mention':mentions.pick(i);break;
  case 'folder':S.folder=v;render({top:true});break;
  case 'info':if(hasSideChat()){if(r.kind==='direct')showProfile(r.dm);else conversationAction('members','',b)}else{S.info=!S.info;render()}break;
- case 'more':menu(b,option('info',r.kind==='direct'?'Профиль':r.g!=null?'О канале':'О группе',r.kind==='direct'?'UserRound':'UsersRound')+memberControls(r)+(isPrivate()?option('pinThread',S.pins.has(S.room)?'Открепить чат':'Закрепить чат',S.pins.has(S.room)?'PinOff':'Pin'):manageChat(r)?option('newchannel','Создать канал','Plus',r.g):'')+'<hr>'+shareMenu());break;
+ case 'more':menu(b,option('info',r.kind==='direct'?'Профиль':r.g!=null?'О канале':'О группе',r.kind==='direct'?'UserRound':'UsersRound')+memberControls(r)+(isPrivate()?option('pinThread',S.pins.has(S.room)?'Открепить чат':'Закрепить чат',S.pins.has(S.room)?'PinOff':'Pin'):manageChat(r)?option('newchannel','Создать канал','Plus',r.g):'')+(canPresentTo(S.room)?'<hr>'+shareMenu():''));break;
  case 'pinThread':if(S.pins.has(S.room))S.pins.delete(S.room);else S.pins.add(S.room);chatStore.schedule();render({reveal:true});break;
  case 'attach':menu(b,option('attachPhoto','Фото','Image')+option('pasteShot','Скриншот <kbd>Ctrl V</kbd>','ImagePlus')+option('attachFile','Файл','Paperclip'));break;
  case 'pasteShot':pasteScreenshot();break;

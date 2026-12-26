@@ -19,17 +19,19 @@ function formatTime(start){
 }
 function syncShare(){
  const s=shareState=api.state(),p=capture.state();
- const previous=watchedRoom,own=S.share;
  S.share=null;watchedRoom=null;
  offersByRoom.clear();
  const sessions=new Set();
- for(const offer of s.offers||[]){
+ // Keep a granted stream in its channel, even when another invitation
+ // for the same channel is delivered first.
+ const priority=o=>o.id===s.host&&s.watching?2:o.id===s.grant?1:0;
+ for(const offer of [...(s.offers||[])].sort((a,b)=>priority(b)-priority(a))){
   const profile=s.people.find(f=>f.id===offer.id&&f.state==='friend');
   if(!profile)continue;
   const host=personIndex(profile);
   const localKey=offer.roomKey&&chatLookup(offer.roomKey);
   const inRoom=localKey&&Object.hasOwn(rooms,localKey)&&
-   rooms[localKey].kind!=='direct'&&conversationMembers(rooms[localKey]).includes(host);
+   ['group','voice','stream'].includes(rooms[localKey].kind)&&conversationMembers(rooms[localKey]).includes(host);
   let key=inRoom?localKey:dm(host);
   const joined=s.watching&&s.host===offer.id;
   if(offersByRoom.has(key)&&!joined)key=dm(host);
@@ -53,10 +55,12 @@ function syncShare(){
     paused:p.paused,hidden:p.hidden,sound:p.sound,quality:p.height+'p · '+p.fps+' FPS',count:p.viewers};
   }
  }else if(p.stage==='idle')ownShow=null;
- if((own&&!S.share||previous&&!watchedRoom)&&!surfaceCall())S.focus=false;
- if(S.pip&&!stream(S.pip))S.pip=false;
+ if(fullView&&(!S.focus||!roomOpen()||S.room!==fullView.room||
+    (fullView.video?!activeShow(stream()):!surfaceCall())))releaseFull();
+ if(S.pip&&!activeShow(stream(S.pip)))S.pip=false;
  if(watchedRoom&&(!roomOpen()||S.room!==watchedRoom))S.pip=watchedRoom;
 }
+function activeShow(live){return !!live&&(live.host===SELF||live.joined);}
 function stream(key=S.room){
  return S.share?.room===key?S.share:offersByRoom.get(key)||null;
 }
@@ -65,7 +69,12 @@ function audience(key=S.room){
  return live?.host===SELF?shareState.people.filter(f=>f.watching).map(f=>personIndex(f)):live?.joined?[SELF]:[];
 }
 function shareCount(key=S.room){return stream(key)?.count||0;}
+function canPresentTo(key){
+ const r=rooms[key];
+ return !!r&&!r.retired&&(privateCallRoom(r)||r.kind==='stream'||r.kind==='voice'&&inCall(key));
+}
 function shareMenu(){
+ if(!canPresentTo(S.room))return '';
  if(S.share)return option('room','К моему показу','ScreenShare',S.share.room)+option('hostQuality','Настройки трансляции','Settings')+
   option('edit','Сменить источник','ArrowRightLeft')+option('stop','Остановить показ','ScreenShareOff');
  return option('share','Показать экран','ScreenShare')+option('site','Показать сайт','Globe');
@@ -147,12 +156,21 @@ function miniPlayer(){
  ${ib('closepip','X','Закрыть мини-плеер','','close-pip',17)}<b>${roomLabel(S.pip)}</b></section>`;
 }
 
+function showOffer(id,open=false){
+ if(host.hidden||shareSuspended||shareDisposed||dialog.open||signal.aborted)return false;
+ syncShare();
+ const item=Array.from(offersByRoom.values()).find(o=>o.id===id);
+ if(!item)return false;
+ if(open)room(item.room);
+ return roomOpen()&&S.room===item.room&&!S.focus&&!S.share&&!watchedRoom;
+}
 function shareRecipients(key){
  const r=rooms[key];
  return r?conversationMembers(r).filter(id=>id!==SELF&&friends.includes(id)):[];
 }
 function openShare(type=1,id='',edit=false){
  if(draft)return;
+ if(!edit&&id===''&&roomOpen()&&!canPresentTo(S.room))return;
  if(S.share&&!edit){room(S.share.room);return;}
  if(watchedRoom||shareState.grant){toast('Завершите просмотр перед началом своего показа.');return;}
  if(!friends.length){toast('Сначала добавьте друга, чтобы выбрать получателей.');return;}
@@ -364,6 +382,7 @@ async function loadSources(){
 
 function shareTarget(d){
  if(d.edit)return true;
+ if(!canPresentTo(d.room)){shareStatus('Выберите беседу, канал трансляции или свой голосовой канал.');return false;}
  const ids=d.people.filter(id=>friends.includes(id)).map(id=>people[id].uid);
  if(!ids.length||ids.length!==d.people.length||!rooms[d.room]){
   shareStatus('Выберите получателей из списка друзей.');return false;
@@ -528,10 +547,51 @@ function paintVolume(){
  button.dataset.tip=label;button.setAttribute('aria-label',label);
  slider.style.setProperty('--fraction',S.vol+'%');slider.value=S.vol;
 }
-function toggleFull(){
- if(!roomOpen()||!stream()&&!surfaceCall())return;
- S.focus=!S.focus;shareMotion();render();
+// Render replaces the player and the call grid. Keep the document as the
+// stable fullscreen element. WebView2 then also removes the Windows chrome.
+let fullView=null;
+function releaseFull(){
+ const view=fullView;
+ fullView=null;S.focus=false;shareQuiet=false;
+ if(view?.mode==='native')window.chrome.webview.postMessage('frameroom:video-full:off');
+ if(view?.mode==='document'&&document.fullscreenElement===document.documentElement)
+  document.exitFullscreen().catch(()=>{});
 }
+function toggleFull(nativeClick=false){
+ if(fullView){releaseFull();render();return;}
+ const video=activeShow(stream());
+ if(!roomOpen()||(!video&&!surfaceCall())||dialog.open||shareSuspended||host.hidden)return;
+ const page=document.documentElement;
+ if(document.fullscreenElement&&document.fullscreenElement!==page)return;
+ closePopup();S.drawer=false;
+ const view=fullView={room:S.room,video,mode:'existing'};
+ S.focus=true;shareQuiet=false;
+ if(!document.fullscreenElement){
+  if(nativeClick&&window.frameRoomVideoFull&&window.chrome?.webview){
+   // A double click on a DXGI child HWND is not a browser user gesture.
+   view.mode='native';
+   window.chrome.webview.postMessage('frameroom:video-full:on');
+  }else{
+   view.mode='request';
+   const failed=()=>{
+    if(fullView!==view)return;
+    releaseFull();render();toast('Не удалось развернуть видео. Нажмите F11.');
+   };
+   if(!page.requestFullscreen)return failed();
+   page.requestFullscreen({navigationUI:'hide'}).then(()=>{
+    if(fullView===view)view.mode='document';
+    else if(!fullView&&document.fullscreenElement===page)document.exitFullscreen().catch(()=>{});
+   },failed);
+  }
+ }
+ render();shareMotion();
+}
+listen(document,'fullscreenchange',()=>{
+ if(fullView&&fullView.mode!=='native'&&!document.fullscreenElement){
+  releaseFull();render();
+ }
+ layoutShare();
+});
 // A quick preset changes the encoder, whereas the viewer can only tune
 // playback locally. The host's editor holds a draft until Apply is pressed.
 let qualityEditor=null;
@@ -715,7 +775,7 @@ function shareAction(a,v,button){
   case 'endshare':finishShare();break;
   case 'recipients':recipients(v);break;
   case 'target':{
-   if(!draft||!rooms[v])break;
+   if(!draft||!canPresentTo(v))break;
    const ids=shareRecipients(v);
    if(!ids.length){toast('В этом канале нет друзей. Выберите получателей вручную.');break;}
    draft.room=v;draft.people=ids;showShare();break;
@@ -799,6 +859,15 @@ function shareViewport(which){
  const player=slot.closest('.fr-player'),mini=slot.closest('.fr-mini');
  if(player?.classList.contains('paused'))return null;
  const r=area.getBoundingClientRect();
+ // Native child windows sit above CSS. Keep overlay chat controls clickable.
+ let right=0;
+ if(!S.focus&&innerWidth<=850&&player){
+  const chat=$('.rail-chat')?.getBoundingClientRect();
+  if(chat?.width&&chat.left<r.right&&chat.bottom>r.top&&chat.top<r.bottom){
+   right=r.right-chat.left;
+   if(r.width-right<8)return null;
+  }
+ }
  if(r.width<8||r.height<8||r.left<-.5||r.right>innerWidth+1)return null;
  let top=Math.max(0,r.top),bottom=Math.min(innerHeight,r.bottom);
  if(player&&!player.classList.contains('fr-quiet')){
@@ -809,9 +878,10 @@ function shareViewport(which){
   top=Math.max(top,$('.close-pip',mini).getBoundingClientRect().bottom+3);
   bottom=Math.min(bottom,$('b',mini).getBoundingClientRect().top-3);
  }
- // Preview controls are always visible. Reserve space for them instead
- // of covering the top and bottom of the source (game HUD, taskbar).
- const start=which==='preview'?top:r.top,end=which==='preview'?bottom:r.bottom;
+ // Only the source picker keeps permanent bars. For live video change
+ // the visible HWND region, never the scale, when the controls appear.
+ const picker=which==='preview'&&!player;
+ const start=picker?top:r.top,end=picker?bottom:r.bottom;
  for(let parent=area.parentElement;parent;parent=parent.parentElement){
   const overflow=getComputedStyle(parent).overflowY;
   if(overflow==='visible'||parent===player||parent===mini)continue;
@@ -820,7 +890,9 @@ function shareViewport(which){
   top=Math.max(top,bounds.top);bottom=Math.min(bottom,bounds.bottom);
  }
  if(bottom-top<8)return null;
- return [r.left,start,r.width,end-start,top-start,end-bottom];
+ const bounds=[r.left,start,r.width,end-start,top-start,end-bottom];
+ if(right)bounds.push(right);
+ return bounds;
 }
 function previewLabel(){
  const label=$('.fr-preview-label');
@@ -848,9 +920,10 @@ function shareMotion(){
  clearTimeout(shareIdleId);
  shareIdleId=setTimeout(()=>{
   const player=$('.fr-player');
-  if(!player||S.share||!popup.hidden||dialog.open||player.querySelector('.paused-overlay,.player-controls:hover,:focus-visible'))return;
+  shareIdleId=0;
+  if(!player||!popup.hidden||dialog.open||player.querySelector('.paused-overlay,.fr-request,input:active'))return;
   shareQuiet=true;player.classList.add('fr-quiet');layoutShare();
- },2600);
+ },2200);
 }
 function shareChanged(){
  if(sharePending||shareDisposed||shareSuspended)return;
@@ -891,8 +964,8 @@ function attachShare(){
   node.before(marker);node.slot=slot;host.append(node);mediaNodes.push({node,marker});
  }
  capture.project({changed:shareChanged,viewport:shareViewport,motion:shareMotion,tell:shareStatus,fullscreen:()=>{
-  if(S.pip&&stream(S.pip))room(S.pip);
-  toggleFull();
+  if(S.pip&&activeShow(stream(S.pip)))room(S.pip);
+  if($('.fr-player')&&!dialog.open)toggleFull(true);
  }});
 }
 function renderShare(){
@@ -913,16 +986,19 @@ function renderShare(){
  updateShareDialog();previewLabel();
  shareResize.disconnect();
  for(const node of $$('.share-video,.fr-preview,.fr-player,.player-controls,.fr-mini'))shareResize.observe(node);
- if(!$('.fr-player')){clearTimeout(shareIdleId);shareQuiet=false;}
- else if(!S.share&&!shareQuiet)shareMotion();
+ const player=$('.fr-player');
+ if(!player){clearTimeout(shareIdleId);shareIdleId=0;shareQuiet=false;}
+ else if(player.querySelector('.fr-request')&&shareQuiet)shareMotion();
+ else if(!shareQuiet&&!shareIdleId)shareMotion();
  layoutShare();
 }
 function suspendShare(on){
+ if(on&&fullView)releaseFull();
  shareSuspended=on;
  if(!on){renderShare();return;}
  if(qualityEditor&&S.dialog==='streamQuality')dismiss();
  else if(draft)cancelShareDialog();
- clearTimeout(shareIdleId);shareResize.disconnect();
+ clearTimeout(shareIdleId);shareIdleId=0;shareResize.disconnect();
  if(!shareAttached)return;
  shareAttached=false;capture.project(null);
  for(const {node,marker} of mediaNodes.splice(0)){
@@ -934,7 +1010,10 @@ function destroyShare(){
  shareOverlay.disconnect();cancelAnimationFrame(shareLayoutId);cancelAnimationFrame(sharePending);
 }
 shareResize=new ResizeObserver(layoutShare);
-shareOverlay=new MutationObserver(layoutShare);
+shareOverlay=new MutationObserver(()=>{
+ layoutShare();
+ if(shareAttached&&!dialog.open&&popup.hidden&&!host.hidden&&!shareQuiet&&!shareIdleId)shareMotion();
+});
 for(const el of [host,dialog,popup])shareOverlay.observe(el,{attributes:true,attributeFilter:['open','hidden']});
 listen(dialog,'cancel',e=>{
  if(qualityEditor?.busy&&S.dialog==='streamQuality'){e.preventDefault();e.stopImmediatePropagation();}
@@ -942,7 +1021,12 @@ listen(dialog,'cancel',e=>{
 listen(dialog,'click',e=>{if(e.target===dialog&&qualityEditor?.busy&&S.dialog==='streamQuality')e.stopPropagation();},true);
 listen(root,'scroll',layoutShare,true);
 listen(window,'resize',layoutShare);
-listen(root,'pointermove',e=>{if(e.target.closest?.('.fr-player'))shareMotion();});
+listen(root,'pointermove',e=>{
+ if(e.target.closest?.('.fr-player')&&(e.movementX||e.movementY||e.pointerType!=='mouse'))shareMotion();
+});
+for(const name of ['pointerdown','pointerup','pointercancel','keydown'])listen(root,name,e=>{
+ if(e.target.closest?.('.fr-player'))shareMotion();
+});
 listen(root,'focusin',e=>{if(e.target.closest?.('.fr-player'))shareMotion();});
 listen(root,'keydown',e=>{
  if(e.key==='Enter'&&e.target.id==='url'){e.preventDefault();$('[data-do=openSite]',dialog)?.click();}

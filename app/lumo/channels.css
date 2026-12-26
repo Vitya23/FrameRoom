@@ -5,8 +5,21 @@
 .channel-row{display:flex;align-items:center;gap:2px;min-width:0}
 .channel-row .jump{gap:7px;padding-right:5px;flex:1;min-width:0}
 .channel-row .ib{color:var(--muted);width:25px;height:28px;flex:none}
-.channel-row .channel-join{color:var(--accent)}
-.channel-row .jump>.truncate{min-width:28px}
+.channel-section h4{font-size:11px;font-weight:650;letter-spacing:.065em;text-transform:uppercase;color:var(--muted);margin:16px 10px 5px}
+.channel-section:first-child h4{margin-top:7px}
+.channel-section+.channel-section{margin-top:13px}
+.group-indent{border:0;margin:0 0 0 8px;padding:0 0 0 5px}
+.group-indent .add-channel{border-top:1px solid var(--line);margin-top:9px;border-radius:0 0 10px 10px}
+.channel-section.voice .jump{height:55px}
+.channel-summary{min-width:0;flex:1;display:flex;flex-direction:column;align-items:flex-start;gap:2px}
+.channel-summary .truncate{max-width:100%}
+.channel-meta{display:flex;align-items:center;gap:8px}
+.channel-meta .access-badge{font-size:11px;gap:4px}
+.channel-unread{display:inline-flex;justify-content:center;align-items:center;border-radius:12px;background:var(--ctrl);font-size:11px;font-weight:600;color:var(--text);min-width:19px;height:19px;padding:0 5px}
+.channel-row .jump>.icon{flex:none}
+.channel-section .channel-row .ib{border-radius:8px;width:29px;height:32px}
+.channel-row .jump{gap:10px}
+.channel-row .channel-chat:hover{color:var(--accent)}
 .access-badge,.seat-count{display:inline-flex;gap:4px;font-size:11px;align-items:center;white-space:nowrap;flex:none;color:var(--muted);font-weight:540}
 .access-badge.public{color:var(--accent)}
 .channel-people{display:grid;gap:2px;margin:0 6px 5px 25px;padding-left:8px;border-left:1px solid var(--line);grid-template-columns:minmax(0,1fr)}
@@ -35,6 +48,23 @@ button.channel-person:hover{background:var(--ctrl)}
 .voice-lobby{overflow:auto;justify-content:safe center}
 .channels-tree,.group-card{container-type:inline-size}
 @container (max-width:315px){
- .channel-row .access-badge{font-size:0;gap:0}
- .channel-row .jump{padding-left:6px;gap:6px}
+ .channel-row .jump{padding-left:6px;gap:7px}
+ .channel-section .channel-row .ib{width:24px}
+}
+.call-heading .open-side{display:none}
+@media(max-width:1000px){.calling.two .call-heading .open-side{display:inline-flex}}
+@media(min-width:1001px) and (max-width:1230px){.calling.two.with-chat .call-heading .open-side{display:inline-flex}}
+@media(max-width:600px){
+ .calling.two .call-heading{gap:5px;padding:0 6px}
+ .calling.two .call-heading .ib{padding:0 6px}
+ .calling.two .call-heading [data-do=minCall]{display:none}
+}
+#app.calling.focus{grid-template-columns:minmax(0,1fr)}
+.session-strip .back-call .session-context{display:flex;flex-direction:column;align-items:flex-start;min-width:0;gap:2px}
+.session-context b{max-width:100%}
+.session-context small{font-size:11px;color:#6ee5bd}
+@media(min-width:1001px){
+ #app.two:not(.with-chat) .sidebar:has(+.workspace>.channel-session){padding-bottom:67px}
+ #app.two:not(.with-chat) .channel-session{position:fixed;bottom:0;left:var(--rail-w);width:var(--swidth);min-height:67px;padding-inline:12px}
+ .two .channel-session .back-call time{display:none}
 }

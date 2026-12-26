@@ -835,7 +835,12 @@ window.setupCircle=function(opts){
       send(id,{op:'delivered',token:a.invite});
       if(!received.has(a.invite)){
         received.add(a.invite);
-        if(!returning)flash(book.contacts[id].name+' приглашает вас','Комната «'+info.name+'»','Войти',()=>join(id),true);
+        if(!returning&&(!document.hasFocus()||!surface?.showOffer?.(id)))
+          flash(book.contacts[id].name+' приглашает вас','Комната «'+info.name+'»','Войти',()=>{
+            if(available.get(id)?.session!==info.session)return;
+            if(!watching&&!grant&&phase==='idle')surface?.showOffer?.(id,true);
+            join(id);
+          },true);
       }
     }
     if(returning)tryReturn();
@@ -923,17 +928,22 @@ window.setupCircle=function(opts){
       case 'signal':signal(id,m);break;
     }
   }
-  function request(code){
+  function request(code,person){
     const id=code.toLowerCase().replace(/[\s-]/g,'');
     if(!valid(id)){flash('Проверьте код','Нужны все 32 символа кода из раздела «Друзья».');return;}
     if(id===me.id){flash('Это ваш собственный код');return;}
     const r=book.contacts[id];
     if(r?.state==='friend'){flash('Этот человек уже в друзьях');return;}
     if(r?.state==='incoming'){flash('Вам уже пришла заявка','Нажмите «Принять» рядом с именем.');return;}
-    if(r?.state!=='sent')book.contacts[id]={state:'sent',ticket:random(16),name:''};
+    if(r?.state!=='sent'){
+      const face=person?.face;
+      book.contacts[id]={state:'sent',ticket:random(16),name:clean(person?.name,24),
+        face:Number.isInteger(face)&&face>=0&&face<16?face:undefined};
+    }
     $('friendCode').value='';$('addFriendBox').close();contacts();
     if(online(id))greet(id);else net.dial(id,true);
     flash('Заявка создана','Оставьте приложение открытым. Заявка доставится, когда вы оба будете в сети.');
+    return true;
   }
   function accept(id){
     const r=book.contacts[id];if(r?.state!=='incoming')return;
@@ -945,7 +955,10 @@ window.setupCircle=function(opts){
     const r=book.contacts[id];if(!r||!['sent','incoming'].includes(r.state))return;
     if(r.state==='incoming'){
       r.state='declined';send(id,{op:'reject',ticket:r.ticket});
-    }else {send(id,{op:'cancel',ticket:r.ticket});delete book.contacts[id];net.s.stopViewing(streamCode(id));}
+    }else {
+      send(id,{op:'cancel',ticket:r.ticket});delete book.contacts[id];
+      if(!voice?.pending(id))net.s.stopViewing(streamCode(id));
+    }
     contacts();show('flash',false);
   }
   function remove(id){
@@ -1069,7 +1082,8 @@ window.setupCircle=function(opts){
       notify:id=>{
         if(!book.alerts||window.Notification?.permission!=='granted'||(!document.hidden&&document.hasFocus()))return;
         try{
-          const n=new Notification('Входящий звонок',{body:nameOf(id),icon:'stream/icon.svg'});
+          const n=new Notification('Входящий звонок',{body:nameOf(id),icon:'stream/icon.svg',
+            silent:!!surface&&document.body.hasAttribute('data-lumo')});
           n.onclick=()=>{n.close();window.focus();};
           return n;
         }catch{}
@@ -1091,6 +1105,11 @@ window.setupCircle=function(opts){
       snapshot:state,state,voice:()=>voice,
       avatars,create:(name,face,avatar)=>open(clean(name,24),face,avatar),
       request,accept,reject,remove,
+      // A directory entry must never undo a local block. Re-adding a
+      // removed contact still requires explicitly entering their code.
+      relationship:id=>valid(id)&&book?.contacts[id]?.state||'none',
+      requestParticipant:(id,person)=>!!(me&&valid(id)&&id!==me.id&&!book.contacts[id]&&
+        request(id,voice?.pending(id)?voice.profile(id):person)),
       rename:(name,face,avatar=book?.avatar)=>{
         const n=clean(name,24);
         if(!n||!me||!Number.isInteger(face)||face<0||face>15)return false;

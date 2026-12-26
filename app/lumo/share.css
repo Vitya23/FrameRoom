@@ -6,6 +6,12 @@
  border-radius:inherit;pointer-events:none
 }
 .share-video,.fr-preview{background:#070809;pointer-events:none}
+.channel-row .channel-watch{color:var(--accent)}
+.call-offer{display:flex;align-items:center;gap:12px;padding:9px 12px;flex:none;min-width:0;
+ border:1px solid #ffffff17;background:#a597ff16;color:white;border-radius:14px}
+.call-offer>.icon{color:#b5a6ff;flex:none}
+.call-offer .btn{height:34px;padding:0 14px;flex:none}
+.call-offer .quiet{color:white;background:#ffffff15}
 .fr-player .paused-overlay{color:white;padding:14px;text-align:center}
 .fr-player .paused-overlay .btn{background:#ffffff1c;color:white}
 .fr-player .player-controls,.fr-player .views,.fr-player .onair,.fr-player .shade{transition:opacity .16s}

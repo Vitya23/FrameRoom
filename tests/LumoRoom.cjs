@@ -188,8 +188,8 @@ const run=async()=>{
   await modal(a,'kind','voice');await a.fill('#newName','Игровая');await shot(a,'newchannel');await modal(a,'saveName');
   await action(a,'join');await visible(a,'.dock');
   await nav(b,'channels');await b.click('#frameLumo .group-card .jump:has-text("Игровая")');
-  await visible(b,'.lobby-people button');
-  await action(b,'join');await connected(b,1);await connected(a,1);await shot(a,'audio');
+  await visible(b,'.dock');
+  await connected(b,1);await connected(a,1);await shot(a,'audio');
   await action(b,'leave');await action(a,'leave');
   console.log('Groups OK: membership, delivery to non-friends, channel creation and join');
   step='layout';

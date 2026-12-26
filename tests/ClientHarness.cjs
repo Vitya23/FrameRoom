@@ -159,6 +159,12 @@ function fixtures(internet){
       const timer=setInterval(draw,f.fps===60?16:33);draw();return stream;
     }}
   });
+  // Observe real D3D placement requests even in a browser without an HWND.
+  Object.defineProperty(window,'FrameLumoWatch',{configurable:true,set(watch){
+    const project=watch.project;
+    watch.project=function(ui){f.videoProjection=ui;return project.call(this,ui);};
+    Object.defineProperty(window,'FrameLumoWatch',{configurable:true,writable:true,value:watch});
+  }});
   f.film=()=>document.getElementById('roomWatch')?.shadowRoot?.getElementById('film');
 }
 

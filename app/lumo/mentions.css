@@ -1,0 +1,33 @@
+.compose-wrap{position:relative}
+.mention-list{
+ position:absolute;z-index:5;bottom:calc(100% - 1px);left:max(14px,calc(var(--inset) - 6px));
+ width:min(352px,calc(100% - 2 * max(14px,calc(var(--inset) - 6px))));
+ max-height:min(38vh,266px);padding:5px;overflow:auto;overscroll-behavior:contain;
+ background:var(--paper);color:var(--text);border:1px solid var(--line);border-radius:16px;
+ box-shadow:0 8px 32px #15113924,0 2px 5px #15113911
+}
+.mention-list[hidden]{display:none}
+.mention-list button{
+ display:flex;align-items:center;gap:9px;width:100%;padding:7px 10px;border-radius:11px;
+ text-align:left;font-size:14px;min-height:44px
+}
+.mention-list button[aria-selected=true]{background:var(--accent-bg);color:var(--accent)}
+.mention-list button:hover{background:var(--hover)}
+.mention-list .avatar{flex:none}
+.mention-list b{min-width:0;font-weight:580}
+.mention-list small{margin-left:auto;font-variant-numeric:tabular-nums;font-size:12px;color:var(--muted)}
+.body-text .mention{
+ display:inline;background:var(--accent-bg);color:var(--accent);padding:1px 3px;border-radius:5px;
+ font:inherit;font-weight:590;white-space:normal;overflow-wrap:anywhere;max-width:100%;text-align:inherit
+}
+.main-chat .mine .mention{color:white;background:#ffffff29}
+.body-text .mention-self{color:#744000;background:#ffe7a4}
+:host([data-theme=night]) .body-text .mention-self,.calling .rail-chat .mention-self{color:#ffe18a;background:#5c4825}
+.body-text .mention:hover,.body-text .mention:focus-visible{text-decoration:underline;text-underline-offset:2px}
+.mention-badge{
+ flex:none;display:inline-flex;align-items:center;justify-content:center;border-radius:10px;
+ font-size:12px;font-weight:680;height:20px;padding:0 6px;background:#ffe7a4;color:#744000;
+ margin-left:auto;letter-spacing:0;line-height:1
+}
+.mention-badge+.unread{margin-left:0}
+:host([data-theme=night]) .mention-badge{background:#f5ce75;color:#543000}

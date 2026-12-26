@@ -2,6 +2,7 @@ function dispatch(button){
  const {do:a,val:v=''}=button.dataset,n=+v;
  if(popup.contains(button))closePopup();
  hideTip();
+ if(soundAction(a,v,button))return;
  if(!people[SELF].uid&&['addfriend','composeChat','newgroup','newCall','copyCode','soundSettings','alerts'].includes(a))return editIdentity();
  if(channelAction(a,v,button)||voiceAction(a,v,button)||shareAction(a,v,button)||conversationAction(a,v,button)||extraAction(a,v,button))return;
  switch(a){
@@ -16,7 +17,7 @@ function dispatch(button){
   const field=a==='theme'?'dark':a;S[field]=!S[field];saveAppearance();
   button.setAttribute('aria-checked',S[field]);$('.toggle',button)?.classList.toggle('on',S[field]);render();break;
  }
- case 'toggleChat':resetRecording();if(surfaceCall())S.callChat=!S.callChat;else S.chat=!S.chat;render({bottom:true});break;
+ case 'toggleChat':if(here()?.guest)break;resetRecording();if(surfaceCall())S.callChat=!S.callChat;else S.chat=!S.chat;render({bottom:true});break;
  case 'settings':settings();break;
  case 'soundSettings':dismiss();voiceSettings();break;
  case 'setup':editIdentity();break;
@@ -51,7 +52,9 @@ listen(root,'click',e=>{
  if(!popup.contains(e.target))closePopup();
  if(e.target===dialog){const r=dialog.getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)dismiss()}
 });
-listen(root,'dblclick',e=>{if(e.target.matches('.player>.shade,.player>.scene')||e.target.closest('.player>.scene'))toggleFull()});
+listen(root,'dblclick',e=>{
+ if(!e.button&&e.target.closest('.fr-player')&&!e.target.closest('button,input,.player-controls,.onair,.paused-overlay'))toggleFull();
+});
 dialog.addEventListener('cancel',e=>{e.preventDefault();dismiss()});
 listen(root,'paste',e=>{
  if(e.target.id!=='compose'||dialog.open||host.hidden||!e.clipboardData)return;
@@ -62,7 +65,7 @@ listen(root,'paste',e=>{
 listen(root,'input',e=>{
  const t=e.target,v=t.value;
  if(t.id==='nickname'){validateIdentity();return}
- if(voiceInput(t)||shareInput(t))return;
+ if(soundInput(t)||voiceInput(t)||shareInput(t))return;
  if(t.id==='newName')validate();
  if(t.id==='compose'){saveDraft(t);updateSend()}
  if(t.id==='query'&&['findText','newCall'].includes(S.dialog))return;
@@ -80,13 +83,21 @@ listen(root,'change',e=>{
 });
 listen(window,'keydown',e=>{
  if(host.hidden||document.querySelector('dialog[open]')||e.defaultPrevented||e.isComposing)return;
- if(e.key==='F11'||e.ctrlKey&&['Space','F10'].includes(e.code))return;
+ if(e.key==='F11'){
+  if(!dialog.open&&!e.repeat&&!e.ctrlKey&&!e.altKey&&!e.shiftKey&&!e.metaKey&&
+    (S.focus||roomOpen()&&(activeShow(stream())||surfaceCall()))){
+   e.preventDefault();e.stopPropagation();toggleFull();
+  }
+  return;
+ }
+ if(e.ctrlKey&&['Space','F10'].includes(e.code))return;
  const target=e.composedPath()[0];if(!target?.matches)return;
+ if(target.id==='compose'&&mentions.key(e,target))return;
  if((e.ctrlKey||e.metaKey)&&e.code==='KeyK'||e.code==='Space'||e.code==='KeyF')e.stopPropagation();
  if(e.key==='Escape'){
  if(dialog.open)return;
  if(!popup.hidden){closePopup();return}
- if(S.focus)toggleFull();
+ if(S.focus){e.preventDefault();e.stopPropagation();toggleFull();}
  else if(S.info){S.info=false;render()}
  else if(S.writing){resetRecording();render()}
  else if(surfaceCall()&&S.callChat){S.callChat=false;render()}
@@ -127,4 +138,4 @@ listen(window,'resize',()=>{
  hideTip();closePopup();
 });
 let compact=innerWidth<950;
-listen(window,'resize',()=>{if(compact!==(innerWidth<950)){compact=innerWidth<950;S.chat=!compact;if(compact)S.callChat=false;render({bottom:true})}});
+listen(window,'resize',()=>{if(compact!==(innerWidth<950)){compact=innerWidth<950;if(here()?.kind!=='voice'||compact)S.chat=!compact;if(compact)S.callChat=false;render({bottom:true})}});

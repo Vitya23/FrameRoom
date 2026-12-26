@@ -387,7 +387,7 @@
     $('center').append($('unlock'));
     $('watchLatency').textContent='Низкая задержка';
     clearTimeout(idle);clearTimeout(fail);clearInterval(timer);
-    if(document.fullscreenElement)document.exitFullscreen().catch(()=>{});
+    if(!projection&&document.fullscreenElement)document.exitFullscreen().catch(()=>{});
     if(document.pictureInPictureElement)document.exitPictureInPicture().catch(()=>{});
     v.srcObject=null;media=null;screen.hidden=true;relay.hidden=true;
     recovering=routePending=false;resetMeter();resolution.hidden=true;$('watchSize').textContent='';$('unlock').hidden=true;

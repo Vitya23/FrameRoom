@@ -2,6 +2,7 @@
 // The capture callback never waits for the message pump or for a DXGI flip.
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Drawing;
 using System.Globalization;
 using System.Windows.Forms;
@@ -16,6 +17,11 @@ internal sealed class PreviewBridge : IDisposable {
     readonly string home;
     bool disposed,hidden;
     Feed active;
+    internal event Action VideoDoubleClick;
+    void NotifyVideoDoubleClick(){
+        var notify=VideoDoubleClick;
+        if(notify!=null)notify();
+    }
     internal PreviewBridge(CoreWebView2 web,Form owner,Control browser,string url){
         core=web;form=owner;view=browser;home=url;
         lock(feeds)shell=this;
@@ -32,7 +38,7 @@ internal sealed class PreviewBridge : IDisposable {
     }
     sealed class Surface : Panel {
         internal Surface(){
-            SetStyle(ControlStyles.Opaque|ControlStyles.UserPaint,true);
+            SetStyle(ControlStyles.Opaque|ControlStyles.UserPaint|ControlStyles.StandardClick|ControlStyles.StandardDoubleClick,true);
             TabStop=false;Visible=false;
         }
         protected override void OnPaint(PaintEventArgs e){}
@@ -48,6 +54,8 @@ internal sealed class PreviewBridge : IDisposable {
         volatile Request requested;
         Request previous;
         Surface panel;
+        long lastMove;
+        Point lastPointer;
         internal Feed(PreviewBridge owner,string id){Owner=owner;Id=id;}
         internal void CheckStatus(){
             var r=requested;
@@ -89,12 +97,28 @@ internal sealed class PreviewBridge : IDisposable {
             if(Owner.active==this)Owner.active=null;
             if(panel!=null&&!panel.IsDisposed)panel.Hide();
         }
+        bool Interactive(){
+            return !Owner.disposed&&!Owner.hidden&&Owner.active==this&&requested!=null&&!panel.IsDisposed&&panel.Visible;
+        }
         internal void Place(Rectangle bounds,Rectangle clip){
             if(panel==null){
                 panel=new Surface();
                 Owner.form.Controls.Add(panel);
-                panel.MouseDown+=(sender,e)=>Owner.view.Focus();
+                panel.MouseMove+=(sender,e)=>{
+                    long t=Stopwatch.GetTimestamp();
+                    if(t-lastMove<=Stopwatch.Frequency/5||!Interactive())return;
+                    var point=Control.MousePosition;
+                    if(point==lastPointer)return;
+                    lastPointer=point;lastMove=t;Owner.Send(Id,"motion");
+                };
+                panel.MouseDown+=(sender,e)=>{if(Interactive()){Owner.view.Focus();Owner.Send(Id,"motion");}};
+                panel.MouseDoubleClick+=(sender,e)=>{
+                    if(e.Button!=MouseButtons.Left||!Interactive())return;
+                    Owner.NotifyVideoDoubleClick();
+                    if(Interactive())Owner.Send(Id,"fullscreen");
+                };
             }
+            lastPointer=Control.MousePosition;
             panel.Bounds=bounds;
             var old=panel.Region;panel.Region=new Region(clip);
             if(old!=null)old.Dispose();
@@ -135,19 +159,19 @@ internal sealed class PreviewBridge : IDisposable {
         Feed feed;
         lock(feeds)if(!feeds.TryGetValue(p[1],out feed)||feed.Owner!=this)return;
         if(p[2]=="hide"){feed.Hide();return;}
-        if(p[2]!="place"||p.Length!=9)return;
+        if(p[2]!="place"||(p.Length!=9&&p.Length!=10))return;
         try{
             if(!form.Visible||form.WindowState==FormWindowState.Minimized){Visibility(null,EventArgs.Empty);return;}
-            var values=new int[6];
-            for(int i=0;i<6;++i){
+            var values=new int[7];
+            for(int i=0;i<p.Length-3;++i){
                 int n;
                 if(!Int32.TryParse(p[i+3],NumberStyles.AllowLeadingSign,CultureInfo.InvariantCulture,out n)||
                     n < -32768||n>32768){feed.Hide();return;}
                 values[i]=n;
             }
-            int x=values[0],y=values[1],w=values[2],h=values[3],top=values[4],bottom=values[5];
-            if(w<2||h<2||w>16384||h>16384||top<0||bottom<0||top+bottom>=h){feed.Hide();return;}
-            var clip=Rectangle.Intersect(view.ClientRectangle,new Rectangle(x,y+top,w,h-top-bottom));
+            int x=values[0],y=values[1],w=values[2],h=values[3],top=values[4],bottom=values[5],right=values[6];
+            if(w<2||h<2||w>16384||h>16384||top<0||bottom<0||top+bottom>=h||right<0||right>=w){feed.Hide();return;}
+            var clip=Rectangle.Intersect(view.ClientRectangle,new Rectangle(x,y+top,w-right,h-top-bottom));
             if(clip.Width<=0||clip.Height<=0){feed.Hide();return;}
             clip.Offset(-x,-y);
             if(active!=null&&active!=feed)active.Hide();

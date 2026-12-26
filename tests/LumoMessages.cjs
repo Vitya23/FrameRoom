@@ -3,17 +3,18 @@
 const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
 const crypto=require('node:crypto').webcrypto;
 const read=file=>fs.readFileSync(path.join(__dirname,'../app/lumo',file+'.js'),'utf8');
-const source=['data','app','conversations','messages','messenger'].map(read).join('\n');
+const source=['data','app','conversations','messages','mentions','messenger'].map(read).join('\n');
 const create=new Function('api','indexedDB','crypto','document','window','innerWidth','root','navigator','MediaRecorder',[
  "const signal=new AbortController().signal,render=()=>{},toast=api.toast,ICONS={},ASSETS={};",
+ 'const applyStyles=()=>{},personAvatar=()=>"",soundMention=api.mention;',
  'function promote(k){const i=recent.indexOf(k);if(i>=0)recent.splice(i,1);recent.unshift(k);}',
 ].join('\n')+'\n'+source+'\n'+
- 'return {updateContacts,S,rooms,groups,uid:byUid,dm,addGroupChat,markRead,initMessages,chatOnline,destroyMessages,receiveChat,chatStore,chatAddress,chatLookup,syncGroup,updateMembersForChat,canManageGroup,recent,chatPanel,beginRecording,resetRecording,finishRecording};');
+ 'return {updateContacts,S,rooms,groups,uid:byUid,dm,addGroupChat,markRead,initMessages,chatOnline,destroyMessages,receiveChat,chatStore,chatAddress,chatLookup,syncGroup,updateMembersForChat,canManageGroup,recent,chatPanel,beginRecording,resetRecording,finishRecording,mentions,mentionBadge,people,saveDraft,extraAction};');
 const dbs=new Map(),clients=new Map(),ids=['a','b','c','d'].map(x=>x.repeat(32));
 const [a,b,c,d]=ids;
 const secrets=new Map(ids.map(id=>[id,crypto.getRandomValues(new Uint8Array(32))]));
 const contacts=new Map([[a,[b,c,d]],[b,[d,a]],[c,[a]],[d,[b,a]]]);
-const online=new Set(ids),problems=[],packets=[];
+const online=new Set(ids),problems=[],packets=[],pings=[];
 function database(id){
  const records=dbs.get(id)||new Map();dbs.set(id,records);
  const db={
@@ -40,6 +41,8 @@ class Recorder {
 }
 const doc={MediaRecorder:Recorder,addEventListener(){},hidden:false,hasFocus:()=>true,querySelector:s=>{
  if(s==='#dialog')return {open:false};
+ if(s==='#compose')return doc.activeElement;
+ if(s==='#mentionList')return doc.menu;
  if(s!=='.history'&&!s.startsWith('#m-'))return null;
  return {dataset:{},getClientRects:()=>[1],addEventListener(){},getBoundingClientRect:()=>({top:0,bottom:80})};
 }};
@@ -49,7 +52,7 @@ function refresh(id){
 }
 let dropped=false;
 async function make(id,secret=secrets.get(id)){
- const x=create({secret:async()=>secret,toast:m=>problems.push(m),send:(peer,data)=>{
+ const x=create({secret:async()=>secret,toast:m=>problems.push(m),mention:key=>pings.push([id,key]),send:(peer,data)=>{
   assert(contacts.get(id).includes(peer),'unapproved transport');
   const copy=JSON.parse(JSON.stringify(data));
   assert(JSON.stringify(copy).length<16384);
@@ -67,6 +70,95 @@ async function wait(f){
 }
 const last=(x,k)=>x.rooms[k]?.messages.at(-1);
 const post=(x,k,text,file,details)=>{x.S.room=k;return x.chatStore.post(k,text,file,details);};
+function editor(x,k){
+ x.S.room=k;
+ const menu=doc.menu={children:[],scrollTop:0,clientHeight:180,addEventListener(){},replaceChildren(){this.children=[];},
+  set innerHTML(s){
+   this.markup=s;
+   this.children=Array.from(s.matchAll(/id="(mention-\d+)"/g),([,id],n)=>({
+    id,offsetTop:n*44,offsetHeight:44,setAttribute(k,v){this[k]=v;}
+   }));
+  }};
+ const el=doc.activeElement={style:{},scrollHeight:20,value:x.S.drafts[k]||'',
+  addEventListener(name,fn){this[name]=fn;},setAttribute(k,v){this[k]=v;},removeAttribute(k){delete this[k];},
+  setRangeText(s,i,j){
+   this.value=this.value.slice(0,i)+s+this.value.slice(j);
+   this.selectionStart=this.selectionEnd=i+s.length;
+  }};
+ el.selectionStart=el.selectionEnd=el.value.length;
+ x.mentions.render(el);
+ function type(value,start=0,end=el.value.length,inputType='insertText'){
+  el.selectionStart=start;el.selectionEnd=end;el.beforeinput({inputType});
+  el.setRangeText(value,start,end);x.saveDraft(el);
+ }
+ function key(key){
+  let prevented=false;
+  const result=x.mentions.key({key,preventDefault(){prevented=true;},stopPropagation(){}},el);
+  assert.equal(result,prevented);return result;
+ }
+ return {menu,el,type,key,done(){delete doc.activeElement;delete doc.menu;return el.value;}};
+}
+async function checkMentions(A,B,C){
+ const group=A.addGroupChat('Метки',[A.uid.get(b),A.uid.get(c)]),address=A.chatAddress(group);
+ await wait(()=>B.chatLookup(address)&&C.chatLookup(address));
+ const gb=B.chatLookup(address),gc=C.chatLookup(address);
+ const whoA=B.uid.get(a),whoC=B.uid.get(c);
+ const e=editor(B,gb);
+ e.type('почта@example.org');assert(e.menu.hidden);
+ e.type('@c',0,e.el.value.length,'insertFromPaste');
+ assert(e.menu.hidden);assert(!e.key('Enter'));assert(!B.mentions.draft(gb));
+ e.type('После');e.type('@c',0,0);assert(e.key('Enter'));assert.equal(e.el.value,'@c После');
+ e.type('@');assert.equal(e.menu.children.length,2);
+ assert(e.key('Escape'));assert(e.menu.hidden);
+ e.type('@a');assert.equal(e.menu.children.length,1);assert(e.key('Tab'));
+ assert.equal(e.el.value,'@a ');
+ B.people[whoA].display=B.people[whoC].display='Оля';
+ e.type('@Ол');assert.equal(e.menu.children.length,2);assert(e.key('ArrowDown'));assert(e.key('Enter'));
+ assert.equal(e.el.value,'@Оля#cccccccc ');
+ e.type('@',e.el.value.length);B.extraAction('mention',String(whoA));
+ assert.equal(e.el.value,'@Оля#cccccccc @Оля#aaaaaaaa ');
+ e.type('',0,14);assert.equal(B.mentions.draft(gb).length,1);
+ assert.equal(B.mentions.draft(gb)[0].id,a);
+ e.type('🟢 ',0,0);assert.equal(B.mentions.draft(gb)[0].at,3);
+ e.type('!',5,6);assert(!B.mentions.draft(gb));
+ B.people[whoA].display='a';B.people[whoC].display='c';
+ e.type('  <img> 🦊 @c');assert(e.key('Enter'));
+ e.type('@',e.el.value.length);B.extraAction('mention',String(whoC));
+ assert(await post(B,gb,e.done()));
+ await wait(()=>pings.length===1);
+ const delivered=last(C,gc);
+ assert.equal(delivered.text,'<img> 🦊 @c @c');
+ assert.deepEqual(pings,[[c,b+delivered.id]]);
+ assert.equal(delivered.mentions.length,2);
+ assert.equal(C.mentionBadge(gc).includes('@1'),true);assert(!A.mentionBadge(group)&&!B.mentionBadge(gb));
+ const html=C.mentions.html(delivered);assert(html.includes('mention-self')&&html.includes('&lt;img&gt;')&&!html.includes('<img>'));
+ assert(!A.mentions.html(last(A,group)).includes('mention-self'));
+ const copy=packets.find(v=>v.to===c&&v.data.body?.id===delivered.id).data;
+ const replay=async changes=>C.receiveChat(a,{...copy,tag:C.chatStore.nonce(),body:{...copy.body,...changes}});
+ await C.receiveChat(a,copy);await replay({});
+ assert.equal(C.rooms[gc].messages.length,1);assert.equal(pings.length,1);
+ C.S.room=gc;C.markRead();assert(!C.mentionBadge(gc));
+ // A pasted name, a malformed range, an unrelated or unknown target and
+ // text addressing somebody else are normal text, never audio alerts.
+ for(const mentions of [undefined,[{at:0,n:2,id:d}],[{at:-1,n:3,id:c}],[{at:0,n:2,id:c}]]){
+  await replay({id:C.chatStore.nonce(),text:'@a',mentions});
+  assert(!last(C,gc).mentions);
+ }
+ await replay({id:C.chatStore.nonce(),at:Date.now()-600000});
+ assert(C.mentionBadge(gc));assert.equal(pings.length,1);
+ online.delete(c);refresh(a);A.chatOnline();
+ const queued=editor(B,gb);queued.type('Позже @c');queued.key('Enter');
+ assert(await post(B,gb,queued.done()));
+ await wait(()=>last(A,group)?.text==='Позже @c');
+ online.add(c);refresh(a);A.chatOnline();
+ await wait(()=>last(C,gc)?.text==='Позже @c');
+ assert.equal(pings.length,1);assert(C.mentionBadge(gc).includes('@2'));
+ const notify=editor(B,gb);notify.type('@a');notify.key('Enter');
+ assert(await post(B,gb,notify.done()));await wait(()=>pings.length===2);
+ assert.equal(pings[1][0],a);assert(A.mentionBadge(group));
+ const draft=editor(A,group);draft.type('Черновик @c');draft.key('Tab');draft.done();
+ return {group,packet:packets.find(p=>p.to===a&&p.data.body?.id===last(A,group).id).data};
+}
 async function main(){
  const A=await make(a),B=await make(b),C=await make(c),D=await make(d);
  const ab=A.dm(A.uid.get(b)),ba=B.dm(B.uid.get(a));
@@ -134,6 +226,7 @@ async function main(){
  await wait(()=>B.chatLookup(addr));
  assert(!B.canManageGroup(0));assert(await post(B,B.chatLookup(addr),'Из канала'));
  await wait(()=>last(A,'test')?.text==='Из канала');
+ const mention=await checkMentions(A,B,C);
  A.S.drafts[ab]='Секретный черновик';A.S.replies[ab]=1;A.S.pins.add(ab);A.S.activeThread=ab;
  await A.chatStore.commit();await A.destroyMessages();
  for(const row of dbs.get(a).values()){
@@ -148,11 +241,17 @@ async function main(){
  const blob=await restored.chatStore.file(restored.rooms[newKey].messages[1]);
  assert.deepEqual(Buffer.from(await blob.arrayBuffer()),bytes);
  assert(restored.chatLookup(address)&&restored.chatLookup(addr));
+ assert(restored.mentionBadge(mention.group));
+ assert.equal(restored.mentions.draft(mention.group)[0].id,c);
+ await restored.receiveChat(b,mention.packet);
+ await restored.receiveChat(b,{...mention.packet,tag:restored.chatStore.nonce()});
+ assert.equal(pings.length,2);
+ restored.S.room=mention.group;restored.markRead();assert(!restored.mentionBadge(mention.group));
  await restored.chatStore.commit();await restored.destroyMessages();
  assert.deepEqual(problems,[]);
  const old=dbs.get(a).get(a+'/catalog');
  const wrong=await make(a,secrets.get(b));
  assert.equal(problems.length,1);assert(!wrong.recent.length);assert(old===dbs.get(a).get(a+'/catalog'));
- console.log('Lumo messaging OK: 4 isolated clients, queued delivery, read, deduplication, files, synthetic voice, groups, channels, revocation and encrypted restart.');
+ console.log('Lumo messaging OK: 4 isolated clients, queued delivery, read, deduplication, files, synthetic voice, groups, channels, ID mentions, one-shot alerts, revocation and encrypted restart.');
 }
 main().catch(e=>{console.error(e);process.exitCode=1;}).finally(()=>{for(const x of clients.values())x.destroyMessages();});

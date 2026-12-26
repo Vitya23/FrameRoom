@@ -107,7 +107,15 @@ internal static class DesktopWindow {
         PlayerBridge player;
         PreviewBridge preview;
         CaptureBridge capture;
-        bool fullscreen,prompting,exiting;
+        bool fullscreen,prompting,exiting,nativeVideoFull;
+        long videoGesture;
+        void VideoGesture(){videoGesture=Stopwatch.GetTimestamp();}
+        void ExitNativeVideo(){
+            videoGesture=0;
+            if(!nativeVideoFull)return;
+            nativeVideoFull=false;
+            Fullscreen(false);
+        }
         Rectangle normalBounds;
         FormWindowState normalState;
 
@@ -277,9 +285,10 @@ internal static class DesktopWindow {
                 settings.IsPasswordAutosaveEnabled=false;
                 core.NavigationStarting+=(s,a)=>{
                     a.Cancel=a.Uri!=home;
-                    if(!a.Cancel)StopVoice();
+                    if(!a.Cancel){ExitNativeVideo();StopVoice();}
                 };
                 core.ProcessFailed+=(s,a)=>{
+                    ExitNativeVideo();
                     if(a.ProcessFailedKind==CoreWebView2ProcessFailedKind.RenderProcessExited||
                        a.ProcessFailedKind==CoreWebView2ProcessFailedKind.BrowserProcessExited)StopVoice();
                     else ReleaseTalk();
@@ -287,6 +296,8 @@ internal static class DesktopWindow {
                 capture=new CaptureBridge(core,this,home);
                 player=new PlayerBridge(core,this,view,home);
                 preview=new PreviewBridge(core,this,view,home);
+                player.VideoDoubleClick+=VideoGesture;
+                preview.VideoDoubleClick+=VideoGesture;
                 core.FrameNavigationStarting+=(s,a)=>{a.Cancel=true;};
                 core.NewWindowRequested+=(s,a)=>{
                     a.Handled=true;
@@ -321,6 +332,15 @@ internal static class DesktopWindow {
                 core.WebMessageReceived+=(s,a)=>{
                     if(exiting||a.Source!=home||core.Source!=home)return;
                     switch(a.WebMessageAsJson){
+                        // An HWND double click belongs to WinForms, not to the page.
+                        // Only accept the corresponding, recent, one-use gesture.
+                        case "\"frameroom:video-full:on\"":
+                            if(videoGesture!=0&&Stopwatch.GetTimestamp()-videoGesture<2*Stopwatch.Frequency&&
+                                !fullscreen&&Visible&&WindowState!=FormWindowState.Minimized){
+                                nativeVideoFull=true;Fullscreen(true);
+                            }
+                            videoGesture=0;break;
+                        case "\"frameroom:video-full:off\"":ExitNativeVideo();break;
                         case "\"frameroom:tray\"":BeginInvoke(new Action(()=>Request(false)));break;
                         case "\"frameroom:voice-call:on\"":
                             if(!voiceCall)RefreshAudioExclusions(null,null);
@@ -330,9 +350,12 @@ internal static class DesktopWindow {
                         case "\"frameroom:voice-ptt:off\"":talkWanted=false;UnregisterTalk();break;
                     }
                 };
-                core.ContainsFullScreenElementChanged+=(s,a)=>Fullscreen(core.ContainsFullScreenElement);
+                core.ContainsFullScreenElementChanged+=(s,a)=>{
+                    if(core.ContainsFullScreenElement)nativeVideoFull=false;
+                    Fullscreen(core.ContainsFullScreenElement||nativeVideoFull);
+                };
                 // Phone playback handles F11 at the dialog before the event bubbles here.
-                await core.AddScriptToExecuteOnDocumentCreatedAsync(@"window.frameRoomHevc=true;window.frameRoomCapture=true;window.frameRoomD3D=true;window.frameRoomPreview=true;window.frameRoomVoice=true;
+                await core.AddScriptToExecuteOnDocumentCreatedAsync(@"window.frameRoomHevc=true;window.frameRoomCapture=true;window.frameRoomD3D=true;window.frameRoomPreview=true;window.frameRoomVoice=true;window.frameRoomVideoFull=true;
                 window.addEventListener('keydown',event=>{
                     if(event.key!=='F11'||!event.isTrusted||event.defaultPrevented||event.repeat||
                         event.ctrlKey||event.altKey||event.shiftKey||event.metaKey)return;

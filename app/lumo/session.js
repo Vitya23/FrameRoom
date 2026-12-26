@@ -8,7 +8,7 @@ function applyStyles(container){
    el.style.setProperty(key,value);
  }
 }
-const appearance=['paper','dark','reduce','hideSound','defaultQuality'];
+const appearance=['paper','dark','reduce','hideSound','defaultQuality','sounds'];
 function saveAppearance(){
  api.savePreferences(Object.fromEntries(appearance.map(k=>[k,S[k]])));
 }
@@ -25,7 +25,7 @@ function switchPanel(classic){
   else document.getElementById('tabCalls').click();
   return;
  }
- if(classic)stopAudio();
+ if(classic){stopAudio();soundVoice(null);}
  suspendShare(classic);
  host.hidden=classic;oldPanel.inert=!classic;
  document.body.toggleAttribute('data-lumo',!classic);
@@ -53,6 +53,7 @@ const canRestartLumo=()=>!dialog.open&&!recording&&!posting.size&&!S.call&&!voic
 function destroy(){
  if(signal.aborted)return;
  if(window.FrameLumoCanRestart===canRestartLumo)delete window.FrameLumoCanRestart;
+ destroySounds();
  abortController.abort();layoutChanges.disconnect();
  clearInterval(clockTimer);clearTimeout(hintTimer);clearTimeout(toastTimer);
  if(dialog.open)dialog.close();
@@ -77,6 +78,6 @@ try{
  render({bottom:true});
  document.fonts.ready.then(()=>{const h=$('.history');if(h&&!signal.aborted)h.scrollTop=h.scrollHeight});
  window.FrameLumoCanRestart=canRestartLumo;
- return {update,receive:(id,b)=>b?.op==='channelPresence'?receivePresence(id,b):receiveChat(id,b),
+ return {update,showOffer,receive:(id,b)=>b?.op==='channelPresence'?receivePresence(id,b):receiveChat(id,b),
   destroy,requests,friends:()=>navigate('friends')};
 }catch(error){destroy();throw error;}

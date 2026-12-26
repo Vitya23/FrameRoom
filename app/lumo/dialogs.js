@@ -30,7 +30,7 @@ function pickList(q='',key=S.dialog){
  return friends.filter(id=>matches([people[id].display,people[id].tag],q)&&!skip.includes(id)).map(id=>personLine(id,'select',selectLine(id,S.selected.has(id)),people[id].status)).join('')||empty('Никого не нашли','Проверьте имя или попробуйте другое.');
 }
 function channelResults(q='',a='room',group=null){
- return groups.filter(g=>group==null||group===g.id).flatMap(g=>g.channels.filter(k=>matches([g.name,rooms[k].name],q)).map(k=>roomLine(k,a,a==='target'?draft.room===k:S.room===k))).join('')||empty('Каналов не нашлось','Попробуйте другое название.');
+ return groups.filter(g=>group==null||group===g.id).flatMap(g=>g.channels.filter(k=>(a!=='target'||canPresentTo(k))&&matches([g.name,rooms[k].name],q)).map(k=>roomLine(k,a,a==='target'?draft.room===k:S.room===k))).join('')||empty('Каналов не нашлось','Попробуйте другое название.');
 }
 function searchAll(q=''){
  const ps=friends.filter(i=>matches([people[i].display,people[i].tag],q));
@@ -114,7 +114,9 @@ function showProfile(id){
  const key=Object.keys(rooms).find(k=>stream(k)?.host===id);
  present('profile',id===SELF?'Мой профиль':'Профиль',`<div class="profile-view">${ava(id,88,true)}<h2>${displayName(id)}</h2><small>@${esc(people[id].tag)} · ${note(id)}</small></div>
  ${key?`<button class="profile-live" ${act('room',key)}>${icon('Radio',18)}Смотреть трансляцию ${icon('ChevronRight',16)}</button>`:''}
- <div class="profile-buttons">${id!==SELF?`<button class="btn quiet" ${act('dm',id)}>${icon('MessageSquare',17)}Написать</button><button class="btn quiet" ${act('dial',id)}>${icon('Phone',17)}Позвонить</button><button class="btn primary" ${act("video",dm(id))}>${icon("Video",17)}Видео</button>`:''}</div><div class="profile-buttons">${id===SELF?`<button class="btn quiet" ${act('settings')}>${icon('Settings',18)}Настройки</button>`:S.share?`<button class="btn primary" ${act('inviteOne',id)}>${icon('UserRoundPlus',18)}Пригласить</button>`:`<button class="btn quiet" ${act('site',id)}>${icon('Globe',18)}Показать сайт</button><button class="btn quiet" ${act('share',id)}>${icon('ScreenShare',19)}Показать экран</button>`}</div><button class="btn danger-link" ${act('removeFriend',id)}>Удалить из друзей</button>`,'','form-sheet');
+ <div class="profile-buttons"><button class="btn primary" ${act('dm',id)}>${icon('MessageSquare',17)}Написать</button>
+ ${S.share?`<button class="btn quiet" ${act('inviteOne',id)}>${icon('UserRoundPlus',18)}Пригласить на показ</button>`:''}</div>
+ <button class="btn danger-link" ${act('removeFriend',id)}>Удалить из друзей</button>`,'','form-sheet');
 }
 
 function preferenceButton(id,label,ic='Settings'){
@@ -125,10 +127,11 @@ function settings(){
  <label class="quality-choice">Качество показа <select id="defaultQuality">${qualities.slice(1).map((q,i)=>`<option value="${i+1}" ${i+1===S.defaultQuality?'selected':''}>${q}</option>`).join('')}</select></label>
  ${compactRadio('VolumeX','Начинать без звука','Звук можно включить при выборе источника',S.hideSound,'hideSound')}
  ${people[SELF].uid?`<button class="choice" ${act('soundSettings')}>${icon('Headphones',20)}<b class="grow">Голос и устройства</b>${icon('ChevronRight',16)}</button>`:''}
+ ${people[SELF].uid?`<button class="choice" ${act('uiSounds')}>${icon('Volume2',20)}<b class="grow">Звуки уведомлений</b>${icon('ChevronRight',16)}</button>`:''}
  ${preferenceButton('safeBtn','Безопасность и доступ','ShieldCheck')}
  ${preferenceButton('prefsBtn','Дополнительные настройки FrameRoom')}
  ${['updatesButton','showPhone','desktopTray'].map((id,i)=>document.getElementById(id).hidden?'':preferenceButton(id,['Обновления','Экран телефона','Свернуть в трей'][i],['RefreshCw','Monitor','Minimize'][i])).join('')}
- ${people[SELF].uid?compactRadio('Bell','Уведомления','Заявки и приглашения в звонки',api.state().alerts,'alerts'):''}
+ ${people[SELF].uid?compactRadio('Bell','Системные уведомления','Заявки и приглашения в звонки',api.state().alerts,'alerts'):''}
  <button class="choice" ${act('classic')}>${icon('MonitorPlay',20)}<b class="grow">Панель трансляций FrameRoom</b>${icon('ChevronRight',16)}</button>
  ${compactRadio('Moon','Тёмная тема','',S.dark,'theme')}
  ${compactRadio('Palette','Узор в переписке','',S.paper,'paper')}

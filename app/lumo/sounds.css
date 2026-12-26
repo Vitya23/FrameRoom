@@ -1,0 +1,20 @@
+.ui-sounds{display:grid;gap:15px}
+.ui-sounds .choice{display:flex;width:100%;min-width:0;align-items:center;gap:12px;min-height:36px}
+.ui-sounds .choice .friend-info{flex:auto;white-space:normal}
+.ui-sounds .choice b{font-size:14px;font-weight:510;white-space:normal}
+.ui-sounds .choice .toggle{flex:none}
+.ui-sounds-level{display:grid;grid-template-columns:1fr auto;gap:9px;align-items:center;padding:13px 15px;background:var(--ctrl);border-radius:13px}
+.ui-sounds-level output{color:var(--accent);font-size:14px;font-weight:580;font-variant-numeric:tabular-nums}
+.ui-sounds-level input[type=range]{grid-column:1/-1;margin:7px 0;background:linear-gradient(to right,var(--accent) var(--fraction),var(--soft) var(--fraction))}
+.ui-sounds-list{border-top:1px solid var(--outline);padding-top:10px}
+.ui-sound{display:flex;align-items:center;gap:14px;min-height:48px}
+.ui-sound .choice{flex:1 1 auto;width:auto}
+.ui-sound .ib{flex:none;background:var(--ctrl);border-radius:50%;color:var(--body)}
+.ui-sound .ib:hover:not(:disabled){color:var(--accent);background:var(--accent-bg)}
+#uiSoundHint{color:var(--muted);font-size:13px;line-height:1.45}
+@media(max-width:470px){
+ .ui-sounds .choice{gap:8px}
+ .ui-sound{gap:9px}
+ .ui-sound .choice>.icon{display:none}
+ .ui-sounds-sheet .sheet-content{padding-inline:18px}
+}

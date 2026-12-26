@@ -1,0 +1,187 @@
+// The same popup is used over the web player and native video surfaces.
+// Keep only local person numbers in the DOM and re-check the call on use.
+let participantMenu=null;
+function participantTrigger(i,source){
+ return act('participant',i)+' data-participant="'+source+'" aria-haspopup="dialog" aria-expanded="false" aria-label="'+
+  (i===SELF?'Вы':displayName(i))+' · Действия участника"';
+}
+function participantMutedIcon(i){
+ if(i===SELF)return '';
+ return '<span class="local-silence" data-muted-for="'+i+'" aria-label="Звук выключен у вас"'+
+  (voicePeer(i)?.volume===0?'':' hidden')+'>'+icon('VolumeX',15)+'</span>';
+}
+function participantContext(button){
+ return button.closest('.channel-item')?.querySelector('.channel-row .jump')?.dataset.val||
+  button.closest('.public-call')?.querySelector('[data-do=joinFriend]')?.dataset.val||'';
+}
+function participantState(m){
+ if(!m||host.hidden||signal.aborted||dialog.open||people[m.i]?.uid!==m.uid)return null;
+ const self=m.i===SELF,p=voicePeer(m.i);
+ if(m.sid&&(voiceModel?.call?.sid!==m.sid||S.call?.sid!==m.sid||!self&&p?.id!==m.uid))return null;
+ if(!m.sid&&m.source==='roster'&&!listeners(m.room).includes(m.i))return null;
+ const active=!!m.sid&&(self||p.phase==='active');
+ const relation=self?'self':api.relationship(m.uid);
+ return {p,self,active,relation,name:people[m.i].display,pin:active&&S.call.others.length>0,
+  pinned:S.spot===m.i,muted:p?.volume===0,mic:self&&S.mic,ears:self&&S.ears};
+}
+function participantButton(action,label,symbol,disabled=false){
+ return '<button type="button" class="popup-row" data-person-action="'+action+'"'+(disabled?' disabled':'')+'>'+
+  icon(symbol,17)+'<span>'+label+'</span></button>';
+}
+function participantContents(m,s){
+ const {self,relation,active,pinned,pin}=s;
+ const status=self?'Ваш профиль':({friend:'В друзьях',sent:'Заявка отправлена',incoming:'Входящая заявка',
+  blocked:'Пользователь заблокирован',declined:'Заявка отклонена'})[relation]||(active?'В разговоре':'Участник канала');
+ const button=participantButton;
+ let html='<div class="participant-heading">'+ava(m.i,42)+'<span><b class="truncate">'+displayName(m.i)+
+  '</b><small>'+status+'</small></span></div>';
+ if(active&&!self){
+  html+='<div class="participant-volume"><label for="participantVolume">'+icon('Volume2',16)+
+   'Громкость<output for="participantVolume"></output></label>'+
+   '<input id="participantVolume" type="range" min="0" max="100" aria-label="Громкость собеседника"></div>'+
+   button('mute','','VolumeX')+'<hr>';
+ }
+ if(self&&active)html+=button('mic',s.mic?'Выключить микрофон':'Включить микрофон',s.mic?'MicOff':'Mic')+
+   button('ears',s.ears?'Выключить звук разговора':'Включить звук разговора',s.ears?'HeadphoneOff':'Headphones')+
+   button('settings','Голос и устройства','Settings')+'<hr>';
+ if(pin)html+=button('pin',pinned?'Открепить':'Закрепить',pinned?'PinOff':'Pin');
+ if(relation==='friend')html+=button('message','Написать сообщение','MessageCircleMore');
+ else if(relation==='incoming')html+=button('accept','Принять заявку','UserRoundCheck');
+ else if(relation==='sent')html+=button('cancel','Отменить заявку','X');
+ else if(relation==='none'&&(!m.sid||active))html+=button('add','Добавить в друзья','UserRoundPlus');
+ html+=button('profile',self?'Мой профиль':'Посмотреть профиль','UserRound');
+ return '<section class="participant-menu" role="dialog" aria-label="Действия участника">'+html+'</section>';
+}
+function participantPosition(m){
+ const w=popup.offsetWidth,h=popup.offsetHeight;
+ const x=m.x+w+9<=innerWidth?m.x:m.x-w,y=m.y+h+9<=innerHeight?m.y:m.y-h;
+ popup.style.left=range(9,innerWidth-w-9,x)+'px';popup.style.top=range(9,innerHeight-h-9,y)+'px';
+}
+function participantGain(m,s){
+ const slider=$('#participantVolume',popup);if(!slider||!s.active||s.self)return;
+ const level=Math.round(100*(s.p.volume??1)),percent=level+'%';
+ slider.value=level;slider.style.setProperty('--fraction',percent);
+ slider.setAttribute('aria-valuetext',percent);$('output',popup).textContent=percent;
+ const mute=$('[data-person-action=mute]',popup);
+ if(mute.dataset.muted!==String(s.muted)){
+  mute.dataset.muted=s.muted;
+  mute.innerHTML=icon(s.muted?'Volume2':'VolumeX',17)+'<span>'+(s.muted?'Вернуть звук у меня':'Отключить звук у меня')+'</span>';
+ }
+ for(const el of $$('[data-muted-for="'+m.i+'"]'))el.hidden=!s.muted;
+}
+function closeParticipant(restore=false){
+ const m=participantMenu;if(!m)return;
+ participantMenu=null;
+ m.anchor?.setAttribute('aria-expanded','false');
+ if($('.participant-menu',popup)){closePopup();popup.replaceChildren();}
+ if(!restore||dialog.open||host.hidden)return;
+ if(m.list&&S.room===m.room&&participantState(m)){
+  callMembers();$('[data-voice-person="'+m.i+'"] button',dialog)?.focus({preventScroll:true});
+ }else if(m.anchor?.isConnected)m.anchor.focus({preventScroll:true});
+}
+function syncParticipantMenu(){
+ const m=participantMenu;if(!m)return;
+ const s=participantState(m);
+ if(popup.hidden||!s)return closeParticipant();
+ if(!m.list){
+  const same=b=>b.dataset.participant===m.source&&+b.dataset.val===m.i&&participantContext(b)===m.context&&b.getClientRects().length;
+  if(!m.anchor?.isConnected||!same(m.anchor))m.anchor=$$('[data-participant]',app).find(same);
+  if(!m.anchor)return closeParticipant();
+  lastPopup=m.anchor;m.anchor.setAttribute('aria-expanded','true');
+ }
+ const key=JSON.stringify([s.name,s.relation,s.active,s.pin,s.pinned,s.mic,s.ears,api.avatars.version]);
+ if(m.key!==key){
+  const focus=root.activeElement,focused=popup.contains(focus),action=focus?.dataset.personAction;
+  m.key=key;popup.innerHTML=participantContents(m,s);applyStyles(popup);
+  if(focused)(action&&$('[data-person-action="'+action+'"]',popup)||$('button',popup)).focus({preventScroll:true});
+ }
+ participantGain(m,s);participantPosition(m);
+}
+function openParticipant(button,event){
+ const i=+button.dataset.val,uid=people[i]?.uid,source=button.dataset.participant;
+ if(!uid||dialog.open&&S.dialog!=='callList')return;
+ const list=source==='members'||source==='roster',local=['tile','seated','members'].includes(source);
+ const sid=local?voiceModel?.call?.sid:'';
+ if(local&&!sid)return;
+ if(participantMenu?.anchor===button&&!popup.hidden&&event.type==='click')return closeParticipant(true);
+ const rect=button.getBoundingClientRect(),pointer=event.type!=='keydown'&&(event.detail||event.clientX||event.clientY);
+ closeParticipant();closePopup();hideTip();
+ if(list)dismiss();
+ const m=participantMenu={i,uid,source,sid,room:S.room,list,anchor:button,context:participantContext(button),
+  x:pointer?event.clientX:rect.left+rect.width/2,y:pointer?event.clientY:rect.top+rect.height/2};
+ lastPopup=button;popup.hidden=false;popup.scrollTop=0;
+ syncParticipantMenu();
+ if(participantMenu===m)$('button',popup)?.focus({preventScroll:true});
+}
+function participantAction(action){
+ const m=participantMenu,s=participantState(m);
+ if(!s||popup.hidden)return closeParticipant();
+ const {i,uid}=m;
+ if(action==='mute'&&s.active&&!s.self){
+  voiceActions.volume(uid,s.muted?s.p.restoreVolume||1:0);syncParticipantMenu();return;
+ }
+ closeParticipant();
+ if(action==='profile')return showProfile(i);
+ if(action==='pin'&&s.pin){
+  S.spot=s.pinned?null:i;
+  if(!surfaceCall())room(S.call.key);else render();
+  $('.tile[data-camera="'+i+'"]')?.focus({preventScroll:true});return;
+ }
+ if(s.self){
+  if(!s.active)return;
+  if(action==='mic')toggleMic();
+  if(action==='ears')toggleEars();
+  if(action==='settings')voiceSettings();
+  return;
+ }
+ if(action==='message'&&s.relation==='friend'){room(dm(i));$('#compose')?.focus();}
+ if(action==='accept'&&s.relation==='incoming'){api.accept(uid);toast('Теперь вы друзья');}
+ if(action==='cancel'&&s.relation==='sent'){api.reject(uid);toast('Заявка отменена');}
+ if(action==='add'&&s.relation==='none'&&(!m.sid||s.active)){
+  toast(api.requestParticipant(uid,people[i])?'Заявка в друзья отправлена':'Не удалось отправить заявку');
+ }
+}
+listen(root,'click',e=>{
+ const button=e.target.closest('[data-do]');
+ if(button?.dataset.participant){
+  e.preventDefault();e.stopPropagation();openParticipant(button,e);return;
+ }
+ const action=e.target.closest('[data-person-action]');
+ if(action&&popup.contains(action)){e.stopPropagation();participantAction(action.dataset.personAction);}
+},true);
+listen(root,'contextmenu',e=>{
+ const button=e.target.closest('[data-participant]');
+ if(button){e.preventDefault();e.stopPropagation();openParticipant(button,e);}
+},true);
+listen(root,'input',e=>{
+ if(e.target.matches('[data-gain]')){
+  const i=+e.target.dataset.gain;
+  queueMicrotask(()=>{for(const el of $$('[data-muted-for="'+i+'"]'))el.hidden=voicePeer(i)?.volume!==0;});
+ }
+ if(e.target.id!=='participantVolume')return;
+ const m=participantMenu,s=participantState(m);
+ if(!s?.active||s.self||popup.hidden)return closeParticipant();
+ voiceActions.volume(m.uid,+e.target.value/100);syncParticipantMenu();
+});
+listen(window,'keydown',e=>{
+ if(host.hidden||e.defaultPrevented||e.isComposing)return;
+ const target=e.composedPath()[0],button=target?.closest?.('[data-participant]');
+ if(button&&(e.key==='ContextMenu'||e.shiftKey&&e.key==='F10')){
+  e.preventDefault();e.stopPropagation();openParticipant(button,e);return;
+ }
+ if(!participantMenu||popup.hidden||!popup.contains(target))return;
+ if(e.key==='Escape'){e.preventDefault();e.stopPropagation();closeParticipant(true);return;}
+ const tab=e.key==='Tab',next=e.key==='ArrowDown',prev=e.key==='ArrowUp';
+ if(tab||!target.matches('input')&&(next||prev||e.key==='Home'||e.key==='End')){
+  const items=$$('button:enabled,input:enabled',popup),n=items.length;
+  const index=e.key==='Home'?0:e.key==='End'?n-1:(items.indexOf(target)+(prev||tab&&e.shiftKey?-1:1)+n)%n;
+  e.preventDefault();e.stopPropagation();items[index]?.focus();
+ }
+},true);
+const participantObserver=new MutationObserver(()=>{
+ if(participantMenu&&(popup.hidden||!$('.participant-menu',popup)||host.hidden))closeParticipant();
+});
+participantObserver.observe(popup,{attributes:true,attributeFilter:['hidden'],childList:true});
+participantObserver.observe(host,{attributes:true,attributeFilter:['hidden']});
+signal.addEventListener('abort',()=>participantObserver.disconnect(),{once:true});
+listen(window,'blur',()=>closeParticipant());

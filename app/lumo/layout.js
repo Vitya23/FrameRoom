@@ -3,7 +3,7 @@ const roomOpen=()=>S.view==='room';
 const section=()=>roomOpen()?isPrivate()?'chats':'channels':S.view;
 const surfaceCall=()=>roomOpen()&&inCall()&&!S.miniCall;
 const hasSideChat=()=>roomOpen()&&(surfaceCall()||!!stream()||['voice','stream'].includes(here().kind));
-const mediaChat=()=>surfaceCall()?S.callChat:S.chat;
+const mediaChat=()=>!here()?.guest&&(surfaceCall()?S.callChat:S.chat);
 const railAct=()=>S.call&&!surfaceCall();
 const groupPictures={
  circle:`<rect width="64" height="64" fill="#7960F7"/><circle cx="39" cy="25" r="13" fill="#ffcc8a"/><path d="M-4 48 21 21 31 33 39 27 67 51V65H-4Z" fill="#e6dbff"/><path d="M-1 46 20 30 25 32 32 41 39 34 47 41 50 38 65 49V64H0Z" fill="#aa95ff"/><path d="M-4 38Q10 32 27 45Q36 50 48 46L66 41 66 67-4 67Z" fill="#3f2b9c"/><path d="M2 54Q22 48 33 53Q51 61 66 54V66H0Z" fill="#5846c8"/><path d="m12 18 4 1 4-3m2-5 3 1 3-2" stroke="white" fill="none" stroke-width="2" stroke-linecap="round"/>`,
@@ -18,11 +18,15 @@ function threadImage(k,size=44){
  return groupMark(r.g??(r.people.length%4),size)
 }
 function promote(key){const i=recent.indexOf(key);if(i>=0)recent.splice(i,1);recent.unshift(key)}
-function room(key,mini=false){
+function room(key,mini=false,openChat=false){
  if(!rooms[key])return;const same=roomOpen()&&S.room===key;dismiss();resetRecording();
  S.room=key;S.view='room';S.info=false;S.focus=false;S.drawer=false;S.paused=false;S.pip=false;S.miniCall=mini;
  if(!same||S.miniCall||surfaceCall())stopAudio();if(!same)S.chat=innerWidth>=950;
  const r=here();
+ if(r.kind==='voice'){
+  if(!same)S.chat=false;
+  if(openChat){if(inCall(key))S.callChat=true;else S.chat=true;}
+ }
  if(r.guest){S.chat=false;S.callChat=false;}
  else if(r.g!=null){S.expanded.add(r.g);S.lastChannel=key}
  else{S.activeThread=key;if(!recent.includes(key))promote(key);if(S.folder==='new'||S.folder==='group'&&r.kind!=='group'||S.folder==='direct'&&r.kind!=='direct')S.folder='all'}
@@ -39,11 +43,12 @@ function statusIcon(m){
  return icon(m.failed?'RotateCw':delivered?'CheckCheck':m.sent?'Check':'Clock3',15);
 }
 function navigation(){
- const n=section(),hasNew=Object.values(S.unread).some(a=>a);
+ const n=section(),hasNew=recent.some(k=>S.unread[k]);
+ const channelNews=n!=='channels'&&groups.some(g=>g.channels.some(k=>S.unread[k]));
  return `<nav class="rail" aria-label="Основное меню FrameRoom">
  <button class="logotype" ${act('navigate','chats')} aria-label="FrameRoom · Мои чаты"><img src="${ASSETS.lumo}" width="39" alt="FrameRoom"></button>
- <div class="navlist">${Object.entries(modulesInfo).map(([key,[title,sym]])=>`<button class="rail-link ${key===n&&!surfaceCall()?'on':''}" ${act('navigate',key)} ${key===n?'aria-current="page"':''}>${icon(sym,23)}<span>${title}</span>${(key==='chats'&&hasNew&&n!=='chats'||key==='friends'&&S.invitations.some(i=>people[i].state==='incoming')||key==='channels'&&api.state().offers.length>0)?'<i></i>':''}</button>`).join('')}</div>
- ${S.call?`<button class="rail-link current-session" ${act('room',S.call.key,'Текущий разговор')}>${levels()}<span>Звонок</span></button>`:''}
+ <div class="navlist">${Object.entries(modulesInfo).map(([key,[title,sym]])=>`<button class="rail-link ${key===n&&(!surfaceCall()||here().g!=null)?'on':''}" ${act('navigate',key)} ${key===n?'aria-current="page"':''}>${icon(sym,23)}<span>${title}</span>${(key==='chats'&&hasNew&&n!=='chats'||key==='friends'&&S.invitations.some(i=>people[i].state==='incoming')||key==='channels'&&(channelNews||api.state().offers.length>0))?'<i></i>':''}</button>`).join('')}</div>
+ ${S.call&&privateCallRoom(rooms[S.call.key])?`<button class="rail-link current-session" ${act('room',S.call.key,'Текущий разговор')}>${levels()}<span>Звонок</span></button>`:''}
  <span class="grow"></span>
  ${ib('theme',S.dark?'Sun':'Moon',S.dark?'Светлая тема':'Тёмная тема','','rail-tool',21)}
  ${ib('settings','Settings','Настройки','','rail-tool',22)}
@@ -61,7 +66,7 @@ function threadRows(){
   return `<button class="thread-row ${selected?'active':''}" ${act('room',k)} ${selected?'aria-current="true"':''}>
   ${threadImage(k,48)}<span class="thread-text">
   <span class="thread-top"><b class="truncate">${esc(r.name)}</b>${pin?icon('Pin',13):''}<span class="grow"></span>${mine&&!unread?statusIcon(m):''}<time>${esc(m?.time)}</time></span>
-  <span class="thread-last"><span class="truncate">${prev}</span>${unread?`<span class="unread">${unread}</span>`:''}</span></span></button>`
+  <span class="thread-last"><span class="truncate">${prev}</span>${mentionBadge(k)}${unread?`<span class="unread">${unread}</span>`:''}</span></span></button>`
  }).join('')||(recent.length?empty('Всё прочитано','Пока нет новых сообщений.'):empty('Пока нет чатов','Здесь появятся ваши беседы.'))
 }
 function threadSidebar(){
@@ -74,9 +79,9 @@ function channelSidebar(){
  return `<div class="side-head"><button ${act('navigate','channels')}><h1>Каналы</h1></button>${ib('newgroup','Plus','Создать группу','','new-button',21)}</div>${finder()}
  <div class="side-scroll scroll channels-tree"><button class="jump overview ${S.view==='channels'?'active':''}" ${act('navigate','channels')}>${icon('Radio',20)} Обзор каналов</button>
  ${friendsDirectory(true)}${groups.map(g=>{
-  const open=S.expanded.has(g.id);
-  return `<section class="group-block"><button class="group-title" ${act('expand',g.id)} aria-expanded="${open}">${groupMark(g.id,33)}<b class="truncate">${esc(g.name)}</b><span class="grow"></span>${icon(open?'ChevronDown':'ChevronRight',17)}</button>
-  ${open?`<div class="group-indent">${g.channels.map(k=>channelRow(k,true)).join('')}${canManageGroup(g.id)?`<button class="jump add-channel" ${act('newchannel',g.id)}>${icon('Plus',17)}Новый канал</button>`:''}
+  const open=S.expanded.has(g.id),unread=open?0:g.channels.reduce((total,k)=>total+(S.unread[k]||0),0);
+  return `<section class="group-block"><button class="group-title" ${act('expand',g.id)} aria-expanded="${open}">${groupMark(g.id,33)}<b class="truncate">${esc(g.name)}</b><span class="grow"></span>${unread?`<span class="unread">${unread}</span>`:''}${icon(open?'ChevronDown':'ChevronRight',17)}</button>
+  ${open?`<div class="group-indent">${channelSections(g,true)}${canManageGroup(g.id)?`<button class="jump add-channel" ${act('newchannel',g.id)}>${icon('Plus',17)}Новый канал</button>`:''}
   </div>`:''}</section>`
  }).join('')}</div>`
 }
@@ -94,7 +99,7 @@ function topbar(){
  return `<header class="topbar">
  ${ib('collapse','PanelLeftOpen','Открыть список','','open-side')}
  ${contactHeading()}<span class="grow"></span>
- ${inCall()?'':r.kind!=='voice'&&r.kind!=='stream'?dialTools(S.room):''}
+ ${privateCallRoom(r)&&!S.call?dialTools(S.room):''}
  ${split?ib('toggleChat','MessageCircleMore',S.chat?'Скрыть чат':'Открыть чат','','show-chat '+(S.chat?'selected':''),21):''}
  <i class="vert"></i>${ib('findText','Search','Поиск в переписке','','find-action',21)}
  ${ib('more','Ellipsis','Действия с беседой','','menu-action',23)}
@@ -103,7 +108,9 @@ function topbar(){
 function sessionStrip(){
  const call=railAct(),share=S.share&&(!roomOpen()||S.share.room!==S.room);
  if(!call&&!share)return '';
- return `<div class="session-strip">${call?`<button class="back-call" ${act('room',S.call.key)}>${levels()}<b class="truncate">${esc(rooms[S.call.key].name)}</b><time data-start="${S.call.start}">${formatTime(S.call.start)}</time></button>${compactButtons()}`:''}
+ const channel=call&&rooms[S.call.key]?.kind==='voice';
+ const label=call?'<b class="truncate">'+esc(rooms[S.call.key].name)+'</b>':'';
+ return `<div class="session-strip ${channel&&!share?'channel-session':''}">${call?`<button class="back-call" ${act('room',S.call.key,'Вернуться в разговор')}>${levels()}${channel?`<span class="session-context"><small>${S.call.connected?'Голос подключён':'Подключение…'}</small>${label}</span>`:label}<time data-start="${S.call.start}">${formatTime(S.call.start)}</time></button>${compactButtons()}`:''}
  ${share?`<button class="back-call" ${act('room',S.share.room)}>${icon('ScreenShare',18)}<b class="truncate">${S.share.paused?'Пауза':'Ваш показ'} · ${esc(rooms[S.share.room].name)}</b></button>${ib('stop','CircleStop','Остановить показ','','red')}`:''}</div>`;
 }
 function stage(){
@@ -121,7 +128,7 @@ function render(opts={}){
  const typing=root.activeElement?.id==='compose',caret=typing?$('#compose').selectionStart:0;
  const anchor=!popup.hidden&&!opts.top&&lastPopup?.dataset;
  if(!anchor)closePopup();hideTip();
- const inside=roomOpen(),side=!surfaceCall()&&['chats','channels'].includes(section()),call=surfaceCall();
+ const inside=roomOpen(),call=surfaceCall(),side=call?here().g!=null&&!S.focus:['chats','channels'].includes(section());
  document.title='FrameRoom — '+(inside?here().name:modulesInfo[S.view][0]);
  host.dataset.theme=S.dark?'night':'day';
  app.className=[side?'two':'one',S.drawer?'drawer':'',S.focus?'focus':'',S.reduce?'reduced':'',hasSideChat()&&mediaChat()?'with-chat':'',call?'calling':'',S.paper?'pattern':''].join(' ');
@@ -131,10 +138,12 @@ function render(opts={}){
  if(opts.reveal) $('.thread-row.active,.channel.active')?.scrollIntoView({block:'nearest'});
  const area=$('#compose'),h=$('.history');
  if(area){saveDraft(area);updateSend();if(typing&&!opts.top){area.focus({preventScroll:true});area.setSelectionRange(caret,caret)}}
+ mentions.render(area);
  if(h)h.scrollTop=opts.bottom||atBottom?h.scrollHeight:past;
  refreshAudio();renderShare();renderVoice();applyStyles(root);if(people[SELF]?.uid)markRead();
  if(anchor){
   lastPopup=$$('[data-do]',app).find(b=>b.dataset.do===anchor.do&&b.dataset.val===anchor.val&&b.getClientRects().length);
   if(lastPopup)position(popup,lastPopup);else closePopup();
  }
+ syncParticipantMenu();
 }

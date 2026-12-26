@@ -105,6 +105,8 @@ web.addEventListener('message',({data})=>{
   }
   const s=active;
   if(!s)return;
+  if(projection&&data==='fr-preview '+s.id+' motion')return projection.motion();
+  if(projection&&data==='fr-preview '+s.id+' fullscreen')return projection.fullscreen();
   if(data==='fr-preview '+s.id+' error')return fail(s);
   if(data!=='fr-preview '+s.id+' ready')return;
   layout();
