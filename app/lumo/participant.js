@@ -8,7 +8,7 @@ function participantTrigger(i,source){
 function participantMutedIcon(i){
  if(i===SELF)return '';
  return '<span class="local-silence" data-muted-for="'+i+'" aria-label="Звук выключен у вас"'+
-  (voicePeer(i)?.volume===0?'':' hidden')+'>'+icon('VolumeX',15)+'</span>';
+  ((voicePeer(i)||voiceActions?.playback?.(people[i]?.uid))?.volume===0?'':' hidden')+'>'+icon('VolumeX',15)+'</span>';
 }
 function participantContext(button){
  return button.closest('.channel-item')?.querySelector('.channel-row .jump')?.dataset.val||
@@ -20,9 +20,12 @@ function participantState(m){
  if(m.sid&&(voiceModel?.call?.sid!==m.sid||S.call?.sid!==m.sid||!self&&p?.id!==m.uid))return null;
  if(!m.sid&&m.source==='roster'&&!listeners(m.room).includes(m.i))return null;
  const active=!!m.sid&&(self||p.phase==='active');
+ const mix=self?null:active?p:!m.sid&&!p?voiceActions?.playback?.(m.uid):null;
+ const kick=active&&!self&&voiceModel.call.channel&&voiceModel.call.owner?p.kickToken:0;
+ if(m.pendingKick&&m.pendingKick!==kick)return null;
  const relation=self?'self':api.relationship(m.uid);
- return {p,self,active,relation,name:people[m.i].display,pin:active&&S.call.others.length>0,
-  pinned:S.spot===m.i,muted:p?.volume===0,mic:self&&S.mic,ears:self&&S.ears};
+ return {mix,kick,self,active,relation,name:people[m.i].display,pin:active&&S.call.others.length>0,
+  pinned:S.spot===m.i,muted:mix?.volume===0,mic:self&&S.mic,ears:self&&S.ears};
 }
 function participantButton(action,label,symbol,disabled=false){
  return '<button type="button" class="popup-row" data-person-action="'+action+'"'+(disabled?' disabled':'')+'>'+
@@ -35,10 +38,15 @@ function participantContents(m,s){
  const button=participantButton;
  let html='<div class="participant-heading">'+ava(m.i,42)+'<span><b class="truncate">'+displayName(m.i)+
   '</b><small>'+status+'</small></span></div>';
- if(active&&!self){
+ if(m.pendingKick)return '<section class="participant-menu" role="alertdialog" aria-label="Отключить от канала?" aria-describedby="kickInfo">'+html+
+  '<div class="participant-confirm" id="kickInfo"><b>Отключить от канала?</b><p>Участник выйдет из разговора и сможет вернуться. Доступ к группе не изменится.</p></div>'+
+  button('cancelKick','Отмена','X')+button('confirmKick','Отключить','PhoneOff')+'</section>';
+ if(s.mix){
   html+='<div class="participant-volume"><label for="participantVolume">'+icon('Volume2',16)+
    'Громкость<output for="participantVolume"></output></label>'+
-   '<input id="participantVolume" type="range" min="0" max="100" aria-label="Громкость собеседника"></div>'+
+   '<button type="button" class="reset-level" data-person-action="resetLevel" aria-label="Вернуть громкость 100%" title="Вернуть громкость 100%">Сброс</button>'+
+   '<input id="participantVolume" type="range" min="0" max="200" aria-label="Громкость собеседника"></div>'+
+   (active?'':'<div class="participant-note">Громкость при входе в разговор</div>')+
    button('mute','','VolumeX')+'<hr>';
  }
  if(self&&active)html+=button('mic',s.mic?'Выключить микрофон':'Включить микрофон',s.mic?'MicOff':'Mic')+
@@ -50,17 +58,20 @@ function participantContents(m,s){
  else if(relation==='sent')html+=button('cancel','Отменить заявку','X');
  else if(relation==='none'&&(!m.sid||active))html+=button('add','Добавить в друзья','UserRoundPlus');
  html+=button('profile',self?'Мой профиль':'Посмотреть профиль','UserRound');
+ if(s.kick)html+='<hr>'+button('kick','Отключить от канала','LogOut');
  return '<section class="participant-menu" role="dialog" aria-label="Действия участника">'+html+'</section>';
 }
 function participantPosition(m){
  const w=popup.offsetWidth,h=popup.offsetHeight;
- const x=m.x+w+9<=innerWidth?m.x:m.x-w,y=m.y+h+9<=innerHeight?m.y:m.y-h;
+ const edge=m.sidebar&&m.anchor?.getBoundingClientRect().right;
+ const x=edge&&edge+w+17<=innerWidth?edge+8:m.x+w+9<=innerWidth?m.x:m.x-w;
+ const y=m.y+h+9<=innerHeight?m.y:m.y-h;
  popup.style.left=range(9,innerWidth-w-9,x)+'px';popup.style.top=range(9,innerHeight-h-9,y)+'px';
 }
 function participantGain(m,s){
- const slider=$('#participantVolume',popup);if(!slider||!s.active||s.self)return;
- const level=Math.round(100*(s.p.volume??1)),percent=level+'%';
- slider.value=level;slider.style.setProperty('--fraction',percent);
+ const slider=$('#participantVolume',popup);if(!slider||!s.mix)return;
+ const level=Math.round(100*(s.mix.volume??1)),percent=level+'%';
+ slider.value=level;slider.style.setProperty('--fraction',level/2+'%');
  slider.setAttribute('aria-valuetext',percent);$('output',popup).textContent=percent;
  const mute=$('[data-person-action=mute]',popup);
  if(mute.dataset.muted!==String(s.muted)){
@@ -84,16 +95,16 @@ function syncParticipantMenu(){
  const s=participantState(m);
  if(popup.hidden||!s)return closeParticipant();
  if(!m.list){
-  const same=b=>b.dataset.participant===m.source&&+b.dataset.val===m.i&&participantContext(b)===m.context&&b.getClientRects().length;
+  const same=b=>!!b.closest('.sidebar')===m.sidebar&&b.dataset.participant===m.source&&+b.dataset.val===m.i&&participantContext(b)===m.context&&b.getClientRects().length;
   if(!m.anchor?.isConnected||!same(m.anchor))m.anchor=$$('[data-participant]',app).find(same);
   if(!m.anchor)return closeParticipant();
   lastPopup=m.anchor;m.anchor.setAttribute('aria-expanded','true');
  }
- const key=JSON.stringify([s.name,s.relation,s.active,s.pin,s.pinned,s.mic,s.ears,api.avatars.version]);
+ const key=JSON.stringify([s.name,s.relation,s.active,!!s.mix,s.kick,m.pendingKick,s.pin,s.pinned,s.mic,s.ears,api.avatars.version]);
  if(m.key!==key){
   const focus=root.activeElement,focused=popup.contains(focus),action=focus?.dataset.personAction;
   m.key=key;popup.innerHTML=participantContents(m,s);applyStyles(popup);
-  if(focused)(action&&$('[data-person-action="'+action+'"]',popup)||$('button',popup)).focus({preventScroll:true});
+  if(focused)(action&&$('[data-person-action="'+action+'"]',popup)||$('#participantVolume',popup)||$('button',popup))?.focus({preventScroll:true});
  }
  participantGain(m,s);participantPosition(m);
 }
@@ -108,18 +119,35 @@ function openParticipant(button,event){
  closeParticipant();closePopup();hideTip();
  if(list)dismiss();
  const m=participantMenu={i,uid,source,sid,room:S.room,list,anchor:button,context:participantContext(button),
+  sidebar:!!button.closest('.sidebar'),scrollTop:button.closest('.scroll')?.scrollTop,
   x:pointer?event.clientX:rect.left+rect.width/2,y:pointer?event.clientY:rect.top+rect.height/2};
  lastPopup=button;popup.hidden=false;popup.scrollTop=0;
  syncParticipantMenu();
- if(participantMenu===m)$('button',popup)?.focus({preventScroll:true});
+ if(participantMenu===m)($('#participantVolume',popup)||$('button',popup))?.focus({preventScroll:true});
+}
+function setParticipantLevel(m,s,v){
+ if(s.active)voiceActions.volume(m.uid,v);
+ else voiceActions.presetVolume(m.uid,v);
+ syncParticipantMenu();
 }
 function participantAction(action){
  const m=participantMenu,s=participantState(m);
  if(!s||popup.hidden)return closeParticipant();
  const {i,uid}=m;
- if(action==='mute'&&s.active&&!s.self){
-  voiceActions.volume(uid,s.muted?s.p.restoreVolume||1:0);syncParticipantMenu();return;
+ if(action==='kick'&&s.kick){
+  m.pendingKick=s.kick;syncParticipantMenu();
+  $('[data-person-action=cancelKick]',popup)?.focus();return;
  }
+ if(action==='cancelKick'){
+  m.pendingKick=0;syncParticipantMenu();
+  $('[data-person-action=kick]',popup)?.focus();return;
+ }
+ if(action==='confirmKick'&&m.pendingKick&&m.pendingKick===s.kick){
+  closeParticipant();
+  toast(voiceActions.kick(uid,m.sid,m.pendingKick)?'Участник отключён от канала':'Состав разговора изменился');return;
+ }
+ if(action==='resetLevel'&&s.mix)return setParticipantLevel(m,s,1);
+ if(action==='mute'&&s.mix)return setParticipantLevel(m,s,s.muted?s.mix.restoreVolume||1:0);
  closeParticipant();
  if(action==='profile')return showProfile(i);
  if(action==='pin'&&s.pin){
@@ -160,8 +188,8 @@ listen(root,'input',e=>{
  }
  if(e.target.id!=='participantVolume')return;
  const m=participantMenu,s=participantState(m);
- if(!s?.active||s.self||popup.hidden)return closeParticipant();
- voiceActions.volume(m.uid,+e.target.value/100);syncParticipantMenu();
+ if(!s?.mix||popup.hidden)return closeParticipant();
+ setParticipantLevel(m,s,+e.target.value/100);
 });
 listen(window,'keydown',e=>{
  if(host.hidden||e.defaultPrevented||e.isComposing)return;

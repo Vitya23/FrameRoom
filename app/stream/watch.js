@@ -103,7 +103,7 @@
       }
       $('watchLatency').textContent='Буфер '+s.delay+' мс';
     };
-    player=new FrameNativePlayer(session.sink,{changed,motion:controls,fullscreen:()=>$('full').click(),
+    player=new FrameNativePlayer(session.sink,{changed,motion:()=>projection?projection.motion():controls(),fullscreen:()=>$('full').click(),
       resume:()=>{watchStartup();if(!stopped&&!paused)session.keyframe();},
       failed:()=>{updateButton();engine.title='Direct3D 11 недоступен. Повторить попытку';session.keyframe();}});
     player.enabled=allowNative;
@@ -375,7 +375,9 @@
   window.setRoomCount=n=>{$('watchCount').textContent=String(n);};
   function note(msg){$('notice').hidden=!msg;$('notice').textContent=msg;}
   function controls(){
-    projection?.motion();
+    // In Lumo only pointer and keyboard activity should wake the HUD.
+    // Stream status updates also reach controls() and are not input.
+    if(projection){resize();return;}
     screen.classList.remove('quiet');clearTimeout(idle);
     resize();
     idle=setTimeout(()=>{if(playing&&!paused&&!stopped&&$('unlock').hidden&&!$('hud').querySelector(':hover')){screen.classList.add('quiet');resize();}},2450);

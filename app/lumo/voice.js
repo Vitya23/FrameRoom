@@ -2,7 +2,7 @@
 // of the chat model, its history and the DOM used for screen sharing.
 let voiceModel=null,voiceActions=null,voiceIntent=null,voicePreview=null,voiceSwitch=null;
 let voiceRenderPending=false,voiceClosing=false,voiceAudience='',voiceRoster='',voiceOptions=null;
-let voiceDialList=null,voiceDeclined='',voiceIncomingKey='',voiceDestroyed=false;
+let voiceDialList=null,voiceDeclined='',voiceForwarded='',voiceIncomingKey='',voiceDestroyed=false;
 const voiceFeeds=new Map(),voicePeers=new Map();
 const inCall=(k=S.room)=>!!S.call&&S.call.key===k;
 const privateCallRoom=r=>r?.kind==='direct'||r?.kind==='group';
@@ -34,7 +34,7 @@ function callMembers(){
  const rows=members.map(i=>{
   const p=voicePeer(i),level=Math.round(100*(p?.volume??1));
   const gain=active&&i!==SELF&&p?.phase==='active'
-   ?`<label class="member-volume">${icon('Volume2',17)}<input type="range" data-gain="${i}" min="0" max="100" value="${level}" aria-label="Громкость · ${nameOf(i)}" style="--fraction:${level}%"><output>${level}%</output></label>`:'';
+   ?`<label class="member-volume">${icon('Volume2',17)}<input type="range" data-gain="${i}" min="0" max="200" value="${level}" aria-label="Громкость · ${nameOf(i)}" style="--fraction:${level/2}%"><output>${level}%</output></label>`:'';
   return `<div class="listline voice-person" data-voice-person="${i}">
     <button class="participant-identity" ${participantTrigger(i,active?'members':'roster')}>${ava(i,40)}
     <span class="friend-info"><b class="truncate">${i===SELF?'Вы':displayName(i)}</b><small>${active?voiceMemberStatus(i):'В разговоре'}</small></span></button>${gain}</div>`;
@@ -63,11 +63,12 @@ function videoGrid(small=false){
 function callHeading(){
  const r=here();
  return `<header class="call-heading">
- ${r.g!=null?ib('collapse','PanelLeftOpen','Открыть список каналов','','open-side',20):''}
- ${ib('minCall','ChevronDown',r.kind==='voice'?'Свернуть канал':'Свернуть звонок','','',23)}
- <button class="call-context" ${act('callList')}><b class="truncate">${esc(r.name)}</b><span><i></i>${S.call.connected?`<time data-start="${S.call.start}">${formatTime(S.call.start)}</time>`:'Подключение…'}</span></button><span class="grow"></span>
+ ${r.g!=null||S.call.channel?ib('collapse','PanelLeftOpen','Открыть список каналов','','open-side',20):''}
+ ${ib('minCall','ChevronDown',S.call.channel?'Свернуть канал':'Свернуть звонок','','',23)}
+ <button class="call-context" ${act('callList')}><b class="truncate">${r.kind==='direct'&&S.call.others.length>1?'Групповой звонок':esc(r.name)}</b><span><i></i>${S.call.connected?`<time data-start="${S.call.start}">${formatTime(S.call.start)}</time>`:'Подключение…'}</span></button><span class="grow"></span>
  <button ${act('callList','','Участники разговора')} class="party">${icon('UsersRound',18)} ${1+S.call.others.filter(i=>voicePeer(i)?.phase==='active').length}</button>
  ${!activeShow(stream())&&listeners().length>1?ib('layout',S.spot!=null?'Grid2X2':'LayoutPanelTop',S.spot!=null?'Показать сетку':'Выделить участника') :''}
+ ${channelAlertButton(S.room)}
  ${ib('voicePrivacy','Shield','Защита звонка')}
  ${ib('voiceSettings','Settings','Настройки звонка')}
  ${ib('focus',S.focus?'Minimize':'Maximize',S.focus?'Вернуть размер':'На весь экран (F)')}
@@ -96,6 +97,17 @@ function callDock(){
  ${dockKey('leave','PhoneOff',here().kind==='voice'?'Выйти':'Завершить','Выйти из разговора','danger')}
  </div></div>`
 }
+function waitingCall(){
+ const ring=voiceModel?.incoming;
+ if(!ring?.waiting||!S.call)return '';
+ const label=S.call.channel?'Пригласить в канал':'Подключить к разговору';
+ return `<aside class="call-waiting" role="alert" aria-label="Входящий звонок">
+  ${ava(personIndex(ring),40)}<span><b class="truncate">${esc(ring.name)}</b>
+   <small>${ring.video?'Входящий видеозвонок':'Входящий звонок'}</small></span>
+  <button class="btn primary" ${act('connectCaller',ring.sid)}>${icon('UserRoundPlus',17)}${label}</button>
+  ${ib('declineCaller','PhoneOff','Отклонить',ring.sid,'reject-caller',19)}
+ </aside>`;
+}
 function callRoom(){
  const live=stream(),playing=activeShow(live),waiting=live&&shareState.grant===live.id;
  // An invitation should not replace the participants before the viewer joins.
@@ -104,7 +116,9 @@ function callRoom(){
   ${waiting?`<button class="btn quiet" ${act('cancelWatch')}>Отменить</button>`:
    `<button class="btn primary" ${act('watchShare',live.id)}>Смотреть</button>${live.invite?ib('declineShare','X','Отклонить показ',live.id):''}`}
  </div>`:'';
- return `<div class="call-body ${playing?'on-air':''}">${playing?`<div class="shared-frame"><div class="stage-media">${player()}</div></div>${videoGrid(true)}`:offer+videoGrid()}</div>${callDock()}`
+ const selector=screenSelector();
+ return `<div class="call-body ${playing?'on-air':''}">${selector}${playing?`<div class="shared-frame"><div class="stage-media">${player()}</div></div>${videoGrid(true)}`:
+  (selector?'':offer)+videoGrid()}</div>${callDock()}`
 }
 function lobby(){
  const entry=findChannel(S.room),list=rosterFor(S.room,entry),n=entry?.count||0,full=n>=6;
@@ -117,7 +131,7 @@ function lobby(){
 }
 function sharedStage(){
  const live=stream(),own=live.host===SELF,voice=here().kind==='voice';
- return `<div class="shared-wrap scroll"><div class="shared-box"><div class="stage-media">${player()}</div>${streamInfo()}
+ return `<div class="shared-wrap scroll"><div class="shared-box">${screenSelector()}<div class="stage-media">${player()}</div>${streamInfo()}
  <div class="shared-controls">${voice?`<button class="identity" ${act('callList')}><span class="avatar-stack">${listeners().slice(0,4).map(id=>ava(id,32)).join('')}</span>${voiceOpenChannel(S.room)?.count||0} в разговоре</button>`:''}
  <span class="grow"></span>${own?`<button class="btn halt" ${act('stop')}>${icon('ScreenShareOff',18)}Остановить показ</button>`:''}
  ${voice?`<button class="btn primary" ${act('join',S.room)}>${icon('Headphones',18)}Войти в разговор</button>${ib('video','Video','Войти с видео',S.room,'lobby-video')}`:''}</div></div></div>`
@@ -189,9 +203,9 @@ function previewContent(){
  if(!p||!rooms[p.key])return;
  const {key,incoming,mic,stream,loading}=p,r=rooms[key],channel=r.kind==='voice',current=p.direction==='current';
  const cam=!!stream||loading,video=!!incoming?.video||!incoming||cam;
- const heading=incoming?(incoming.video?'Входящий видеозвонок':'Входящий звонок'):current?'Включить камеру':channel?'Войти с видео':'Видеозвонок';
+ const heading=incoming?.redirected?(incoming.channel?'Вас приглашают в канал':'Вас приглашают в разговор'):incoming?(incoming.video?'Входящий видеозвонок':'Входящий звонок'):current?'Включить камеру':channel?'Войти с видео':'Видеозвонок';
  const caption=incoming?incoming.group?(incoming.title||'Групповой звонок'):'Личный звонок':
-  channel?'Голосовой канал':r.kind==='direct'?(online(r.dm)?'В сети':'Не в сети'):countName(r.people.length+1);
+  channel?'Голосовой канал':r.kind==='direct'?esc(people[r.dm].status):countName(r.people.length+1);
  const who=incoming?ava(personIndex(incoming),48):threadImage(key,44);
  const title=incoming?incoming.name:r.name;
  const info=`<div class="before-who">${who}<span><b class="truncate">${esc(title)}</b><small>${esc(caption)}</small></span></div>`;
@@ -205,7 +219,7 @@ function previewContent(){
  const state=current?(stream?'Видео пока видно только вам':loading?'Подключаем камеру…':'Камера выключена'):
   (mic?'Включить микрофон при входе':'Микрофон выключен')+' · '+(cam?'С видео':'Без видео');
  const warning=incoming?.group?'<p class="notice">В группе могут быть гости. При прямом подключении им может быть виден ваш IP-адрес.</p>':'';
- const start=current?'Включить камеру':incoming?cam?'Принять с видео':'Принять':channel?'Войти':'Позвонить';
+ const start=current?'Включить камеру':incoming?.redirected?(cam?'Войти с видео':'Присоединиться'):incoming?cam?'Принять с видео':'Принять':channel?'Войти':'Позвонить';
  present(incoming?'incoming':'preview',heading,`<div class="before-call">${stage}
   <label class="camera-device" data-camera-list hidden>Камера<select></select></label>
   <div class="preview-state">${state}</div>${p.message?`<p class="notice" role="alert">${esc(p.message)}</p>`:''}${warning}</div>`,
@@ -237,7 +251,15 @@ function voiceConfirm(){
  if(view)view.srcObject=null;
  p.stream=null;voicePreview=null;
  dismiss();
- const ok=p.direction==='current'||beginVoice(p.key,!!stream,p.incoming,p.ids);
+ let key=p.key;
+ const guest=p.incoming?.channel&&rooms[key]?.kind!=='voice';
+ if(guest){
+  key='guest'+p.sid;
+  rooms[key]={name:p.incoming.title||'Голосовой канал',kind:'voice',people:[personIndex(p.incoming)],
+   messages:[],guest:{id:p.incoming.id,sid:p.sid}};
+ }
+ const ok=p.direction==='current'||beginVoice(key,!!stream,p.incoming,p.ids);
+ if(guest&&!ok)delete rooms[key];
  const call=voiceModel?.call;
  if(stream&&(!ok||!call||!voiceActions.camera(stream,call.sid))){
   stream.getTracks().forEach(t=>t.stop());
@@ -282,7 +304,7 @@ function requestCall(key,video=false,selected=null){
  if(voiceModel.incoming)return;
  if(S.call){
   voiceSwitch={key,video};
-  present('switchCall','Перейти в другой разговор?',`<p class="hint">Вы покинете «${esc(rooms[S.call.key].name)}» и перейдёте в «${esc(r.name)}».${S.share?' Показ продолжится для прежних зрителей.':''}</p>`,actions('switchCall','Перейти'),'form-sheet');
+  present('switchCall','Перейти в другой разговор?',`<p class="hint">Вы покинете «${esc(rooms[S.call.key].name)}» и перейдёте в «${esc(r.name)}».${S.share?.callSid?' Показ в этом разговоре завершится.':S.share?' Показ продолжится для прежних зрителей.':''}</p>`,actions('switchCall','Перейти'),'form-sheet');
   return;
  }
  const ids=selected||voiceCandidates(key);
@@ -300,7 +322,7 @@ function voiceCandidates(key){
 function beginVoice(key,video,incoming,ids){
  const r=rooms[key],control=api.voice();
  if(!voiceRoom(r)||r.retired||!control||S.call)return false;
- voiceIntent={key,direction:incoming?'in':'out',video:video||!!incoming?.video};
+ voiceIntent={key,direction:incoming&&!incoming.redirected?'in':'out',video:video||!!incoming?.video};
  try{
   if(incoming)return voiceActions.accept();
   if(r.kind==='voice'){
@@ -312,7 +334,7 @@ function beginVoice(key,video,incoming,ids){
   }
   const valid=voiceCandidates(key);
   if(!ids?.length||ids.some(i=>!valid.includes(i))){toast('Кто-то из друзей вышел из сети. Выберите участников заново.');return false;}
-  return voiceActions.call(ids.map(i=>people[i].uid),r.kind==='direct'?'':r.name,video,chatAddress(key));
+  return voiceActions.call(ids.map(i=>people[i].uid),r.kind==='direct'?'':r.name,video,chatAddress(key),r.kind==='direct');
  }finally{
   voiceIntent=null;
   if(!voiceModel.call&&!voiceModel.error)toast('Не удалось начать звонок. Проверьте подключение.');
@@ -402,6 +424,13 @@ function queueVoiceRender(){
 function voiceKey(profile){
  const i=personIndex(profile),address=profile.roomKey;
  const k=address&&chatLookup(address);
+ if(profile.channel&&!k){
+  // A non-owner invites by ticket. Reuse a known channel only when its
+  // live session and local membership match, never by its display name.
+  const local=Object.keys(rooms).find(key=>rooms[key].kind==='voice'&&!rooms[key].guest&&
+   rooms[key].people.includes(i)&&findChannel(key)?.sid===profile.sid);
+  if(local)return local;
+ }
  return k&&voiceRoom(rooms[k])&&rooms[k].people.includes(i)?k:dm(i);
 }
 function voiceUpdate(model,control,command=''){
@@ -418,25 +447,33 @@ function voiceUpdate(model,control,command=''){
  }
  if(previous?.incoming&&previous.incoming.sid!==incoming?.sid){
   const ring=previous.incoming;
-  if(call?.sid!==ring.sid){
+  if(call?.sid!==ring.sid&&voiceForwarded!==ring.sid){
    recordCall({key:voiceIncomingKey,type:voiceDeclined===ring.sid?'declined':'missed',video:ring.video});
    queueVoiceRender();
   }
-  voiceDeclined='';voiceIncomingKey='';
+  if(ring.waiting)queueVoiceRender();
+  voiceDeclined='';voiceForwarded='';voiceIncomingKey='';
   if(voicePreview?.incoming?.sid===ring.sid){
    discardCamera(voicePreview);voicePreview=null;voiceCloseDialog();
   }
  }
  if(incoming&&incoming.sid!==previous?.incoming?.sid){
-  if(dialog.open)dismiss();
   voiceIncomingKey=voiceKey(incoming);
-  dialPreview(voiceIncomingKey,'in',incoming);
+  if(incoming.waiting)queueVoiceRender();
+  else{
+   if(dialog.open)dismiss();
+   dialPreview(voiceIncomingKey,'in',incoming);
+  }
  }
  if(!call&&S.call){
   const prev=S.call;
-  recordCall({key:prev.key,type:prev.direction,start:prev.connected?prev.start:0,video:prev.video});
+  if(!incoming?.redirected)recordCall({key:prev.key,type:prev.direction,start:prev.connected?prev.start:0,video:prev.video});
   S.call=null;S.mic=false;S.cam=false;S.ears=true;S.spot=null;
-  if(rooms[prev.key]?.guest&&!stream(prev.key)){
+  if(draft?.callSid===prev.sid){
+   qualityEditor=null;dismiss();
+   if(draft?.callSid===prev.sid)cancelShareDialog();
+  }
+  if(rooms[prev.key]?.guest){
    if(S.room===prev.key){S.room='';if(roomOpen())S.view='channels';}
    delete rooms[prev.key];
   }
@@ -477,8 +514,8 @@ function voiceUpdate(model,control,command=''){
  S.call.others=[...voicePeers.keys()];
  if(S.spot!=null&&S.spot!==SELF&&!voicePeers.has(S.spot))S.spot=null;
  if(S.cam||call.peers.some(p=>p.camera))S.call.video=true;
- const next=JSON.stringify([call.sid,call.phase,call.canInvite,call.free,model.mic,model.muted,model.deaf,model.busy,
-  model.needsResume,S.cam,...call.peers.map(p=>[p.id,p.name,p.face,p.phase,p.muted,p.deaf,!!p.camera])]);
+ const next=JSON.stringify([call.sid,call.phase,call.host,call.owner,call.canInvite,call.free,model.mic,model.muted,model.deaf,model.busy,
+  model.needsResume,S.cam,...call.peers.map(p=>[p.id,p.name,p.face,p.phase,p.kickToken,p.muted,p.deaf,!!p.camera])]);
  const changed=voiceRoster!==next;voiceRoster=next;
  if(command==='open'||S.dialog==='outgoing'&&call.phase!=='outgoing'){
   if(call.phase==='outgoing')outgoing(S.call.key,S.call.video,false);
@@ -498,7 +535,7 @@ function voiceDispose(){
  discardCamera(voicePreview);voicePreview=null;voiceIntent=null;voiceSwitch=null;voiceOptions=null;
  for(const [i,v] of voiceFeeds)releaseFeed(i,v);
  voicePeers.clear();voiceModel=null;voiceActions=null;
- voiceRoster='';voiceAudience='';voiceIncomingKey='';voiceDeclined='';voiceDialList=null;
+ voiceRoster='';voiceAudience='';voiceIncomingKey='';voiceDeclined='';voiceForwarded='';voiceDialList=null;
  S.call=null;S.mic=false;S.cam=false;S.ears=true;S.spot=null;
 }
 
@@ -550,7 +587,8 @@ function voiceInput(el){
  if(el.dataset?.gain!=null&&S.dialog==='callList'){
   const p=voicePeer(+el.dataset.gain);
   if(p?.id&&p.phase==='active')voiceActions.volume(p.id,+el.value/100);
-  el.nextElementSibling.textContent=el.value+'%';el.style.setProperty('--fraction',el.value+'%');return true;
+  el.nextElementSibling.textContent=el.value+'%';el.style.setProperty('--fraction',el.value/2+'%');
+  el.setAttribute('aria-valuetext',el.value+'%');return true;
  }
  if(el.id==='voiceMicVolume'&&voiceOptions){
   voiceOptions.micVolume=+el.value;el.style.setProperty('--fraction',el.value/2+'%');
@@ -628,6 +666,15 @@ async function saveVoiceSettings(button){
 }
 function voiceAction(a,v,button){
  switch(a){
+ case 'connectCaller':
+ case 'declineCaller':{
+  const ring=voiceModel?.incoming;
+  if(!ring?.waiting||ring.sid!==v)break;
+  const connect=a==='connectCaller';
+  if(connect)voiceForwarded=v;else voiceDeclined=v;
+  if(voiceActions.answerWaiting(v,connect)&&connect)toast('Приглашение отправлено. Ждём подтверждения.');
+  break;
+ }
  case 'join':requestCall(v);break;
  case 'video':requestCall(v,true);break;
  case 'cam':toggleVideo();break;
@@ -640,7 +687,7 @@ function voiceAction(a,v,button){
   break;
  }
  case 'previewMic':if(voicePreview){voicePreview.mic=!voicePreview.mic;previewContent();}break;
- case 'minCall':if(!stream()&&isPrivate())room(S.call.key,true);else if(!isPrivate())navigate('channels');else navigate('calls');break;
+ case 'minCall':if(S.call.channel||!isPrivate())navigate('channels');else if(!stream())room(S.call.key,true);else navigate('calls');break;
  case 'spot':if(listeners().length>1){S.spot=S.spot===+v?null:+v;render();}break;
  case 'layout':S.spot=S.spot==null?listeners()[0]:null;render();break;
  case 'missed':S.missed=!S.missed;render();break;

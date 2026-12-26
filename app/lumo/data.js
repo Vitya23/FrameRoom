@@ -2,6 +2,7 @@ const SELF=0, people=[], friends=[], groups=[], rooms=Object.create(null);
 const byUid=new Map();
 const colors=['#ffba82','#c2a5ff','#81cafc','#bafa70','#8be5d2','#ff97bb','#ffae70','#84caff'];
 const online=id=>!!people[id]?.online;
+const reachable=id=>!!people[id]?.reachable;
 const codeOf=uid=>uid?.toUpperCase().match(/.{1,8}/g)?.join('-')||'';
 function personIndex(profile){
  const uid=profile.uid||profile.id;
@@ -10,20 +11,23 @@ function personIndex(profile){
  const id=people.length;
  const name=profile.name||'Участник';
  people.push({id,uid,name,display:name,face:profile.face??3,tag:uid?.slice(-8)||'',
-   color:colors[id%colors.length],status:'Не в сети',bio:'Не в сети',online:false});
+   color:colors[id%colors.length],status:'Не в сети',bio:'Не в сети',online:false,reachable:false,presence:'offline'});
  byUid.set(uid,id);return id;
 }
 function updateContacts(snapshot){
  const me=snapshot.me||{id:'',name:'Гость',face:3};
- const mine=personIndex(me);
- Object.assign(people[mine],{name:me.name,display:me.name,face:me.face,online:!!snapshot.online,
-  status:snapshot.online?'В сети':'Не в сети',bio:snapshot.online?'В сети':me.id?'Подключение…':'Создать профиль'});
+ const mine=personIndex(me),mode=me.presence||'online',label=presenceLabels[mode]||'В сети';
+ Object.assign(people[mine],{name:me.name,display:me.name,face:me.face,presence:mode,
+  online:!!snapshot.online&&mode!=='invisible',reachable:!!snapshot.online,
+  status:snapshot.online?label:'Не в сети',bio:snapshot.online?label:me.id?'Подключение…':'Создать профиль'});
  friends.length=0;S.invitations.length=0;
- for(const person of people.slice(1))Object.assign(person,{online:false,friend:false,status:'Не в сети',bio:'Не в сети'});
+ for(const person of people.slice(1))Object.assign(person,{online:false,reachable:false,presence:'offline',friend:false,status:'Не в сети',bio:'Не в сети'});
  for(const f of snapshot.people){
-  const id=personIndex(f),p=people[id],status=f.online?f.offer?'В эфире':'В сети':'Не в сети';
-  const friend=f.state==='friend';
-  Object.assign(p,{name:f.name,display:f.name,face:f.face,status,online:f.online&&friend,bio:status,friend,state:f.state});
+  const id=personIndex(f),p=people[id],friend=f.state==='friend';
+  const presence=f.online&&friend?f.presence||'online':'offline';
+  const status=presence==='online'&&f.offer?'В эфире':presenceLabels[presence]||'Не в сети';
+  Object.assign(p,{name:f.name,display:f.name,face:f.face,status,presence,online:f.online&&friend,
+   reachable:(f.reachable??f.online)&&friend,bio:status,friend,state:f.state});
   if(friend)friends.push(id);else S.invitations.push(id);
  }
  for(const r of Object.values(rooms))if(r.kind==='direct'&&people[r.dm])r.name=people[r.dm].display;

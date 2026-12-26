@@ -146,6 +146,22 @@ async function run(){
   await visible(c,'.channel-hub .channel-person:has-text("Борис")');
   await click(c,'.channel-hub [data-do=joinFriend]');await connected(c,2);await connected(a,2);
   assert.equal(await loc(c,'#compose,.dock [data-do=toggleChat]').count(),0);
+  phase='current channel for guests and folded groups';
+  const current='.channels-tree .current-channel',alice=current+' .channel-person:has-text("Алиса")';
+  await click(c,alice);await visible(c,'#popup #participantVolume');
+  await c.keyboard.press('Escape');await hidden(c,'#popup .participant-menu');
+  assert(await loc(c,alice).evaluate(el=>el.getRootNode().activeElement===el));
+  const peers=await c.evaluateHandle(()=>fixture.pcs.filter(pc=>pc.connectionState==='connected'&&
+   pc.getReceivers().some(t=>t.track.kind==='audio')));
+  await click(c,'.call-heading [data-do=minCall]');await visible(c,'.session-strip');
+  await click(c,current+' .jump[data-do=room]');await visible(c,'.dock');
+  assert(await peers.evaluate(list=>list.length===2&&list.every(pc=>pc.connectionState==='connected')));
+  await peers.dispose();
+  assert.equal(await loc(c,'#compose,.dock [data-do=toggleChat]').count(),0);
+  const group='.channels-tree .group-title';
+  await hidden(b,current);
+  await click(b,group);await visible(b,alice);await hidden(b,channel);
+  await click(b,group);await hidden(b,current);await visible(b,channel+' .channel-person:has-text("Алиса")');
   await visible(a,channel+' .channel-person:has-text("Соня")');await shot(a,'roster','.sidebar');
   await leave(c);await connected(a,1);await visible(c,'.channel-hub [data-do=joinFriend]');
   await toggle(a);await hidden(c,'[data-do=joinFriend]');
@@ -161,10 +177,9 @@ async function run(){
   await click(a,'#dialog [data-do=systemSource]');await visible(a,'.fr-preview');
   await click(a,'#dialog [data-do=start]');await visible(a,'.fr-player');
   await click(b,'.call-body [data-do=watchShare]');
-  if(await Promise.race([b.waitForSelector('#relayNotice').then(()=>true),a.waitForSelector('.fr-request').then(()=>false)]))
-   await b.click('#relayJoinAccept');
-  await click(a,'.fr-player .fr-request');await click(a,'#dialog [data-do=admitShare]');
-  if(await loc(a,'#dialog[open]').isVisible())await a.keyboard.press('Escape');
+  // In-call screens are available to verified participants with no separate
+  // friend invite or relay prompt. The viewer still opts in explicitly.
+  assert.equal(await loc(a,'.fr-request').count(),0);
   const playing=()=>b.waitForFunction(()=>{const v=fixture.film();return v&&v.currentTime>.4&&v.readyState>=2&&v.videoWidth>0;});
   await playing();await sameVoice();await b.bringToFront();
   if(!await loc(b,'.rail-chat').isVisible())await click(b,'.dock [data-do=toggleChat]');

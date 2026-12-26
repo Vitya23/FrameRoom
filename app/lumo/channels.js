@@ -11,7 +11,7 @@ function distributePresence(){
   if(r?.kind!=='voice'||!manageChat(r)||!voiceUids(key).includes(c.id))continue;
   for(const i of r.people){
    const to=people[i]?.uid;
-   if(to===c.id||!online(i)||!friends.includes(i))continue;
+   if(to===c.id||!reachable(i)||!friends.includes(i))continue;
    const entry={op:'channelPresence',a:c.roomKey,host:c.id,sid:c.sid,count:c.count,occupants:c.occupants,
     access:c.access==='friends'&&r.friendsOpen?'friends':'group'};
    const id=to+':'+c.id+':'+c.roomKey,prior=forwarded.get(id);
@@ -26,17 +26,17 @@ function distributePresence(){
   }
  }
  for(const [id,{to,entry}] of forwarded){
-  if(!now.has(id)&&online(byUid.get(to)))api.send(to,{op:'channelPresence',a:entry.a,host:entry.host,sid:entry.sid,count:0});
+  if(!now.has(id)&&reachable(byUid.get(to)))api.send(to,{op:'channelPresence',a:entry.a,host:entry.host,sid:entry.sid,count:0});
  }
  forwarded.clear();
  for(const [id,record] of now)forwarded.set(id,record);
  for(const [key,c] of viaGroup){
-  if(!online(byUid.get(c.owner))||c.roomKey!==chatAddress(key)||!voiceUids(key).includes(c.id))viaGroup.delete(key);
+  if(!reachable(byUid.get(c.owner))||c.roomKey!==chatAddress(key)||!voiceUids(key).includes(c.id))viaGroup.delete(key);
  }
 }
 function receivePresence(from,b){
  const key=chatLookup(b.a),r=rooms[key];
- if(r?.kind!=='voice'||groups[r.g]?.owner!==from||!online(byUid.get(from))||
+ if(r?.kind!=='voice'||groups[r.g]?.owner!==from||!reachable(byUid.get(from))||
     b.host===from||!voiceUids(key).includes(b.host)||!Number.isInteger(b.count)||b.count<0||b.count>6||
     typeof b.sid!=='string'||!/^[a-f0-9]{32}$/.test(b.sid))return;
  if(!b.count){
@@ -60,7 +60,7 @@ function findChannel(key){
  const ids=voiceUids(key);
  const direct=activeChannels().find(c=>c.roomKey===address&&ids.includes(c.id));
  const relayed=viaGroup.get(key);
- return direct||(relayed&&ids.includes(relayed.id)&&online(byUid.get(relayed.owner))?relayed:null);
+ return direct||(relayed&&ids.includes(relayed.id)&&reachable(byUid.get(relayed.owner))?relayed:null);
 }
 function rosterFor(key,entry=findChannel(key)){
  if(inCall(key))return [SELF,...S.call.others.filter(i=>voicePeer(i)?.phase==='active')].map(i=>({
@@ -80,9 +80,9 @@ function occupantsHtml(list,local=false){
  if(!list.length)return '';
  return '<div class="channel-people" aria-label="В разговоре">'+list.map(p=>{
   const tag=p.i!=null?'button':'span';
-  return '<'+tag+' class="channel-person" '+(p.i!=null?participantTrigger(p.i,local?'seated':'channel')+(local?' data-seated="'+p.i+'"':''):'')+'>'+
+  return '<'+tag+' class="channel-person" '+(p.i!=null?participantTrigger(p.i,local?'seated':'channel')+(local?' data-seated="'+p.i+'"':''):'title="Для настройки звука войдите в разговор"')+'>'+
    channelFace(p,23)+'<span class="truncate">'+esc(p.name)+'</span>'+
-   (p.muted?icon('MicOff',14):'')+(local?participantMutedIcon(p.i):'')+'</'+tag+'>';
+   (p.muted?icon('MicOff',14):'')+(p.i!=null?participantMutedIcon(p.i)+'<span class="person-more">'+icon('Ellipsis',16)+'</span>':'')+'</'+tag+'>';
  }).join('')+'</div>';
 }
 let channelPublic=false;
@@ -98,13 +98,123 @@ function channelAccessLabel(open){
   icon(open?'UsersRound':'LockKeyhole',13)+(open?'Открытый':'Закрытый')+'</span>';
 }
 function channelSections(g,side){
- const sections=[['text','Текстовые каналы'],['voice','Голосовые каналы'],['stream','Трансляции']];
- return sections.map(([kind,label])=>{
-  const ids=g.channels.filter(k=>rooms[k]?.kind===kind);
-  if(!ids.length)return '';
-  return '<section class="channel-section '+kind+'" aria-label="'+label+'"><h4>'+label+'</h4>'+
-   ids.map(k=>channelRow(k,side)).join('')+'</section>';
+ const categories=g.categories||[],edit=canManageGroup(g.id);
+ const create=edit?'<button class="new-category" '+act('newCategory',g.id)+'>'+icon('FolderPlus',16)+'Новая категория</button>':'';
+ const ungrouped=g.channels.filter(k=>!rooms[k].category);
+ const main=[['text','Текстовые каналы'],['voice','Голосовые каналы'],['stream','Трансляции']].map(([kind,label])=>{
+  const keys=ungrouped.filter(k=>rooms[k].kind===kind);
+  return keys.length?'<section class="channel-section '+kind+'" aria-label="'+label+'"><h4>'+label+'</h4>'+
+   keys.map(k=>channelRow(k,side)).join('')+'</section>':'';
  }).join('');
+ const first='<div class="channel-category uncategorized" data-category="" data-group="'+g.id+'">'+
+  (categories.length&&edit&&!ungrouped.length?'<div class="category-home">Без категории</div>':'')+main+'</div>';
+ return first+categories.map(c=>{
+  const keys=g.channels.filter(k=>rooms[k].category===c.id),folded=g.collapsed?.includes(c.id);
+  const token=g.id+'|'+c.id,unread=keys.reduce((n,k)=>n+(S.unread[k]||0),0);
+  const label=esc(c.name),live=folded&&keys.some(k=>stream(k));
+  const mentioned=folded&&keys.some(k=>mentionBadge(k));
+  const badge=(mentioned?'<span class="mention-badge" aria-label="Есть непрочитанные упоминания">@</span>':'')+
+   (folded&&unread?'<span class="channel-unread">'+unread+'</span>':'');
+  return '<section class="channel-category named" data-category="'+esc(c.id)+'" data-group="'+g.id+'" aria-label="'+label+'">'+
+   '<div class="category-head"><button class="category-toggle" '+act('toggleCategory',token,c.name)+' aria-expanded="'+!folded+'">'+
+    icon(folded?'ChevronRight':'ChevronDown',15)+'<span class="truncate">'+label+'</span>'+
+    (live?'<i class="hot"></i>':'')+badge+'<small>'+keys.length+'</small></button>'+
+    (edit?ib('editCategory','Ellipsis','Изменить категорию',token,'',17):'')+'</div>'+
+    (folded?'':keys.length?keys.map(k=>'<div class="channel-section '+rooms[k].kind+'">'+channelRow(k,side)+'</div>').join(''):
+      '<p class="category-empty">'+(edit?'Перетащите канал сюда':'Нет каналов')+'</p>')+'</section>';
+ }).join('')+create;
+}
+function categorySelect(g,id,selected=''){
+ return '<label class="category-field">Категория<select id="'+id+'"><option value="">Без категории</option>'+
+  (g.categories||[]).map(c=>'<option value="'+esc(c.id)+'"'+(selected===c.id?' selected':'')+'>'+esc(c.name)+'</option>').join('')+'</select></label>';
+}
+function toggleCategory(g,id){
+ if(!g?.categories?.some(c=>c.id===id))return;
+ const local=new Set(g.collapsed);
+ if(!local.delete(id))local.add(id);
+ g.collapsed=[...local];chatStore.schedule();
+}
+function changeChannelTree(g,change){
+ if(!g||groups[g.id]!==g||!canManageGroup(g.id)||chatStore.needsRepair())return false;
+ const {categories,channels,collapsed}=g,old=channels.map(k=>rooms[k].category);
+ change();
+ if(syncGroup(g.id))return true;
+ Object.assign(g,{categories,channels,collapsed});
+ channels.forEach((k,i)=>rooms[k].category=old[i]);
+ return false;
+}
+function updateCategory(g,id,name){
+ const list=g?.categories||[];
+ if(id&&!list.some(c=>c.id===id))return false;
+ if(name==null&&!id)return false;
+ return changeChannelTree(g,()=>{
+  if(name==null){
+   g.categories=list.filter(c=>c.id!==id);
+   g.collapsed=(g.collapsed||[]).filter(c=>c!==id);
+   for(const key of g.channels)if(rooms[key].category===id)rooms[key].category=undefined;
+  }else if(id)g.categories=list.map(c=>c.id===id?{id,name}:c);
+  else g.categories=[...list,{id:chatStore.nonce(),name}];
+ });
+}
+// Default sections remain separated by kind. A custom category can order
+// different kinds together, without changing their type or permissions.
+function channelSiblings(key,category){
+ const r=rooms[key],g=groups[r?.g];
+ return g?.channels.filter(k=>k!==key&&(rooms[k].category||'')===category&&(category||rooms[k].kind===r.kind))||[];
+}
+function moveChannel(key,category,before=''){
+ const r=rooms[key],g=groups[r?.g];
+ if(!g?.channels.includes(key)||!canManageGroup(g.id)||category&&!g.categories?.some(c=>c.id===category))return false;
+ const siblings=channelSiblings(key,category);
+ if(before&&!siblings.includes(before))return false;
+ const index=g.channels.indexOf(key);
+ if((r.category||'')===category&&(g.channels.slice(index+1).find(k=>siblings.includes(k))||'')===before)return true;
+ return changeChannelTree(g,()=>{
+  const list=g.channels.filter(k=>k!==key);
+  const at=before?list.indexOf(before):siblings.length?list.indexOf(siblings.at(-1))+1:list.length;
+  list.splice(at,0,key);
+  g.channels=list;r.category=category||undefined;
+  if(category)g.collapsed=(g.collapsed||[]).filter(c=>c!==category);
+ });
+}
+function categoryDialog(g,id=''){
+ if(!canManageGroup(g?.id))return;
+ const current=g.categories?.find(c=>c.id===id);
+ if(id&&!current)return;
+ if(!id&&g.categories?.length>=chatStore.categoryLimit)return toast('В группе уже '+chatStore.categoryLimit+' категории.');
+ const remove=id?'<button class="btn quiet category-remove" '+act('deleteCategory',g.id+'|'+id)+'>'+icon('Trash2',16)+'Удалить</button>':'';
+ present('category',id?'Изменить категорию':'Новая категория',
+  '<p class="hint">Группа «'+esc(g.name)+'»</p><label class="inputwrap">Название категории<span class="field">'+icon('FolderPlus',18)+
+  '<input id="categoryName" maxlength="48" autocomplete="off" autofocus placeholder="Например, Вечерние игры" value="'+esc(current?.name)+'"></span></label>'+
+  '<small id="validation" role="alert"></small>',actions('saveCategory',id?'Сохранить':'Создать',true,'close','primary',remove),'form-sheet');
+ const input=$('#categoryName',dialog),submit=$('#submit',dialog);
+ submit.dataset.val=g.id+'|'+id;
+ const validate=()=>{
+  const name=chatStore.clean(input.value,48);
+  const duplicate=g.categories?.some(c=>c.id!==id&&c.name.toLowerCase()===name.toLowerCase());
+  $('#validation',dialog).textContent=duplicate?'Это название уже занято.':'';
+  submit.disabled=!name||duplicate||name===current?.name;
+ };
+ input.addEventListener('input',validate);
+ input.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.isComposing){e.preventDefault();submit.click();}});
+ input.select();validate();
+}
+function channelMoveDialog(key){
+ const r=rooms[key],g=groups[r?.g];
+ if(!g?.channels.includes(key)||!canManageGroup(g.id))return;
+ present('moveChannel','Переместить канал','<h3 class="truncate">'+esc(r.name)+'</h3>'+
+  categorySelect(g,'channelDestination',r.category)+'<label class="category-field">Положение<select id="channelPosition"></select></label>'+
+  '<p class="hint">Вне категорий каналы разделены по типу. Для быстрого перемещения перетащите канал в списке.</p>',
+  actions('saveChannelMove','Переместить'),'form-sheet');
+ $('#submit',dialog).dataset.val=key;
+ const destination=$('#channelDestination',dialog),position=$('#channelPosition',dialog);
+ const refresh=()=>{
+  const siblings=channelSiblings(key,destination.value);
+  position.innerHTML=siblings.map(k=>'<option value="'+esc(k)+'">Перед «'+esc(rooms[k].name)+'»</option>').join('')+
+   '<option value="">В конец</option>';
+  position.value=destination.value===(r.category||'')&&g.channels.slice(g.channels.indexOf(key)+1).find(k=>siblings.includes(k))||'';
+ };
+ destination.addEventListener('change',refresh);refresh();destination.focus();
 }
 function channelRow(key,side){
  const r=rooms[key],on=roomOpen()&&S.room===key;
@@ -119,13 +229,72 @@ function channelRow(key,side){
  const watch=voice&&live&&!inCall(key)?ib('room','MonitorPlay','Открыть показ без входа в разговор',key,'channel-watch',17):'';
  const jump=voice&&!inCall(key)?'join':'room';
  const title=jump==='join'?(n>=6?'Канал заполнен':('Войти в «'+r.name+'» с выключенным микрофоном')):r.name;
- return '<div class="channel-item"><div class="channel-row">'+
+ const move=canManageGroup(r.g);
+ return '<div class="channel-item"><div class="channel-row'+(chatStore.alertsMuted(key)?' is-muted':'')+'" data-channel-key="'+esc(key)+'"'+(move?' draggable="true"':'')+'>'+
+  (move?'<button type="button" class="channel-grip" '+act('moveChannel',key,'Переместить канал «'+r.name+'»')+'><i></i></button>':'')+
   '<button class="jump '+(side?'channel ':'')+(on?'active':'')+'" '+act(jump,key,title)+(on?' aria-current="page"':'')+'>'+
   icon(roomIcon(r),18)+'<span class="channel-summary"><span class="truncate">'+esc(r.name)+'</span>'+
   (voice?'<span class="channel-meta">'+channelAccessLabel(open)+(n?'<small class="seat-count">'+n+'/6</small>':'')+'</span>':'')+
   '</span>'+status+
-  '</button>'+watch+quick+edit+'</div>'+occupantsHtml(list,inCall(key))+'</div>';
+  '</button>'+watch+quick+channelAlertButton(key,true)+edit+'</div>'+occupantsHtml(list,inCall(key))+'</div>';
 }
+// Drag only a local, currently editable row. Neither file drops nor
+// data from another window can select a channel or a destination group.
+let channelDrag,channelDrop;
+function clearChannelDrop(){
+ if(channelDrop)channelDrop.removeAttribute('data-drop');
+ channelDrop=null;
+}
+function endChannelDrag(){
+ clearChannelDrop();
+ channelDrag?.row.classList.remove('dragging');channelDrag=null;
+}
+listen(root,'dragstart',e=>{
+ const row=e.target.closest('.channel-row[draggable=true]');
+ if(!row||!e.dataTransfer)return;
+ const key=row.dataset.channelKey,g=groups[rooms[key]?.g];
+ if(!g?.channels.includes(key)||!canManageGroup(g.id))return e.preventDefault();
+ hideTip();closePopup();
+ channelDrag={key,g,row,version:g.version};
+ e.dataTransfer.effectAllowed='move';
+ e.dataTransfer.setData('application/x-frameroom-channel','move');
+ row.classList.add('dragging');
+});
+function channelDropTarget(e){
+ if(!channelDrag)return;
+ const {g,key,row,version}=channelDrag,zone=e.target.closest('[data-category][data-group]');
+ if(!row.isConnected||g.version!==version||!zone||zone.dataset.group!==String(g.id)||!canManageGroup(g.id))return;
+ const category=zone.dataset.category,target=e.target.closest('.channel-item');
+ const other=target?.querySelector('[data-channel-key]')?.dataset.channelKey;
+ if(other===key)return;
+ const siblings=channelSiblings(key,category);
+ if(other&&siblings.includes(other)){
+  const bounds=target.getBoundingClientRect(),after=e.clientY>=bounds.top+bounds.height/2;
+  return {category,before:after?siblings[siblings.indexOf(other)+1]||'':other,node:target,edge:after?'after':'before'};
+ }
+ return {category,before:'',node:zone,edge:'inside'};
+}
+listen(root,'dragover',e=>{
+ const place=channelDropTarget(e);
+ if(!place)return clearChannelDrop();
+ e.preventDefault();e.dataTransfer.dropEffect='move';
+ if(channelDrop!==place.node)clearChannelDrop();
+ channelDrop=place.node;channelDrop.dataset.drop=place.edge;
+});
+listen(root,'dragleave',e=>{
+ if(channelDrop?.contains(e.target)&&!channelDrop.contains(e.relatedTarget))clearChannelDrop();
+});
+listen(root,'drop',e=>{
+ if(!channelDrag)return;
+ e.preventDefault();
+ const {key}=channelDrag,place=channelDropTarget(e);
+ endChannelDrag();
+ if(!place)return;
+ if(moveChannel(key,place.category,place.before))render();
+ else toast('Не удалось переместить канал.');
+});
+listen(root,'dragend',endChannelDrag);
+listen(window,'blur',endChannelDrag);
 function friendsDirectory(side=false){
  const rooms=friendRooms().filter(c=>c.sid!==S.call?.sid);
  if(!rooms.length)return '';
@@ -139,6 +308,41 @@ function friendsDirectory(side=false){
 }
 function channelAction(a,v,button){
  switch(a){
+ case 'channelAlerts':showChannelAlerts(button,v);break;
+ case 'groupAlerts':showGroupAlerts(button,+v);break;
+ case 'pinChannel':case 'muteGroup':
+ case 'setChannelAlerts':case 'snoozeChannel':updateChannelAlerts(button,a,v);break;
+ case 'newCategory':categoryDialog(groups[+v]);break;
+ case 'toggleCategory':{
+  const [index,id]=v.split('|'),side=button.closest('.channels-tree');
+  toggleCategory(groups[+index],id);render();
+  $$('[data-do=toggleCategory]',$(side?'.channels-tree':'.channel-hub')||root).find(el=>el.dataset.val===v)?.focus({preventScroll:true});
+  break;
+ }
+ case 'editCategory':case 'saveCategory':case 'deleteCategory':case 'confirmDeleteCategory':{
+  const [index,id]=v.split('|'),g=groups[+index],current=g?.categories?.find(c=>c.id===id);
+  if(!canManageGroup(+index)||id&&!current)break;
+  if(a==='editCategory'){categoryDialog(g,id);break;}
+  if(a==='deleteCategory'&&current){
+   present('deleteCategory','Удалить категорию?','<p class="hint">Каналы из «'+esc(current.name)+
+    '» останутся в группе без категории. Сообщения, настройки доступа и текущие разговоры сохранятся.</p>',
+    actions('confirmDeleteCategory','Удалить',false,'close','halt'),'form-sheet');
+   $('#submit',dialog).dataset.val=v;break;
+  }
+  const remove=a==='confirmDeleteCategory';
+  if(S.dialog!==(remove?'deleteCategory':'category')||button!==$('#submit',dialog))break;
+  const name=remove?null:chatStore.clean($('#categoryName',dialog).value,48);
+  if(!remove&&(!name||button.disabled))break;
+  if(updateCategory(g,id,name)){dismiss();render();}
+  else toast('Не удалось изменить категорию. Проверьте название и права группы.');
+  break;
+ }
+ case 'moveChannel':channelMoveDialog(v);break;
+ case 'saveChannelMove':
+  if(S.dialog!=='moveChannel'||button!==$('#submit',dialog))break;
+  if(moveChannel(v,$('#channelDestination',dialog).value,$('#channelPosition',dialog).value)){dismiss();render();}
+  else toast('Не удалось переместить канал.');
+  break;
  case 'channelChat':
   if(rooms[v]?.kind==='voice'&&!rooms[v].guest)room(v,false,true);
   break;

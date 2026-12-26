@@ -48,7 +48,8 @@ function editName(key,g=0){
  const group=key==='newgroup',friend=key==='addfriend';
  const txt=group?'Название группы':friend?'Код друга':'Название канала',title=group?'Создать группу':friend?'Добавить друга':'Создать канал';
  const desc=group?'В новой группе появится текстовый канал «Общий».':friend?'Попросите друга открыть свой профиль в FrameRoom и скопировать код.':'Группа «'+groupName(g)+'»';
- present(key,title,`<p class="hint">${desc}</p>${friend?`<button class="my-code" ${act('copyCode')}>${icon('Copy',16)} Мой код <b>${codeOf(people[SELF].uid)}</b></button>`:''}${key==='newchannel'?channelTypes():''}<label class="inputwrap">${txt}<span class="field">${icon(group?'UsersRound':friend?'AtSign':'Hash',18)}<input id="newName" placeholder="${group?'Например, Клуб друзей':friend?'Код из 32 символов':'Например, Вечерние игры'}" autofocus maxlength="${friend?70:28}" autocomplete="off"></span></label><small id="validation" role="alert"></small>`,actions('saveName',friend?'Отправить заявку':'Создать',true),'form-sheet');
+ const category=key==='newchannel'&&groups[g].categories?.length?categorySelect(groups[g],'channelCategory'):'';
+ present(key,title,`<p class="hint">${desc}</p>${friend?`<button class="my-code" ${act('copyCode')}>${icon('Copy',16)} Мой код <b>${codeOf(people[SELF].uid)}</b></button>`:''}${key==='newchannel'?channelTypes()+category:''}<label class="inputwrap">${txt}<span class="field">${icon(group?'UsersRound':friend?'AtSign':'Hash',18)}<input id="newName" placeholder="${group?'Например, Клуб друзей':friend?'Код из 32 символов':'Например, Вечерние игры'}" autofocus maxlength="${friend?70:28}" autocomplete="off"></span></label><small id="validation" role="alert"></small>`,actions('saveName',friend?'Отправить заявку':'Создать',true),'form-sheet');
 }
 function validate(){
  const k=S.dialog,v=$('#newName').value.trim(), same=name=>name.toLowerCase()===v.toLowerCase();
@@ -74,10 +75,14 @@ function create(){
  const k='channel'+crypto.randomUUID().replaceAll('-',''),g=key==='newgroup'?groups.length:dialogGroup;
  if(key==='newgroup')groups.push({id:g,name:v,members:[],channels:[]});
  if(!canManageGroup(g))return;
+ const category=$('#channelCategory',dialog)?.value;
+ if(category&&!groups[g].categories?.some(c=>c.id===category))return;
  groups[g].channels.push(k);
  rooms[k]={name:key==='newgroup'?'Общий':v,g,kind:key==='newgroup'?'text':channelKind,people:[],voice:[],messages:[]};
  if(rooms[k].kind==='voice')rooms[k].friendsOpen=channelPublic;
+ if(category)rooms[k].category=category;
  if(!syncGroup(g)){groups[g].channels.pop();delete rooms[k];if(key==='newgroup')groups.pop();return;}
+ if(category&&groups[g].collapsed?.includes(category))toggleCategory(groups[g],category);
  dismiss();room(k);toast(key==='newgroup'?'Группа создана':'Канал создан');
 }
 function editIdentity(){
@@ -107,18 +112,38 @@ function showProfile(id){
   return present('guest','Участник',`<div class="profile-view">${ava(id,88)}<h2>${displayName(id)}</h2><small>Нет в списке друзей</small></div>`,'','form-sheet');
  }
  if(id===SELF){
-  present('profile','Мой профиль',`<div class="profile-view">${ava(id,88,true)}<h2>${displayName(id)}</h2><small>${note(id)}</small></div>
+  present('profile','Мой профиль',`<div class="profile-view" data-profile-id="${id}">${ava(id,88,true)}<h2>${displayName(id)}</h2><small data-profile-status>${note(id)}</small></div>
   <button class="my-code" ${act('copyCode')}>${icon('Copy',16)}${codeOf(p.uid)}</button>
-  <div class="profile-buttons"><button class="btn quiet" ${act('setup')}>Изменить профиль</button><button class="btn primary" ${act('settings')}>Настройки</button></div>`,'','form-sheet');return;
+  <div class="profile-buttons"><button class="btn quiet" ${act('setup')}>Изменить профиль</button><button class="btn primary" ${act('settings')}>Настройки</button></div>
+  ${presencePicker()}`,'','form-sheet own-profile');return;
  }
  const key=Object.keys(rooms).find(k=>stream(k)?.host===id);
- present('profile',id===SELF?'Мой профиль':'Профиль',`<div class="profile-view">${ava(id,88,true)}<h2>${displayName(id)}</h2><small>@${esc(people[id].tag)} · ${note(id)}</small></div>
+ present('profile','Профиль',`<div class="profile-view" data-profile-id="${id}">${ava(id,88,true)}<h2>${displayName(id)}</h2><small>@${esc(p.tag)} · <span data-profile-status>${note(id)}</span></small></div>
  ${key?`<button class="profile-live" ${act('room',key)}>${icon('Radio',18)}Смотреть трансляцию ${icon('ChevronRight',16)}</button>`:''}
  <div class="profile-buttons"><button class="btn primary" ${act('dm',id)}>${icon('MessageSquare',17)}Написать</button>
- ${S.share?`<button class="btn quiet" ${act('inviteOne',id)}>${icon('UserRoundPlus',18)}Пригласить на показ</button>`:''}</div>
+ ${S.share&&!S.share.callSid?`<button class="btn quiet" ${act('inviteOne',id)}>${icon('UserRoundPlus',18)}Пригласить на показ</button>`:''}</div>
  <button class="btn danger-link" ${act('removeFriend',id)}>Удалить из друзей</button>`,'','form-sheet');
 }
 
+// The profile dialog lives outside #app. Keep its status current without
+// replacing the dialog, changing focus or interrupting a profile edit.
+function refreshProfilePresence(){
+ const face=$('.my-face');
+ if(face&&people[SELF]?.uid)face.dataset.tip='Мой профиль · '+presenceLabels[ownPresence()]+' · Правый клик для смены статуса';
+ if(!popup.hidden){
+  const picker=$('.presence-picker',popup);
+  if(picker)paintPresencePicker(picker,ownPresence());
+ }
+ if(S.dialog!=='profile')return;
+ const card=$('[data-profile-id]',dialog);
+ if(!card)return;
+ const id=Number(card.dataset.profileId),p=people[id];
+ if(!p)return;
+ const text=$('[data-profile-status]',card),dot=$('.status',card);
+ if(text.textContent!==p.bio)text.textContent=p.bio;
+ if(dot&&dot.dataset.presence!==presenceOf(id))dot.outerHTML=presenceDot(id);
+ if(id===SELF)paintPresencePicker($('.presence-picker',dialog),ownPresence());
+}
 function preferenceButton(id,label,ic='Settings'){
  return `<button class="choice" ${act('legacy',id)}>${icon(ic,19)}<b class="grow">${label}</b>${icon('ChevronRight',16)}</button>`;
 }
@@ -131,7 +156,7 @@ function settings(){
  ${preferenceButton('safeBtn','Безопасность и доступ','ShieldCheck')}
  ${preferenceButton('prefsBtn','Дополнительные настройки FrameRoom')}
  ${['updatesButton','showPhone','desktopTray'].map((id,i)=>document.getElementById(id).hidden?'':preferenceButton(id,['Обновления','Экран телефона','Свернуть в трей'][i],['RefreshCw','Monitor','Minimize'][i])).join('')}
- ${people[SELF].uid?compactRadio('Bell','Системные уведомления','Заявки и приглашения в звонки',api.state().alerts,'alerts'):''}
+ ${people[SELF].uid?compactRadio('Bell','Системные уведомления','Заявки, звонки и сообщения каналов',api.state().alerts,'alerts'):''}
  <button class="choice" ${act('classic')}>${icon('MonitorPlay',20)}<b class="grow">Панель трансляций FrameRoom</b>${icon('ChevronRight',16)}</button>
  ${compactRadio('Moon','Тёмная тема','',S.dark,'theme')}
  ${compactRadio('Palette','Узор в переписке','',S.paper,'paper')}

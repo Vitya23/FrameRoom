@@ -146,6 +146,7 @@ class Network {
     const now=Date.now();
     for(const [id,l] of this.links){
       if(l.dc.readyState!=='open'||now-l.at>95000){l.drop();continue;}
+      if(l.retryPresence&&this.book.contacts[id]?.state==='friend')this.cb.presence(id);
       if(now-l.lastBeat>18500){l.send({op:'heartbeat'});l.lastBeat=now;}
     }
     for(const [id,r] of Object.entries(this.book.contacts)){
@@ -257,6 +258,29 @@ window.setupCircle=function(opts){
   const busy=()=>['starting','paused','live'].includes(phase);
   const send=(id,m)=>net?.send(id,m)===true;
   const anyone=(id)=>book.contacts[id]?.state==='friend';
+  // Presence is an indication for friends. It never changes the transport
+  // or the permissions for messages, media, invitations and group members.
+  const choices=['online','away','dnd','invisible'];
+  const myPresence=()=>choices.includes(book?.presence)?book.presence:'online';
+  const publicPresence=()=>myPresence()==='invisible'?'offline':myPresence();
+  const presenceOf=id=>net?.links.get(id)?.presence||'offline';
+  function sendPresence(id){
+    const link=net?.links.get(id);
+    if(link&&anyone(id))link.retryPresence=!send(id,{op:'presence',presence:publicPresence()});
+  }
+  function setPresence(value){
+    if(!me||!book||!choices.includes(value))return false;
+    if(value===myPresence())return true;
+    book.presence=value;save();
+    if(value==='dnd')clearChannelNotice();
+    for(const [id] of friends())sendPresence(id);
+    draw();return true;
+  }
+  function receivePresence(id,value){
+    const link=net?.links.get(id);
+    if(!link||link.presence===value||!['online','away','dnd','offline'].includes(value))return;
+    link.presence=value;draw();
+  }
   function flash(head,detail='',action='',fn=()=>{},notify=false){
     clearTimeout(timer);put('flashHead',head);put('flashText',detail);
     show('flashText',!!detail);show('flashAction',!!action);put('flashAction',action);
@@ -264,7 +288,7 @@ window.setupCircle=function(opts){
     const parent=document.activeElement?.closest('dialog[open]')||[...document.querySelectorAll('dialog[open]')].pop()||document.body;
     if($('flash').parentElement!==parent)parent.append($('flash'));
     show('flash',true);timer=setTimeout(()=>show('flash',false),action?17500:5100);
-    if(notify&&book?.alerts&&'Notification' in window&&Notification.permission==='granted'&&
+    if(notify&&book?.alerts&&myPresence()!=='dnd'&&'Notification' in window&&Notification.permission==='granted'&&
         (document.hidden||!document.hasFocus())){
       try{
         const n=new Notification(head,{body:detail,icon:'stream/icon.svg'});
@@ -383,7 +407,7 @@ window.setupCircle=function(opts){
       status:on=>{enabled=on;draw();},
       alert:()=>warning('Профиль не прошёл проверку'),
       failed:()=>warning('Связь через TURN не установлена. Прямое соединение отключено.'),
-      receive,ready:id=>{greet(id);voice?.linkReady(id);draw();},
+      receive,presence:sendPresence,ready:id=>{greet(id);voice?.linkReady(id);draw();},
       gone:id=>{
         voice?.gone(id);revoke(id,'lost');forget(id);draw();
       }
@@ -504,9 +528,14 @@ window.setupCircle=function(opts){
     }else if(anonymous.delete(number))record('Зритель вышел','По ссылке · '+number);
     safety.refresh();
   }
+  // A publisher and a single viewer may coexist only inside the same call.
+  // A picker, personal show or a different call cannot inherit that access.
+  const sameCallViewer=sid=>!!sid&&sid===watching?.voiceSid&&voice?.member(sid,watching.id);
+  const canWatch=offer=>phase==='idle'&&!callTarget||!!offer?.voiceSid&&
+    offer.voiceSid===room?.voiceSid&&['live','paused'].includes(phase);
   function allowStart(){
     if(restoring?.saved.role==='viewer')cancelRestore();
-    if(loading||changingKey||watching||grant||restoring||$('pinBox').open)return false;
+    if(loading||changingKey||watching&&!sameCallViewer(callTarget?.voiceSid)||grant||restoring||$('pinBox').open)return false;
     if(prepared&&!sameDestination(prepared,target()))return false;
     if(callTarget)return callTarget.voiceSid===voice?.scope()?.sid;
     if(target())return true;
@@ -585,7 +614,8 @@ window.setupCircle=function(opts){
     if(r.state==='sent'){
       r.requestAt=Date.now();send(id,{op:'request',name:book.name,face:book.face,ticket:r.ticket});
     }else if(r.state==='friend'){
-      send(id,{op:'friend',name:book.name,face:book.face,avatar:book.avatar||null,ticket:r.ticket});advertise(id);voice?.advertise(id);
+      if(!send(id,{op:'friend',name:book.name,face:book.face,avatar:book.avatar||null,ticket:r.ticket,presence:publicPresence()}))sendPresence(id);
+      advertise(id);voice?.advertise(id);
     }else if(r.state==='declined')send(id,{op:'reject',ticket:r.ticket});
   }
   function invitation(id){
@@ -609,7 +639,9 @@ window.setupCircle=function(opts){
       if(a.open)a.invite='';else available.delete(id);draw();
     }
   function closeViewer(){
+    const previous=watching;
     grant=null;watching=null;
+    if(previous)sendMedia(previous.id,previous.voiceSid,{op:'leave',session:previous.session,token:previous.token});
     window.hideRoomPlayer?.();draw();
   }
   // The updater transfers this once between local processes. All admission
@@ -745,7 +777,7 @@ window.setupCircle=function(opts){
     if(!saved&&restoring)cancelRestore();
     const offer=available.get(id);
     if(!offer||!online(id)||(offer.voiceSid?!voice?.member(offer.voiceSid,id):!anyone(id))){flash('Эфир больше не доступен');return;}
-    if(phase!=='idle'){flash('Завершите свой показ или предпросмотр','Так изображение плеера не попадёт в ваш эфир.');return;}
+    if(!canWatch(offer)){flash('Завершите свой показ или предпросмотр','Так изображение плеера не попадёт в ваш эфир.');return;}
     if(watching||grant||prepared||opts.busy()||$('pinBox').open||changingKey||document.body.hasAttribute('data-updating'))return;
     if(!offer.secure){flash('Ведущему нужно обновить FrameRoom','Обновите приложение у обоих участников и повторите вход.');return;}
     if(offer.distributed){
@@ -779,7 +811,7 @@ window.setupCircle=function(opts){
     const ad=available.get(id),{distributed,directOnly,upload,saved,voiceSid}=grant;
     grant=null;show('flash',false);
     if(m.op!=='admit'||!ad?.secure||voiceSid!==ad.voiceSid||(voiceSid&&!voice?.member(voiceSid,id))||ad.session!==m.session||ad.distributed!==distributed||
-        (m.distributed===true)!==distributed||ad.directOnly!==directOnly||(m.directOnly===true)!==directOnly||(!voiceSid&&!anyone(id))||phase!=='idle'||
+        (m.distributed===true)!==distributed||ad.directOnly!==directOnly||(m.directOnly===true)!==directOnly||(!voiceSid&&!anyone(id))||!canWatch(ad)||
         (saved&&!currentUpdate(saved))||opts.busy()||document.body.hasAttribute('data-updating')||$('pinBox').open){
       if(m.op==='admit')sendMedia(id,voiceSid,{op:'leave',token:m.token,session:m.session});
       draw();flash('Вход не разрешён','Запрос отклонён, истёк или комната уже закрыта.');return;
@@ -793,6 +825,7 @@ window.setupCircle=function(opts){
       watching={id,session,token,receiver,voiceSid};
       window.openRoomPlayer({receiver,fast:!!m.fast,paused:!!m.paused,playback:saved?.playback,title:ad.name+'  ·  '+nameOf(id)},
         msg=>{
+          if(watching?.token!==token)return;
           watching=null;sendMedia(id,voiceSid,{op:'leave',session,token});
           record('Просмотр завершён',who(id));draw();if(msg)flash(msg);
         },
@@ -835,7 +868,7 @@ window.setupCircle=function(opts){
       send(id,{op:'delivered',token:a.invite});
       if(!received.has(a.invite)){
         received.add(a.invite);
-        if(!returning&&(!document.hasFocus()||!surface?.showOffer?.(id)))
+        if(!returning&&!surface?.mutedChannelInvite?.(id,info.roomKey,false)&&(!document.hasFocus()||!surface?.showOffer?.(id)))
           flash(book.contacts[id].name+' приглашает вас','Комната «'+info.name+'»','Войти',()=>{
             if(available.get(id)?.session!==info.session)return;
             if(!watching&&!grant&&phase==='idle')surface?.showOffer?.(id,true);
@@ -892,15 +925,18 @@ window.setupCircle=function(opts){
     if(m.op==='reject'&&r.state==='sent'&&m.ticket===r.ticket){delete book.contacts[id];contacts();flash('Заявка отклонена');return;}
     if((m.op==='accept'||m.op==='friend')&&r.state==='sent'&&m.ticket===r.ticket&&name){
       r.state='friend';r.name=name;r.face=face;contacts();greet(id);
-      if(m.op==='friend')receiveAvatar(id,r,m.avatar);
+      if(m.op==='friend'){receivePresence(id,m.presence??'online');receiveAvatar(id,r,m.avatar);}
       flash('Теперь вы друзья',name+' · '+short(id),'Друзья',()=>surface?surface.friends():navigate('people'),true);return;
     }
     if(r.state!=='friend')return;
     switch(m.op){
+      case 'presence':receivePresence(id,m.presence);break;
       case 'chat':
         if(m.body&&typeof m.body==='object')surface?.receive(id,m.body);
         break;
       case 'friend':
+        // Pre-2.3.4 peers did not include a status in the greeting.
+        receivePresence(id,m.presence??'online');
         if(name&&(r.name!==name||(face!==undefined&&r.face!==face))){r.name=name;if(face!==undefined)r.face=face;contacts();}
         if(name)receiveAvatar(id,r,m.avatar);
         break;
@@ -1014,6 +1050,18 @@ window.setupCircle=function(opts){
   };
   // A call screen is ephemeral. Membership, never an invitation or a public
   // stream URL, is the only way to see it. A viewer still chooses to watch.
+  function chooseCallShare(key,sid){
+    const scope=voice?.scope();
+    if(!me||!sid||sid!==scope?.sid||!key||typeof key!=='string'||prepared||restoring||grant||
+       watching&&!sameCallViewer(sid))return false;
+    if(callTarget)return callTarget.voiceSid===sid&&callTarget.roomKey===key;
+    const phonePreview=phase==='ready'&&opts.kind()==='phone';
+    if(phase!=='idle'&&!phonePreview||room||opts.busy())return false;
+    previousTarget=$('target').value;
+    // roomKey is local to this client's UI. Only voiceSid travels with the offer.
+    callTarget={id:'voice',roomKey:key,voiceSid:sid,name:scope.title,theme:'city',open:false};
+    destinations('voice');return true;
+  }
   function shareInCall(){
     const scope=voice?.scope();
     if(!scope||callTarget||phase!=='idle'||watching||grant||opts.busy()||$('shareSheet').open)return;
@@ -1028,7 +1076,6 @@ window.setupCircle=function(opts){
     if(callTarget&&scope?.sid!==callTarget.voiceSid){
       endingCallScreen=true;
       try{opts.stop();}finally{endingCallScreen=false;}
-      return;
     }
     if(room?.voiceSid&&scope){
       const {voiceSid}=room;
@@ -1055,11 +1102,14 @@ window.setupCircle=function(opts){
     const person=id=>{
       if(!anyone(id))return null;
       const r=book.contacts[id];
-      return {id,name:r.name,face:r.face??(parseInt(id.slice(0,2),16)%16),online:online(id)};
+      return {id,name:r.name,face:r.face??(parseInt(id.slice(0,2),16)%16),online:online(id),presence:presenceOf(id)};
     };
     return window.createFrameVoice({
       self:()=>({id:me.id,name:book.name,face:book.face??3}),
       friend:person,friends:()=>friends().map(([id])=>person(id)),
+      // Private playback preferences belong to this unlocked profile only.
+      playbackLevels:()=>book.playbackLevels,
+      saveLevels:levels=>{book.playbackLevels=levels;save();},
       online,permitted:id=>!['blocked','declined'].includes(book.contacts[id]?.state),
       // The same identity proof is required for a guest as for a friend.
       // A call never writes the guest's ID into the address book.
@@ -1079,8 +1129,9 @@ window.setupCircle=function(opts){
         if(link&&['members','sync','handoff','end','leave'].includes(msg.type))queueMicrotask(()=>link.drop());
         return false;
       },
-      notify:id=>{
-        if(!book.alerts||window.Notification?.permission!=='granted'||(!document.hidden&&document.hasFocus()))return;
+      notify:(id,address)=>{
+        if(address&&surface?.mutedChannelInvite?.(id,address,true))return;
+        if(!book.alerts||myPresence()==='dnd'||window.Notification?.permission!=='granted'||(!document.hidden&&document.hasFocus()))return;
         try{
           const n=new Notification('Входящий звонок',{body:nameOf(id),icon:'stream/icon.svg',
             silent:!!surface&&document.body.hasAttribute('data-lumo')});
@@ -1100,9 +1151,41 @@ window.setupCircle=function(opts){
       active:opts.voiceActive,draw,flash
     });
   }
+  // Do not expose a message, profile name, group or channel title on the
+  // lock screen. An open notification coalesces arrivals for one channel.
+  const channelNotices=new Map();
+  function clearChannelNotice(key){
+    if(key===undefined){
+      for(const k of channelNotices.keys())clearChannelNotice(k);
+      return;
+    }
+    const item=channelNotices.get(key);if(!item)return;
+    channelNotices.delete(key);clearTimeout(item.timer);
+    item.note.onclick=null;item.note.onclose=null;
+    try{item.note.close();}catch{}
+  }
+  function notifyChannel(key){
+    const current=surface;
+    if(!current||!book?.alerts||myPresence()==='dnd'||channelNotices.has(key)||
+        !document.body.hasAttribute('data-lumo')||window.Notification?.permission!=='granted'||
+        !document.hidden&&document.hasFocus())return;
+    try{
+      // The app sound controller alone decides whether a cue should play.
+      const note=new Notification('FrameRoom',{body:'Новое сообщение в канале',icon:'stream/icon.svg',silent:true});
+      const item={note,timer:setTimeout(()=>clearChannelNotice(key),12000)};
+      channelNotices.set(key,item);
+      note.onclose=()=>{
+        if(channelNotices.get(key)===item){channelNotices.delete(key);clearTimeout(item.timer);}
+      };
+      note.onclick=()=>{
+        if(current!==surface||channelNotices.get(key)!==item)return;
+        clearChannelNotice(key);window.focus();current.openChannelAlert(key);
+      };
+    }catch{}
+  }
   function surfaceApi(){
     return {
-      snapshot:state,state,voice:()=>voice,
+      snapshot:state,state,setPresence,notifyChannel,clearChannelNotice,voice:()=>voice,
       avatars,create:(name,face,avatar)=>open(clean(name,24),face,avatar),
       request,accept,reject,remove,
       // A directory entry must never undo a local block. Re-adding a
@@ -1134,6 +1217,7 @@ window.setupCircle=function(opts){
       saveLog:items=>{if(book){book.callLog=items.slice(0,100);save();}},
       preferences:()=>book?.appearance||{},
       savePreferences:values=>{if(book){book.appearance=values;save();}},
+      chooseCallShare,
       chooseShare:(key,title,ids,chatAddress)=>{
         if(!me||callTarget||prepared||restoring||watching||grant||typeof key!=='string'||!Array.isArray(ids))return false;
         if(room)return room.id==='personal'&&room.roomKey===key;
@@ -1207,7 +1291,7 @@ window.setupCircle=function(opts){
   $('notifyMe').onclick=async()=>{
     closeMenu();if(!me){$('meBtn').click();return;}
     if(!('Notification'in window)){flash('Доступны уведомления внутри приложения');return;}
-    if(book.alerts&&Notification.permission==='granted'){book.alerts=false;contacts();flash('Системные уведомления выключены');return;}
+    if(book.alerts&&Notification.permission==='granted'){book.alerts=false;clearChannelNotice();contacts();flash('Системные уведомления выключены');return;}
     const grant=await Notification.requestPermission().catch(()=>null);
     book.alerts=grant==='granted';contacts();
     flash(book.alerts?'Уведомления включены':'Уведомления остаются в приложении',book.alerts?'Не закрывайте панель, её можно свернуть.':'Для системных уведомлений нужно разрешение браузера.');
@@ -1262,12 +1346,16 @@ window.setupCircle=function(opts){
   document.addEventListener('keydown',e=>{if(e.key==='Escape')closeMenu();});
   function state(){
     const people=entries().filter(([,r])=>['friend','incoming','sent'].includes(r.state)).map(([id,r])=>({
-      id,name:r.name||'Профиль '+short(id),state:r.state,face:r.face??(parseInt(id.slice(0,2),16)%16),online:online(id),
+      id,name:r.name||'Профиль '+short(id),state:r.state,face:r.face??(parseInt(id.slice(0,2),16)%16),
+      reachable:online(id),online:presenceOf(id)!=='offline',presence:presenceOf(id),
       offer:available.has(id)&&!available.get(id).voiceSid,waiting:waiting.has(id),admitted:admissions.has(id)||returns.has(id),watching:viewingFriends.has(id),
       invited:invited.has(id)&&!invited.get(id).entered,excluded:excluded.has(id)
     })).sort((a,b)=>Number(b.online)-Number(a.online)||a.name.localeCompare(b.name,'ru'));
-    return {voice:voice?.state()||{active:false,channels:[]},me:me?{id:me.id,name:book.name,face:book.face??3}:null,people,rooms:book?.rooms||[],
-      roomKey:room?.roomKey,alerts:!!book?.alerts,
+    return {voice:voice?.state()||{active:false,channels:[]},me:me?{id:me.id,name:book.name,face:book.face??3,presence:myPresence()}:null,people,rooms:book?.rooms||[],
+      roomKey:room?.roomKey,alerts:!!book?.alerts,voiceSid:room?.voiceSid,
+      callOffers:[...available].filter(([id,a])=>a.voiceSid&&voice?.member(a.voiceSid,id)).map(([id,a])=>({...a,id})),
+      callViewers:room?.voiceSid?[...admissions.keys()].filter(id=>voice?.member(room.voiceSid,id))
+        .map(id=>({...voice.profile(id),id,watching:viewingFriends.has(id),admitted:true})):[],
       offers:[...available].filter(([,a])=>!a.voiceSid).map(([id,a])=>({...a,id})),selected:target(),title:room?.name||'Показ по ссылке',
       room:room?.id,kind:opts.kind(),count,phase,paused:isPaused,screen,grant:grant?.id,online:enabled,waiting:waiting.size,
       watchingHost:watching?.voiceSid?voice?.profile(watching.id):null,
@@ -1296,7 +1384,7 @@ window.setupCircle=function(opts){
   return {
     updateSnapshot,interruptUpdate,restoreUpdate,cancelRestore,
     preparingUpdate:session=>!!prepared&&prepared.session===session&&sameDestination(prepared,target()),
-    selected:target,inCall:()=>!!callTarget,
+    selected:target,inCall:()=>!!callTarget,sameCallViewer,
     sharePhone:desk.sharePhone,
     shareReceiver:desk.shareReceiver,
     flash,invite:()=>callTarget?voice?.show():desk.invitePeople(),
@@ -1324,7 +1412,7 @@ window.setupCircle=function(opts){
       if(fromCall){
         if(room?.voiceSid)for(const id of screenAudience)sendMedia(id,room.voiceSid,{op:'room',room:null});
         callTarget=null;screenAudience.clear();destinations(previousTarget);
-        if(!room&&voice?.scope())queueMicrotask(()=>voice?.show());
+        if(!room&&!surface&&voice?.scope())queueMicrotask(()=>voice?.show());
       }
       screen='cast';
       cancelRestore();

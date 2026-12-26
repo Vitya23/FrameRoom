@@ -118,6 +118,29 @@ function releaseRaw(raw){
 }
 function stop(stream){for(const track of stream?.getTracks()||[])track.stop();}
 const noop=()=>{};
+// WaveShaper clamps its input to +/-1. Halve the boosted signal first,
+// then restore its scale with a smooth knee only on peaks above 0.9.
+// One table is shared by all boosted receivers. No compressor lookahead.
+let receiverCurve;
+function boostCurve(){
+  if(!receiverCurve){
+    receiverCurve=new Float32Array(4097);
+    for(let i=0;i<receiverCurve.length;i++){
+      const x=i/1024-2,a=Math.abs(x);
+      receiverCurve[i]=a<=.9?x:Math.sign(x)*(1-.01/(a-.8));
+    }
+  }
+  return receiverCurve;
+}
+function dropBoost(p){
+  const b=p.boost;
+  if(!b)return;
+  p.boost=null;
+  // Only the output of the analyser feeds the boost. Its input remains
+  // connected for metering, independent of the listener's chosen level.
+  b.input?.disconnect();b.gain?.disconnect();b.trim?.disconnect();b.limiter?.disconnect();
+  stop(b.out?.stream);
+}
 window.FrameVoiceAudio=class FrameVoiceAudio {
   constructor({changed=noop,speaking=noop,error=noop,track=noop}={}){
     this.changed=changed;this.speaking=speaking;this.error=error;this.track=track;
@@ -423,14 +446,14 @@ window.FrameVoiceAudio=class FrameVoiceAudio {
     if(!!p.speaking===on)return;
     p.speaking=on;this.speaking(p.id,on);
   }
-  // Let WebRTC play each incoming stream through its audio element. The
-  // shared context only taps it for speech detection, with no second output.
+  // Keep one HTML sink (including its selected output device) per peer.
+  // Through 100% it plays the received MediaStream directly as before.
   add(id,track){
     if(this.closed||id==='self'||track?.kind!=='audio'||track.readyState!=='live')return false;
     this.remove(id);
     const stream=new MediaStream([track]),audio=new Audio();
-    audio.muted=true;audio.volume=this.volumes.get(id)??1;audio.srcObject=stream;
-    const p={id,track,audio,ready:false};
+    audio.muted=true;
+    const p={id,track,audio,stream,ready:false};
     this.peers.set(id,p);
     p.ended=()=>{if(this.peers.get(id)===p)this.remove(id);};
     track.addEventListener('ended',p.ended);
@@ -440,7 +463,7 @@ window.FrameVoiceAudio=class FrameVoiceAudio {
       p.analyser=ctx.createAnalyser();p.analyser.fftSize=1024;
       p.source.connect(p.analyser);
     }catch{p.analyser=null;}
-    this.route(p);return true;
+    this.applyVolume(p);this.route(p);return true;
   }
   async route(p){
     const {audio,id}=p,output=this.output;
@@ -463,22 +486,62 @@ window.FrameVoiceAudio=class FrameVoiceAudio {
   }
   async play(p){
     if(p.audio.muted)return;
-    try{await p.audio.play();p.blocked=false;}
-    catch{p.blocked=true;}
-    if(this.peers.get(p.id)===p)this.changed();
+    const request=p.playRequest={};
+    let blocked=false;
+    try{await p.audio.play();}catch{blocked=true;}
+    // An old play() can reject after a source swap has already succeeded.
+    if(this.peers.get(p.id)!==p||p.playRequest!==request)return;
+    p.blocked=blocked;this.changed();
   }
   listen(p){
     p.audio.muted=this.deaf||!p.ready||p.audio.volume===0;
+    if(p.boost)p.boost.track.enabled=!p.audio.muted;
     if(p.audio.muted){p.tail=0;this.indicate(p,false);}
     else if(p.audio.paused||p.blocked)this.play(p);
     this.monitor();
   }
   setVolume(id,value){
     if(this.closed||!Number.isFinite(value))return;
-    const volume=Math.max(0,Math.min(1,value));
+    const volume=Math.max(0,Math.min(2,value));
     this.volumes.set(id,volume);
     const p=this.peers.get(id);
-    if(p){p.audio.volume=volume;this.listen(p);}
+    if(!p)return;
+    this.applyVolume(p);
+    // A sink reset during a source swap must never expose the voice on
+    // the default device while the selected headset is being restored.
+    if(p.ready&&(p.audio.sinkId||'')!==this.output)this.route(p);
+    else this.listen(p);
+  }
+  applyVolume(p){
+    const {audio,stream}=p,requested=this.volumes.get(p.id);
+    const level=Number.isFinite(requested)?Math.max(0,Math.min(2,requested)):1;
+    let next=stream;
+    if(level>1){
+      try{
+        const ctx=this.context;
+        if(!p.boost){
+          const b=p.boost={input:p.analyser||p.source};
+          b.gain=ctx.createGain();b.gain.gain.value=level;
+          b.trim=ctx.createGain();b.trim.gain.value=.5;
+          b.limiter=ctx.createWaveShaper();b.limiter.curve=boostCurve();
+          b.out=ctx.createMediaStreamDestination();
+          b.track=b.out.stream.getAudioTracks()[0];b.track.enabled=false;
+          b.input.connect(b.gain);b.gain.connect(b.trim);b.trim.connect(b.limiter);
+          b.limiter.connect(b.out);
+        }else p.boost.gain.gain.setTargetAtTime(level,ctx.currentTime,.008);
+        next=p.boost.out.stream;
+      }catch{
+        dropBoost(p);
+        this.error('Не удалось усилить голос. Громкость ограничена до 100%.');
+      }
+    }
+    if(audio.srcObject!==next){
+      audio.muted=true;p.playRequest=null;p.blocked=false;
+      if(audio.srcObject)audio.pause();
+      audio.srcObject=next;
+    }
+    audio.volume=Math.min(1,level);
+    if(level<=1)dropBoost(p);
   }
   monitor(){
     for(const p of this.peers.values()){
@@ -504,7 +567,8 @@ window.FrameVoiceAudio=class FrameVoiceAudio {
     const p=this.peers.get(id);
     if(!p)return;
     this.peers.delete(id);p.track.removeEventListener('ended',p.ended);
-    p.audio.pause();p.audio.srcObject=null;p.source?.disconnect();p.analyser?.disconnect();
+    p.audio.muted=true;p.audio.pause();p.audio.srcObject=null;
+    dropBoost(p);p.source?.disconnect();p.analyser?.disconnect();
     this.indicate(p,false);this.monitor();
   }
   close(){

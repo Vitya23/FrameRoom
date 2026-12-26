@@ -654,14 +654,18 @@
   }
   async function selectSource(requested=mode,item=null,requestedSound=null){
     if(busy()||pending) return;
-    if(!active()&&!social.allowStart())return;
     const mobile=requested==='phone';
-    if(mobile&&(!phone.ready()||active()||source||!$('shareSheet').open))return;
+    // Phone settings may hand over a local preview before an audience has
+    // been selected. The explicit publish step still validates it twice.
+    const localPhone=mobile&&projection&&shareReview&&phone.approved();
+    if(!active()&&!localPhone&&!social.allowStart())return;
+    if(mobile&&(!phone.ready()||(!localPhone&&(active()||source||!$('shareSheet').open))))return;
+    if(localPhone&&(active()?!privacyGuard:!!source))return;
     if((!mobile&&!item&&!navigator.mediaDevices?.getDisplayMedia)||!window.isSecureContext) {
       notice('Откройте файл «index.html» в настольном Chrome или Edge.');return;
     }
     const id=epoch,request=shareRequest;
-    if(mobile)mode='phone';
+    if(mobile&&!active())mode='phone';
     picking=true;applyGate();resetStats();notice('');render();
     let fresh;
     try {
@@ -673,7 +677,7 @@
       const appSound=requested==='window'&&!mixer.manual()&&consent('autoWindow','switchWindow');
       const screenSound=requested==='monitor'&&consent('screenAudio','switchScreen');
       opening=new AbortController();
-      if(mobile)mixer.reset();
+      if(mobile&&!active())mixer.reset();
       fresh=mobile?phone.take(captureProfile()):
         item?await FrameSources.open(item,requested,bounds(),opening.signal):await navigator.mediaDevices.getDisplayMedia({
         video:{displaySurface:requested,...bounds()},
@@ -708,7 +712,7 @@
       }
       preview(fresh);
     } catch(err) {
-      if(mobile){phone.close();mode='window';notice('Связь с телефоном прервана. Подключите его заново.');}
+      if(mobile){phone.close();mode=kind(source)||'window';notice('Связь с телефоном прервана. Подключите его заново.');}
       if(fresh&&fresh!==source&&fresh!==pending) stopTracks(fresh);
       if(id!==epoch||request!==shareRequest) return;
       if(fresh===source||fresh===pending) {stop('Не удалось подготовить источник. Повторите выбор.');return;}
@@ -723,10 +727,13 @@
   }
   async function commit() {
     if(!pending||!active()||busy()||!pictureOK) return;
-    const sdk=node, old=source, next=pending, prevTrack=vt(outgoing), track=vt(display(next));
-    track.enabled=stage==='live';track.contentHint=videoHint();
+    const sdk=node, old=source, next=pending, prevTrack=vt(outgoing);
+    let track=vt(display(next));
     replacing=true;applyGate();render();
     try {
+      // The local decoder keeps running when the outgoing video is paused.
+      if(kind(next)==='phone')track=phone.broadcast(track);
+      track.enabled=stage==='live'&&!privacyGuard;track.contentHint=videoHint();
       await limit(sdk.replaceTrack(prevTrack,track),9500);
       if(node!==sdk) {track.stop();return;}
       if(track.readyState!=='live'||vt(outgoing)!==track) throw new Error('no track');
@@ -737,7 +744,8 @@
       source=next;pending=null;mode=kind(source);save();
       hiddenPreview=mode==='monitor';release(old);
       if(mode==='window'&&!shareReview)$('autoWindow').checked=$('switchWindow').checked;
-      await mixer.follow(vt(next));
+      if(mode==='phone')mixer.reset();
+      else await mixer.follow(vt(next));
       if(sdk!==node)return;
       replacing=false;
       routeAudio(source);resetAdaptation();resetStats();render();
@@ -1725,9 +1733,12 @@
   });
   phone=window.createPhone({
     refresh:updateSource,
-    allowed:()=>hasHost&&stage==='idle'&&!busy()&&!social.viewing()&&!social.joining(),
-    share:picker=>picker?selectSource('phone'):social.sharePhone(),
+    allowed:picker=>hasHost&&!busy()&&!social.joining()&&(
+      picker&&projection?shareReview&&!pending&&(active()?privacyGuard&&kind(source)!=='phone':stage==='idle'):
+      stage==='idle'&&!social.viewing()),
+    share:picker=>projection?projection.phoneReady(picker):picker?selectSource('phone'):social.sharePhone(),
     receiver:picker=>{
+      if(projection)return projection.phoneWindow(picker);
       if(!picker)return social.shareReceiver();
       mode='window';mixer.surfaceChanged(mode);$('sourceAudio').checked=false;notice('');render();
     }
@@ -1738,6 +1749,8 @@
   function shareState(){
     const cur=current(),q=settings(),p=node?.currentQuality??prefs(q);
     return {desktop,stage,kind:kind(cur),active:active(),pending:!!pending,busy:busy(),
+      phoneAvailable:hasHost,phoneSource:phone.has(vt(source)),
+      phoneName:phone.has(vt(cur))?phone.platform():'',phoneListening:phone.listening(),
       paused:stage==='paused',held:held(),hidden:hiddenPreview,ready:pictureOK,
       sound:soundEnabled(),hasSound:hasSound(cur),browser:cur&&mixer.browserChoice(vt(cur),!!pending),
       quality:q.videoMode,height:p.height,fps:p.fps,rate:node?.distributed?p.kbits:0,since:liveSince,viewers:peers.size,
@@ -1832,6 +1845,7 @@
   function cancelSelection(){
     if(!shareReview)return;
     shareReview=false;shareRequest++;
+    if($('phoneBox').open)phone.close();
     if(!active()||pending&&replacing){stop();return;}
     if(picking)opening?.abort();
     if(pending&&!replacing)back();
@@ -1844,8 +1858,11 @@
       window.FrameNativePreview?.project(ui);
       window.FrameLumoWatch?.project(ui);
     },
-    begin(){
-      if(shareReview||busy()||social.viewing()||social.joining()||phone.active()||
+    openPhone:()=>phone.openPicker(),
+    phoneMonitor:on=>{phone.monitor(on);projection?.changed();},
+    begin(callSid,fromPhone=false){
+      if(shareReview||busy()||social.viewing()&&!social.sameCallViewer(callSid)||social.joining()||
+          (fromPhone?!phone.approved():phone.active()&&!(active()&&phone.has(vt(source))))||
           !active()&&stage!=='idle')return false;
       shareReview=true;notice('');
       if(active())shield(true);
@@ -1854,9 +1871,13 @@
     },
     protect:shield,reset:resetSelection,cancel:cancelSelection,
     async pick(requested,item,audioOn,quality){
-      if(!shareReview||busy()||pending||!['window','monitor','browser'].includes(requested))return false;
+      if(!shareReview||busy()||pending||!['window','monitor','browser','phone'].includes(requested))return false;
       const ticket=shareRequest;
-      if(!active()){
+      if(requested==='phone'){
+        // Transfer synchronously from the preview that was just confirmed.
+        // Retuning comes later, after the recipient has been selected.
+        if(!phone.approved())return false;
+      }else if(!active()){
         if(stage!=='idle')return false;
         mode=requested;mixer.surfaceChanged(mode);
         if(quality!==videoMode())await shareQuality(quality);
@@ -1890,7 +1911,7 @@
         if(id===epoch){editing=false;render();}
       }
     },
-    async publish(key,quality,sound){
+    async publish(key,quality,sound,callSid){
       if(!shareReview||busy())return false;
       const ticket=shareRequest;
       if(!active()){
@@ -1900,7 +1921,8 @@
         // Re-check the authenticated target after any asynchronous retune.
         // An invite-only show must never fall back to a link or public room.
         const selected=social.selected();
-        if(selected?.id!=='personal'||selected.roomKey!==key||selected.open)
+        const expected=callSid?selected?.id==='voice'&&selected.voiceSid===callSid:selected?.id==='personal';
+        if(!expected||selected.roomKey!==key||selected.open)
           throw Error('Проверьте получателей показа.');
         muted=!sound||!hasSound(source);
         await start();

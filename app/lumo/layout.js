@@ -1,7 +1,11 @@
 const modulesInfo={chats:['Чаты','MessageCircleMore'],calls:['Звонки','Phone'],channels:['Каналы','Hash'],friends:['Друзья','UsersRound']};
 const roomOpen=()=>S.view==='room';
-const section=()=>roomOpen()?isPrivate()?'chats':'channels':S.view;
 const surfaceCall=()=>roomOpen()&&inCall()&&!S.miniCall;
+function section(){
+ if(!roomOpen())return S.view;
+ if(surfaceCall()&&S.call.channel)return 'channels';
+ return isPrivate()?'chats':'channels';
+}
 const hasSideChat=()=>roomOpen()&&(surfaceCall()||!!stream()||['voice','stream'].includes(here().kind));
 const mediaChat=()=>!here()?.guest&&(surfaceCall()?S.callChat:S.chat);
 const railAct=()=>S.call&&!surfaceCall();
@@ -42,17 +46,37 @@ function statusIcon(m){
  const delivered=m.targets.length&&m.delivered.length>=m.targets.length;
  return icon(m.failed?'RotateCw':delivered?'CheckCheck':m.sent?'Check':'Clock3',15);
 }
+function profileAudio(){
+ if(!people[SELF]?.uid)return '';
+ if(!S.call)return `<button class="profile-audio devices" ${act('voiceSettings','','Голос и устройства')}>${icon('Headset',19)}${icon('ChevronRight',13)}</button>`;
+ const busy=voiceModel?.busy,paused=S.mic&&voiceModel?.muted;
+ const mic=busy?'Отменить подключение микрофона':S.mic?'Выключить микрофон':
+  S.ears?'Включить микрофон':'Включить микрофон и звук разговора';
+ const hint=!paused?'':voiceModel.settings?.micVolume===0?'Громкость микрофона 0% · ':
+  voiceModel.settings?.ptt?'Говорить — Ctrl + Пробел · ':'Нет сигнала · ';
+ const ears=S.ears?'Отключить звук разговора и микрофон':
+  voiceModel?.mic?'Включить звук разговора и микрофон':'Включить звук разговора';
+ return `<div class="profile-audio" role="group" aria-label="Звук разговора">
+  <button ${act('mic','',hint+mic+' (M)')} aria-keyshortcuts="M" aria-pressed="${S.mic}" aria-busy="${!!busy}" class="${busy||paused?'standby':''}">${icon(S.mic&&!paused?'Mic':'MicOff',18)}</button>
+  <button ${act('ears','',ears)} aria-pressed="${S.ears}">${icon(S.ears?'Headphones':'HeadphoneOff',18)}</button>
+ </div>`;
+}
 function navigation(){
  const n=section(),hasNew=recent.some(k=>S.unread[k]);
  const channelNews=n!=='channels'&&groups.some(g=>g.channels.some(k=>S.unread[k]));
  return `<nav class="rail" aria-label="Основное меню FrameRoom">
  <button class="logotype" ${act('navigate','chats')} aria-label="FrameRoom · Мои чаты"><img src="${ASSETS.lumo}" width="39" alt="FrameRoom"></button>
- <div class="navlist">${Object.entries(modulesInfo).map(([key,[title,sym]])=>`<button class="rail-link ${key===n&&(!surfaceCall()||here().g!=null)?'on':''}" ${act('navigate',key)} ${key===n?'aria-current="page"':''}>${icon(sym,23)}<span>${title}</span>${(key==='chats'&&hasNew&&n!=='chats'||key==='friends'&&S.invitations.some(i=>people[i].state==='incoming')||key==='channels'&&(channelNews||api.state().offers.length>0))?'<i></i>':''}</button>`).join('')}</div>
+ <div class="navlist">${Object.entries(modulesInfo).map(([key,[title,sym]])=>`<button class="rail-link ${key===n&&(!surfaceCall()||n==='channels')?'on':''}" ${act('navigate',key)} ${key===n?'aria-current="page"':''}>${icon(sym,23)}<span>${title}</span>${(key==='chats'&&hasNew&&n!=='chats'||key==='friends'&&S.invitations.some(i=>people[i].state==='incoming')||key==='channels'&&(channelNews||api.state().offers.length>0))?'<i></i>':''}</button>`).join('')}</div>
  ${S.call&&privateCallRoom(rooms[S.call.key])?`<button class="rail-link current-session" ${act('room',S.call.key,'Текущий разговор')}>${levels()}<span>Звонок</span></button>`:''}
  <span class="grow"></span>
- ${ib('theme',S.dark?'Sun':'Moon',S.dark?'Светлая тема':'Тёмная тема','','rail-tool',21)}
- ${ib('settings','Settings','Настройки','','rail-tool',22)}
- <button class="my-face" ${act('profile',SELF,'Мой профиль')}>${ava(SELF,41,true)}</button>
+ <div class="rail-tools">
+  ${ib('theme',S.dark?'Sun':'Moon',S.dark?'Светлая тема':'Тёмная тема','','rail-tool',21)}
+  ${ib('settings','Settings','Настройки','','rail-tool',22)}
+ </div>
+ <div class="rail-profile">
+  <button class="my-face" ${act('profile',SELF,'Мой профиль')}>${ava(SELF,41,true)}</button>
+  ${profileAudio()}
+ </div>
  </nav>`
 }
 function finder(){return `<button class="quick" ${act('search')}>${icon('Search',18)}<span>Поиск</span><kbd>Ctrl K</kbd></button>`}
@@ -75,12 +99,31 @@ function threadSidebar(){
  ${finder()}<div class="folders">${[['all','Все'],['direct','Личные'],['group','Группы'],['new','Новые']].map(([k,l])=>`<button ${act('folder',k)} aria-pressed="${S.folder===k}">${l}${k==='new'&&count?`<span>${count}</span>`:''}</button>`).join('')}</div>
  <div class="side-scroll scroll"><div class="threads">${threadRows()}</div></div>`;
 }
+function currentChannel(){
+ if(!S.call?.channel)return '';
+ const key=S.call.key,r=rooms[key];
+ if(!r)return '';
+ const g=groups[r.g],category=r.category;
+ if(g?.channels.includes(key)&&S.expanded.has(g.id)&&
+    (!category||g.categories?.some(c=>c.id===category)&&!g.collapsed?.includes(category)))return '';
+ // Guests see only this call's local roster, without a link to the host's group.
+ const name=r.kind==='voice'?r.name:voiceModel?.call?.title||'Голосовой канал';
+ const on=surfaceCall(),list=rosterFor(key);
+ return `<section class="current-channel" aria-label="Текущий голосовой канал">
+  <div class="channel-item"><div class="channel-row${chatStore.alertsMuted(key)?' is-muted':''}" ${canSetChannelAlerts(key)?'data-channel-key="'+esc(key)+'"':''}>
+   <button class="jump channel${on?' active':''}" ${act('room',key,'Открыть канал «'+name+'»')} ${on?'aria-current="page"':''}>
+    ${icon('Volume2',18)}<span class="channel-summary"><small>Текущий канал</small><b class="truncate">${esc(name)}</b></span>
+    <span class="seat-count">${icon('UsersRound',15)}${list.length}</span>
+   </button>${channelAlertButton(key,true)}
+  </div>${occupantsHtml(list,true)}</div>
+ </section>`;
+}
 function channelSidebar(){
  return `<div class="side-head"><button ${act('navigate','channels')}><h1>Каналы</h1></button>${ib('newgroup','Plus','Создать группу','','new-button',21)}</div>${finder()}
  <div class="side-scroll scroll channels-tree"><button class="jump overview ${S.view==='channels'?'active':''}" ${act('navigate','channels')}>${icon('Radio',20)} Обзор каналов</button>
- ${friendsDirectory(true)}${groups.map(g=>{
+ ${currentChannel()}${pinnedChannels()}${friendsDirectory(true)}${groups.map(g=>{
   const open=S.expanded.has(g.id),unread=open?0:g.channels.reduce((total,k)=>total+(S.unread[k]||0),0);
-  return `<section class="group-block"><button class="group-title" ${act('expand',g.id)} aria-expanded="${open}">${groupMark(g.id,33)}<b class="truncate">${esc(g.name)}</b><span class="grow"></span>${unread?`<span class="unread">${unread}</span>`:''}${icon(open?'ChevronDown':'ChevronRight',17)}</button>
+  return `<section class="group-block${chatStore.groupMuteUntil(g.id)?' is-muted':''}" data-group-id="${g.id}"><div class="group-head"><button class="group-title" ${act('expand',g.id)} aria-expanded="${open}">${groupMark(g.id,33)}<b class="truncate">${esc(g.name)}</b><span class="grow"></span>${unread?`<span class="unread">${unread}</span>`:''}${icon(open?'ChevronDown':'ChevronRight',17)}</button>${groupAlertButton(g)}</div>
   ${open?`<div class="group-indent">${channelSections(g,true)}${canManageGroup(g.id)?`<button class="jump add-channel" ${act('newchannel',g.id)}>${icon('Plus',17)}Новый канал</button>`:''}
   </div>`:''}</section>`
  }).join('')}</div>`
@@ -101,7 +144,7 @@ function topbar(){
  ${contactHeading()}<span class="grow"></span>
  ${privateCallRoom(r)&&!S.call?dialTools(S.room):''}
  ${split?ib('toggleChat','MessageCircleMore',S.chat?'Скрыть чат':'Открыть чат','','show-chat '+(S.chat?'selected':''),21):''}
- <i class="vert"></i>${ib('findText','Search','Поиск в переписке','','find-action',21)}
+ ${channelAlertButton(S.room)}<i class="vert"></i>${ib('findText','Search','Поиск в переписке','','find-action',21)}
  ${ib('more','Ellipsis','Действия с беседой','','menu-action',23)}
  </header>`;
 }
@@ -126,14 +169,16 @@ function render(opts={}){
  const prev=$('.history'),past=prev?.scrollTop||0,atBottom=!prev||prev.scrollHeight-prev.clientHeight-past<32;
  const pos=$('.side-scroll')?.scrollTop||0,oldPage=$('.catalog')?.scrollTop||0;
  const typing=root.activeElement?.id==='compose',caret=typing?$('#compose').selectionStart:0;
+ const railFocus=root.activeElement?.matches('.rail-profile button:focus-visible')&&root.activeElement.dataset.do;
  const anchor=!popup.hidden&&!opts.top&&lastPopup?.dataset;
  if(!anchor)closePopup();hideTip();
- const inside=roomOpen(),call=surfaceCall(),side=call?here().g!=null&&!S.focus:['chats','channels'].includes(section());
+ const inside=roomOpen(),call=surfaceCall(),side=call?(here().g!=null||S.call.channel)&&!S.focus:['chats','channels'].includes(section());
  document.title='FrameRoom — '+(inside?here().name:modulesInfo[S.view][0]);
  host.dataset.theme=S.dark?'night':'day';
  app.className=[side?'two':'one',S.drawer?'drawer':'',S.focus?'focus':'',S.reduce?'reduced':'',hasSideChat()&&mediaChat()?'with-chat':'',call?'calling':'',S.paper?'pattern':''].join(' ');
- app.innerHTML=navigation()+(side?sidebar():'')+`<div class="workspace">${sessionStrip()}${inside?topbar():''}<div class="body-area">${inside?stage():catalog()}</div></div>`+(S.drawer?'<button class="veil" data-do="collapse" aria-label="Закрыть меню"></button>':'')+(S.pip&&stream(S.pip)&&(!inside||S.room!==S.pip)?miniPlayer():'');
+ app.innerHTML=navigation()+(side?sidebar():'')+`<div class="workspace">${sessionStrip()}${inside?topbar():''}<div class="body-area">${inside?stage():catalog()}</div></div>`+(S.drawer?'<button class="veil" data-do="collapse" aria-label="Закрыть меню"></button>':'')+(S.pip&&stream(S.pip)&&(!inside||S.room!==S.pip)?miniPlayer():'')+waitingCall();
  if($('.catalog'))$('.catalog').scrollTop=opts.top?0:oldPage;
+ if(railFocus&&!opts.top&&!dialog.open)$$('.rail-profile button').find(b=>b.dataset.do===railFocus)?.focus({preventScroll:true});
  if($('.side-scroll'))$('.side-scroll').scrollTop=opts.top&&!opts.reveal?0:pos;
  if(opts.reveal) $('.thread-row.active,.channel.active')?.scrollIntoView({block:'nearest'});
  const area=$('#compose'),h=$('.history');
@@ -141,9 +186,12 @@ function render(opts={}){
  mentions.render(area);
  if(h)h.scrollTop=opts.bottom||atBottom?h.scrollHeight:past;
  refreshAudio();renderShare();renderVoice();applyStyles(root);if(people[SELF]?.uid)markRead();
- if(anchor){
+ if(anchor&&$('.channel-alerts',popup)){
+  restoreChannelAlerts(anchor);
+ }else if(anchor&&anchor.do!=='participant'){
   lastPopup=$$('[data-do]',app).find(b=>b.dataset.do===anchor.do&&b.dataset.val===anchor.val&&b.getClientRects().length);
   if(lastPopup)position(popup,lastPopup);else closePopup();
  }
  syncParticipantMenu();
+ refreshProfilePresence();
 }

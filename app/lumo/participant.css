@@ -14,8 +14,18 @@
 #popup .participant-menu .popup-row{min-height:38px;height:auto;white-space:normal;padding-block:8px;color:var(--text)}
 #popup .participant-menu .popup-row:is(:hover,:focus-visible){background:var(--accent-bg);color:var(--text)}
 .participant-menu .popup-row .icon{flex:none;color:var(--body)}
+#popup .participant-menu .popup-row:is([data-person-action=kick],[data-person-action=confirmKick]){color:var(--danger)}
+#popup .participant-menu .popup-row:is([data-person-action=kick],[data-person-action=confirmKick]) .icon{color:inherit}
+#popup .participant-menu .popup-row:is([data-person-action=kick],[data-person-action=confirmKick]):is(:hover,:focus-visible){background:color-mix(in srgb,var(--danger) 13%,transparent)}
+.participant-confirm{padding:10px 11px;font-size:14px}
+.participant-confirm p,.participant-note{font-size:12px;line-height:1.5;color:var(--muted);margin:6px 0 0}
+.participant-note{padding:0 11px 6px;margin:0}
 .participant-menu :is([data-person-action=add],[data-person-action=accept],[data-muted=true]) .icon{color:var(--accent)}
-.participant-volume{padding:9px 11px 6px}
+.participant-volume{padding:9px 11px 6px;display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;column-gap:10px}
+.participant-volume .reset-level{font-size:11px;font-weight:650;line-height:20px;border-radius:6px;padding:0 6px;background:var(--accent-bg);color:var(--accent)}
+.participant-volume .reset-level:hover{background:var(--accent);color:var(--ink)}
+.participant-volume #participantVolume{grid-column:1/-1}
+.member-volume output{width:40px;font-variant-numeric:tabular-nums}
 .participant-volume label{display:flex;align-items:center;font-size:13px;gap:10px;font-weight:530}
 .participant-volume output{margin-left:auto;color:var(--body);font-variant-numeric:tabular-nums}
 #participantVolume{display:block;margin:4px 0 0;height:24px;border-radius:6px;background:linear-gradient(to right,var(--accent) var(--fraction),var(--soft) var(--fraction)) center/100% 5px no-repeat}

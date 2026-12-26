@@ -38,10 +38,10 @@ function update(){
  scheduled=true;
  queueMicrotask(()=>{
   scheduled=false;if(signal.aborted)return;
-  const s=api.snapshot(),key=JSON.stringify([s.me,api.avatars.version,s.online,s.people,s.voice.channels,s.offers,s.host,s.grant,s.count,s.phase,s.paused,s.watchingCount,s.alerts]);
+  const s=api.snapshot(),key=JSON.stringify([s.me,api.avatars.version,s.online,s.people,s.voice.channels,s.offers,s.callOffers,s.callViewers,s.voiceSid,s.host,s.grant,s.count,s.phase,s.paused,s.watchingCount,s.alerts]);
   if(key===fingerprint)return;
   fingerprint=key;
-  updateContacts(s);chatOnline();
+  updateContacts(s);soundPresence();chatOnline();
   if(!host.hidden)render();
  });
 }
@@ -53,7 +53,7 @@ const canRestartLumo=()=>!dialog.open&&!recording&&!posting.size&&!S.call&&!voic
 function destroy(){
  if(signal.aborted)return;
  if(window.FrameLumoCanRestart===canRestartLumo)delete window.FrameLumoCanRestart;
- destroySounds();
+ api.clearChannelNotice?.();destroySounds();
  abortController.abort();layoutChanges.disconnect();
  clearInterval(clockTimer);clearTimeout(hintTimer);clearTimeout(toastTimer);
  if(dialog.open)dialog.close();
@@ -69,6 +69,7 @@ try{
  if(!qualities[S.defaultQuality])S.defaultQuality=1;
  updateContacts(api.snapshot());
  await Promise.all([styled,initMessages()]);
+ scheduleChannelAlerts();
  if(rooms[S.activeThread]){S.room=S.activeThread;S.view='room';}
  else if(friends.length){S.room=S.activeThread=dm(friends[0]);promote(S.room);S.view='room';}
  layoutChanges.observe(root,{childList:true,subtree:true});
@@ -78,6 +79,6 @@ try{
  render({bottom:true});
  document.fonts.ready.then(()=>{const h=$('.history');if(h&&!signal.aborted)h.scrollTop=h.scrollHeight});
  window.FrameLumoCanRestart=canRestartLumo;
- return {update,showOffer,receive:(id,b)=>b?.op==='channelPresence'?receivePresence(id,b):receiveChat(id,b),
+ return {update,showOffer,openChannelAlert,mutedChannelInvite,receive:(id,b)=>b?.op==='channelPresence'?receivePresence(id,b):receiveChat(id,b),
   destroy,requests,friends:()=>navigate('friends')};
 }catch(error){destroy();throw error;}

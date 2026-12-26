@@ -4,7 +4,7 @@ function channelsCatalog(){
  ${list.length?`<div class="section-title"><h2>Сейчас в эфире</h2></div><div class="live-grid">${list.map(liveCard).join('')}</div>`:''}
  ${friendsDirectory()}
  <div class="section-title"><h2>Мои группы</h2></div>
- ${groups.length?'':'<p class="idle-note">Создайте группу, чтобы разделить переписку, разговоры и показы экрана по каналам.</p>'}<div class="room-list">${groups.map(g=>`<section class="group-card"><header>${groupMark(g.id,36)}<h3 class="truncate">${esc(g.name)}</h3><span class="grow"></span>${canManageGroup(g.id)?ib('newchannel','Plus','Новый канал',g.id,'',17):''}</header>${channelSections(g,false)}</section>`).join('')}</div></div>`
+ ${groups.length?'':'<p class="idle-note">Создайте группу, чтобы разделить переписку, разговоры и показы экрана по каналам.</p>'}<div class="room-list">${groups.map(g=>`<section class="group-card${chatStore.groupMuteUntil(g.id)?' is-muted':''}" data-group-id="${g.id}"><header>${groupMark(g.id,36)}<h3 class="truncate">${esc(g.name)}</h3><span class="grow"></span>${groupAlertButton(g)}${canManageGroup(g.id)?ib('newchannel','Plus','Новый канал',g.id,'',17):''}</header>${channelSections(g,false)}</section>`).join('')}</div></div>`
 }
 function catalog(){
  return `<main class="catalog scroll">${S.view==='channels'?channelsCatalog():S.view==='calls'?journal():S.view==='chats'?welcome():peopleCatalog()}</main>`
@@ -23,7 +23,7 @@ function friendResults(){
  }).join('')||empty('Нет заявок','Здесь появятся входящие и отправленные заявки.');
  return friends.filter(id=>(S.filter==='all'||online(id))&&matches([people[id].display,people[id].tag,people[id].uid,codeOf(people[id].uid)],S.search)).sort((a,b)=>Number(online(b))-Number(online(a))).map(id=>`<div class="friend-row">
  <button class="identity" ${act('profile',id)}>${ava(id,46,true)}<span><b>${displayName(id)} ${people[id].status==='В эфире'?icon('Radio',16):''}</b><small>${note(id)}</small></span></button>
- <span class="grow"></span>${ib('dm','MessageCircle','Написать',id)}${S.share?`<button class="btn quiet" ${act('inviteOne',id)}>${icon('UserRoundPlus',18)}Пригласить</button>`:''}</div>`).join('')||empty(friends.length?'Никого не нашли':'Здесь появятся друзья',friends.length?'Попробуйте другое имя.':'Поделитесь кодом или добавьте друга по его коду.');
+ <span class="grow"></span>${ib('dm','MessageCircle','Написать',id)}${S.share&&!S.share.callSid?`<button class="btn quiet" ${act('inviteOne',id)}>${icon('UserRoundPlus',18)}Пригласить</button>`:''}</div>`).join('')||empty(friends.length?'Никого не нашли':'Здесь появятся друзья',friends.length?'Попробуйте другое имя.':'Поделитесь кодом или добавьте друга по его коду.');
 }
 function empty(title,text){
  return `<div class="empty-result">${icon('SearchX',28)}<h3>${esc(title)}</h3><small>${esc(text)}</small></div>`

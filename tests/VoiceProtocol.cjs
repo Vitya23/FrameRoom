@@ -86,8 +86,9 @@ function participant(id){
     friend:peer=>p.contacts.has(peer)?person(peer):null,
     online:peer=>clients.has(peer),permitted:peer=>!p.blocked.has(peer),
     release(){},dial(){},receiveScreen:(from,sid,msg)=>p.screens.push({from,sid,msg}),
-    allowed:()=>true,config:()=>({}),screen:()=>false,sharing:()=>false,canShare:()=>true,
-    flash(){},draw:()=>p.voice.refresh(),
+    allowed:()=>true,config:()=>({}),screen:()=>false,sharing:()=>!!p.sharing,canShare:()=>true,
+    stopShare:()=>{p.sharing=false;},
+    flash(message){p.flash=message;},draw:()=>p.voice.refresh(),
     send(to,m){const packet={from:id,to,m};sent.push(packet);queue.push(packet);return true;}
   });
   p.voice.refresh();
@@ -330,6 +331,8 @@ async function run(){
   assert(r.ui.invite([u.id]));await flush();u.ui.accept();await flush();
   for(const peer of [p,q,r,t,u])active(peer,4);
   for(const peer of [q,r,t,u,p]){peer.ui.hangup();await flush();}
+  await checkWaiting();
+  await checkChannelKick();
   await checkCamera();
   await checkSecurityGate();
   for(const p of clients.values()){
@@ -338,7 +341,126 @@ async function run(){
   }
   assert.deepEqual([a.enabled,b.enabled,c.enabled],[2,1,0]);
   assert.equal(timers.size,0);
-  console.log('Voice protocol OK: admission, guest invitations, last seat races, handoff, audio-only fallback, camera, certificate gate, reconnect and cleanup');
+  console.log('Voice protocol OK: waiting call, admission, guest invitations, last seat races, handoff, channel kick, audio-only fallback, camera, certificate gate, reconnect and cleanup');
+}
+async function checkWaiting(){
+  const clients=['e1','e2','e3','e4'].map(id=>participant(id.repeat(16)));
+  const [host,peer,caller,other]=clients;
+  for(const p of clients){
+    p.contacts=new Set(clients.filter(q=>q!==p).map(q=>q.id));p.video=true;
+    p.voice.surface((view,actions)=>{p.view=view;p.actions=actions;});
+  }
+  const dial=async()=>{
+    now+=4000;assert(caller.actions.call([host.id]));await flush();
+    assert(host.view.incoming.waiting);return caller.view.call.sid;
+  };
+  assert(host.actions.call([peer.id]));await flush();peer.actions.accept();await flush();
+  host.actions.mic(true);const mic=host.mic,link=host.pcs[0];
+  const sid=await dial();
+  assert(!host.actions.answerWaiting(token(),true));
+  assert(other.actions.call([host.id]));await flush();
+  assert(!other.voice.busy());assert.equal(host.view.incoming.sid,sid);
+  assert(host.actions.answerWaiting(sid,true));await flush();
+  assert(caller.view.incoming.redirected&&!caller.view.call);
+  assert(!caller.enabled);active(host,1);sending(host,mic,1);
+  const reply=last(host.id,caller.id,'ring');
+  caller.actions.decline();await flush();active(host,1);
+  // Replaying an old response cannot replace a different outgoing call.
+  const next=await dial();
+  caller.voice.receive(host.id,{...reply,replyTo:{...reply.replyTo,sid:next}});
+  await flush();assert.equal(caller.view.call.sid,next);assert(!caller.view.incoming);
+  assert(host.actions.answerWaiting(next,true));caller.actions.hangup();
+  await flush();assert(!caller.voice.busy());active(host,1);assert.equal(host.view.call.free,4);
+  // A late acceptance or the end of the current call must not leave a
+  // pending request, enable a microphone or force a new connection.
+  const final=await dial();assert(host.actions.answerWaiting(final,true));await flush();
+  caller.actions.accept();await flush();
+  for(const p of [host,peer,caller])active(p,2);
+  assert(!link.closed);sending(host,mic,2);assert.equal(caller.enabled,0);
+  caller.actions.hangup();await flush();active(host,1);
+  const waiting=await dial();host.actions.hangup();await flush();
+  assert(!host.actions.answerWaiting(waiting,true));
+  for(const p of clients)assert(!p.voice.busy());
+}
+async function checkChannelKick(){
+  const all=['f1','f2','f3','f4'].map(id=>participant(id.repeat(16)));
+  const [host,next,other,guest]=all;
+  for(const p of all){
+    p.contacts=new Set(all.filter(q=>q!==p).map(q=>q.id));p.video=true;
+    p.voice.surface((view,actions)=>{p.view=view;p.actions=actions;});
+  }
+  const handle=(p,target)=>p.view.call.peers.find(x=>x.id===target.id)?.kickToken;
+  const key=(p,target)=>last(p.id,target.id,'ready').key;
+  // The caller in a private conversation has no moderation controls.
+  assert(host.ui.call([guest.id]));await flush();guest.ui.accept();await flush();
+  const previous=host.view.call.sid;
+  assert(!handle(host,guest));assert(!host.ui.kick(guest.id,previous,1));
+  guest.voice.receive(host.id,{type:'end',reason:'kick',sid:previous,key:key(host,guest)});
+  active(guest,1);host.ui.hangup();await flush();now+=4000;
+
+  const address=host.id+':'+token()+':'+token();
+  assert(host.voice.channel(address,'Игры',[next.id,other.id,guest.id]));await flush();
+  const sid=host.view.call.sid;
+  assert(host.ui.invite([guest.id]));await flush();
+  assert(!handle(host,guest));assert(!host.ui.kick(guest.id,sid,1));
+  guest.ui.accept();await flush();
+  const pc=host.pcs.at(-1),oldHandle=handle(host,guest);
+  assert(Number.isSafeInteger(oldHandle)&&oldHandle>0);
+  pc.connectionState='disconnected';pc.onconnectionstatechange();
+  assert(!handle(host,guest));assert(!host.ui.kick(guest.id,sid,oldHandle));
+  pc.connectionState='connected';pc.onconnectionstatechange();await flush();
+  assert.notEqual(handle(host,guest),oldHandle);
+  assert(!host.ui.kick(guest.id,sid,oldHandle));
+  next.voice.join(host.id);other.voice.join(host.id);await flush();
+  for(const p of all){active(p,3);p.ui.mic(true);}
+  const camera=new VideoStream();assert(guest.ui.camera(camera,sid));await flush();
+  const selected=handle(host,guest),voice=next.mic,remaining=host.mic;
+  assert(!handle(next,guest));assert(!next.ui.kick(guest.id,sid,selected));
+  assert(!host.ui.kick(host.id,sid,selected));assert(!host.ui.kick(next.id,sid,selected));
+  assert(!host.ui.kick(guest.id,previous,selected));assert(!host.ui.kick(guest.id,sid,0));
+  const end={type:'end',reason:'kick',sid,key:key(host,guest)};
+  guest.voice.receive(next.id,{...end,key:key(next,guest)});
+  guest.voice.receive(host.id,{...end,key:token()});
+  guest.voice.receive(host.id,{...end,sid:previous});
+  guest.voice.receive(host.id,{...end,key:undefined});
+  active(guest,3);
+  const oldRoster=last(host.id,guest.id,'members'),oldLeave={type:'leave',sid,key:end.key};
+  guest.sharing=true;guest.voice.refresh();
+  assert(host.ui.kick(guest.id,sid,selected));
+  assert(!host.ui.kick(guest.id,sid,selected));
+  assert(!host.voice.member(sid,guest.id)&&pc.closed);
+  assert(!host.voice.screen(sid,guest.id,{op:'room'}));
+  await flush();
+  assert.equal(guest.flash,'Вас отключили от голосового канала');
+  assert.equal(camera.tracks[0].readyState,'ended');
+  assert(!guest.voice.busy());sending(guest,null,0);
+  assert(guest.view.sharing);guest.sharing=false;
+  for(const p of [host,next,other]){
+    active(p,2);assert(!p.voice.member(sid,guest.id));assert.equal(p.view.call.free,3);
+  }
+  sending(next,voice,2);sending(host,remaining,2);
+  // A kick is not a ban. Stale packets cannot reject a new visit under
+  // the same channel SID or give an old confirmation a second effect.
+  assert(guest.voice.join(host.id,sid));guest.voice.receive(host.id,end);await flush();
+  assert.notEqual(handle(host,guest),selected);assert.notEqual(key(host,guest),end.key);
+  assert(!host.ui.kick(guest.id,sid,selected));
+  guest.voice.receive(host.id,end);guest.voice.receive(host.id,oldRoster);
+  host.voice.receive(guest.id,oldLeave);await flush();
+  for(const p of all)active(p,3);
+  assert(!guest.mic);
+  // Delay one handoff until the successor already controls the channel.
+  // The successor is not even friends with the departing participant.
+  next.contacts.delete(guest.id);guest.contacts.delete(next.id);
+  host.ui.hangup();
+  const index=queue.findIndex(q=>q.to===guest.id&&q.m.type==='handoff');
+  assert(index>=0);const [late]=queue.splice(index,1);await flush();
+  assert(next.view.call.owner);assert(!handle(next,guest));assert(handle(next,other));
+  queue.push(late);await flush();
+  assert(handle(next,guest));assert(next.ui.kick(guest.id,sid,handle(next,guest)));await flush();
+  assert(!guest.voice.busy());active(other,1);active(next,1);sending(next,voice,1);
+  assert(next.ui.kick(other.id,sid,handle(next,other)));await flush();
+  active(next,0);assert(next.view.call.owner);assert(!other.voice.busy());
+  next.ui.hangup();await flush();
 }
 async function checkSecurityGate(){
   const x=participant('8'.repeat(32)),y=participant('9'.repeat(32));

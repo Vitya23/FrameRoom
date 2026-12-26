@@ -541,10 +541,10 @@ window.createPhone=function(api){
     }catch{ended(s,'lost');}
   }
   function open(picker){
-    if(session||box.open||!api.allowed())return;
+    if(session||box.open||!api.allowed(picker))return false;
     fromPicker=picker;
     $('phoneHelp').open=false;
-    box.showModal();select(android);
+    box.showModal();select(android);return true;
   }
   function close(){
     clearPair();
@@ -581,11 +581,19 @@ window.createPhone=function(api){
   $('phoneAction').onclick=()=>{
     if(!session)return enable();
     if(phase!=='play')return;
-    session.choosing=true;
-    api.share(fromPicker);
+    const s=session;
+    s.choosing=true;
+    if(api.share(fromPicker)===false&&session===s&&!s.attached){
+      s.choosing=false;
+      text('phoneHint','Чтобы начать показ, откройте профиль с друзьями или войдите в разговор. Пока экран видите только вы.');
+    }
   };
   return {
     platform,fps:()=>session?.fps,
+    openPicker:()=>open(true),
+    approved:()=>!!session?.choosing&&session.playing&&!session.attached&&box.open,
+    listening:()=>!!session?.listening,
+    monitor:on=>{if(session?.attached&&!$('phoneSpeaker').disabled)listen(session,on);},
     ready:()=>!!session?.playing&&!session.attached&&box.open,
     active:()=>!!session,
     has:t=>!!t&&session?.track===t,
@@ -593,6 +601,7 @@ window.createPhone=function(api){
       const s=session;
       if(!s?.playing||s.attached||!box.open)throw Error('closed');
       s.attached=true;
+      if(document.fullscreenElement===screen)document.exitFullscreen().catch(()=>{});
       video.srcObject=null;
       box.close();
       s.settings=settings;

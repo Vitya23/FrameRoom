@@ -244,6 +244,8 @@ const run=async()=>{
    await modal(a,'start');await visible(a,'.fr-player');
   };
   await action(a,'share',null,'.dock ');
+  // A personal broadcast remains independent of the call and excludes guests.
+  await modal(a,'shareScope','private');
   await visible(a,'#dialog .destination:has-text("Bravo")');await source(2);
   await action(b,'watchShare');
   if(await Promise.race([b.waitForSelector('#relayNotice').then(()=>true),a.waitForSelector('.fr-request').then(()=>false)]))await b.click('#relayJoinAccept');

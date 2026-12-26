@@ -31,9 +31,9 @@ class Node {
 }
 function setup(){
   const f={requests:[],contexts:[],playback:[],gates:[],timers:new Set(),errors:[],
-    speaking:[],published:[],changes:0,devices:[],stored:null};
+    speaking:[],published:[],changes:0,devices:[],stored:null,gains:[],outputs:[]};
   class Context {
-    state='running';
+    state='running';currentTime=3;
     constructor(){f.contexts.push(this);}
     audioWorklet={addModule:async url=>{
       assert.equal(url,'stream/voice-audio.js');
@@ -42,7 +42,20 @@ function setup(){
     createMediaStreamSource(stream){
       const node=new Node();stream.getTracks()[0].source=node;return node;
     }
-    createMediaStreamDestination(){return Object.assign(new Node(),{stream:new Stream()});}
+    createMediaStreamDestination(){
+      const output=Object.assign(new Node(),{stream:new Stream()});
+      f.outputs.push(output);return output;
+    }
+    createGain(){
+      const node=Object.assign(new Node(),{gain:{value:1,setTargetAtTime(value,at,smoothing){
+        assert.equal(at,3);assert(smoothing>0);this.value=value;
+      }}});
+      f.gains.push(node);return node;
+    }
+    createWaveShaper(){
+      if(f.failLimiter)throw Error('unavailable');
+      return new Node();
+    }
     createAnalyser(){return Object.assign(new Node(),{getFloatTimeDomainData:b=>b.fill(f.level||0)});}
     async resume(){this.state='running';}
     async close(){this.state='closed';}
@@ -65,7 +78,15 @@ function setup(){
   class Audio {
     paused=true;sinkId='';
     constructor(){f.playback.push(this);}
-    async play(){if(f.block)throw Error();this.paused=false;}
+    set srcObject(v){this.stream=v;if(f.resetSink)this.sinkId='';}
+    get srcObject(){return this.stream;}
+    set volume(v){assert(v>=0&&v<=1);this.level=v;}
+    get volume(){return this.level;}
+    async play(){
+      if(f.block)throw Error();
+      this.paused=false;
+      if(f.pendingPlay)await f.pendingPlay.promise;
+    }
     pause(){this.paused=true;}
     async setSinkId(id){
       if(id==='bad')throw Error('private device name');
@@ -456,8 +477,105 @@ async function peers(){
   assert.equal(f.requests.length,0);
   f.finish();assert.equal(a.stops+b.stops+replacement.stops,0);
 }
+// Evaluate the generated graph on synthetic samples, including the actual
+// interpolation and input clamping of its WaveShaper transfer function.
+function boostedSample(track,input){
+  const meter=track.source.link,gain=meter.link,trim=gain.link,limiter=trim.link;
+  assert.equal(meter.fftSize,1024);
+  const wave=limiter.curve,x=input*gain.gain.value*trim.gain.value;
+  const index=Math.max(0,Math.min(1,(x+1)/2))*(wave.length-1);
+  const left=Math.floor(index),fraction=index-left;
+  return wave[left]*(1-fraction)+wave[Math.ceil(index)]*fraction;
+}
+async function peerBoost(){
+  const f=setup(),e=f.engine,track=new Track();
+  await e.configure({output:'headphones'});
+  e.add('a',track);await tick();
+  const audio=f.playback[0],direct=audio.srcObject,meter=track.source.link;
+  assert.equal(direct.getTracks()[0],track);
+  for(const v of [-1,0,.5,1]){
+    e.setVolume('a',v);assert.equal(audio.volume,Math.max(0,v));
+    assert.equal(audio.srcObject,direct);assert.equal(audio.muted,v<=0);
+  }
+  assert.equal(f.gains.length+f.outputs.length,0);
+  e.setVolume('a',1.5);await tick();
+  const out=f.outputs[0],created=out.stream.getTracks()[0];
+  assert.equal(audio.srcObject,out.stream);assert.equal(audio.volume,1);
+  assert.equal(audio.sinkId,'headphones');assert(!audio.muted&&!audio.paused);
+  assert.equal(meter.link.link.link.link,out);
+  assert(Math.abs(boostedSample(track,.2)-.3)<1e-6);
+  e.setVolume('a',2.5);e.setVolume('a',NaN);e.setVolume('a',Infinity);
+  assert.equal(e.volumes.get('a'),2);
+  assert.equal(f.outputs.length,1);assert.equal(f.playback.length,1);
+  assert.equal(audio.srcObject,out.stream);assert.equal(boostedSample(track,-.25),-.5);
+  for(const sign of [-1,1]){
+    const peak=boostedSample(track,sign)*sign;
+    assert(peak<1&&peak>.98);
+    assert(peak>boostedSample(track,.7*sign)*sign);
+  }
+  f.sample(.005);assert.deepEqual(f.speaking,[]);
+  f.sample(.1);assert.deepEqual(f.speaking,[['a',true]]);
+  e.deafen(true);assert(audio.muted&&!created.enabled);
+  assert.equal(f.timers.size,0);assert.deepEqual(f.speaking.at(-1),['a',false]);
+  e.setVolume('a',1.7);assert(audio.muted&&!created.enabled);
+  e.deafen(false);assert(!audio.muted&&created.enabled);
+  f.sink=deferred();const routing=e.configure({output:'slow'});
+  assert(audio.muted&&!created.enabled);
+  e.setVolume('a',1);
+  assert.equal(audio.srcObject,direct);assert(audio.muted);
+  assert.equal(created.stops,1);assert(!meter.link&&track.source.link===meter);
+  assert(f.gains.every(node=>!node.link));
+  e.setVolume('a',1.75);const rerouted=f.outputs.at(-1).stream.getTracks()[0];
+  assert(audio.muted&&!rerouted.enabled);
+  f.sink.resolve();assert(await routing);
+  assert.equal(audio.sinkId,'slow');assert(!audio.muted&&rerouted.enabled);
+  e.setVolume('a',0);assert(audio.muted&&audio.srcObject===direct);
+  assert.equal(rerouted.stops,1);assert.equal(f.timers.size,0);
+  e.setVolume('a',.6);assert.equal(audio.volume,.6);assert(!audio.muted&&!audio.paused);
+  f.resetSink=true;f.sink=deferred();
+  e.setVolume('a',1.25);await tick();
+  assert(audio.muted&&audio.sinkId==='');
+  f.sink.resolve();await tick();
+  assert(!audio.muted&&audio.sinkId==='slow');
+  f.finish();assert.equal(track.stops,0);assert(!track.source.link);
+  assert.equal(f.requests.length+f.published.length,0);
+}
+async function peerBoostRaces(){
+  const f=setup(),e=f.engine,a=new Track(),b=new Track();
+  e.setVolume('a',1.8);e.add('a',a);
+  assert.equal(f.playback[0].srcObject,f.outputs[0].stream);
+  f.pendingPlay=deferred();e.add('b',b);
+  const previous=f.pendingPlay;f.pendingPlay=null;
+  e.setVolume('b',1.4);previous.reject(Error('old source'));await tick();
+  assert(!e.needsResume);assert.equal(f.contexts.length,1);
+  assert.equal(f.playback.length,2);
+  assert.notEqual(f.playback[0].srcObject,f.playback[1].srcObject);
+  assert(Math.abs(boostedSample(a,.25)-.45)<1e-6&&Math.abs(boostedSample(b,.25)-.35)<1e-6);
+  assert(!await e.configure({output:'bad'}));assert(f.playback.every(p=>p.muted));
+  e.setVolume('b',1.9);assert(f.playback[1].muted);
+  assert(await e.configure({output:'speakers'}));
+  const next=new Track();e.add('b',next);await tick();
+  assert.equal(f.outputs[1].stream.getTracks()[0].stops,1);
+  assert.equal(f.playback.at(-1).sinkId,'speakers');
+  assert(Math.abs(boostedSample(next,.25)-.475)<1e-6);
+  next.dispatchEvent(new Event('ended'));
+  assert.equal(f.outputs[2].stream.getTracks()[0].stops,1);
+  f.finish();
+  assert.equal(a.stops+b.stops+next.stops,0);
+  assert(f.outputs.every(out=>out.stream.getTracks()[0].stops===1));
+  assert(f.gains.every(g=>!g.link));
+  assert.equal(f.requests.length+f.published.length,0);
+  const unavailable=setup(),peer=new Track();
+  unavailable.failLimiter=true;
+  unavailable.engine.setVolume('a',2);unavailable.engine.add('a',peer);
+  assert.equal(unavailable.playback[0].srcObject.getTracks()[0],peer);
+  assert.equal(unavailable.playback[0].volume,1);
+  assert.match(unavailable.errors[0],/100%/);
+  unavailable.finish();
+}
 (async()=>{
   await microphone();await micVolume();await races();await filters();await filterRaces();
   await exclusiveFilters();await exclusiveFailures();await exclusiveRace();await peers();
-  console.log('Voice audio OK: mic volume, peak limiting, consent, verified processing, same-input retries, rollback, PTT, speech gate, routing and stale permission cleanup');
+  await peerBoost();await peerBoostRaces();
+  console.log('Voice audio OK: peer boost, mic volume, peak limiting, consent, verified processing, same-input retries, rollback, PTT, speech gate, routing and stale permission cleanup');
 })().catch(e=>{console.error(e);process.exitCode=1;});

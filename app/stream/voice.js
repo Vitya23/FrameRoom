@@ -42,6 +42,11 @@ window.createFrameVoice=function(api){
   const joined=()=>Array.from(call.peers.values()).filter(p=>p.joined);
   const screens=()=>joined().filter(p=>p.phase==='active').map(p=>p.id);
   const owner=()=>call?.host===self;
+  // Local confirmation handle, never sent over the wire. A reconnect
+  // invalidates an open confirmation even for the same user and call.
+  let connectionNumber=0;
+  const kickHandle=p=>call?.channel&&owner()&&p?.coordinated&&p.joined&&p.secure&&p.phase==='active'&&
+    member(call.sid,p.id)&&p.pc?.connectionState==='connected'?p.connectionNumber:0;
   const canInvite=()=>!!call&&(owner()||!call.syncing&&member(call.sid,call.host));
   const freeSeats=()=>Math.max(0,limit-call.peers.size-call.offers.size-call.reserved);
   function state(){
@@ -71,7 +76,7 @@ window.createFrameVoice=function(api){
     const peers=call&&Array.from(call.peers.values(),p=>({
       ...profile(p.id),id:p.id,phase:p.phase,muted:p.muted,deaf:p.deaf,
       volume:p.volume,restoreVolume:p.restoreVolume,speaking:p.speaking,screen:p.phase==='active'&&api.screen(p.id),
-      secure:!!p.secure,verificationCode:p.secure?p.verificationCode:'',
+      secure:!!p.secure,verificationCode:p.secure?p.verificationCode:'',kickToken:kickHandle(p),
       video:p.video,camera:p.secure&&p.showCamera&&!p.videoTrack?.muted?p.remoteCamera:null
     }));
     if(call)for(const id of call.offers.keys()){
@@ -84,7 +89,7 @@ window.createFrameVoice=function(api){
         owner:owner(),canInvite:canInvite(),free:freeSeats(),peers,startedAt:call.startedAt,privacy:callPrivacy(),
         phase:active?'active':peers.some(p=>p.phase!=='invited')?'connecting':'outgoing'},
       incoming:incoming&&{...api.friend(incoming.id),title:incoming.title,group:incoming.group,
-        sid:incoming.sid,video:incoming.video,channel:incoming.channel,roomKey:incoming.roomKey},
+        sid:incoming.sid,waiting:!!incoming.waitingFor,redirected:incoming.redirected,video:incoming.video,channel:incoming.channel,roomKey:incoming.roomKey},
       error,busy:!!audio.local&&!audio.mic,settings:audio.settings,needsResume:audio.needsResume,
       mic:!!audio.mic,deaf:audio.deaf,muted:audio.muted,speaking:!!call?.speaking,
       inCallScreen:call&&api.screenMode?.()||'',sharing:api.sharing(),
@@ -122,6 +127,31 @@ window.createFrameVoice=function(api){
       }
     });
     return a;
+  }
+  // Only explicit local adjustments are remembered. The key is the stable
+  // profile ID, never a temporary seat number, screen name or call ID.
+  const levels=new Map();
+  const savedLevels=api.playbackLevels?.();
+  if(Array.isArray(savedLevels))for(const item of savedLevels.slice(-256)){
+    if(valid(item?.id)&&item.id!==self&&Number.isInteger(item.percent)&&item.percent>=1&&item.percent<=200)
+      levels.set(item.id,{id:item.id,percent:item.percent,muted:item.muted===true});
+  }
+  let levelSave=0;
+  function flushLevels(){
+    if(!levelSave)return;
+    clearTimeout(levelSave);levelSave=0;
+    api.saveLevels?.(Array.from(levels.values()));
+  }
+  function playback(id){
+    const pref=levels.get(id),restoreVolume=(pref?.percent??100)/100;
+    return {volume:pref?.muted?0:restoreVolume,restoreVolume};
+  }
+  function rememberLevel(p){
+    const percent=Math.round((p.volume||p.restoreVolume)*100);
+    levels.delete(p.id);
+    if(percent!==100||!p.volume)levels.set(p.id,{id:p.id,percent,muted:p.volume===0});
+    if(levels.size>256)levels.delete(levels.keys().next().value);
+    clearTimeout(levelSave);levelSave=setTimeout(flushLevels,300);
   }
   let audio=makeAudio();
   function replace(p,track){
@@ -232,7 +262,9 @@ window.createFrameVoice=function(api){
     audio.resume();
   }
   function add(id,phase){
-    const p={id,phase,joined:false,volume:audio.volumes?.get(id)??1,restoreVolume:1,muted:true,deaf:false,speaking:false};
+    const {volume,restoreVolume}=playback(id);
+    if(volume!==1||audio.volumes?.has(id))audio.setVolume(id,volume);
+    const p={id,phase,joined:false,coordinated:owner(),volume,restoreVolume,muted:true,deaf:false,speaking:false};
     call.peers.set(id,p);
     p.timer=setTimeout(()=>fail(p,phase==='invited'?'Нет ответа. Убедитесь, что у друга FrameRoom 2.3.0 или новее.':failed),
       phase==='invited'?ringMs:connectMs);
@@ -254,7 +286,10 @@ window.createFrameVoice=function(api){
   }
   function finish(message='',notify=true){
     if(!call)return;
-    stopCamera();
+    if(incoming?.waitingFor===call.sid){
+      send(incoming.id,'decline',{sid:incoming.sid,nonce:incoming.nonce});clearIncoming();
+    }
+    flushLevels();stopCamera();
     cancelOffers();
     if(owner()){
       // Pending invitations expire with this coordinator. Established
@@ -323,6 +358,15 @@ window.createFrameVoice=function(api){
     if(message)problem(message);
     api.draw();
   }
+  function kick(id,sid,kickToken){
+    const p=call?.peers.get(id);
+    if(!p||call.sid!==sid||!kickToken||kickHandle(p)!==kickToken)return false;
+    // 'end' uses the ordered control path and also closes the call on
+    // older clients. The remaining peers receive the normal new roster.
+    if(!send(id,'end',{reason:'kick'}))return false;
+    fail(p,'',false);
+    return true;
+  }
   const pair=(a,b)=>a<b?a+b:b+a;
   function pairKey(a,b){
     const name=pair(a,b);
@@ -386,6 +430,7 @@ window.createFrameVoice=function(api){
     call.offers.delete(id);clearTimeout(offer.timer);
     if(release)send(call.host,'release',{target:id,nonce:offer.nonce});
     if(cancel&&offer.ringing)send(id,'end',{nonce:offer.nonce});
+    if(!offer.ringing&&offer.replyTo)send(id,'busy',offer.replyTo);
   }
   function cancelOffers(){
     for(const id of call.offers.keys())clearOffer(id,false,true);
@@ -417,7 +462,7 @@ window.createFrameVoice=function(api){
     }
     if(!valid(ticket)||offer.ringing)return;
     offer.ringing=friend(target)&&send(target,'ring',{host:p.id,ticket,nonce,
-      title:call.title,channel:call.channel,group:true,video:!!call.camera});
+      title:call.title,channel:call.channel,group:true,video:!!call.camera,replyTo:offer.replyTo});
     if(!offer.ringing){
       clearOffer(target,true);problem('Друг сейчас не в сети.');
     }
@@ -429,7 +474,7 @@ window.createFrameVoice=function(api){
     else api.dial(p.id);
     p.retry=setTimeout(()=>redeem(p),3500);
   }
-  function invite(ids,initial=false){
+  function invite(ids,initial=false,replyTo){
     if(!canInvite()||!ids.length||ids.length>freeSeats()||
        new Set(ids).size!==ids.length||ids.some(id=>!friend(id)||call.peers.has(id)||call.offers.has(id)))
       return problem('Выберите друзей в сети, которых ещё нет в разговоре.');
@@ -439,7 +484,7 @@ window.createFrameVoice=function(api){
       for(const id of ids){
         const nonce=token();
         if(!send(call.host,'reserve',{target:id,nonce}))continue;
-        const offer={nonce};
+        const offer={nonce,replyTo};
         call.offers.set(id,offer);
         offer.timer=setTimeout(()=>{
           if(call?.offers.get(id)!==offer)return;
@@ -453,16 +498,18 @@ window.createFrameVoice=function(api){
     let ok=false;
     for(const id of ids){
       const p=add(id,'invited');p.invitation=token();
-      if(send(id,'ring',{title:call.title,channel:call.channel,group,nonce:p.invitation,
+      if(send(id,'ring',{title:call.title,channel:call.channel,group,nonce:p.invitation,replyTo,
+        direct:initial&&call.direct,
         roomKey:initial||call.audience?.has(id)?call.roomKey:'',video:initial?call.video:!!call.camera}))ok=true;
       else dispose(p);
     }
     notifySeats();api.draw();
     return ok||problem(failed);
   }
-  function dial(ids,label='',video=false,key=''){
+  function dial(ids,label='',video=false,key='',direct=!label){
     if(call||incoming||!api.allowed()||!ids?.length)return false;
     start(self,token(),title(label));
+    call.direct=direct===true&&ids.length===1;
     call.video=call.cameraCapable&&video===true;call.roomKey=roomKey(key);
     if(!invite(ids,true)){finish(failed);return false;}
     ui.open();return true;
@@ -475,20 +522,50 @@ window.createFrameVoice=function(api){
     const {id,sid,nonce}=incoming;
     send(id,'decline',{sid,nonce});clearIncoming();api.draw();
   }
+  // Only an established conversation can offer a seat to a direct caller.
+  // The original outgoing call does not grant admission to this one.
+  function waitingSeat(id){
+    return surface&&canInvite()&&!call.syncing&&freeSeats()>0&&friend(id)&&
+      !call.peers.has(id)&&!call.offers.has(id)&&(call.channel&&owner()||screens().length>0);
+  }
+  function answerWaiting(sid,connect=false){
+    if(!incoming?.waitingFor||incoming.sid!==sid||call?.sid!==incoming.waitingFor)return false;
+    if(!connect){decline();return true;}
+    const {id,nonce}=incoming;
+    if(!api.allowed()||!waitingSeat(id)){decline();return problem('Сейчас нельзя добавить участника.');}
+    clearIncoming();
+    // The reply goes only to the caller on our authenticated friendship link.
+    // Non-hosts obtain a normal, single-use guest ticket from the coordinator.
+    if(!invite([id],false,{sid,nonce})){
+      send(id,'decline',{sid,nonce});api.draw();return false;
+    }
+    return true;
+  }
   function ring(id,m){
     if(!valid(m.nonce)||incoming?.sid===m.sid||call?.sid===m.sid)return;
     if(m.host!==undefined&&(!eligible(m.host)||m.host===id||!valid(m.ticket))){
       send(id,'decline',{sid:m.sid,nonce:m.nonce});return;
     }
-    if(call||incoming||!api.allowed()||Date.now()<(cooldown.get(id)||0)){
+    const redirected=m.replyTo!==undefined;
+    const pending=call?.peers.get(id);
+    // A late response (cancelled, already answered or replaced call) must
+    // never end a conversation or ring again after the caller hung up.
+    const match=redirected&&surface&&call?.direct&&owner()&&!call.startedAt&&call.peers.size===1&&
+      pending?.phase==='invited'&&!pending.joined&&!pending.check&&m.group===true&&
+      m.replyTo?.sid===call.sid&&m.replyTo.nonce===pending.invitation;
+    const waiting=!redirected&&call&&m.direct===true&&!m.group&&!m.channel&&!m.host&&waitingSeat(id);
+    if((redirected?!match:call&&!waiting)||incoming||!api.allowed()||(!match&&Date.now()<(cooldown.get(id)||0))){
       send(id,'busy',{sid:m.sid,nonce:m.nonce});return;
     }
     cooldown.set(id,Date.now()+2500);
     incoming={id,sid:m.sid,nonce:m.nonce,host:m.host,ticket:m.ticket,title:title(m.title),group:m.group===true,channel:m.channel===true,
-      roomKey:roomKey(m.roomKey),video:m.video===true,
+      roomKey:roomKey(m.roomKey),video:m.video===true,waitingFor:waiting?call.sid:null,redirected,
       timer:setTimeout(decline,ringMs)};
-    incoming.notice=api.notify?.(id);
-    error='';api.draw();
+    incoming.notice=api.notify?.(id,incoming.channel?incoming.roomKey:'');
+    // Deliver the transition as one model, so the caller never sees a
+    // transient idle screen or a spurious cancelled entry in their journal.
+    if(match)finish('',false);
+    else{error='';api.draw();}
   }
   function accept(){
     if(!incoming||call)return;
@@ -615,7 +692,7 @@ window.createFrameVoice=function(api){
       const code=await FrameCallSecurity.verifyMedia(pc,self,p.id,call.sid,p.remoteFingerprint,p.video);
       if(!live())return;
       if(!member(call.sid,p.id))throw Error('Participant left');
-      p.verificationCode=code;p.secure=true;
+      p.verificationCode=code;p.secure=true;p.connectionNumber=++connectionNumber;
       clearTimeout(p.timer);p.established=true;p.phase='active';
       if(owner()&&call.audience)announce();
       if(!call.startedAt)call.startedAt=Date.now();
@@ -739,6 +816,13 @@ window.createFrameVoice=function(api){
     if(closed||!linked(id)||!valid(m?.sid))return;
     const known=friend(id);
     const pending=call?.sid===m.sid&&call.peers.get(id);
+    // Never treat a delayed kick as a cancellation of a new invitation
+    // or join. A public channel can reuse its SID across multiple visits.
+    if(m.type==='end'&&m.reason==='kick'){
+      if(call?.channel&&id===call.host&&pending?.joined&&valid(pending.key)&&m.key===pending.key)
+        finish('Вас отключили от голосового канала',false);
+      return;
+    }
     if(m.type==='joinGroup'){
       if(call?.sid!==m.sid||!owner()||!call.open||!call.audience?.has(id)||!valid(m.key)||
          m.roomKey!==call.roomKey||pending&&pending.phase!=='invited')return;
@@ -794,11 +878,19 @@ window.createFrameVoice=function(api){
       if(id===call.host)return inherit(p);
       dispose(p);api.draw();return;
     }
-    if(owner()){
-      if(m.type==='sync'&&p?.joined&&m.key===p.key){
+    // A friend may leave and re-enter before an old teardown arrives.
+    if(call.channel&&p&&['members','end','leave'].includes(m.type)&&(m.key??null)!==(p.key||p.ticket||null))return;
+    if(m.type==='sync'&&p?.joined&&m.key===p.key){
+      // Sync can arrive before our own handoff. Wait for it before
+      // offering removal, or the other peer would still see the old host.
+      p.coordinated=true;
+      if(owner()){
         sendRoster(p,[self,...joined().map(o=>o.id)]);
-        p.lastCount=0;notifySeats();return;
+        p.lastCount=0;notifySeats();refresh();
       }
+      return;
+    }
+    if(owner()){
       if(p&&(m.type==='reserve'||m.type==='release'))return reservation(p,m);
       if(m.type==='join'&&known&&visible(id)&&!p){
         if(!freeSeats())return send(id,'end',{reason:'full'});
@@ -848,22 +940,30 @@ window.createFrameVoice=function(api){
     if(p)fail(p,'Участник отключился.',false);
   }
   function destroy(){
-    closed=true;clearIncoming();finish();audio.close();
+    flushLevels();closed=true;clearIncoming();finish();audio.close();
     if(bridge)bridge.removeEventListener('message',hotkey);
     abort.abort();legacy.destroy();channels.clear();cooldown.clear();
     const previous=surface;surface=null;previous?.(null,null,'destroy');
   }
   const actions={
-    call:dial,invite,accept,decline,camera,hangup:()=>finish(),
+    call:dial,invite,accept,decline,answerWaiting,camera,kick,hangup:()=>finish(),
     mic:on=>{if(call){error='';audio.enable(on);refresh();}},
     deafen:on=>{if(call)audio.deafen(on);},
+    playback:id=>!closed&&eligible(id)?playback(id):null,
+    // A private playback preference can be changed before joining. Never
+    // create a peer, send signalling, or open the microphone to do that.
+    presetVolume:(id,v)=>{
+      if(closed||!eligible(id)||call?.peers.has(id)||!Number.isFinite(v))return;
+      const level=Math.round(Math.min(2,Math.max(0,v))*100)/100,prev=playback(id);
+      if(level!==prev.volume)rememberLevel({id,volume:level,restoreVolume:prev.volume||prev.restoreVolume});
+    },
     volume:(id,v)=>{
       const p=call?.peers.get(id);
       if(!p||p.phase!=='active'||!Number.isFinite(v))return;
-      const level=Math.min(1,Math.max(0,v));
+      const level=Math.round(Math.min(2,Math.max(0,v))*100)/100;
       if(level===p.volume)return;
       if(!level)p.restoreVolume=p.volume;
-      p.volume=level;audio.setVolume(id,level);
+      p.volume=level;audio.setVolume(id,level);rememberLevel(p);
       // Local playback only. Update the view without signalling the peer.
       if(surface)refresh();
     },

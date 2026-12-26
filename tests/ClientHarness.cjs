@@ -177,11 +177,12 @@ async function openClients(lumo=true,internet=false){
       ...internet?[]:['--host-resolver-rules=MAP * ~NOTFOUND,EXCLUDE 127.0.0.1','--disable-features=WebRtcHideLocalIpsWithMdns']]
   });
   // Chromium fetches worklets outside Playwright's page route interceptor.
-  // Serve only the static processor script, bound to an ephemeral loopback port.
-  const worklet=require('node:fs').readFileSync(path.join(app,'stream/voice-audio.js'));
+  // Serve only the static processor scripts, bound to an ephemeral loopback port.
+  const worklets=new Map(['voice-audio.js','pcm.js'].map(name=>['/stream/'+name,
+    require('node:fs').readFileSync(path.join(app,'stream',name))]));
   const server=require('node:http').createServer((req,res)=>{
-    if(req.url!=='/stream/voice-audio.js'||req.method!=='GET')return res.writeHead(404).end();
-    res.writeHead(200,{'Content-Type':'text/javascript','Cache-Control':'no-store'}).end(worklet);
+    if(!worklets.has(req.url)||req.method!=='GET')return res.writeHead(404).end();
+    res.writeHead(200,{'Content-Type':'text/javascript','Cache-Control':'no-store'}).end(worklets.get(req.url));
   });
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
   const site='http://127.0.0.1:'+server.address().port;
@@ -194,7 +195,7 @@ async function openClients(lumo=true,internet=false){
       const u=new URL(r.request().url());
       if(internet&&u.origin==='https://turnservers.vdo.ninja')return r.continue();
       if(u.origin!==site)return r.abort();
-      if(u.pathname==='/stream/voice-audio.js')return r.continue();
+      if(worklets.has(u.pathname))return r.continue();
       if(!internet&&u.pathname==='/stream/vdoninja-sdk.js')return r.fulfill({
         contentType:'text/javascript',body:'window.VDONinjaSDK='+Discovery.toString()+';'
       });

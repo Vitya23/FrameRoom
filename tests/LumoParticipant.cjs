@@ -20,12 +20,14 @@ async function run(){
  const member=name=>'.group-indent .channel-item:has-text("Голос") .channel-person:has-text("'+name+'")';
  const cmd='.group-indent .channel-item:has-text("Голос") [data-do=join]';
  const escape=p=>p.keyboard.press('Escape');
- async function create(name){
-  const p=await participant(name);
+ async function watchCalls(p){
   // Lumo reserves a second transceiver for the optional camera. The
   // original fixture.calls() is for the classic audio-only view.
   await p.evaluate(()=>{fixture.calls=()=>fixture.pcs.filter(pc=>pc.connectionState==='connected'&&
    pc.getTransceivers().some(t=>t.currentDirection==='sendrecv'&&t.receiver.track.kind==='audio'));});
+ }
+ async function create(name){
+  const p=await participant(name);await watchCalls(p);
   await action(p,'setup');await action(p,'avatar',String(({Алиса:3,Борис:1,Соня:7})[name]));
   await p.fill('#nickname',name);await action(p,'saveIdentity');
   await p.waitForFunction(()=>!!window.discovery?.name);await nav(p,'friends');return p;
@@ -57,8 +59,16 @@ async function run(){
   await action(a,'kind','voice');await a.fill('#newName','Голос');await action(a,'saveName');
   await click(a,'.voice-lobby [data-do=join]');await show(a,'.dock');
   await click(b,member('Алиса'));await visibleMenu(b);await show(b,item('message'));
-  assert.equal(await loc(b,'#participantVolume').count(),0);
-  await escape(b);await click(b,cmd);await connected(b,1);
+  phase='sidebar before entering';
+  const preset=loc(b,'#participantVolume');
+  await preset.fill('42');await menu(b,'mute');assert.equal(await preset.inputValue(),'0');
+  assert.equal(await loc(b,item('kick')).count(),0);
+  await show(b,member('Алиса')+' .local-silence');
+  await escape(b);await connected(b,0);await hide(b,'.dock');
+  await click(b,cmd);await connected(b,1);
+  await click(b,member('Алиса'));await visibleMenu(b);
+  assert.equal(await preset.inputValue(),'0');await menu(b,'mute');
+  assert.equal(await preset.inputValue(),'42');await menu(b,'resetLevel');await escape(b);
   await click(c,cmd);for(const p of [a,b,c])await connected(p,2);
   for(const p of [a,b])await show(p,tile('Соня'));
   await click(c,'.dock [data-do=mic]');
@@ -81,7 +91,24 @@ async function run(){
   const target=loc(b,tile('Соня'));
   await target.click({button:'right'});await visibleMenu(b);
   const slider=loc(b,'#participantVolume');
-  await slider.fill('37');await b.waitForFunction(()=>fixture.speaker.volume===.37);
+  await b.evaluate(()=>{fixture.original=fixture.speaker.srcObject;});
+  await slider.fill('180');await b.waitForFunction(()=>fixture.speaker.srcObject!==fixture.original&&!fixture.speaker.paused&&!fixture.speaker.muted);
+  const ratio=await b.evaluate(async()=>{
+   const ctx=new AudioContext({sampleRate:48000});await ctx.resume();
+   const meters=[fixture.original,fixture.speaker.srcObject].map(stream=>{
+    const m=ctx.createAnalyser();m.fftSize=4096;ctx.createMediaStreamSource(stream).connect(m);return m;
+   });
+   const sums=[0,0],samples=new Float32Array(4096);
+   await new Promise(resolve=>setTimeout(resolve,250));
+   for(let k=0;k<9;k++){
+    await new Promise(resolve=>setTimeout(resolve,90));
+    for(const [i,m] of meters.entries()){m.getFloatTimeDomainData(samples);for(const n of samples)sums[i]+=n*n;}
+   }
+   await ctx.close();
+   return Math.sqrt(sums[1]/sums[0]);
+  });
+  assert(ratio>1.55&&ratio<2.05,'180% incoming signal ratio '+ratio);
+  console.log('Incoming gain at 180%, measured RMS ratio',ratio.toFixed(2));
   await show(b,item('add'));
   if(process.env.FR_LUMO_OUT){
    const out=process.env.FR_LUMO_OUT;
@@ -89,6 +116,11 @@ async function run(){
    await b.screenshot({path:path.join(out,'participant.png'),animations:'disabled',
     mask:[b.locator('#frameLumo .my-code,#frameLumo [data-call-code],#frameLumo [data-pair-code]')]});
   }
+  await menu(b,'mute');await b.waitForFunction(()=>fixture.speaker.muted);
+  await menu(b,'mute');assert.equal(await slider.inputValue(),'180');
+  await menu(b,'resetLevel');await b.waitForFunction(()=>fixture.speaker.srcObject===fixture.original&&fixture.speaker.volume===1);
+  assert.equal(await slider.inputValue(),'100');
+  await slider.fill('37');await b.waitForFunction(()=>fixture.speaker.volume===.37);
   await menu(b,'mute');await b.waitForFunction(()=>fixture.speaker.muted&&fixture.speaker.volume===0);
   await show(b,tile('Соня')+' .local-silence');
   assert(await a.evaluate(()=>!fixture.speaker.muted&&fixture.speaker.volume===1));
@@ -128,11 +160,49 @@ async function run(){
   await click(a,'.filmstrip '+tile('Борис'));await visibleMenu(a);await menu(a,'pin');
   await show(a,'.filmstrip .tile:first-child.pinned');await click(a,'.dock [data-do=stop]');await action(a,'endshare');
   await show(a,'.speaker-grid .tile.pinned');
+  phase='channel coordinator controls';
+  await click(b,member('Соня'));await visibleMenu(b);
+  assert.equal(await loc(b,item('kick')).count(),0);await escape(b);
+  if(await a.locator('#frameLumo').getAttribute('data-theme')!=='night')await action(a,'theme');
+  await click(a,member('Соня'));await visibleMenu(a);await show(a,item('kick'));
+  if(process.env.FR_LUMO_OUT){
+   await hide(a,'#toast.visible');
+   await a.screenshot({path:path.join(process.env.FR_LUMO_OUT,'channel-member.png'),animations:'disabled'});
+  }
+  await menu(a,'kick');await show(a,item('cancelKick'));await connected(c,2);
+  assert(await loc(a,item('cancelKick')).evaluate(el=>el===el.getRootNode().activeElement));
+  await menu(a,'cancelKick');await show(a,item('kick'));await connected(c,2);
+  await b.evaluate(()=>{fixture.beforeKick=fixture.calls();});
+  await menu(a,'kick');await menu(a,'confirmKick');
+  await connected(c,0);await hide(c,'.dock');await connected(a,1);await connected(b,1);await hide(a,popup);
+  assert(await b.evaluate(()=>fixture.beforeKick.includes(fixture.calls()[0])),'other peer was disconnected');
+  await hide(b,tile('Соня'));await click(c,cmd);for(const p of [a,b,c])await connected(p,2);
+  await click(a,member('Соня'));await menu(a,'kick');await show(a,item('confirmKick'));
   phase='stale menu and cleanup';
   await target.click();await visibleMenu(b);
-  await click(c,'.dock [data-do=leave]');await connected(b,1);await hide(b,popup);await hide(b,tile('Соня'));
+  await click(c,'.dock [data-do=leave]');await connected(b,1);await hide(b,popup);await hide(a,popup);await hide(b,tile('Соня'));
+  console.log('Channel sidebar OK: preset, local mute, coordinator confirmation, kick, rejoin, stale dialog');
   await click(b,'.dock [data-do=leave]');await click(a,'.dock [data-do=leave]');
   await connected(a,0);
+  phase='restart, new call and stored playback level';
+  await b.reload();await watchCalls(b);
+  await b.waitForFunction(()=>!!window.discovery?.name);await nav(b,'friends');
+  await show(b,'.friend-row:has-text("Соня") .status.online');
+  await click(b,'.friend-row:has-text("Соня") [data-do=dm]');
+  await click(b,'.topbar [data-do=join]');await click(c,'#dialog [data-do=accept]');await connected(b,1);
+  await show(b,tile('Соня'));await click(b,tile('Соня'));await visibleMenu(b);
+  assert.equal(await slider.inputValue(),'37');
+  await b.waitForFunction(()=>fixture.playing().some(el=>el.volume===.37&&!el.muted));
+  await slider.fill('200');await menu(b,'mute');await escape(b);
+  await click(b,'.dock [data-do=leave]');await connected(c,0);
+  // Respect the invite cooldown used in production.
+  await b.waitForTimeout(2700);
+  await click(b,'.topbar [data-do=join]');await click(c,'#dialog [data-do=accept]');await connected(b,1);
+  await show(b,tile('Соня'));await click(b,tile('Соня'));await visibleMenu(b);
+  assert.equal(await slider.inputValue(),'0');await menu(b,'mute');
+  assert.equal(await slider.inputValue(),'200');await menu(b,'resetLevel');await escape(b);
+  await click(b,'.dock [data-do=leave]');await connected(c,0);
+  console.log('Playback level OK: 37% after restart, local mute + restore 200% on next call');
   assert.equal(errors.length,0);
   console.log('Participant menu OK — tile, roster, keyboard, local mute, restore, friendship, DM, pin, share, cleanup');
  }catch(error){

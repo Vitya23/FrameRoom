@@ -237,7 +237,7 @@ window.createVoiceUI=function(actions){
       <div class="voice-label"><b class="truncate" dir="auto"></b><small></small>
         ${indicator}
       </div>${own?'':`<button class="voice-watch btn primary" hidden>${icon('MonitorPlay',16)}Смотреть</button>
-      <label class="voice-gain">${icon('volume',16)}<input type="range" min="0" max="100"><output></output></label>`}`;
+      <label class="voice-gain">${icon('volume',16)}<input type="range" min="0" max="200"><output></output></label>`}`;
     const slider=by(el,'input'),output=by(el,'output'),watch=by(el,'.voice-watch');
     if(watch)watch.onclick=()=>{
       if(!state.call?.peers.some(p=>p.id===person.id&&p.screen))return;
@@ -423,7 +423,7 @@ window.createVoiceUI=function(actions){
   function choices(){
     const already=new Set(state.call?.peers.map(p=>p.id));
     const remaining=inviteSpace(state.call);
-    const available=state.friends.filter(p=>p.online&&!already.has(p.id)&&p.id!==state.self.id);
+    const available=state.friends.filter(p=>p.online&&p.presence!=='offline'&&!already.has(p.id)&&p.id!==state.self.id);
     const online=new Set(available.map(p=>p.id));
     // Another caller can fill seats while this picker is open. Keep the
     // earliest selections that are still eligible, even under a search filter.
