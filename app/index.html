@@ -758,7 +758,7 @@
   </div>
   <div class="sheet-content scroll">
     <b id="relayNoticeDetail"></b>
-    <p>Видео может прийти от другого зрителя, даже если его нет у вас в друзьях. Звук передаёт ведущий.</p>
+    <p id="relayJoinSource">Видео может прийти от другого зрителя, даже если его нет у вас в друзьях. Звук передаёт ведущий.</p>
     <p id="relayJoinPrivacy"></p>
     <label class="border-setting" id="relayJoinChoice" hidden>
       <svg aria-hidden="true"><use href="#luRadioTower"/></svg>
@@ -791,6 +791,23 @@
         </div>
         <label class="low" title="Уменьшать нагрузку при потерях и восстанавливать качество после стабилизации"><svg><use href="#adaptiveIcon"/></svg><span id="autoLabel">Автокачество</span><input type="checkbox" id="adaptive" checked role="switch"></label>
         <p id="qualityModeHint"></p>
+        <label class="border-setting" id="steadyBox" hidden>
+          <svg aria-hidden="true"><use href="#adaptiveIcon"/></svg>
+          <span><b>Стабильный битрейт</b><small id="steadyHint">В комнатах и личных показах. Видео идёт от ведущего без помощи зрителей. Нужна версия 1.4.7 или новее.</small></span>
+          <input type="checkbox" id="steadyRate" role="switch" aria-label="Стабильный битрейт" aria-describedby="steadyHint" checked>
+        </label>
+        <div class="video-budget" id="rateBox" hidden>
+          <label for="videoRate" id="rateLabel">Битрейт видео</label>
+          <select id="videoRate" aria-describedby="rateHint">
+            <option value="profile" id="profileRate">По профилю</option>
+            <option value="2700">2,7 Мбит/с</option>
+            <option value="4300">4,3 Мбит/с</option>
+            <option value="6800">6,8 Мбит/с</option>
+            <option value="14000">14 Мбит/с</option>
+            <option value="22000">22 Мбит/с</option>
+          </select>
+        </div>
+        <p id="rateHint" hidden></p>
         <div class="video-budget" id="standardVideoBudget">
           <label for="videoBudget">Общая отдача видео</label>
           <select id="videoBudget" aria-describedby="budgetHint">

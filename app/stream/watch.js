@@ -36,7 +36,13 @@
   // Only retain video counters. No candidate pairs, addresses or raw reports.
   async function inbound(state,session){
     const at=state.at,screenRate=fps.textContent?'На экране '+fps.textContent:'';
-    const pc=!session.distributed&&session.connections?.values().next().value?.viewer?.pc;
+    if(session.distributed){
+      const report=session.received;
+      resolution.title=report?[screenRate,'Получено '+number(report.fps)+' кадр/с',
+        'Битрейт '+number(report.mbps,2)+' Мбит/с','Цель '+number(session.kbits/1000,1)+' Мбит/с'].join('\n'):screenRate;
+      return;
+    }
+    const pc=session.connections?.values().next().value?.viewer?.pc;
     if(state.reading||!pc||pc.connectionState==='closed'){
       if(screenRate)resolution.title=screenRate;
       return;

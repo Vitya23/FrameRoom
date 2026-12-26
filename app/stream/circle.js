@@ -381,7 +381,7 @@ window.setupCircle=function(opts){
     const distributed=!!room?.publisher.distributed;
     if(m.protocol!==(distributed?3:2)){
       send(id,{op:'result',session:m.session,token:m.token});
-      flash('Другу нужно обновить FrameRoom',distributed?'Для распределённого показа нужна версия 1.4.7 или новее.':'Для входа в комнату нужна версия 1.1 или новее.');return;
+      flash('Другу нужно обновить FrameRoom',distributed?'Для этого режима нужна версия 1.4.7 или новее.':'Для входа в комнату нужна версия 1.1 или новее.');return;
     }
     if(!canEnter(id,m.session)||waiting.has(id)||admissions.has(id)){
       send(id,{op:'denied',session:m.session,token:m.token});
@@ -411,7 +411,7 @@ window.setupCircle=function(opts){
     if(invited.has(id))invited.get(id).entered=true;
     record('Вход разрешён',who(id));
     try{
-      if(!send(id,{op:'admit',session:item.session,token,fast:room.fast,paused:isPaused,distributed:!!publisher.distributed}))throw new Error('Offline');
+      if(!send(id,{op:'admit',session:item.session,token,fast:room.fast,paused:isPaused,distributed:!!publisher.distributed,directOnly:!!publisher.directOnly}))throw new Error('Offline');
       publisher.admit(id,transport(id,item.session,token),item.upload).catch(()=>{
         if(admissions.get(id)===item)revoke(id,'lost');
       });
@@ -482,7 +482,8 @@ window.setupCircle=function(opts){
   function advertise(id){
     if(!anyone(id))return;
     const allowed=room&&!excluded.has(id)&&(room.open||invited.has(id));
-    const a=allowed?{protocol:room.publisher.distributed?3:2,kind:opts.kind(),name:room.name,theme:room.theme,open:room.open,session:room.session,count,paused:isPaused,invite:invited.get(id)?.nonce||''}:null;
+    const a=allowed?{protocol:room.publisher.distributed?3:2,directOnly:!!room.publisher.directOnly,
+      kind:opts.kind(),name:room.name,theme:room.theme,open:room.open,session:room.session,count,paused:isPaused,invite:invited.get(id)?.nonce||''}:null;
     send(id,{op:'room',room:a});
   }
   function broadcast(){for(const [id] of friends())advertise(id);}
@@ -519,15 +520,15 @@ window.setupCircle=function(opts){
     if(watching||grant||opts.busy()||$('pinBox').open||changingKey||document.body.hasAttribute('data-updating'))return;
     if(!offer.secure){flash('Ведущему нужно обновить FrameRoom','Для входа нужна версия 1.1 или новее.');return;}
     if(offer.distributed){
-      if(!FrameRelay.supported()){flash('Распределённый показ недоступен','Обновите Chrome или Edge.');return;}
+      if(!FrameRelay.supported()){flash('Режим показа недоступен','Обновите Chrome или Edge.');return;}
       if(confirmedSession!==offer.session){
-        FrameRelaySettings.confirmJoin({room:offer.name,host:book.contacts[id].name,hideIp:prefs.relayOnly},
-          amount=>join(id,offer.session,amount));
+        FrameRelaySettings.confirmJoin({room:offer.name,host:book.contacts[id].name,hideIp:prefs.relayOnly,directOnly:offer.directOnly},
+          amount=>{if(available.get(id)?.directOnly===offer.directOnly)join(id,offer.session,amount);});
         return;
       }
     }else upload=0;
     const token=random(16);
-    grant={token,id,session:offer.session,distributed:offer.distributed,upload};draw();
+    grant={token,id,session:offer.session,distributed:offer.distributed,directOnly:offer.directOnly,upload};draw();
     send(id,{op:'join',protocol:offer.distributed?3:2,session:offer.session,token,upload});
     flash('Запрос отправлен','Ожидаем подтверждения ведущего.','Отменить',()=>cancelGrant(token));
     setTimeout(()=>{
@@ -541,10 +542,10 @@ window.setupCircle=function(opts){
   }
   function joinResult(id,m){
     if(!grant||id!==grant.id||m.token!==grant.token||m.session!==grant.session)return;
-    const ad=available.get(id),{distributed,upload}=grant;
+    const ad=available.get(id),{distributed,directOnly,upload}=grant;
     grant=null;show('flash',false);
     if(m.op!=='admit'||!ad?.secure||ad.session!==m.session||ad.distributed!==distributed||
-        (m.distributed===true)!==distributed||!anyone(id)||phase!=='idle'||
+        (m.distributed===true)!==distributed||ad.directOnly!==directOnly||(m.directOnly===true)!==directOnly||!anyone(id)||phase!=='idle'||
         opts.busy()||document.body.hasAttribute('data-updating')||$('pinBox').open){
       if(m.op==='admit')send(id,{op:'leave',token:m.token,session:m.session});
       draw();flash('Вход не разрешён','Запрос отклонён, истёк или комната уже закрыта.');return;
@@ -552,7 +553,7 @@ window.setupCircle=function(opts){
     const token=m.token,session=ad.session;
     try{
       const transportInfo=transport(id,session,token);
-      const receiver=distributed?new FrameRelay.Viewer(id,transportInfo,upload):new FrameMedia.Viewer(id,transportInfo);
+      const receiver=distributed?new FrameRelay.Viewer(id,transportInfo,upload,directOnly):new FrameMedia.Viewer(id,transportInfo);
       watching={id,session,token,receiver};
       window.openRoomPlayer({receiver,fast:!!m.fast,paused:!!m.paused,title:ad.name+'  ·  '+book.contacts[id].name},
         msg=>{
@@ -586,7 +587,7 @@ window.setupCircle=function(opts){
     const invitedNow=valid(a.invite)&&!declined.has(a.invite);
     if(!a.open&&!invitedNow){forget(id);return;}
     const info={kind:['browser','monitor','phone'].includes(a.kind)?a.kind:'window',secure:a.protocol===2||a.protocol===3,distributed:a.protocol===3,name:clean(a.name,32),theme:['city','planet'].includes(a.theme)?a.theme:'sunset',open:!!a.open,session:a.session,invite:invitedNow?a.invite:'',
-      paused:!!a.paused,count:Math.max(0,Math.min(999,+a.count||0))};
+      directOnly:a.protocol===3&&a.directOnly===true,paused:!!a.paused,count:Math.max(0,Math.min(999,+a.count||0))};
     available.set(id,info);
     if(watching?.id===id)watching.receiver.emit('remoteVideoMuteState',{muted:info.paused});
     if(invitedNow){

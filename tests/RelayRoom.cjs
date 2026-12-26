@@ -1,4 +1,5 @@
 // node tests/RelayRoom.cjs (playwright-core + Chrome, or FR_PW / FR_CHROME).
+// Set FR_DIRECT_RATE=1 to run the manual direct bitrate scenario instead.
 // Three clean, independent browser contexts. No server, test build, capture
 // permission or real account required. Permit WebRTC between local processes.
 const {chromium}=require(process.env.FR_PW||'playwright-core');
@@ -6,6 +7,7 @@ const path=require('node:path');
 const assert=require('node:assert/strict');
 const site='http://127.0.0.1:57863';
 const app=path.resolve(__dirname,'../app');
+const direct=process.env.FR_DIRECT_RATE==='1';
 
 // Replace VDO.Ninja discovery only. Node exchanges the initial offer/answer.
 // The friend channel, its profile authentication and all subsequent admission
@@ -141,9 +143,29 @@ async function run(){
     await helper.click('#prefsBtn');await helper.click('#relayHelp');
     await helper.selectOption('#relayUpload','20');await helper.keyboard.press('Escape');
     await host.click('#tabCast');await host.click('#prefsBtn');
-    await host.click('#prefsBox [data-go=qualityBtn]');await host.click('#relayCast');
-    await host.selectOption('#relayHostLimit','10');
-    assert(await host.isHidden('#videoBudget'));
+    await host.click('#prefsBox [data-go=qualityBtn]');
+    if(direct){
+      step='choose manual bitrate without enabling redistribution';
+      assert(await host.isChecked('#adaptive'));
+      await host.click('#adaptive');
+      await host.waitForSelector('#steadyRate');
+      assert(await host.isChecked('#steadyRate'));
+      assert(!await host.isChecked('#relayCast'));
+      assert.match(await host.textContent('#profileRate'),/14 Мбит/);
+      await host.click('#steadyRate');
+      assert.match(await host.textContent('#rateLabel'),/Предел/);
+      await host.click('#steadyRate');
+      await host.selectOption('#videoRate','4300');
+      await host.selectOption('#videoBudget','20');
+      assert(await host.evaluate(()=>{
+        const prefs=JSON.parse(localStorage.getItem('show-friend.settings.v2'));
+        return prefs.steady&&prefs.videoRate==='4300'&&prefs.auto===false;
+      }));
+    }else{
+      await host.click('#relayCast');
+      await host.selectOption('#relayHostLimit','10');
+      assert(await host.isHidden('#videoBudget'));
+    }
     await host.keyboard.press('Escape');
     step='start synthetic personal room';
     await host.click('#showDisplay');
@@ -152,12 +174,17 @@ async function run(){
     await host.click('#primary');await host.waitForSelector('body[data-state=ready] #primary:enabled');
     await host.click('#primary');await host.waitForSelector('body[data-state=live]');
     assert(await host.isDisabled('#relayCast'));
-    assert(await host.evaluate(()=>caster.distributed&&caster.limit===10));
+    if(direct){
+      assert(await host.evaluate(()=>caster.distributed&&caster.directOnly===true&&caster.limit===20&&
+        caster.profile.constant===true&&caster.profile.kbits===4300));
+      for(const field of ['#steadyRate','#videoRate','#videoBudget','#quickQuality'])assert(await host.isDisabled(field));
+      assert(!await host.isChecked('#relayCast'));
+    }else assert(await host.evaluate(()=>caster.distributed&&caster.limit===10));
 
     for(const [p,name] of [[helper,'Helper'],[leaf,'Leaf']]){
       step='request entry and check disclosure '+name;
       await p.click('.cover[data-op=join]');await p.waitForSelector('#relayNotice');
-      assert.equal(await p.isVisible('#relayJoinChoice'),p===helper);
+      assert.equal(await p.isVisible('#relayJoinChoice'),!direct&&p===helper);
       assert.match(await p.textContent('#relayJoinPrivacy'),/IP/);
       await p.click('#relayJoinAccept');
       await host.waitForSelector('#audienceBtn.request');
@@ -172,19 +199,34 @@ async function run(){
           v.srcObject.getAudioTracks().some(t=>t.readyState==='live');
       });
     }
-    step='check relay route';
-    await host.waitForFunction(()=>caster.parents.size===2&&caster.edges.size===1);
-    await helper.waitForFunction(()=>receiver.forwardedBytes>0);
+    if(direct){
+      step='verify direct routes, encoder rate and host statistics';
+      await host.waitForFunction(()=>caster.parents.size===2&&caster.encodedRate>0);
+      assert(await host.evaluate(()=>!caster.edges.size&&[...caster.parents.values()].every(parent=>parent===null)));
+      for(const p of [helper,leaf]){
+        assert(await p.evaluate(()=>receiver.directOnly===true&&receiver.input==='host'&&
+          receiver.upload===0&&!receiver.edges.size&&!receiver.forwardedBytes));
+      }
+      await host.click('#stats');
+      await host.waitForSelector('#captureStats');
+      assert.match(await host.textContent('#statsMode'),/4,3\s*Мбит\/с/);
+      assert.match(await host.textContent('#captureStats'),/\d\s*Мбит\/с/);
+      await host.click('#done');
+    }else{
+      step='check relay route';
+      await host.waitForFunction(()=>caster.parents.size===2&&caster.edges.size===1);
+      await helper.waitForFunction(()=>receiver.forwardedBytes>0);
+      assert(await helper.evaluate(()=>receiver.input==='host'&&receiver.upload===20));
+      assert(await leaf.evaluate(()=>receiver.input&&receiver.input!=='host'&&!receiver.upload&&!receiver.forwardedBytes));
+    }
     await leaf.waitForFunction(()=>{
       const ui=document.getElementById('roomWatch').shadowRoot;
       return /[1-9]\d* FPS/.test(ui.getElementById('watchFps').textContent)&&
-        !ui.getElementById('resolution').title.includes('Битрейт');
+        /Битрейт [\d,]+ Мбит\/с\nЦель /.test(ui.getElementById('resolution').title);
     });
-    assert(await helper.evaluate(()=>receiver.input==='host'&&receiver.upload===20));
-    assert(await leaf.evaluate(()=>receiver.input&&receiver.input!=='host'&&!receiver.upload&&!receiver.forwardedBytes));
     assert(await host.evaluate(()=>[...caster.connections.values()].every(({publisher})=>
       publisher.pc.getSenders().every(s=>s.track?.kind!=='video'))));
-    step='remove helper and recover direct route';
+    step=direct?'remove one direct viewer and keep streaming':'remove helper and recover direct route';
     await host.click('#audienceBtn');await host.click('#audienceList .safeItem:has-text("Helper") .reject');
     await host.click('#safeClose');await helper.waitForSelector('#watchSlot',{state:'hidden'});
     await host.waitForFunction(()=>caster.parents.size===1&&!caster.edges.size);
@@ -199,7 +241,9 @@ async function run(){
     await host.waitForSelector('body[data-state=idle]');
     await leaf.waitForSelector('#watchSlot',{state:'hidden'});
     assert.deepEqual(errors,[]);
-    console.log('Three real isolated profiles, consent, approval, indirect 720p playback, helper removal, recovery and shutdown OK');
+    console.log(direct?
+      'Manual 4.3 Mbit/s target, encoder statistics, two direct 720p viewers with audio, no forwarding, removal and shutdown OK':
+      'Three real isolated profiles, consent, approval, indirect 720p playback, helper removal, recovery and shutdown OK');
   }catch(e){
     console.error('RelayRoom failed at',step,errors);
     for(const [name,p] of pages)console.error(name,await p.evaluate(()=>({

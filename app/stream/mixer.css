@@ -77,11 +77,11 @@
  #mixRows{max-height:29vh}
  #mixBox .sheet-foot{padding-block:12px}
 }
-#qualityModeHint,#budgetHint,#statsMode,#relayHostHint,#relayCastState{margin:6px 0 10px;font-size:13px;line-height:1.4;color:var(--muted)}
+#qualityModeHint,#budgetHint,#rateHint,#statsMode,#relayHostHint,#relayCastState{margin:6px 0 10px;font-size:13px;line-height:1.4;color:var(--muted)}
 .video-budget{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-top:14px}
 .video-budget label{font-weight:550;font-size:14px}
-#videoBudget,#relayHostLimit,#relayUpload{height:38px;max-width:100%;font-size:13px}
-#relayHostLimit:disabled,#relayUpload:disabled{opacity:.6;cursor:default}
+#videoBudget,#videoRate,#relayHostLimit,#relayUpload{height:38px;max-width:100%;font-size:13px}
+#videoBudget:disabled,#videoRate:disabled,#relayHostLimit:disabled,#relayUpload:disabled{opacity:.6;cursor:default}
 #relayHelpBox{flex:none;border-radius:12px;background:var(--ctrl);margin-block:4px;padding-bottom:12px}
 #relayHelpBox .border-setting{margin:0}
 #relayHelpBox .video-budget{margin:0 14px 8px}

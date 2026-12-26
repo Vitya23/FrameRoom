@@ -4,7 +4,8 @@ const {chromium}=require(process.env.FR_PW||'playwright-core');
 const path=require('node:path');
 const assert=require('node:assert/strict');
 // FR_REALISTIC=1 measures five simultaneous Full HD views in one browser.
-const realistic=process.env.FR_REALISTIC==='1';
+const direct=process.env.FR_DIRECT_RATE==='1';
+const realistic=direct||process.env.FR_REALISTIC==='1';
 
 async function run(){
   const browser=await chromium.launch({
@@ -43,7 +44,7 @@ async function run(){
     });
     for(const file of ['room-media','relay-codec','relay-plan','relay-wire','relay-media'])
       await p.addScriptTag({path:path.join(__dirname,'../app/stream',file+'.js')});
-    await p.evaluate(async realistic=>{
+    await p.evaluate(async ({realistic,direct})=>{
       if(realistic){
         const send=FrameRelayWire.send,encode=FrameRelay.Publisher.prototype.encode;
         window.trace={encoded:0,keys:0,hostGaps:0,volunteerGaps:0,peakQueue:0,peakBytes:0};
@@ -59,7 +60,9 @@ async function run(){
           return encode.call(this,data,meta);
         };
       }
-      const profile=realistic?{width:1920,height:1080,fps:60,kbits:14000}:{width:1280,height:720,fps:30,kbits:2700};
+      const profile=direct?{width:2560,height:1440,fps:60,kbits:22000}:
+        realistic?{width:1920,height:1080,fps:60,kbits:14000}:{width:1280,height:720,fps:30,kbits:2700};
+      profile.constant=true;
       const canvas=document.createElement('canvas');
       canvas.width=profile.width;canvas.height=profile.height;
       const brush=canvas.getContext('2d',{alpha:false});
@@ -80,9 +83,9 @@ async function run(){
         if(realistic){
           // Three independent textured pans, generated once and blitted each frame.
           for(let j=0;j<3;j++){
-            const x=Math.floor(stamp*(.26+j*.105))%1920;
-            brush.drawImage(texture,0,j*120,640,120,x,j*360,1920,360);
-            brush.drawImage(texture,0,j*120,640,120,x-1920,j*360,1920,360);
+            const w=profile.width,h=profile.height/3,x=Math.floor(stamp*(.26+j*.105))%w;
+            brush.drawImage(texture,0,j*120,640,120,x,j*h,w,h);
+            brush.drawImage(texture,0,j*120,640,120,x-w,j*h,w,h);
           }
         }else{brush.fillStyle='#254574';brush.fillRect(0,0,1280,720);}
         brush.fillStyle='#f8bc47';brush.fillRect((stamp/2)%1280,60,85,640);
@@ -98,7 +101,7 @@ async function run(){
       const silence=audio.createConstantSource();silence.offset.value=0;
       silence.connect(dest);silence.start();await audio.resume();
       stream.addTrack(dest.stream.getAudioTracks()[0]);
-      const publisher=window.publisher=new FrameRelay.Publisher({profile,limit:Infinity});
+      const publisher=window.publisher=new FrameRelay.Publisher({profile,limit:Infinity,directOnly:direct});
       const peers=window.peers=new Map();
       const id=window.id=n=>n.toString(16).padStart(32,'0');
       const all=window.all=()=>[...peers.values()];
@@ -118,7 +121,7 @@ async function run(){
           setTimeout(()=>{if(peers.get(key)===state)deliver(copy);},0);return true;
         };
         const viewer=state.viewer=new FrameRelay.Viewer('host',{configuration,
-          send:send(m=>publisher.connections.get(key)?.publisher.signal(m))},upload);
+          send:send(m=>publisher.connections.get(key)?.publisher.signal(m))},upload,direct);
         const push=viewer.sink.push.bind(viewer.sink);
         state.accepted=0;
         viewer.sink.push=(data,meta)=>{const ok=push(data,meta);if(ok)state.accepted++;return ok;};
@@ -163,7 +166,7 @@ async function run(){
       await publisher.publish(stream,{media:{audio:{maxBitrate:160000},
         video:{maxFramerate:profile.fps,maxBitrate:profile.kbits*1000,scaleResolutionDownBy:1}}});
       publisher.gate(true);
-    },realistic);
+    },{realistic,direct});
     const wait=(fn,arg)=>p.waitForFunction(fn,arg,{timeout:14000,polling:80});
     const snapshot=()=>p.evaluate(()=>stats());
     const moving=async()=>{
@@ -178,6 +181,30 @@ async function run(){
     };
     await p.evaluate(upload=>join(1,upload),realistic?120:60);
     await moving();
+    if(direct){
+      // The host must ignore even a previous client's offer to forward video.
+      await p.evaluate(()=>{publisher.stats();all()[0].times.length=0;});
+      const samples=[];
+      for(let i=0;i<5;i++){
+        await p.waitForTimeout(1600);
+        samples.push(await p.evaluate(()=>{
+          const {rate,fps}=publisher.stats(),s=all()[0];
+          return {mbps:+publisher.encodedRate.toFixed(2),sent:+rate.toFixed(2),fps,
+            codec:publisher.source.codec,mode:publisher.source.rateMode,
+            width:s.v.videoWidth,height:s.v.videoHeight,upload:publisher.member(id(1)).upload};
+        }));
+      }
+      console.log('1440p60 direct, 22 Mbps target, synthetic local motion',samples);
+      assert(samples.every(s=>s.width===2560&&s.height===1440&&s.upload===0));
+      assert(samples.some(s=>s.sent>0&&s.fps>0&&s.mode==='constant'));
+      const latency=await p.evaluate(()=>all()[0].times.sort((a,b)=>a-b));
+      assert(latency.length>0);
+      console.log('Local canvas to video frame callback, ms', {p50:latency[Math.floor(.5*latency.length)],p95:latency[Math.floor(.95*latency.length)]});
+      await moving();
+      await p.evaluate(async()=>{await leave(1);await publisher.disconnect();});
+      assert.deepEqual(errors,[]);
+      return;
+    }
     await p.evaluate(()=>Promise.all([2,3,4,5].map(n=>join(n))));
     await wait(()=>publisher.parents.size===5&&publisher.parents.get(id(1))===null&&
       [2,3,4,5].every(n=>publisher.parents.get(id(n))===id(1)));

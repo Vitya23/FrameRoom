@@ -55,18 +55,23 @@
     if([720,1080,1440].includes(p.height)) check('height',p.height);
     if([30,60].includes(p.fps)) check('fps',p.fps);
     if(typeof p.auto==='boolean') $('adaptive').checked=p.auto;
+    if(typeof p.steady==='boolean') $('steadyRate').checked=p.steady;
+    if([...$('videoRate').options].some(o=>o.value===p.videoRate))$('videoRate').value=p.videoRate;
     if(typeof p.fast==='boolean') $('fast').checked=p.fast;
     if([...$('videoBudget').options].some(o=>o.value===p.videoBudget))$('videoBudget').value=p.videoBudget;
     if(p.mode!=='phone'&&Object.hasOwn(kinds,p.mode)) mode=p.mode;
   } catch {}
+  const profileRate=(height,fps)=>({720:[2700,4300],1080:[6800,14000],1440:[14000,22000]})[height][fps===60?1:0];
   function prefs() {
     const height=chosen('height'), fps=chosen('fps');
-    const kbits={720:[2700,4300],1080:[6800,14000],1440:[14000,22000]}[height][fps===60?1:0];
+    const manual=FrameRelaySettings.casting()||!$('adaptive').checked;
+    const kbits=manual&&Number($('videoRate').value)||profileRate(height,fps);
     return {height,width:Math.round(height*16/9),fps,kbits,fast:$('fast').checked};
   }
   function save() {
     const {height,fps,fast}=prefs();
-    try {localStorage.setItem(prefsKey,JSON.stringify({height,fps,fast,mode,auto:adaptive(),videoBudget:$('videoBudget').value}));} catch {}
+    try {localStorage.setItem(prefsKey,JSON.stringify({height,fps,fast,mode,auto:adaptive(),videoBudget:$('videoBudget').value,
+      videoRate:$('videoRate').value,steady:$('steadyRate').checked}));} catch {}
   }
   function bounds() {
     const {width,height,fps}=prefs();
@@ -605,21 +610,23 @@
     if(!social.allowStart())return;
     if(!window.VDONinjaSDK) {notice('Не найдена библиотека. Проверьте папку stream рядом с файлом панели.');return;}
     const roomChoice=social?.selected();
-    const distributed=FrameRelaySettings.casting(),preset=prefs(),capacity=FrameRelaySettings.hostLimit();
-    if(distributed){
+    const preset=prefs(),directOnly=!!roomChoice&&steadyRoom();
+    const encoded=directOnly||FrameRelaySettings.casting();
+    const capacity=directOnly?budget(preset.kbits)/1e6:FrameRelaySettings.hostLimit();
+    if(encoded){
       if(!roomChoice){notice('Для распределённого показа выберите друзей или комнату. По ссылке доступен обычный показ.');return;}
-      if(!FrameRelay.supported()){notice('Для распределённого показа обновите Chrome или Edge либо отключите этот режим.');return;}
+      if(!FrameRelay.supported()){notice('Для этого режима обновите Chrome или Edge либо отключите стабильный битрейт и распределённый показ.');return;}
       const need=FrameRelayPlan.required(preset.kbits/1000);
       if(capacity<need){notice('На один поток нужен лимит от '+Math.ceil(need)+' Мбит/с. Увеличьте его или выберите другой профиль.');return;}
     }
     const id=++epoch,streamID=roomChoice?null:newID(12),password=roomChoice?null:newID(20);
-    const sdk=distributed?new FrameRelay.Publisher({profile:preset,limit:capacity}):roomChoice?new FrameMedia.Publisher():new VDONinjaSDK({
+    const sdk=encoded?new FrameRelay.Publisher({profile:{...preset,constant:true},limit:capacity,directOnly}):roomChoice?new FrameMedia.Publisher():new VDONinjaSDK({
       host:'wss://wss.vdo.ninja',salt:'vdo.ninja',password,debug:false,forceTURN:social.relay()
     });
     node=sdk;stage='starting';notice('');render();
     const valid=()=>sdk===node&&epoch===id;
     const on=(name,fn)=>sdk.addEventListener(name,e=>{if(valid()) fn(e.detail);});
-    if(distributed){
+    if(encoded){
       on('relayError',()=>stop('Не удалось закодировать видео. Попробуйте меньшую частоту кадров или обычный показ.'));
       on('routesChanged',()=>{drawLiveQuality();listStats();});
     }
@@ -668,7 +675,7 @@
       if(!valid()){disconnect(sdk);return;}
       const options={streamID,media:encoding(),adaptive:adaptive()};
       // Include pending admissions in the initial offer even on simultaneous joins.
-      if(roomChoice&&!distributed)options.initialVideo=()=>profile(0,[...sdk.connections.values()].filter(c=>!c.publisher.paused).length);
+      if(roomChoice&&!encoded)options.initialVideo=()=>profile(0,[...sdk.connections.values()].filter(c=>!c.publisher.paused).length);
       await limit(sdk.publish(outgoing,options),12000);
       if(!valid()){disconnect(sdk);return;}
       if(roomChoice)social.live(roomChoice,sdk,prefs().fast);
@@ -677,7 +684,7 @@
       render();hotkeys();tick();statsTimer=setInterval(tick,1200);
     } catch {
       if(!valid()){disconnect(sdk);return;}
-      stop(distributed?'Не удалось запустить распределённый показ. Проверьте доступность кодировщика и повторите попытку.':'Не удалось подключиться к VDO.Ninja. Проверьте интернет и повторите попытку.');
+      stop(encoded?'Не удалось запустить кодировщик. Проверьте настройки качества и повторите попытку.':'Не удалось подключиться к VDO.Ninja. Проверьте интернет и повторите попытку.');
     }
   }
   function drawLiveQuality(){
@@ -689,11 +696,16 @@
       const meta=node.lastMeta;
       const quality=meta?fmt(meta.width,meta.height)+' · '+$('outFps').textContent+' FPS':'до '+target;
       say('liveQuality',quality);
-      $('stats').title='Распределённый показ · '+target+'. Открыть статистику';
-      say('statsMode','Один кодировщик · '+target+(meta?' · '+(meta.codec==='vp8'?'VP8':'H.264'):''));
-      say('budgetStats','Напрямую — '+roots+' · через друзей — '+(routes.length-roots)+' · помощников — '+helpers);
-      show('captureStats',false);
-      FrameRelaySettings.status('Скорость — видео с вашего ПК. Частота — у кодировщика. Пинг — до первого зрителя по каналу звука. В списке — приём видео у зрителей.');
+      const title=node.directOnly?'Стабильный битрейт':'Распределённый показ';
+      const rateMode=node.source?.rateMode;
+      $('stats').title=title+' · '+target+'. Открыть статистику';
+      say('statsMode',title+' · '+target+(meta?' · '+(meta.codec==='vp8'?'VP8':'H.264'):'')+' · цель '+mbps(node.profile.kbits*1000));
+      say('budgetStats',node.directOnly?'Напрямую от ведущего · '+roots:
+        'Напрямую — '+roots+' · через друзей — '+(routes.length-roots)+' · помощников — '+helpers);
+      show('captureStats',true);
+      say('captureStats','Кодирование · '+(node.running&&node.encodedRate!=null?num(node.encodedRate)+' Мбит/с':'—')+
+        (rateMode==='constant'?' · CBR':rateMode==='variable'?' · CBR недоступен, переменный битрейт':''));
+      FrameRelaySettings.status('Скорость — суммарная отдача видео с вашего ПК. Частота — у кодировщика. Пинг — до первого зрителя по каналу звука. В списке — приём у зрителей.');
       return;
     }
     FrameRelaySettings.status('');
@@ -940,8 +952,9 @@
   $('gain').oninput=()=>{muted=false;applyGate();updateSource();};
   $('hidePreview').onclick=()=>{hiddenPreview=!hiddenPreview;render();};
   $('mini').onclick=openMini;
+  $('relayCast').addEventListener('hostchange',qualityText);
   $('options').onchange=e=>{
-    if(e.target!==$('videoBudget'))return tune();
+    if(!['videoBudget','videoRate','steadyRate'].includes(e.target.id))return tune();
     // A bandwidth change must not restart capture or change the phone's local preview.
     save();rebalance();listStats();
   };
@@ -1085,6 +1098,7 @@
   // Divide the video budget among active viewers. Network/CPU backoff stays
   // individual and can only lower that share. Neither changes source capture.
   const adaptive=()=>$('adaptive').checked;
+  const steadyRoom=()=>!adaptive()&&!FrameRelaySettings.casting()&&$('steadyRate').checked;
   const videoHint=()=>FrameMedia.videoHint(adaptive(),prefs().fps);
   let policyVersion=0;
   const activeCount=()=>[...peers.values()].filter(p=>!p.paused).length;
@@ -1096,6 +1110,12 @@
   }
   function budgetText(){
     const {kbits}=prefs(),total=budget(kbits),count=activeCount();
+    if(node?node.directOnly:steadyRoom()&&$('target').value!=='link'){
+      const need=FrameRelayPlan.required(kbits/1000);
+      const slots=Math.floor(total/1e6/need+1e-9);
+      return 'С запасом на звук и передачу нужно '+mbps(need*1e6)+' на зрителя.'+
+        (slots===Infinity?'':slots?' Мест при этом лимите — '+slots+'.':' Увеличьте лимит или снизьте битрейт.');
+    }
     if(!count&&peers.size)return 'Все зрители на паузе.';
     if(!count){
       if(total===Infinity)return 'У каждого зрителя до '+mbps(kbits*1000)+'. Общая скорость растёт с числом зрителей.';
@@ -1108,11 +1128,22 @@
     const reduced=Array.from(peers.values()).filter(p=>!p.paused&&p.level>0).length;
     say('autoLabel',adaptive()&&reduced?'Авто · снижено для '+reduced:'Автокачество');
     const {height,fps,kbits}=prefs();
+    const relay=FrameRelaySettings.casting(),manual=relay||!adaptive();
+    const steady=node?!!node.distributed:relay||steadyRoom()&&$('target').value!=='link';
+    show('steadyBox',!relay&&!adaptive()&&(!node||node.directOnly));
+    $('steadyRate').disabled=!!node;
+    $('videoRate').disabled=$('videoBudget').disabled=!!node?.distributed;
+    show('rateBox',manual);show('rateHint',manual);
+    say('rateLabel',steady?'Целевой битрейт':'Предел на зрителя');
+    say('profileRate','По профилю · '+mbps(profileRate(height,fps)*1000));
+    say('rateHint',steady?
+      'На статичном экране трафик может быть ниже. При перегрузке возможны пропуски кадров. Профиль выбирается до запуска.':
+      'WebRTC может снизить скорость. Стабильный битрейт доступен при запуске нового показа в комнате или для друзей.');
     say('budgetAuto',adaptive()?'Авто · '+mbps(2*kbits*1000):'Авто · без лимита');
     say('budgetHint',budgetText());
     say('qualityModeHint',adaptive()
       ?(fps===60?'При нагрузке сначала снизим битрейт или разрешение, сохраняя цель 60 FPS.':'Если связь ухудшится, качество снизится только у этого зрителя.')
-      :'Ручной режим · '+height+'p, '+fps+' кадр/с. На неподвижном экране, при слабой сети или высокой нагрузке кадров может быть меньше.');
+      :'Ручной режим · '+height+'p, '+fps+' кадр/с.');
   }
   function profile(level,count=activeCount()) {
     const selected=prefs(),share=Math.floor(budget(selected.kbits)/Math.max(1,count));

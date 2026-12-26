@@ -43,18 +43,24 @@
       }
     }
     render();
+    if(e.target===cast||e.target===limit)cast.dispatchEvent(new Event('hostchange'));
   }
   for(const field of [cast,limit,help,upload])field.addEventListener('change',change);
 
   const capacity=()=>prefs.help?Number(prefs.upload):0;
   choice.onchange=()=>{$('relayWatchOnly').hidden=choice.checked;};
-  function confirmJoin({room,host,hideIp},onConfirm){
+  function confirmJoin({room,host,hideIp,directOnly},onConfirm){
     if(busy||notice.open)return;
-    const offered=capacity();
+    const offered=directOnly?0:capacity();
+    $('relayNoticeTitle').textContent=directOnly?'Стабильный битрейт':'Распределённый показ';
+    $('relayJoinSource').textContent=directOnly?'Видео и звук передаёт только ведущий.':
+      'Видео может прийти от другого зрителя, даже если его нет у вас в друзьях. Звук передаёт ведущий.';
+    $('relayJoinSlots').hidden=directOnly;
     $('relayNoticeDetail').textContent='«'+room+'» · '+host;
     $('relayJoinPrivacy').textContent=hideIp
       ?'Скрытие IP включено. Если TURN недоступен, прямого подключения не будет.'
-      :'При прямом соединении другим участникам может быть виден ваш IP. Скрытие IP можно включить в разделе «Безопасность» до входа.';
+      :(directOnly?'При прямом соединении ведущему может быть виден ваш IP.':'При прямом соединении другим участникам может быть виден ваш IP.')+
+        ' Скрытие IP можно включить в разделе «Безопасность» до входа.';
     $('relayJoinChoice').hidden=!offered;
     choice.disabled=!offered;choice.checked=!!offered;
     $('relayJoinHint').textContent='Пересылать видео другим зрителям. Лимит отдачи — '+offered+' Мбит/с.';

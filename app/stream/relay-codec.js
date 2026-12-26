@@ -16,6 +16,11 @@ class Source {
     this.profile=profile;this.output=output;this.error=error;
     this.codec='';this.session=null;
   }
+  get rateMode(){
+    const s=this.session;
+    if(s?.codec?.state!=='configured')return '';
+    return s.constant?'constant':'variable';
+  }
   start(track){
     this.stop();
     const {width,height,fps,kbits}=this.profile;
@@ -23,7 +28,7 @@ class Source {
       ![30,60].includes(fps)||!(kbits>0&&kbits<=22000))throw Error('Invalid relay source');
     const reader=new MediaStreamTrackProcessor({track,maxBufferSize:1}).readable.getReader();
     const s=this.session={track,reader,width,height,fps,kbits,last:-Infinity,keyAt:-Infinity,
-      force:true,attempt:0,codec:null,cached:null,timer:0,watchdog:0};
+      force:true,constant:this.profile.constant===true,attempt:0,codec:null,cached:null,timer:0,watchdog:0};
     s.mute=()=>this.clear(s);
     track.addEventListener('mute',s.mute);
     this.read(s).catch(e=>this.fail(s,e));
@@ -84,6 +89,7 @@ class Source {
     const codec=this.codec=s.attempt===2?'vp8':Math.max(width,height)>1920||Math.min(width,height)>1080?codecs[1]:codecs[0];
     const cfg={codec,width,height,bitrate:Math.round(s.kbits*1000),framerate:s.fps,
       latencyMode:'realtime',hardwareAcceleration:['prefer-hardware','prefer-software','no-preference'][s.attempt]};
+    if(s.constant)cfg.bitrateMode='constant';
     if(codec!=='vp8')cfg.avc={format:'annexb'};
     const valid=()=>s===this.session&&s.codec===enc;
     const fail=e=>{if(valid())this.fallback(s,e);};
@@ -109,8 +115,16 @@ class Source {
     s.watchdog=setTimeout(()=>fail(Error('Relay encoder stalled')),3000);
   }
   fallback(s,e){
-    closeCodec(s.codec);s.codec=null;clearTimeout(s.watchdog);
-    if(++s.attempt>=3){this.fail(s,e);return;}
+    const old=s.codec;s.codec=null;closeCodec(old);clearTimeout(s.watchdog);
+    // A driver can reject CBR either during configure() or on its first
+    // frame. Retry once on the same device before changing codecs. Keep
+    // the original bitrate and don't probe CBR again on every resize.
+    if(s.constant)s.constant=false;
+    else{
+      if(++s.attempt>=3){this.fail(s,e);return;}
+      // Rejection by a missing GPU says nothing about the software encoder.
+      s.constant=this.profile.constant===true;
+    }
     s.force=true;
     if(s.cached)this.encode(s,true);
   }

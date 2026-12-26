@@ -33,8 +33,9 @@ function open(dc,receive,end){
   dc.onerror=()=>{}; // a closed reliable transport is handled by onclose
 }
 class Publisher extends FrameMedia.Publisher {
-  constructor({profile,limit=Infinity}){
+  constructor({profile,limit=Infinity,directOnly=false}){
     super();
+    this.directOnly=directOnly;
     this.distributed=true;this.profile={...profile};this.limit=limit;this.budget=new W.Budget(limit);
     this.parents=new Map();this.edges=new Map();this.blocked=new Set();
     this.generation=0;this.sentBytes=0;this.encodedFrames=0;this.queue=Promise.resolve();this.queued=0;
@@ -95,7 +96,7 @@ class Publisher extends FrameMedia.Publisher {
   member(id){return this.connections.get(id)?.publisher;}
   message(id,mesh){this.member(id)?.send({mesh});}
   async admit(id,transport,upload=0){
-    await super.admit(id,{...transport,upload:budgetOf(upload)});
+    await super.admit(id,{...transport,upload:this.directOnly?0:budgetOf(upload)});
   }
   create(id,role,transport){
     const e=super.create(id,role,transport);
@@ -214,8 +215,9 @@ class Publisher extends FrameMedia.Publisher {
   }
   stats(){
     const now=performance.now(),last=this.prev;
-    this.prev={now,frames:this.encodedFrames,bytes:this.sentBytes};
+    this.prev={now,frames:this.encodedFrames,bytes:this.sentBytes,encoded:this.bytes};
     const elapsed=last?(now-last.now)/1000:0;
+    this.encodedRate=elapsed>0?(this.bytes-last.encoded)*8/elapsed/1e6:null;
     const fps=elapsed>0?Math.round((this.encodedFrames-last.frames)/elapsed):0;
     const rate=elapsed>0?(this.sentBytes-last.bytes)*8/elapsed/1e6:0;
     const roots=[...this.parents.values()].filter(p=>p===null).length;
@@ -224,10 +226,11 @@ class Publisher extends FrameMedia.Publisher {
 }
 
 class Viewer extends FrameMedia.Viewer {
-  constructor(id,transport,upload=0){
+  constructor(id,transport,upload=0,directOnly=false){
     super(id,transport);
     this.distributed=true;this.transport=transport;this.host=id;
-    this.upload=budgetOf(upload);this.budget=new W.Budget(this.upload);
+    this.directOnly=directOnly;
+    this.upload=directOnly?0:budgetOf(upload);this.budget=new W.Budget(this.upload);
     this.edges=new Map();this.input=null;this.forwardedBytes=0;
     this.frames=0;this.bytes=0;this.last=performance.now();this.keyTime=-Infinity;
     this.sink=new codec.Sink({error:()=>this.drop(id,'lost'),needKey:()=>this.keyframe()});
@@ -259,14 +262,20 @@ class Viewer extends FrameMedia.Viewer {
   report(){
     if(!this.readySent||this.entry.paused)return;
     const now=performance.now(),dt=(now-this.last)/1000;
-    if(dt>0)this.send({op:'report',mbps:this.bytes*8/dt/1e6,fps:this.frames/dt});
+    if(dt>0){
+      this.received={mbps:this.bytes*8/dt/1e6,fps:this.frames/dt};
+      this.send({op:'report',...this.received});
+    }
     this.last=now;this.frames=this.bytes=0;
   }
   keyframe(){
     if(this.entry.paused||performance.now()-this.keyTime<360)return;
     this.keyTime=performance.now();this.send({op:'key'});
   }
-  reset(){this.reader?.reset();this.sink.reset();}
+  reset(){
+    this.reader?.reset();this.sink.reset();this.received=null;
+    this.last=performance.now();this.frames=this.bytes=0;
+  }
   change(input){
     clearTimeout(this.startup);this.input=input;this.reset();this.info();
     if(input==='host'){this.keyframe();this.armStartup();}
@@ -330,7 +339,7 @@ class Viewer extends FrameMedia.Viewer {
       if(data)this.edges.get(id)?.entry.signal(data);
       return;
     }
-    if(m.op!=='edge'||this.edges.has(id)||typeof m.out!=='boolean')return;
+    if(this.directOnly||m.op!=='edge'||this.edges.has(id)||typeof m.out!=='boolean')return;
     const slots=Math.floor(this.upload/plan.required(this.kbits/1000)+1e-9);
     if(m.out?(!slots||this.edges.size>=slots||this.input!=='host'||this.entry.paused):!!this.input){
       this.send({op:'failed',token:id});return;
