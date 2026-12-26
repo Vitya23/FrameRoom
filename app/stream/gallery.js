@@ -1,5 +1,5 @@
-// Only populate the picker while its dialog is open. No titles or thumbnails
-// are stored or exposed through the social/room APIs.
+// Only populate the picker while its dialog is open. Update recovery can
+// re-enumerate without thumbnails. Never persist titles or send them to peers.
 window.FrameSources=(()=>{
   'use strict';
   const $=id=>document.getElementById(id);
@@ -65,8 +65,28 @@ window.FrameSources=(()=>{
   }
   for(const toggle of controls)toggle.onchange=updateBorder;
   const preset=bounds=>bounds.height.max*100+bounds.frameRate.max;
+  const validIdentity=value=>typeof value==='string'&&/^[0-9a-f]{64}$/.test(value);
+  // Compare against a fresh enumeration. Only a new single-use offer can
+  // open capture, and Windows rechecks its identity before the first frame.
+  async function restore(mode,continuity){
+    if(!local||!['window','monitor'].includes(mode)||!validIdentity(continuity))return null;
+    try{
+      const response=await request('list',mode,AbortSignal.timeout(3500));
+      if(!response.ok)return null;
+      const data=await response.json();
+      if(data.supported!==true||!Array.isArray(data.items))return null;
+      const matches=data.items.filter(item=>item?.continuity===continuity);
+      if(matches.length!==1)return null;
+      const item=matches[0];
+      if(!/^[0-9a-f]{32}$/.test(item.id)||typeof item.title!=='string'||!item.title.trim()||
+        (mode==='window'?!/^[1-9]\d{0,9}$/.test(item.window):item.window!=null))return null;
+      return {...item,restoredMode:mode};
+    }catch{return null;}
+  }
   function open(item,mode,bounds,signal){
     return new Promise((resolve,reject)=>{
+      if(item.restoredMode&&(mode!==item.restoredMode||!validIdentity(item.continuity)))return reject(Error('restore'));
+      if(signal.aborted)return reject(Error('aborted'));
       const worker=new Worker('stream/frames.js');
       const track=new MediaStreamTrackGenerator({kind:'video'}), writer=track.writable.getWriter();
       const stream=new MediaStream([track]);
@@ -83,7 +103,8 @@ window.FrameSources=(()=>{
       }
       const abort=()=>close();
       signal.addEventListener('abort',abort,{once:true});
-      info.set(track,{mode,id:item.id,requested:showBorder,handle:item.window,close:abort,async tune(bounds){
+      info.set(track,{mode,id:item.id,continuity:validIdentity(item.continuity)?item.continuity:null,
+        requested:showBorder,handle:item.window,close:abort,async tune(bounds){
         const res=await request('quality',item.id+'.'+preset(bounds),AbortSignal.timeout(2300));
         if(!res.ok||await res.json()!==true)throw Error('quality');
       }});
@@ -109,7 +130,7 @@ window.FrameSources=(()=>{
         }catch{close(true);}
         finally{frame.close();}
       };
-      worker.postMessage(item.id+'.'+preset(bounds)+'.'+(showBorder?'on':'off'));
+      worker.postMessage(item.id+'.'+preset(bounds)+'.'+(showBorder?'on':'off')+(item.restoredMode?'.resume':''));
     });
   }
   function setup(choose,refresh,cropped){
@@ -254,5 +275,5 @@ window.FrameSources=(()=>{
     };
     return {sync,clear,swap(mode){swapMode=mode;show(mode,true);}};
   }
-  return {setup,open,info:t=>info.get(t),kind:t=>FrameTabs.has(t)?'browser':info.get(t)?.mode||t?.getSettings().displaySurface};
+  return {setup,open,restore,info:t=>info.get(t),kind:t=>FrameTabs.has(t)?'browser':info.get(t)?.mode||t?.getSettings().displaySurface};
 })();

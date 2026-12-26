@@ -95,8 +95,13 @@ internal class PanelHost {
                     if(req.Length!=3||(req[0]!="GET"&&req[0]!="POST")||!req[1].StartsWith(Prefix,StringComparison.Ordinal))return;
                     bool validHost=false, validOrigin=false, intent=false;
                     string target=null,audioKeys=null,windowHandle=null,videoKey=null;
+                    int contentLength=-1;
                     bool audioIntent=false;
                     foreach(string line in lines){
+                        if(line.StartsWith("Transfer-Encoding:",StringComparison.OrdinalIgnoreCase))return;
+                        if(line.StartsWith("Content-Length:",StringComparison.OrdinalIgnoreCase)){
+                            if(contentLength!=-1||!Int32.TryParse(line.Substring(15).Trim(),out contentLength)||contentLength<0)return;
+                        }
                         if(line.StartsWith("Host:",StringComparison.OrdinalIgnoreCase))validHost=line.Substring(5).Trim()==host;
                         if(line.StartsWith("Origin:",StringComparison.OrdinalIgnoreCase)){
                             if(line.Substring(7).Trim()!="http://"+host)return;
@@ -146,10 +151,21 @@ internal class PanelHost {
                         } catch(Exception) { /* A failed audio source must close its local pipe, never switch devices. */ }
                         return;
                     }
-                    if(path=="check"||path=="install"||path=="version"){
+                    if(path=="check"||path=="install"||path=="version"||
+                       path=="prepare"||path=="discard"||path=="apply"||path=="recover"){
                         if(req[0]!="POST"||!validOrigin||!intent||restarting)return;
+                        byte[] resumeState=null;
+                        if(path=="apply"&&contentLength>0){
+                            if(contentLength>Updates.MaxResumeSize)return;
+                            resumeState=new byte[contentLength];
+                            for(int pos=0;pos<contentLength;){
+                                int read=s.Read(resumeState,pos,contentLength-pos);
+                                if(read<=0)return;
+                                pos+=read;
+                            }
+                        }
                         bool restart;
-                        string reply=Updates.Request(path,target,Prefix,port,Idle,out restart);
+                        string reply=Updates.Request(path,target,Prefix,port,Idle,resumeState,out restart);
                         try{Respond(s,"application/json; charset=utf-8",Encoding.UTF8.GetBytes(reply));}
                         finally{if(restart)restarting=true;}
                         return;

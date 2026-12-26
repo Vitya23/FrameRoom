@@ -552,6 +552,23 @@ window.createFrameMixer=function(api){
   $('mixApply').onclick=()=>apply();
   box.addEventListener('close',()=>{if(box.open)return;cancel();api.review(false);api.redraw();});
   return {
+    updateAudio(){
+      // Only resume the same automatic filter. A tab or hand-picked group
+      // requires new consent, never substitution with all system audio.
+      if(excluding())return {type:'screen',names:feed.names};
+      if(feed?.kind==='window'&&liveRows().length===1&&!browser(liveRows()[0].name)){
+        const row=liveRows()[0];return {type:'window',name:row.name,volume:row.volume};
+      }
+      return {type:feed?'manual':'silent'};
+    },
+    restoreAudio(plan){
+      if(plan?.type==='screen'&&excluding()&&JSON.stringify(feed.names)===JSON.stringify(plan.names))return true;
+      if(plan?.type==='window'&&feed?.kind==='window'&&liveRows().length===1&&
+        liveRows()[0].name===plan.name&&Number.isFinite(plan.volume)){
+        setGain(liveRows()[0],plan.volume);return true;
+      }
+      detach();return plan?.type==='silent';
+    },
     enabled:()=>!!feed, audible:()=>excluding()||liveRows().some(c=>c.volume>0),
     browserChoice,selectBrowser,releaseWindow,
     label,screenLabel,prepareScreen,gate,open,manual,excluding,prepareWindow,previewLabel,follow,surfaceChanged,

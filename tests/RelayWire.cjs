@@ -90,6 +90,7 @@ async function checkFrames(){
   new Uint8Array(changed[1])[18]^=1;
   await r.submit([null,'',new ArrayBuffer(12),intact[0].slice(0,-1)]);
   await r.submit(changed);
+  assert(r.reader.drops.invalid>0);
   const nextHost=await frame(10,true,other);
   await r.submit(nextHost);
   assert.deepEqual(r.times(),[1,3,4,7]);
@@ -110,13 +111,39 @@ async function checkFrames(){
   await burst.submit(await frame(10,false));
   assert.deepEqual(burst.times(),[1,2,3,4,5,6,7,8,9,10]);
   const bounded=receiver(publicKey);
-  const full=bounded.submit(packed.flat());
-  assert.equal(bounded.reader.pending,9);
+  const many=await Promise.all(Array.from({length:19},(_,i)=>frame(i+1,i===0||i===16||i===17)));
+  const full=bounded.submit(many.flat());
+  assert.equal(bounded.reader.pending,17);
+  assert(bounded.reader.pendingBytes>0);
   await full;
-  assert.deepEqual(bounded.times(),[1,2,3,4,5,6,7,8,9]);
+  assert.equal(bounded.reader.pendingBytes,0);
+  assert.deepEqual(bounded.times(),Array.from({length:17},(_,i)=>i+1));
   assert.equal(bounded.reader.discarded,2);
+  assert.equal(bounded.reader.drops.full,2);
   bounded.reader.reset();
   assert.equal(bounded.reader.discarded,0);
+  assert.equal(bounded.reader.drops.full,0);
+  const limits=receiver(publicKey);
+  await limits.submit(first);
+  // Simulate an already full byte budget even with spare frame slots.
+  limits.reader.pendingBytes=8*(4*1024*1024+84);
+  await limits.submit(second);
+  assert.equal(limits.reader.drops.full,1);
+  await limits.submit(fourthKey);
+  assert.deepEqual(limits.times(),[1,4]);
+  const loss=receiver(publicKey);
+  await loss.submit(first);
+  await loss.submit(await frame(3,false));
+  assert.equal(loss.reader.drops.gap,1);
+  for(let i=4;i<59;i++){
+    await loss.submit(await frame(i,false));
+    assert.equal(loss.reader.pending,0);
+  }
+  assert.equal(loss.reader.drops.waiting,55);
+  const restore=await Promise.all([frame(59),frame(60,false),frame(61,false)]);
+  await loss.submit(restore.flat());
+  assert.deepEqual(loss.times(),[1,59,60,61]);
+  assert.equal(loss.reader.pendingBytes,0);
   console.log('WebCrypto, fragmented forwarding, duplicates, loss, reset, ordered recovery and host change OK');
   return host;
 }

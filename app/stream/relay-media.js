@@ -303,7 +303,7 @@ class Viewer extends FrameMedia.Viewer {
   }
   videoCounters(){
     return {generation:this.reader?.generation,frames:this.rxFrames,bytes:this.rxBytes,
-      discarded:this.reader?.discarded??0,decoded:this.sink.decoded,overloads:this.sink.overloads,
+      discarded:this.reader?.discarded??0,...this.reader?.drops,decoded:this.sink.decoded,overloads:this.sink.overloads,
       requests:this.keyRequests};
   }
   change(input){

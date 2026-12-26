@@ -172,16 +172,16 @@ class Sink {
     this.track=new MediaStreamTrackGenerator({kind:'video'});
     this.writer=this.track.writable.getWriter();
     this.decoded=0;this.overloads=0;
-    this.closed=false;this.decoder=null;this.lastKey=-Infinity;this.stamp=0;
+    this.closed=false;this.decoder=null;this.requested=false;this.pressureAt=null;this.stamp=0;
     this.failures=0;this.pending=null;this.writing=false;
   }
   clear(){
-    const old=this.decoder;this.decoder=null;closeCodec(old);
+    const old=this.decoder;this.decoder=null;this.pressureAt=null;closeCodec(old);
     this.pending?.close();this.pending=null;
   }
   reset(){
     if(this.closed)return;
-    this.clear();this.lastKey=-Infinity;this.failures=0;
+    this.clear();this.requested=false;this.failures=0;
   }
   close(){
     if(this.closed)return;
@@ -191,8 +191,8 @@ class Sink {
     if(this.closed)return;
     this.clear();
     if(err&&++this.failures>3){this.close();this.error(err);return;}
-    const now=performance.now();
-    if(now-this.lastKey>350){this.lastKey=now;this.needKey();}
+    // Viewer.keyframe coalesces requests and retries inside its cooldown.
+    if(!this.requested){this.requested=true;this.needKey();}
   }
   push(data,meta){
     if(this.closed)return false;
@@ -203,7 +203,18 @@ class Sink {
     }
     try{
       const config=codec+'/'+width+'/'+height;
-      if(this.decoder?.decodeQueueSize>5){this.overloads++;this.clear();}
+      // SCTP delivery and verification can finish in bursts, especially while
+      // the first keyframe is initializing the decoder. Feed it immediately.
+      // Closing it on every short peak also discards all its dependent frames.
+      const queued=this.decoder?.decodeQueueSize||0;
+      if(queued<=5)this.pressureAt=null;
+      else{
+        const now=performance.now();
+        this.pressureAt??=now;
+        if(queued>=18||now-this.pressureAt>=145){
+          this.overloads++;this.clear();
+        }
+      }
       if(!this.decoder||this.config!==config){
         if(!key){this.recover();return false;}
         this.clear();this.config=config;
@@ -217,8 +228,12 @@ class Sink {
           },
           error:e=>{if(this.decoder===next)this.recover(e);}
         });
+        next.ondequeue=()=>{
+          if(this.decoder===next&&next.decodeQueueSize<=5)this.pressureAt=null;
+        };
         next.configure({codec,codedWidth:width,codedHeight:height,optimizeForLatency:true});
       }
+      if(key)this.requested=false;
       this.decoder.decode(new EncodedVideoChunk({type:key?'key':'delta',timestamp:ts,data}));
       return true;
     }catch(e){this.recover(e);return false;}

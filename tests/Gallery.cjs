@@ -43,6 +43,14 @@ async function run(){
     assert.equal(await card.count(),1);
     assert.equal(await p.isVisible('#primary'),false);
     assert(await p.evaluate(()=>document.querySelector('.card-shot img').naturalWidth>0));
+    assert(await p.evaluate(async()=>{
+      const list=await fetch('./video-list',{method:'POST',headers:{'X-Frame-Video':'window'}}).then(r=>r.json());
+      const item=list.items[0];
+      if(!item?.continuity||list.items.length!==1)return false;
+      const fresh=await FrameSources.restore('window',item.continuity);
+      return fresh?.restoredMode==='window'&&fresh.window===item.window&&fresh.id!==item.id&&
+        !await FrameSources.restore('window','0'.repeat(64));
+    }),'only the same native window can obtain a fresh ticket');
     await p.fill('#sourceSearch','nothing here');assert(await p.isVisible('#sourceEmpty'));await p.fill('#sourceSearch','test');
     await click('refreshSources');await p.waitForSelector('.card-shot img');
     await p.uncheck('#autoWindow');

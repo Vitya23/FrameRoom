@@ -45,10 +45,13 @@
     const delta=key=>now[key]-prev[key];
     const sample={fps:state.fps,received:delta('frames')/seconds,decoded:delta('decoded')/seconds,
       mbps:delta('bytes')*8/seconds/1e6,drops:state.drops,discarded:delta('discarded'),
-      requests:delta('requests'),overloads:delta('overloads')};
+      requests:delta('requests'),overloads:delta('overloads'),incomplete:delta('incomplete'),
+      full:delta('full'),gap:delta('gap'),waiting:delta('waiting'),invalid:delta('invalid')};
     const low=FrameMedia.recentLow(state.history,state.at,sample);
     const details=s=>'До декодера отброшено '+s.discarded+' · Перегрузки декодера '+s.overloads+
-      ' · Пропуски плеера '+s.drops+' · Запросы ключевого кадра '+s.requests;
+      ' · Пропуски плеера '+s.drops+' · Запросы ключевого кадра '+s.requests+
+      (s.discarded?'\nНеполные кадры '+s.incomplete+' · Очередь заполнена '+s.full+
+        ' · Разрывы последовательности '+s.gap+' · В ожидании ключевого '+s.waiting+' · Ошибки проверки '+s.invalid:'');
     return [screenRate,'Получено '+number(sample.received)+' кадр/с',
       'Декодировано '+number(sample.decoded)+' кадр/с',
       'Битрейт '+number(sample.mbps,2)+' Мбит/с','Цель '+number(session.kbits/1000,1)+' Мбит/с',
@@ -171,7 +174,7 @@
     if(!sdk)return;
     screen.dataset.state=paused?'paused':playing?'live':'loading';
     $('state').textContent=paused?'На паузе':playing?'В эфире':'Подключение';
-    local.disabled=!playing;
+    local.disabled=!playing&&!stopped;
     local.title=stopped?'Продолжить просмотр':'Пауза у меня';
     local.setAttribute('aria-label',local.title);
     local.innerHTML='<svg viewBox="0 0 24 24"><path d="'+(stopped?'M6 3L20 12L6 21Z':'M7 4v16m10-16v16')+'"/></svg>';
@@ -190,7 +193,7 @@
       }
     }
   }
-  async function join({receiver,fast,title,paused:initialPause},onClose,onStart){
+  async function join({receiver,fast,title,paused:initialPause,playback},onClose,onStart){
     if(sdk)return;
     done=onClose;began=onStart;low=fast;$('showTitle').textContent=title;
     screen.hidden=false;
@@ -204,7 +207,10 @@
     const session=sdk=receiver;paused=initialPause;
     relay.hidden=true;
     if(session.distributed)session.held=initialPause;
-    media=new MediaStream();v.muted=false;v.srcObject=media;sound();label();controls();
+    stopped=playback?.stopped===true;
+    if(stopped)session.setPaused?.(true);
+    if(Number.isFinite(playback?.volume))v.volume=Math.min(1,Math.max(0,playback.volume));
+    media=new MediaStream();v.muted=playback?.muted===true;v.srcObject=media;sound();label();controls();
     const on=(key,fn)=>session.addEventListener(key,e=>{if(sdk===session)fn(e.detail);});
     on('track',d=>{
       if(d.track.kind==='video')resetMeter();
@@ -235,18 +241,19 @@
     on('reconnectFailed',()=>leave('Не удалось восстановить соединение.'));
     function watchStartup(){
       clearTimeout(fail);
-      if(!playing&&!(session.distributed&&paused))fail=setTimeout(()=>{if(session===sdk&&!playing)leave(failed);},32000);
+      if(!playing&&!stopped&&!(session.distributed&&paused))fail=setTimeout(()=>{if(session===sdk&&!playing&&!stopped)leave(failed);},32000);
     }
     watchStartup();
 
   }
   window.openRoomPlayer=join;
+  window.roomPlayback=()=>sdk?{volume:v.volume,muted:v.muted,stopped}:null;
   window.hideRoomPlayer=()=>{if(sdk)leave();};
   v.onpause=()=>{if(v.paused)resetMeter();};
   v.onplaying=()=>{if(!sdk||!v.videoWidth)return;playing=true;clearTimeout(fail);const start=began;began=null;start?.();label();controls();};
   v.onresize=()=>{if(v.videoWidth&&!v.paused)v.onplaying();else label();};
   local.onclick=()=>{
-    if(!playing||!sdk)return;
+    if(!sdk||(!playing&&!stopped))return;
     stopped=!stopped;
     if(stopped)v.pause();else tryPlay(sdk);
     sdk.setPaused?.(stopped);

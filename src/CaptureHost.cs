@@ -21,11 +21,22 @@ internal static class CaptureHost {
         public int size; public Rect rect,work; public uint flags;
         [MarshalAs(UnmanagedType.ByValTStr,SizeConst=32)]public string device;
     }
+    [StructLayout(LayoutKind.Sequential,CharSet=CharSet.Unicode)]
+    struct DisplayDevice {
+        public int size;
+        [MarshalAs(UnmanagedType.ByValTStr,SizeConst=32)]public string name;
+        [MarshalAs(UnmanagedType.ByValTStr,SizeConst=128)]public string description;
+        public uint flags;
+        [MarshalAs(UnmanagedType.ByValTStr,SizeConst=128)]public string deviceId;
+        [MarshalAs(UnmanagedType.ByValTStr,SizeConst=128)]public string registryKey;
+    }
     delegate bool WindowCallback(IntPtr hwnd,IntPtr param);
     delegate bool MonitorCallback(IntPtr h,IntPtr dc,IntPtr rc,IntPtr param);
     [DllImport("user32.dll")]static extern bool EnumWindows(WindowCallback cb,IntPtr param);
     [DllImport("user32.dll")]static extern bool EnumDisplayMonitors(IntPtr dc,IntPtr clip,MonitorCallback cb,IntPtr param);
     [DllImport("user32.dll")]static extern bool GetMonitorInfoW(IntPtr h,ref Monitor info);
+    [DllImport("user32.dll",CharSet=CharSet.Unicode,ExactSpelling=true)]
+    static extern bool EnumDisplayDevicesW(string device,uint index,ref DisplayDevice child,uint flags);
     [DllImport("user32.dll")]static extern bool GetWindowRect(IntPtr h,out Rect bounds);
     [DllImport("user32.dll")]static extern bool IsWindowVisible(IntPtr h);
     [DllImport("user32.dll")]static extern bool IsIconic(IntPtr h);
@@ -33,6 +44,8 @@ internal static class CaptureHost {
     [DllImport("user32.dll")]static extern uint GetWindowThreadProcessId(IntPtr h,out int pid);
     [DllImport("user32.dll")]static extern bool GetWindowDisplayAffinity(IntPtr h,out uint flags);
     [DllImport("user32.dll",CharSet=CharSet.Unicode)]static extern int GetWindowTextW(IntPtr h,StringBuilder text,int max);
+    [DllImport("user32.dll")]static extern int GetWindowTextLengthW(IntPtr h);
+    [DllImport("user32.dll",CharSet=CharSet.Unicode)]static extern int GetClassNameW(IntPtr h,StringBuilder text,int max);
     [DllImport("user32.dll")]static extern bool PrintWindow(IntPtr h,IntPtr dc,uint flags);
     [DllImport("user32.dll")]static extern IntPtr SetThreadDpiAwarenessContext(IntPtr value);
     [DllImport("dwmapi.dll")]static extern int DwmGetWindowAttribute(IntPtr h,int code,out int value,int size);
@@ -71,11 +84,26 @@ internal static class CaptureHost {
             return dll;
         }
     }
+    // The display number alone may be reused after unplugging a monitor.
+    // Require one active monitor interface, excluding mirrored/ambiguous outputs.
+    static string MonitorIdentity(string device) {
+        if(String.IsNullOrEmpty(device))return null;
+        string identity=null;
+        for(uint n=0;n<32;n++){
+            var child=new DisplayDevice{size=Marshal.SizeOf(typeof(DisplayDevice))};
+            // EDD_GET_DEVICE_INTERFACE_NAME returns the monitor interface in deviceId.
+            if(!EnumDisplayDevicesW(device,n,ref child,1))return identity;
+            if((child.flags&1)==0)continue;
+            if(identity!=null||String.IsNullOrWhiteSpace(child.deviceId)||child.deviceId.Length>=127)return null;
+            identity=child.deviceId;
+        }
+        return null;
+    }
     sealed class Item {
         public IntPtr handle;
         public bool window;
         public int pid;
-        public string app,title,key=Guid.NewGuid().ToString("N");
+        public string app,title,continuity,key=Guid.NewGuid().ToString("N");
         public Rect bounds;
         public long expires;
         public int Width { get{return bounds.right-bounds.left;} }
@@ -89,6 +117,45 @@ internal static class CaptureHost {
             }
             var mon=new Monitor{size=Marshal.SizeOf(typeof(Monitor))};
             return GetMonitorInfoW(handle,ref mon)&&mon.device==app&&mon.rect.Equals(bounds);
+        }
+        // A comparison hint for the local panel, never an offer or an input
+        // handle. Use length-prefixed strings and fixed-width numeric fields.
+        public string Identity(){
+            try{
+                using(var bytes=new MemoryStream())
+                using(var fields=new BinaryWriter(bytes,new UTF8Encoding(false,true)))
+                using(var sha=SHA256.Create()){
+                    fields.Write("FrameRoom capture 1");
+                    fields.Write(window);fields.Write(handle.ToInt64());fields.Write(app);
+                    if(window){
+                        int owner;
+                        uint thread=GetWindowThreadProcessId(handle,out owner);
+                        if(thread==0||owner!=pid)return null;
+                        var name=new StringBuilder(300);
+                        int count=GetWindowTextW(handle,name,name.Capacity);
+                        if(count<=0||count>=name.Capacity-1||GetWindowTextLengthW(handle)!=count||
+                           name.ToString().Trim()!=title)return null;
+                        var cls=new StringBuilder(257);
+                        if(GetClassNameW(handle,cls,cls.Capacity)<=0)return null;
+                        fields.Write(pid);fields.Write(thread);
+                        using(var p=Process.GetProcessById(pid)){
+                            if(p.ProcessName!=app)return null;
+                            fields.Write(p.StartTime.ToUniversalTime().Ticks);
+                        }
+                        fields.Write(cls.ToString());fields.Write(name.ToString());
+                    }else{
+                        string display=MonitorIdentity(app);
+                        if(display==null)return null;
+                        fields.Write(display);fields.Write(bounds.left);fields.Write(bounds.top);
+                        fields.Write(bounds.right);fields.Write(bounds.bottom);
+                    }
+                    fields.Flush();
+                    return BitConverter.ToString(sha.ComputeHash(bytes.ToArray())).Replace("-","").ToLowerInvariant();
+                }
+            }catch(Exception){return null;} // A manual pick may still be possible.
+        }
+        public bool CanStart(bool restoring){
+            return Valid()&&(!restoring||(continuity!=null&&Identity()==continuity));
         }
     }
     static readonly Stopwatch clock=Stopwatch.StartNew();
@@ -136,6 +203,7 @@ internal static class CaptureHost {
             return true;
         },IntPtr.Zero);
 #endif
+        foreach(var i in items)i.continuity=i.Identity();
         var result=new List<object>();
         lock(offers){
             var now=clock.ElapsedMilliseconds;
@@ -144,7 +212,7 @@ internal static class CaptureHost {
             if(offers.Count+items.Count>640)offers.Clear();
             foreach(var i in items){
                 i.expires=now+120000;offers[i.key]=i;
-                result.Add(new {id=i.key,title=i.window?i.title:"Экран "+(result.Count+1),
+                result.Add(new {id=i.key,continuity=i.continuity,title=i.window?i.title:"Экран "+(result.Count+1),
                     app=i.window?i.app:result.Count==0?"Основной":"Дополнительный",width=i.Width,height=i.Height,
                     window=i.window?unchecked((uint)i.handle.ToInt64()).ToString():null});
             }
@@ -181,7 +249,7 @@ internal static class CaptureHost {
         uint build=ProcessAudio.WindowsBuild();
         return build>=19045&&build<20348;
     }
-    static void Send(Socket socket,NetworkStream stream,Item item,int preset,bool requestedBorder,Func<bool> alive){
+    static void Send(Socket socket,NetworkStream stream,Item item,int preset,bool requestedBorder,bool restoring,Func<bool> alive){
         var settings=new Settings{preset=preset,border=requestedBorder};
         lock(offers){
             if(live.Count>=2||live.ContainsKey(item.key)||!offers.Remove(item.key))return;
@@ -204,7 +272,7 @@ internal static class CaptureHost {
                         return settings.border?1:2;
                     }
                     if(first){
-                        if(!item.Valid())return 0;
+                        if(!item.CanStart(restoring))return 0;
                         var headers=Encoding.ASCII.GetBytes("HTTP/1.1 200 OK\r\nX-Frame-Border: "+(border?"required":"off")+"\r\nContent-Type: application/octet-stream\r\nCache-Control: no-store\r\nCross-Origin-Resource-Policy: same-origin\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n");
                         stream.Write(headers,0,headers.Length);
                         first=false;
@@ -222,7 +290,7 @@ internal static class CaptureHost {
             // backend. Keep the transport, sender, audio, and viewer session.
             do{
                 switching=false;
-                if(!item.Valid()||!alive()||socket.Poll(0,SelectMode.SelectRead))break;
+                if(!item.CanStart(first&&restoring)||!alive()||socket.Poll(0,SelectMode.SelectRead))break;
                 compat=win10&&!settings.border;
                 int result=Native.Value(item.handle,(item.window?1:0)+(compat?2:0),write);
                 if(result<0&&compat&&alive()){
@@ -240,6 +308,7 @@ internal static class CaptureHost {
         try{
             if(path=="video-list"&&(key=="window"||key=="monitor"))return List(key);
             var fields=key.Split('.');
+            bool restoring=path=="video-stream"&&fields.Length==4&&fields[3]=="resume";
             int value=0;
             if(path=="video-border"){
                 if(key=="support")return Json(new {supported=Environment.Is64BitProcess&&ProcessAudio.WindowsBuild()>=19045,compatibility=Compatibility()});
@@ -255,7 +324,7 @@ internal static class CaptureHost {
                 return Json(new {actual=settings.actual});
             }
             if(path=="video-stream"||path=="video-quality"){
-                bool withBorder=path=="video-stream"&&fields.Length==3&&(fields[2]=="on"||fields[2]=="off");
+                bool withBorder=path=="video-stream"&&(fields.Length==3||restoring)&&(fields[2]=="on"||fields[2]=="off");
                 if((!withBorder&&fields.Length!=2)||!int.TryParse(fields[1],out value)||
                    !(value==72030||value==72060||value==108030||value==108060||value==144030||value==144060))return null;
                 if(path=="video-quality"){
@@ -269,7 +338,7 @@ internal static class CaptureHost {
             Item item;
             lock(offers)if(!offers.TryGetValue(fields[0],out item)||item.expires<=clock.ElapsedMilliseconds)return null;
             if(path=="video-still")return Still(item);
-            if(path=="video-stream")Send(socket,stream,item,value,fields.Length<3||fields[2]=="on",alive);
+            if(path=="video-stream")Send(socket,stream,item,value,fields.Length<3||fields[2]=="on",restoring,alive);
             return null;
         }finally{if(old!=IntPtr.Zero)SetThreadDpiAwarenessContext(old);}
     }

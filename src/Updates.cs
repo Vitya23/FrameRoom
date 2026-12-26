@@ -20,6 +20,17 @@ internal static class Updates {
     internal static readonly string Current = Assembly.GetExecutingAssembly().GetName().Version.ToString(3);
     static readonly object Gate = new object();
     static Release offered;
+    // One verified download, held only for the lifetime of this host.
+    // No temporary executable, restart or persistent update job during playback.
+    sealed class Prepared {
+        internal string Tag, Digest;
+        internal byte[] Bytes, Signature;
+    }
+    static Prepared pending;
+    // One local hand-off only. Never persist room or source details on disk.
+    internal const int MaxResumeSize = 65536;
+    static byte[] outgoingState, incomingState;
+    static readonly Stopwatch ResumeClock = new Stopwatch();
     static string backupToken;
     static Process replacement;
 
@@ -58,6 +69,9 @@ internal static class Updates {
     }
 
     static byte[] Download(string address, int limit) {
+        return ReadDownload(address, limit, false);
+    }
+    static byte[] ReadDownload(string address, int limit, bool background) {
 #if TEST
         return TestFeed.Read(address, limit);
 #else
@@ -81,13 +95,21 @@ internal static class Updates {
                 }
                 if (res.StatusCode != HttpStatusCode.OK || res.ContentLength > limit) throw new InvalidDataException();
                 using (var stream = res.GetResponseStream())
-                using (var buf = new MemoryStream()) {
+                using (var buf = new MemoryStream(background ? limit : 0)) {
+                    var pace = background ? Stopwatch.StartNew() : null;
                     byte[] temp = new byte[32768];
                     int n;
                     while ((n = stream.Read(temp, 0, temp.Length)) > 0) {
                         if (buf.Length + n > limit) throw new InvalidDataException();
                         buf.Write(temp, 0, n);
+                        // Pace only the background EXE request at ~4 Mbit/s.
+                        // Its worker is independent of the media connections.
+                        if (background) {
+                            int delay = (int)(buf.Length / 500 - pace.ElapsedMilliseconds);
+                            if (delay > 0) Thread.Sleep(delay);
+                        }
                     }
+                    if (background && buf.Length == limit) return buf.GetBuffer();
                     return buf.ToArray();
                 }
             }
@@ -110,6 +132,8 @@ internal static class Updates {
                 throw new InvalidDataException();
         }
         offered = newer ? r : null;
+        if (pending != null && (offered == null || pending.Tag != offered.tag_name ||
+            pending.Digest != Find(offered, Asset).digest)) pending = null;
         string notes = r.body ?? "";
         return new {current = Current, latest = r.tag_name.Substring(1), available = newer,
             notes = notes.Substring(0, Math.Min(notes.Length, 1400))};
@@ -133,7 +157,7 @@ internal static class Updates {
 
     // The host is a single portable EXE. Nothing in the profile or the enclosing
     // directory (including other applications) is part of the update.
-    static void Replace(byte[] bytes, string tag, string prefix, int port) {
+    static bool Replace(byte[] bytes, string tag, string prefix, int port, Func<bool> idle) {
         string token = Guid.NewGuid().ToString("N");
         string staged = Self + "." + token + ".new";
         string backup = Backup(token);
@@ -152,6 +176,8 @@ internal static class Updates {
                 }
                 if (held.Length != disk.Length || !StructuralEquals(bytes, disk) ||
                     "v" + AssemblyName.GetAssemblyName(staged).Version.ToString(3) != tag) throw new InvalidDataException();
+                // Disk I/O may take time. Check again before the first rename.
+                if (!idle()) return false;
                 File.Move(Self, backup);
                 try {
                     File.Move(staged, Self);
@@ -166,6 +192,7 @@ internal static class Updates {
                     var ready = replacement.StandardOutput.ReadLineAsync();
                     if (!ready.Wait(12000) || ready.Result != tag)
                         throw new IOException("New host failed startup check");
+                    return true;
                 } catch {
                     if (replacement != null) {
                         try { replacement.StandardInput.Close(); replacement.WaitForExit(2500); } catch {}
@@ -212,6 +239,18 @@ internal static class Updates {
             socket.Dispose();
             return null;
         }
+        // Older launchers close the pipe immediately after the socket data.
+        string snapshot = Console.ReadLine();
+        if (!String.IsNullOrEmpty(snapshot) && snapshot.Length <= ((MaxResumeSize+2)/3)*4) {
+            byte[] data=Convert.FromBase64String(snapshot);
+            if (data.Length<=MaxResumeSize) {
+                incomingState=data;
+                ResumeClock.Start();
+                System.Threading.Tasks.Task.Delay(75000).ContinueWith(delegate(System.Threading.Tasks.Task _) {
+                    Interlocked.Exchange(ref incomingState,null);
+                });
+            }
+        }
         return socket;
     }
     internal static void Cleanup() {
@@ -230,27 +269,59 @@ internal static class Updates {
             SocketInformation info = listener.DuplicateAndClose(replacement.Id);
             replacement.StandardInput.WriteLine(((int)info.Options).ToString(CultureInfo.InvariantCulture)
                 + " " + Convert.ToBase64String(info.ProtocolInformation));
+            if(outgoingState!=null) replacement.StandardInput.WriteLine(Convert.ToBase64String(outgoingState));
             replacement.StandardInput.Close();
         } finally { replacement.Dispose(); }
     }
 
-    internal static string Request(string action, string target, string prefix, int port, Func<bool> idle, out bool restart) {
+    internal static string Request(string action, string target, string prefix, int port, Func<bool> idle, byte[] resumeState, out bool restart) {
         var json = new JavaScriptSerializer();
         restart = false;
-        if (action == "version") return json.Serialize(new {current = Current});
+        if (action == "version") return json.Serialize(new {current = Current, recoverable = incomingState != null});
+        if (action == "recover") {
+            var state = target == Current ? Interlocked.Exchange(ref incomingState,null) : null;
+            if (state == null || ResumeClock.ElapsedMilliseconds>75000) return json.Serialize(new {error="stale"});
+            return json.Serialize(new {state=Encoding.UTF8.GetString(state)});
+        }
         if (!Monitor.TryEnter(Gate)) return json.Serialize(new {error = "busy", current = Current});
         try {
             if (replacement != null) return json.Serialize(new {error = "busy"});
             if (action == "check") return json.Serialize(Check());
-            if (action != "install" || offered == null || offered.tag_name != "v" + target || !idle())
+            if (action == "discard") {
+                if (pending == null || pending.Tag != "v" + target) return json.Serialize(new {error = "stale"});
+                pending = null;
+                return json.Serialize(new {discarded = true});
+            }
+            if (action != "install" && action != "prepare" && action != "apply")
                 return json.Serialize(new {error = "busy"});
+            if (offered == null || offered.tag_name != "v" + target)
+                return json.Serialize(new {error = action == "install" ? "busy" : "stale"});
             var asset = Find(offered, Asset);
-            string uri = Downloads + offered.tag_name + "/" + Asset;
-            var signature = Download(uri + ".sig", 384);
-            var bytes = Download(uri, (int)asset.size);
-            Verify(offered.tag_name, asset, bytes, signature);
-            if (!idle()) return json.Serialize(new {error = "busy"});
-            Replace(bytes, offered.tag_name, prefix, port);
+            bool prepare = action == "prepare";
+            if (!prepare && !idle()) return json.Serialize(new {error = "busy"});
+            // Applying a deferred update is strictly offline. The browser can
+            // identify an offered version but cannot supply paths or bytes.
+            var package = pending;
+            if (action == "install" || package == null) {
+                if (action == "apply") return json.Serialize(new {error = "stale"});
+                string uri = Downloads + offered.tag_name + "/" + Asset;
+                package = new Prepared {
+                    Tag = offered.tag_name, Digest = asset.digest,
+                    Signature = Download(uri + ".sig", 384),
+                    Bytes = ReadDownload(uri, (int)asset.size, prepare)
+                };
+            }
+            if (package.Tag != offered.tag_name || package.Digest != asset.digest)
+                return json.Serialize(new {error = "stale"});
+            Verify(package.Tag, asset, package.Bytes, package.Signature);
+            if (prepare) {
+                pending = package;
+                return json.Serialize(new {prepared = true, version = target});
+            }
+            if (!idle() || !Replace(package.Bytes, package.Tag, prefix, port, idle))
+                return json.Serialize(new {error = "busy"});
+            outgoingState = action=="apply" ? resumeState : null;
+            pending = null;
             restart = true;
             return json.Serialize(new {restarting = true});
         } catch (WebException ex) {
@@ -263,7 +334,8 @@ internal static class Updates {
             Console.Error.WriteLine(ex);
 #endif
             string error = ex is InvalidDataException || ex is CryptographicException || ex is BadImageFormatException
-                ? "verification" : action == "install" ? "storage" : "network";
+                ? "verification" : action == "install" || action == "apply" ? "storage" : "network";
+            if (error == "verification" && (action == "apply" || action == "prepare")) pending = null;
             return json.Serialize(new {current = Current, error = error});
         } finally { Monitor.Exit(Gate); }
     }

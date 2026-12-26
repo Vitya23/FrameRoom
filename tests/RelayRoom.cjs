@@ -1,5 +1,7 @@
 // node tests/RelayRoom.cjs (playwright-core + Chrome, or FR_PW / FR_CHROME).
 // Set FR_DIRECT_RATE=1 to run the manual direct bitrate scenario instead.
+// Also set FR_REJOIN=1 to reload one viewer through the update return path.
+// With FR_DIRECT_RATE=1, set FR_HOST_REJOIN=1 to reload the synthetic host.
 // Three clean, independent browser contexts. No server, test build, capture
 // permission or real account required. Permit WebRTC between local processes.
 const {chromium}=require(process.env.FR_PW||'playwright-core');
@@ -8,6 +10,8 @@ const assert=require('node:assert/strict');
 const site='http://127.0.0.1:57863';
 const app=path.resolve(__dirname,'../app');
 const direct=process.env.FR_DIRECT_RATE==='1';
+const rejoin=direct&&process.env.FR_REJOIN==='1';
+const hostRejoin=direct&&process.env.FR_HOST_REJOIN==='1';
 
 // Replace VDO.Ninja discovery only. Node exchanges the initial offer/answer.
 // The friend channel, its profile authentication and all subsequent admission
@@ -72,6 +76,7 @@ async function run(){
   let step='start';
   async function participant(name){
     const p=await browser.newPage({viewport:{width:1440,height:900}});
+    let loads=0;
     pages.set(name,p);p.setDefaultTimeout(14000);
     p.on('pageerror',e=>errors.push(name+' '+e.message));
     await p.exposeFunction('registerProfile',id=>{profiles.set(id,p);});
@@ -81,13 +86,31 @@ async function run(){
       return other.evaluate(({from,offer})=>discovery.accept(from,offer),{from,offer});
     });
     await p.routeWebSocket('**/*',s=>s.close());
+    if(rejoin||hostRejoin)await p.addInitScript(()=>{
+      // Capture the real public API on initial load and after a page reload.
+      // Leave admission, the profile store and handshake implementations intact.
+      Object.defineProperty(window,'setupCircle',{configurable:true,set(setup){
+        Object.defineProperty(window,'setupCircle',{configurable:true,writable:true,
+          value:(...args)=>window.testCircle=setup(...args)});
+      }});
+      Object.defineProperty(window,'setupUpdates',{configurable:true,set(setup){
+        Object.defineProperty(window,'setupUpdates',{configurable:true,writable:true,
+          value:opts=>{window.testUpdates=opts;return setup(opts);}});
+      }});
+    });
     await p.route('**/*',r=>{
       const u=new URL(r.request().url());
       if(u.origin!==site)return r.abort();
       if(u.pathname==='/stream/vdoninja-sdk.js')return r.fulfill({
         contentType:'text/javascript',body:'window.VDONinjaSDK='+Discovery.toString()+';'
       });
-      if(u.pathname==='/')return r.fulfill({path:path.join(app,'index.html')});
+      if(u.pathname==='/'){loads++;return r.fulfill({path:path.join(app,'index.html')});}
+      if(hostRejoin&&name==='Host'&&loads>1&&u.pathname==='/video-list'&&
+        r.request().headers()['x-frame-video']==='monitor'){
+        return r.fulfill({json:{supported:true,items:[
+          {id:'b'.repeat(32),title:'Synthetic monitor',continuity:'a'.repeat(64)}
+        ]}});
+      }
       if(/^\/stream\/(assets\/)?[\w.-]+\.(js|css|svg|woff2|webp)$/.test(u.pathname))
         return r.fulfill({path:path.join(app,u.pathname)});
       if(u.pathname==='/hotkeys'||u.pathname==='/session')return r.fulfill({status:204,body:''});
@@ -98,6 +121,7 @@ async function run(){
         const canvas=document.createElement('canvas'),ctx=canvas.getContext('2d');
         canvas.width=video.width.max;canvas.height=video.height.max;
         const stream=canvas.captureStream(30),track=stream.getVideoTracks()[0];
+        window.fixtureTrack=track;
         const settings=track.getSettings.bind(track);
         track.getSettings=()=>({...settings(),displaySurface:video.displaySurface});
         const draw=()=>{
@@ -109,8 +133,15 @@ async function run(){
       }});
     });
     await p.goto(site+'/');
-    await p.evaluate(()=>{
-      // Observe only. Do not patch admission, routing, codec or track logic.
+    await observe(p,name);
+    await p.click('#tabPeople');await p.fill('#nick',name);await p.click('#createUser');
+    await p.waitForSelector('#meName:has-text("'+name+'")');
+    await p.waitForSelector('#peoplePage');
+    return p;
+  }
+  async function observe(p,name){
+    await p.evaluate(native=>{
+      // Observe without replacing admission, routing or codecs.
       const publish=FrameRelay.Publisher.prototype.publish;
       FrameRelay.Publisher.prototype.publish=function(...args){
         window.caster=this;return publish.apply(this,args);
@@ -119,11 +150,22 @@ async function run(){
       window.openRoomPlayer=(config,...args)=>{
         window.receiver=config.receiver;return player(config,...args);
       };
-    });
-    await p.click('#tabPeople');await p.fill('#nick',name);await p.click('#createUser');
-    await p.waitForSelector('#meName:has-text("'+name+'")');
-    await p.waitForSelector('#peoplePage');
-    return p;
+      if(!native)return;
+      // Use the real monitor matcher, substituting only the TEST source list
+      // and a generated track for the Windows capture worker.
+      const info=FrameSources.info;
+      const monitor={id:'c'.repeat(32),mode:'monitor',continuity:'a'.repeat(64),
+        close(){},async tune(){}};
+      FrameSources.info=track=>track&&track===window.fixtureTrack?monitor:info(track);
+      window.nativeRestores=0;
+      FrameSources.open=async(item,mode,bounds)=>{
+        if(mode!=='monitor'||item.restoredMode!==mode||item.id!=='b'.repeat(32)||
+          item.continuity!==monitor.continuity)throw Error('Unexpected restored monitor');
+        window.nativeRestores++;
+        monitor.id=item.id;
+        return navigator.mediaDevices.getDisplayMedia({video:{...bounds,displaySurface:mode}});
+      };
+    },hostRejoin&&name==='Host');
   }
   try{
     step='create three profiles';
@@ -230,6 +272,82 @@ async function run(){
     });
     assert(await host.evaluate(()=>[...caster.connections.values()].every(({publisher})=>
       publisher.pc.getSenders().every(s=>s.track?.kind!=='video'))));
+    if(rejoin){
+      step='snapshot a direct viewer while a second viewer stays online';
+      // Helper has volunteered in settings, but consent to this room is view-only.
+      const saved=await helper.evaluate(()=>testCircle.updateSnapshot());
+      assert.equal(saved.role,'viewer');
+      assert(saved.owner&&saved.session&&saved.directOnly&&saved.distributed);
+      await host.evaluate(()=>{window.originalCaster=caster;});
+      await leaf.evaluate(()=>{
+        const v=document.getElementById('roomWatch').shadowRoot.getElementById('film');
+        window.uninterrupted={receiver,pc:receiver.entry.pc,stream:v.srcObject,time:v.currentTime};
+      });
+      step='interrupt one viewer for update and release its route';
+      await helper.evaluate(()=>testCircle.interruptUpdate());
+      await helper.waitForSelector('#watchSlot',{state:'hidden'});
+      await host.waitForFunction(()=>caster.parents.size===1);
+      assert(await leaf.evaluate(()=>receiver===uninterrupted.receiver&&
+        uninterrupted.pc.connectionState==='connected'&&receiver.input==='host'));
+      step='reload viewer with the same IndexedDB profile and restore without user actions';
+      await helper.reload();
+      await observe(helper,'Helper');
+      await helper.waitForSelector('#meName:has-text("Helper")');
+      await helper.evaluate(snapshot=>testCircle.restoreUpdate(snapshot),saved);
+      await helper.waitForFunction(()=>{
+        const v=document.getElementById('roomWatch').shadowRoot.getElementById('film');
+        return window.receiver?.input==='host'&&v.videoWidth===1280&&v.videoHeight===720&&
+          !v.paused&&v.currentTime>0&&v.srcObject.getAudioTracks().some(t=>t.readyState==='live');
+      },null,{timeout:35000});
+      await host.waitForFunction(()=>caster.parents.size===2);
+      assert(await host.evaluate(()=>caster===originalCaster&&caster.directOnly&&!caster.edges.size&&
+        [...caster.parents.values()].every(parent=>parent===null)));
+      assert(await host.isHidden('#audienceBtn.request'));
+      assert(await helper.isHidden('#relayNotice'));
+      assert(await helper.evaluate(previous=>{
+        const next=testCircle.updateSnapshot();
+        return next.role==='viewer'&&next.owner===previous.owner&&next.session===previous.session&&
+          receiver.directOnly&&receiver.upload===0&&!receiver.edges.size&&!receiver.forwardedBytes;
+      },saved));
+      assert(await leaf.evaluate(()=>{
+        const v=document.getElementById('roomWatch').shadowRoot.getElementById('film');
+        return receiver===uninterrupted.receiver&&receiver.entry.pc===uninterrupted.pc&&
+          uninterrupted.pc.connectionState==='connected'&&v.srcObject===uninterrupted.stream&&
+          !v.paused&&v.currentTime>uninterrupted.time;
+      }));
+      console.log('Viewer update reload restored the same session without approval or forwarding, other viewer stayed connected');
+    }
+    if(hostRejoin){
+      step='snapshot host for restart with both viewers approved';
+      const saved=await host.evaluate(()=>testUpdates.snapshot());
+      assert(saved,'the active native monitor must have a restorable snapshot');
+      for(const p of [helper,leaf])await p.evaluate(()=>{
+        window.beforeUpdate={receiver,session:testCircle.updateSnapshot().session};
+      });
+      step='restart the host page and restore the original monitor';
+      await host.evaluate(snapshot=>testUpdates.interrupt(snapshot),saved);
+      await host.reload();
+      await observe(host,'Host');
+      await host.waitForSelector('#meName:has-text("Host")');
+      await host.evaluate(snapshot=>testUpdates.restore(snapshot),saved);
+      await host.waitForSelector('body[data-state=live]',{timeout:30000});
+      await host.waitForFunction(()=>window.caster?.parents.size===2,null,{timeout:40000});
+      assert(await host.evaluate(()=>nativeRestores===1&&caster.directOnly&&!caster.edges.size&&
+        caster.profile.kbits===4300&&[...caster.parents.values()].every(parent=>parent===null)));
+      assert(await host.isHidden('#audienceBtn.request'));
+      step='verify both viewers automatically returned after host restart';
+      for(const p of [helper,leaf]){
+        await p.waitForFunction(()=>{
+          const v=document.getElementById('roomWatch').shadowRoot.getElementById('film');
+          return receiver!==beforeUpdate.receiver&&receiver.input==='host'&&v.videoWidth===1280&&
+            v.videoHeight===720&&!v.paused&&v.currentTime>0&&v.srcObject.getAudioTracks().some(t=>t.readyState==='live');
+        },null,{timeout:30000});
+        assert(await p.isHidden('#relayNotice'));
+        assert(await p.evaluate(()=>testCircle.updateSnapshot().session===beforeUpdate.session&&
+          receiver.directOnly&&!receiver.upload&&!receiver.edges.size&&!receiver.forwardedBytes));
+      }
+      console.log('Host update reload restored the original monitor and two admitted viewers automatically');
+    }
     step=direct?'remove one direct viewer and keep streaming':'remove helper and recover direct route';
     await host.click('#audienceBtn');await host.click('#audienceList .safeItem:has-text("Helper") .reject');
     await host.click('#safeClose');await helper.waitForSelector('#watchSlot',{state:'hidden'});

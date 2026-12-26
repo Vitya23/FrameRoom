@@ -96,16 +96,18 @@ class Reader {
   }
   reset(){
     this.generation++;this.partial=null;this.ready=false;
-    this.pending=0;this.queue=Promise.resolve();
+    this.pending=0;this.pendingBytes=0;this.queue=Promise.resolve();
     this.discarded=0;
+    this.drops={incomplete:0,full:0,gap:0,waiting:0,invalid:0};
   }
-  discard(){
-    this.discarded++;this.needKey();
+  discard(reason,request=true){
+    this.drops[reason]++;this.discarded++;
+    if(request)this.needKey();
   }
-  miss(){
+  miss(reason){
     // This callback runs on the verification queue. The ordered channel
     // may already be assembling a newer frame, including our recovery IDR.
-    this.ready=false;this.discard();
+    this.ready=false;this.discard(reason);
   }
   // Ordered, expiring SCTP messages. A missing fragment invalidates its
   // frame. One partial frame, bounded parallel verification, ordered output.
@@ -120,8 +122,7 @@ class Reader {
       // A newer delta cannot complete the unfinished frame. Request a
       // refresh now, without waiting for that delta to finish verification.
       if(this.partial&&seq>this.partial.seq){
-        this.discarded++;
-        if(!h.getUint8(prefix+4))this.needKey();
+        this.discard('incomplete',!h.getUint8(prefix+4));
       }
       this.partial={seq,frame:new Uint8Array(size),start:performance.now(),at:0};
     }
@@ -129,32 +130,40 @@ class Reader {
     if(!part||part.seq!==seq||size!==part.frame.length||pos<part.at)return;
     // Ordered delivery means skipped bytes cannot arrive later. Duplicates
     // behind the cursor are harmless and must not cause a request.
-    if(pos>part.at||performance.now()-part.start>550){this.partial=null;this.discard();return;}
+    if(pos>part.at||performance.now()-part.start>550){this.partial=null;this.discard('incomplete');return;}
     // Start the second hop before decoding. Only the signed origin channel
     // may have outgoing children and all recipients verify independently.
     this.forward(packet);
     part.frame.set(new Uint8Array(packet,prefix),pos);part.at+=packet.byteLength-prefix;
     if(part.at!==size)return;
     this.partial=null;
-    // Reserve one bounded slot for a refresh frame during a burst. The
-    // untrusted key flag never bypasses normal ordered signature verification.
-    const slots=part.frame[4]===1?9:8;
-    if(this.pending>=slots){this.discard();return;}
+    // After losing a reference, don't spend verification slots on deltas
+    // that cannot be decoded. A pending IDR may still restore the chain.
+    const key=part.frame[4]===1;
+    if(!key&&!this.ready&&!this.pending){this.discard('waiting');return;}
+    // Allow a short batch of small frames within the original byte ceiling.
+    // Reserve one additional slot and one frame's worth of bytes for an IDR.
+    // Every delivered frame still passes ordered signature verification.
+    if(this.pending>=(key?17:16)||this.pendingBytes+size>(key?9:8)*max){
+      this.discard('full');return;
+    }
     const version=this.generation;
     const checked=crypto.subtle.verify(signature,this.publicKey,part.frame.subarray(-sigSize),part.frame.subarray(0,-sigSize)).catch(()=>false);
-    this.pending++;
+    this.pending++;this.pendingBytes+=size;
     this.queue=this.queue.then(async()=>{
       if(this.generation!==version||seq<=this.seq)return;
-      const view=new DataView(part.frame.buffer),key=view.getUint8(4)===1;
-      if(!key&&(!this.ready||seq!==this.seq+1)){this.miss();return;}
+      const view=new DataView(part.frame.buffer);
+      if(!key&&(!this.ready||seq!==this.seq+1)){this.miss(this.ready?'gap':'waiting');return;}
       const valid=await checked;
       if(this.generation!==version)return;
-      if(!valid){this.miss();return;}
+      if(!valid){this.miss('invalid');return;}
       this.seq=seq;
       this.ready=this.deliver(part.frame.subarray(header,-sigSize),{
         key,codec:codecs[view.getUint8(5)],width:view.getUint16(6),height:view.getUint16(8),ts:view.getFloat64(12)
       });
-    }).catch(()=>{if(this.generation===version)this.miss();}).finally(()=>{if(this.generation===version)this.pending--;});
+    }).catch(()=>{if(this.generation===version)this.miss('invalid');}).finally(()=>{
+      if(this.generation===version){this.pending--;this.pendingBytes-=size;}
+    });
   }
 }
 window.FrameRelayWire={identity,importKey,pack,Budget,channel,send,Reader};
