@@ -12,6 +12,7 @@
   <link rel="stylesheet" href="stream/panel.css">
   <link rel="stylesheet" href="stream/security.css">
   <script defer src="stream/room-media.js"></script>
+  <script defer src="stream/hevc.js"></script>
   <script defer src="stream/relay-codec.js"></script>
   <script defer src="stream/relay-plan.js"></script>
   <script defer src="stream/relay-wire.js"></script>
@@ -211,6 +212,7 @@
       </div>
     </div>
     <div class="railEnd">
+      <button class="navrow" id="desktopTray" title="Свернуть FrameRoom в область уведомлений" hidden><svg class="icon" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24"><use href="#luMinimize"/></svg>Свернуть в трей</button>
       <button class="navrow" id="safeBtn"><svg class="icon" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24"><use href="#luShieldCheck"/></svg>Безопасность<i id="safeDot" hidden></i></button>
       <button class="navrow" id="updatesButton" title="Проверить обновления" hidden><svg class="icon" aria-hidden="true" width="17" height="17" viewBox="0 0 24 24"><use href="#luRefreshCw"/></svg><span id="updatesText">Обновления</span></button>
     </div>
@@ -293,7 +295,7 @@
   <div class="sheet-content"><p>Выберите аватар и имя. У вас появится личный код, по которому друзья смогут добавить вас в FrameRoom.</p>
     <div class="avaGrid" id="newFaces"></div>
       <form id="makeUser"><input id="nick" maxlength="24" placeholder="Ваше имя" aria-label="Ваше имя" autocomplete="off" required><button class="green" id="createUser">Создать профиль</button></form>
-      <small>Профиль хранится в этом браузере на ПК. Если удалить данные сайта или сменить браузер, код изменится. При прямом соединении вашему собеседнику может быть виден IP-адрес.</small>
+      <small id="profileStorage">Профиль хранится в этом браузере на ПК. Если удалить данные сайта или сменить браузер, код изменится. При прямом соединении вашему собеседнику может быть виден IP-адрес.</small>
       <p role="alert" id="signupError" hidden></p>
   </div>
 </dialog>
@@ -325,7 +327,7 @@
     <h2>Мой профиль</h2>
     <form id="renameForm"><div class="avaGrid" id="editFaces"></div>
       <label>Имя<input id="editName" maxlength="24" autocomplete="off" required></label>
-      <p>Профиль и список друзей хранятся на этом компьютере в текущем профиле браузера. Используйте один и тот же запускатель.</p>
+      <p id="profileLocation">Профиль и список друзей хранятся на этом компьютере в текущем профиле браузера. Используйте один и тот же запускатель.</p>
       <div class="socialRow"><button type="button" id="cancelName">Закрыть</button><button class="green" id="rename">Сохранить</button></div>
     </form>
   </dialog>
@@ -522,7 +524,7 @@
     </ol>
     <ol class="phone-guide" id="androidSteps" hidden>
       <li>Подключите Android и ПК к одному роутеру. На ПК можно использовать кабель.</li>
-      <li>Откройте <b>FrameRoom</b> на Android 10 или новее. Для первого запуска установите файл FrameRoom.apk из папки сборки.</li>
+      <li>Откройте <b>FrameRoom</b> на Android 10 или новее. Для первого запуска возьмите <a href="https://github.com/Vitya23/FrameRoom/releases/latest" target="_blank" rel="noopener noreferrer">FrameRoom.apk из выпуска на GitHub</a>.</li>
       <li>Нажмите «Сканировать QR» на телефоне и подтвердите показ экрана в Android.</li>
     </ol>
     <p id="phoneHint" role="status"></p>
@@ -789,6 +791,26 @@
           <label><input type="radio" name="fps" value="30"><span>30 кадр/с</span></label>
           <label><input type="radio" name="fps" value="60" checked><span>60 кадр/с</span></label>
         </div>
+        <label class="border-setting" id="priorityBox">
+          <svg aria-hidden="true"><use href="#bolt"/></svg>
+          <span><b>Приоритет 60 FPS</b><small id="priorityHint">В комнатах и личных показах. При просмотре — приоритет видеокарты. У ведущего включится стабильный битрейт без автокачества. Нагрузка может вырасти.</small></span>
+          <input type="checkbox" id="priority60" role="switch" aria-label="Приоритет 60 FPS" aria-describedby="priorityHint">
+        </label>
+        <div class="video-budget" id="codecChoice">
+          <label for="videoCodec">Видеокодек</label>
+          <select id="videoCodec" aria-describedby="codecHint">
+            <option value="auto">Авто · совместимость</option>
+            <option value="h264">H.264 / AVC</option>
+            <option value="hevc">H.265 / HEVC</option>
+            <option value="av1">AV1</option>
+            <option value="vp9">VP9</option>
+          </select>
+        </div>
+        <p id="codecHint"></p>
+        <div id="codecCheck" hidden>
+          <button type="button" id="testCodec" class="btn quiet">Проверить 60 FPS</button>
+          <span id="testResult" role="status">4 секунды на тестовой сцене. Без захвата экрана и передачи по сети.</span>
+        </div>
         <label class="low" title="Уменьшать нагрузку при потерях и восстанавливать качество после стабилизации"><svg><use href="#adaptiveIcon"/></svg><span id="autoLabel">Автокачество</span><input type="checkbox" id="adaptive" checked role="switch"></label>
         <p id="qualityModeHint"></p>
         <label class="border-setting" id="steadyBox" hidden>
@@ -984,6 +1006,10 @@
     <div class="updateLinks">
       <a href="./help.txt" target="_blank" rel="noopener noreferrer">Инструкция</a>
       <a href="https://github.com/Vitya23/FrameRoom/releases/latest" target="_blank" rel="noopener noreferrer">Релиз на GitHub ↗</a>
+    </div>
+    <div class="updateLinks" id="webviewNotices" hidden>
+      <a href="./stream/WebView2-LICENSE.txt" target="_blank" rel="noopener noreferrer">Лицензия WebView2</a>
+      <a href="./stream/WebView2-NOTICE.txt" target="_blank" rel="noopener noreferrer">Сторонние компоненты</a>
     </div>
   </dialog>
 </body>

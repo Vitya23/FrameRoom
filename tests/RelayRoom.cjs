@@ -189,6 +189,13 @@ async function run(){
     if(direct){
       step='choose manual bitrate without enabling redistribution';
       assert(await host.isChecked('#adaptive'));
+      await host.click('#priority60');
+      assert(await host.isChecked('input[name=fps][value="60"]'));
+      assert(!await host.isChecked('#adaptive'));
+      assert(await host.isChecked('#steadyRate'));
+      assert(!await host.isChecked('#relayCast'));
+      await host.click('#priority60');
+      assert(await host.isChecked('#adaptive'));
       await host.click('#adaptive');
       await host.waitForSelector('#steadyRate');
       assert(await host.isChecked('#steadyRate'));
@@ -199,6 +206,7 @@ async function run(){
       await host.click('#steadyRate');
       await host.selectOption('#videoRate','4300');
       await host.selectOption('#videoBudget','20');
+      if(process.env.FR_PRIORITY60==='1')await host.click('#priority60');
       assert(await host.evaluate(()=>{
         const prefs=JSON.parse(localStorage.getItem('show-friend.settings.v2'));
         return prefs.steady&&prefs.videoRate==='4300'&&prefs.auto===false;

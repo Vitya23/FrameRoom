@@ -1,12 +1,16 @@
 #Requires -Version 7.2
 [CmdletBinding()]
-param([switch]$TestHost, [string]$TestVersion, [string]$TestPublicKey, [switch]$Preview)
+param([switch]$TestHost, [string]$TestVersion, [string]$TestPublicKey, [switch]$Preview, [switch]$Desktop)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot
 Push-Location $root
 try {
     $version = (Get-Content -Raw VERSION).Trim()
     $output = if ($Preview) { 'dist/preview' } else { 'dist' }
+    if ($Desktop) {
+        if ($TestHost -or $Preview) { throw 'Select the desktop build only' }
+        $output = 'dist/desktop'
+    }
     $key = 'src/public.xml'
     if ($TestHost) {
         $output = "test-output/$TestVersion"
@@ -38,7 +42,7 @@ using System.Reflection;
         "/out:$exe","/resource:$key,public.xml",'/resource:app/index.html,index.html',
         '/resource:app/player.html,player.html','/resource:app/help.txt,help.txt')
     foreach ($file in 'icon.svg','panel.css','gallery.css','gallery.js','tabs.js','frames.js','mixer.css','mixer.js','pcm.js','lumo.css','desk.css','desk.js','panel.js','watch.js','watch.css','circle.js',
-        'security.js','security.css','room-media.js','relay-codec.js','relay-plan.js','relay-wire.js','relay-media.js','relay-settings.js',
+        'security.js','security.css','room-media.js','hevc.js','relay-codec.js','relay-plan.js','relay-wire.js','relay-media.js','relay-settings.js',
         'updates.js','updates.css','vdoninja-sdk.js','LICENSE-vdoninja.txt') {
         $opts += "/resource:app/stream/$file,stream/$file"
     }
@@ -57,6 +61,7 @@ using System.Reflection;
         $opts += '/target:winexe','/define:TEST','tests\TestFeed.cs'
     }
     else { $opts += '/target:winexe' }
+    if ($Desktop) { . ./scripts/Desktop.ps1 }
     . ./scripts/Scrcpy.ps1
     & $compiler @opts $meta /r:System.Security.dll 'src\PanelHost.cs' 'src\CaptureHost.cs' 'src\PhoneHost.cs' 'src\AndroidHost.cs' 'src\ScrcpyHost.cs' 'src\WirelessDiscovery.cs' 'src\AndroidDns.cs' 'src\ProcessAudio.cs' 'src\ScreenAudio.cs' 'src\Updates.cs'
     if ($LASTEXITCODE) { throw 'Compilation failed' }

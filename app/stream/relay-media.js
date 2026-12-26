@@ -4,6 +4,23 @@
 'use strict';
 const W=FrameRelayWire,codec=FrameRelayCodec,plan=FrameRelayPlan;
 const token=()=>crypto.randomUUID();
+const optionalCodec=name=>['hevc','av1','vp9'].includes(name);
+async function acceptCodec({videoCodec,width,height,fps}){
+  // Only probe the host's one requested format after admission. A missing
+  // capability or an unresponsive decoder takes the normal H.264 path.
+  if(!optionalCodec(videoCodec)||![30,60].includes(fps)||
+     ![width,height].every(n=>Number.isInteger(n)&&n>=2&&!(n%2))||
+     Math.max(width,height)>2560||Math.min(width,height)>1440)return null;
+  let timer;
+  try{
+    const supported=await Promise.race([
+      codec.canReceive(videoCodec,width,height,fps),
+      new Promise(resolve=>{timer=setTimeout(()=>resolve(false),1200);})
+    ]);
+    if(supported===true)return videoCodec;
+  }catch{}finally{clearTimeout(timer);}
+  return null;
+}
 const budgetOf=n=>Number.isFinite(n)&&n>0&&n<=500?n:0;
 const keyFor=(a,b)=>JSON.stringify([a,b]);
 function mediaSignal(data){
@@ -37,6 +54,8 @@ class Publisher extends FrameMedia.Publisher {
     super();
     this.directOnly=directOnly;
     this.distributed=true;this.profile={...profile};this.limit=limit;this.budget=new W.Budget(limit);
+    this.requestedCodec=optionalCodec(profile.videoCodec)?profile.videoCodec:null;
+    this.codecFallback='';this.compatibleAfter=0;
     this.parents=new Map();this.edges=new Map();this.blocked=new Set();
     this.generation=0;this.sentBytes=0;this.encodedFrames=0;this.queue=Promise.resolve();this.queued=0;
     this.running=false;this.allowed=true;this.bytes=0;this.prev=null;this.history=[];
@@ -72,8 +91,20 @@ class Publisher extends FrameMedia.Publisher {
     this.gate(false);this.capture.removeTrack(old);this.capture.addTrack(next);
     this.gate(prior);
   }
+  useCompatible(){
+    if(!this.requestedCodec||this.codecFallback||this.closed)return;
+    this.codecFallback='viewer';
+    // One shared stream for the rest of the broadcast. Invalidate pending
+    // signatures before the legacy viewer can be added to a direct route.
+    this.compatibleAfter=this.encodedFrames;
+    this.generation++;this.queued=0;this.queue=Promise.resolve();
+    this.waitKey=true;
+    try{this.source.useCompatible();}catch{this.fatal();}
+  }
   encode(data,meta){
     if(!this.running)return;
+    const format=codec.family(meta.codec),extended=optionalCodec(format);
+    if(extended&&(this.codecFallback||format!==this.requestedCodec))return;
     const seq=++this.encodedFrames,version=this.generation;
     this.lastMeta=meta;this.bytes+=data.length;
     // A dropped prediction invalidates its followers. Do not spend upload
@@ -93,6 +124,7 @@ class Publisher extends FrameMedia.Publisher {
         if(parent!==null)continue;
         const entry=this.member(id);
         if(!entry||entry.paused||entry.closed)continue;
+        if(extended&&entry.videoCodec!==format)continue;
         for(const packet of packets){
           const sent=W.send(entry,packet,this.budget,this.profile.kbits,()=>this.source.keyframe());
           if(!sent)break;
@@ -117,14 +149,26 @@ class Publisher extends FrameMedia.Publisher {
     dc.onopen=ready;
     open(dc,()=>{},()=>{if(!e.closed)this.drop(id,'lost');});
     e.readyTimer=setTimeout(()=>{if(!e.closed&&!e.ready)this.drop(id,'lost');},24000);
+    const request=this.codecFallback?null:this.requestedCodec;
     wireControl(e,m=>{
-      if(m.op==='ready'){e.receiving=true;ready();return;}
+      if(m.op==='ready'){
+        if(e.receiving)return;
+        e.videoCodec=request&&m.videoCodec===request?request:null;
+        e.receiving=true;ready();return;
+      }
       if(e.ready)this.control(id,e,m);
     });
-    this.message(id,{op:'init',key:this.identity.publicKey,kbits:this.profile.kbits});
+    const {kbits,width,height,fps}=this.profile;
+    this.message(id,{op:'init',key:this.identity.publicKey,kbits,
+      ...(request?{videoCodec:request,width,height,fps}:{})});
     return e;
   }
   control(id,e,m){
+    if(m.op==='incompatible'){
+      if(e.videoCodec&&m.videoCodec===e.videoCodec&&!e.paused&&!e.waiting&&this.parents.has(id))
+        this.useCompatible();
+      return;
+    }
     if(m.op==='key'){if(!e.paused)this.source.keyframe();return;}
     if(m.op==='decline'){
       if(e.upload){e.upload=0;this.route();}
@@ -168,6 +212,11 @@ class Publisher extends FrameMedia.Publisher {
       if(e.ready&&!e.paused)members.push({id,upload:e.upload});
     }
     const {parents,deferred}=plan.plan(members,this.profile.kbits/1000,this.limit,this.parents,this.blocked);
+    if(this.requestedCodec&&!this.codecFallback){
+      for(const id of parents.keys()){
+        if(this.member(id)?.videoCodec!==this.requestedCodec){this.useCompatible();break;}
+      }
+    }
     const old=this.parents;this.parents=parents;
     for(const [edgeId,{from,to}] of this.edges){
       if(parents.get(to)===from)continue;
@@ -190,7 +239,8 @@ class Publisher extends FrameMedia.Publisher {
       const edgeId=token();
       this.edges.set(edgeId,{from:parent,to:id,count:0});
       this.message(id,{op:'edge',token:edgeId,out:false});
-      this.message(parent,{op:'edge',token:edgeId,out:true});
+      this.message(parent,{op:'edge',token:edgeId,out:true,
+        ...(this.compatibleAfter?{after:this.compatibleAfter}:{})});
     }
     // A simultaneous join or short pause by a volunteer should not eject
     // others. Give them a bounded time to get a free slot, with audio gated.
@@ -241,7 +291,7 @@ class Publisher extends FrameMedia.Publisher {
 }
 
 class Viewer extends FrameMedia.Viewer {
-  constructor(id,transport,upload=0,directOnly=false){
+  constructor(id,transport,upload=0,directOnly=false,priority60=false){
     super(id,transport);
     this.distributed=true;this.transport=transport;this.host=id;
     this.directOnly=directOnly;
@@ -249,7 +299,13 @@ class Viewer extends FrameMedia.Viewer {
     this.edges=new Map();this.input=null;this.forwardedBytes=0;
     this.frames=0;this.bytes=0;this.last=performance.now();this.keyTime=-Infinity;
     this.rxFrames=0;this.rxBytes=0;this.keyRequests=0;
-    this.sink=new codec.Sink({error:()=>this.drop(id,'lost'),needKey:()=>this.keyframe()});
+    this.priority60=priority60;
+    this.sink=new codec.Sink({priority60,error:()=>this.drop(id,'lost'),needKey:()=>this.keyframe(),
+      incompatible:name=>{
+        if(!this.videoCodec||name!==this.videoCodec||this.entry.closed||this.entry.paused||!this.input)return;
+        this.videoCodec=null;
+        this.send({op:'incompatible',videoCodec:name});
+      }});
     const entry=this.entry=this.connections.get(id).viewer;
     entry.pc.ontrack=e=>{if(e.track.kind==='audio')this.emit('track',{track:e.track});};
     entry.pc.ondatachannel=({channel:dc})=>{
@@ -273,7 +329,7 @@ class Viewer extends FrameMedia.Viewer {
   send(mesh){if(!this.entry.closed)this.entry.send({mesh});}
   ready(){
     if(this.readySent||!this.reader||this.dc?.readyState!=='open')return;
-    this.readySent=true;this.send({op:'ready'});
+    this.readySent=true;this.send({op:'ready',...(this.videoCodec?{videoCodec:this.videoCodec}:{})});
   }
   report(){
     if(!this.readySent||this.entry.paused)return;
@@ -338,6 +394,9 @@ class Viewer extends FrameMedia.Viewer {
     if(!this.upload||this.input!=='host'||this.entry.paused)return;
     for(const link of this.edges.values()){
       if(!link.out)continue;
+      // A relay can still be receiving old fragments on its ordered input
+      // when a new viewer joins. Each fragment starts with its frame number.
+      if(link.after&&new DataView(packet).getUint32(0)<=link.after)continue;
       this.forwardedBytes+=W.send(link,packet,this.budget,this.kbits,()=>this.keyframe());
     }
   }
@@ -345,6 +404,7 @@ class Viewer extends FrameMedia.Viewer {
     if(this.initialized||![2700,4300,6800,14000,22000].includes(m.kbits))throw Error('Invalid stream');
     this.initialized=true;this.kbits=m.kbits;
     const key=await W.importKey(m.key);
+    if(!this.entry.closed&&optionalCodec(m.videoCodec))this.videoCodec=await acceptCodec(m);
     if(this.entry.closed)return;
     this.reader=new W.Reader(key,(data,meta)=>{
       if(this.entry.closed||this.entry.paused||this.holding||!this.input)return false;
@@ -376,10 +436,11 @@ class Viewer extends FrameMedia.Viewer {
     if(m.out?(!slots||this.edges.size>=slots||this.input!=='host'||this.entry.paused):!!this.input){
       this.send({op:'failed',token:id});return;
     }
-    this.attach(id,m.out).catch(()=>this.failed(id));
+    const after=m.out&&Number.isInteger(m.after)&&m.after>0&&m.after<=0xffffffff?m.after:0;
+    this.attach(id,m.out,after).catch(()=>this.failed(id));
   }
-  async attach(id,out){
-    const link={out,endpoint:new FrameMedia.Endpoint(),waitKey:true};
+  async attach(id,out,after){
+    const link={out,endpoint:new FrameMedia.Endpoint(),waitKey:true,after};
     this.edges.set(id,link);
     if(!out)this.change(id);
     const transport={configuration:this.transport.configuration,relay:this.transport.relay,

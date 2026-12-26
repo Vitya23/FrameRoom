@@ -188,7 +188,11 @@ internal static class Updates {
                     start.RedirectStandardInput = true;
                     start.RedirectStandardOutput = true;
                     replacement = Process.Start(start);
-                    replacement.StandardInput.WriteLine(prefix + " " + token + " " + port);
+                    string hello=prefix + " " + token + " " + port;
+#if DESKTOP
+                    hello+=" desktop";
+#endif
+                    replacement.StandardInput.WriteLine(hello);
                     var ready = replacement.StandardOutput.ReadLineAsync();
                     if (!ready.Wait(12000) || ready.Result != tag)
                         throw new IOException("New host failed startup check");
@@ -213,9 +217,16 @@ internal static class Updates {
         for (int i = 0; i < a.Length; i++) if (a[i] != b[i]) return false;
         return true;
     }
+#if DESKTOP
+    internal static bool FromBrowser { get; private set; }
+#endif
     internal static Socket Resume(ref string prefix, ref int port) {
         if (!Console.IsInputRedirected) return null;
         string[] parts = (Console.ReadLine() ?? "").Split(' ');
+#if DESKTOP
+        FromBrowser=parts.Length==3;
+        if(parts.Length==4&&parts[3]=="desktop")Array.Resize(ref parts,3);
+#endif
         if (parts.Length != 3 || !Regex.IsMatch(parts[0], @"\A/[0-9a-f]{32}/\z") ||
             !Regex.IsMatch(parts[1], @"\A[0-9a-f]{32}\z")) return null;
 #if TEST
@@ -241,6 +252,11 @@ internal static class Updates {
         }
         // Older launchers close the pipe immediately after the socket data.
         string snapshot = Console.ReadLine();
+#if DESKTOP
+        // The new desktop has no access to the browser identity. Never try
+        // to recover a browser capture or its admissions in a new profile.
+        if(FromBrowser)return socket;
+#endif
         if (!String.IsNullOrEmpty(snapshot) && snapshot.Length <= ((MaxResumeSize+2)/3)*4) {
             byte[] data=Convert.FromBase64String(snapshot);
             if (data.Length<=MaxResumeSize) {

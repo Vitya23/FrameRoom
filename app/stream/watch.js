@@ -52,8 +52,9 @@
       ' · Пропуски плеера '+s.drops+' · Запросы ключевого кадра '+s.requests+
       (s.discarded?'\nНеполные кадры '+s.incomplete+' · Очередь заполнена '+s.full+
         ' · Разрывы последовательности '+s.gap+' · В ожидании ключевого '+s.waiting+' · Ошибки проверки '+s.invalid:'');
-    return [screenRate,'Получено '+number(sample.received)+' кадр/с',
-      'Декодировано '+number(sample.decoded)+' кадр/с',
+    return [screenRate,'Кодек '+FrameRelayCodec.label(session.sink?.codec),'Получено '+number(sample.received)+' кадр/с',
+      'Декодировано '+number(sample.decoded)+' кадр/с'+(session.priority60?
+        (session.sink?.acceleration==='prefer-hardware'?' · приоритет GPU':' · автоматический выбор'):''),
       'Битрейт '+number(sample.mbps,2)+' Мбит/с','Цель '+number(session.kbits/1000,1)+' Мбит/с',
       details(sample),...(low?['','Минимум за 30 с · '+number((state.at-low.at)/1000)+' с назад',
         'Приём '+number(low.received)+' → декодировано '+number(low.decoded)+' → на экране '+number(low.fps)+' FPS',

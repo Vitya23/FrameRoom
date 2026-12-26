@@ -1,0 +1,31 @@
+# Bundle the pinned SDK, its redistribution notices and the x64 encoder
+# in FrameRoom.exe. The build intermediates never need to be distributed.
+$wv = '1.0.4402.50'
+$digest = 'CE932A5FC2E49A050839434EEC3D31F8FF0B7CB8E2FFCC79CB541B256F4B1F2B'
+$cache = [IO.Directory]::CreateDirectory((Join-Path $root "dist/webview2/$wv")).FullName
+$pkg = "microsoft.web.webview2.$wv.nupkg"
+$archive = Join-Path $cache $pkg
+if (!(Test-Path -LiteralPath $archive)) {
+    Invoke-WebRequest -Uri "https://api.nuget.org/v3-flatcontainer/microsoft.web.webview2/$wv/$pkg" -OutFile $archive
+}
+if ((Get-FileHash -LiteralPath $archive).Hash -cne $digest) { throw 'Unexpected WebView2 SDK' }
+$zip = [IO.Compression.ZipFile]::OpenRead($archive)
+try {
+    foreach ($file in 'lib/net462/Microsoft.Web.WebView2.Core.dll',
+        'lib/net462/Microsoft.Web.WebView2.WinForms.dll','runtimes/win-x64/native/WebView2Loader.dll',
+        'LICENSE.txt','NOTICE.txt') {
+        $name = Split-Path $file -Leaf
+        if ($file.EndsWith('.txt')) { $name = "WebView2-$name" }
+        $target = Join-Path $native $name
+        [IO.Compression.ZipFileExtensions]::ExtractToFile($zip.GetEntry($file),$target,$true)
+        if ($file.StartsWith('lib/')) { $opts += "/r:$target" }
+        if ($file.EndsWith('.txt')) { $opts += "/resource:$target,stream/$name" }
+        else { $opts += "/resource:$target,$name" }
+    }
+} finally { $zip.Dispose() }
+$opts = @($opts | Where-Object { $_ -ne '/platform:anycpu' })
+$opts += '/platform:x64','/define:DESKTOP','/unsafe+','src\DesktopWindow.cs','src\HevcBridge.cs','src\DesktopRuntime.cs'
+# Windows chooses a hardware encoder from the local Media Foundation catalog.
+& "$($vc.FullName)\bin\Hostx64\x64\cl.exe" /nologo /std:c++17 /EHsc /O2 /MT /LD /guard:cf /DUNICODE /D_UNICODE /permissive- @inc "/Fo$native\" src\Hevc.cpp src\HevcConvert.cpp /link @libs /DYNAMICBASE /NXCOMPAT /guard:cf "/IMPLIB:$native\Hevc.lib" "/OUT:$native\Hevc.dll" mfplat.lib mfuuid.lib ole32.lib oleaut32.lib strmiids.lib uuid.lib wmcodecdspuuid.lib d3d11.lib dxgi.lib
+if ($LASTEXITCODE) { throw 'HEVC component compilation failed' }
+$opts += "/resource:$native\Hevc.dll,Hevc.dll"

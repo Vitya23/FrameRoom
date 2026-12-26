@@ -5,6 +5,7 @@ global.window={};
 if(!global.crypto)global.crypto=webcrypto;
 let now=1000;
 Object.defineProperty(global,'performance',{value:{now:()=>now},configurable:true});
+require('../app/stream/relay-codec.js');
 require('../app/stream/relay-wire.js');
 const {identity,importKey,pack,Reader,Budget,send}=window.FrameRelayWire;
 const data=Uint8Array.from({length:47000},(_,i)=>i%251);
@@ -23,6 +24,16 @@ function receiver(publicKey){
 async function checkFrames(){
   const host=await identity(),other=await identity();
   const publicKey=await importKey(host.publicKey);
+  const ids=window.FrameRelayCodec.codecs;
+  assert.deepEqual(ids.slice(0,3),['avc1.42002a','avc1.420033','vp8']);
+  const mixed=receiver(publicKey);
+  for(const [i,codec] of ids.entries()){
+    const message=await pack(host.privateKey,i+1,data,{...meta(i+1,true),codec});
+    assert.equal(new Uint8Array(message[0])[17],i);
+    await mixed.submit(message);
+    assert.equal(mixed.delivered.at(-1).info.codec,codec);
+  }
+  await assert.rejects(pack(host.privateKey,1,data,{...meta(1,true),codec:'unknown'}));
   const frame=(seq,key=true,origin=host)=>pack(origin.privateKey,seq,data,meta(seq,key));
   const first=await frame(1);
   assert(first.length>2&&first.every(p=>p.byteLength<=16384));

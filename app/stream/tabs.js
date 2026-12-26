@@ -24,7 +24,7 @@ window.FrameTabs=(()=>{
   function show(slot,select){
     if(slot===active?.slot)return;
     hide();
-    if(!slot)return;
+    if(!slot||document.body.classList.contains('desktop-preview'))return;
     $(slot).append(panel);panel.hidden=false;mode(false);
     const entry=active={slot,offers:new Map()};
     if(location.hostname!=='127.0.0.1'||!window.chrome?.runtime?.connect)return;

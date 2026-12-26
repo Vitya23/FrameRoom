@@ -171,6 +171,10 @@ internal static class CaptureHost {
     static byte[] List(string mode){
         var items=new List<Item>();
         if(!Environment.Is64BitProcess)return Json(new {supported=false});
+#if DESKTOP
+        int ownPid;
+        using(var self=Process.GetCurrentProcess())ownPid=self.Id;
+#endif
 #if TEST
         int only;
         if(!int.TryParse(Environment.GetEnvironmentVariable("FR_GALLERY_TEST_PID"),out only)||only<=0)return Json(new {supported=false});
@@ -179,6 +183,9 @@ internal static class CaptureHost {
             try{
                 int pid;
                 if(GetWindowThreadProcessId(h,out pid)==0||pid<=0)return true;
+#if DESKTOP
+                if(pid==ownPid)return true;
+#endif
 #if TEST
                 if(pid!=only)return true;
 #endif

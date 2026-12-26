@@ -8,6 +8,23 @@
   const say = (id,text) => put($(id),text);
   const show = (id,on) => { $(id).hidden = !on; };
   const icon = (id,name) => $(id).setAttribute('href','#'+name);
+  const desktop=location.origin==='http://127.0.0.1:57861'&&!!window.chrome?.webview;
+  if(desktop){
+    document.body.classList.add('desktop-preview');
+    show('desktopTray',true);
+    show('webviewNotices',true);
+    $('desktopTray').onclick=()=>window.chrome.webview.postMessage('frameroom:tray');
+    say('profileStorage','В FrameRoom 2.0 нужен новый профиль. После создания обменяйтесь новыми кодами с друзьями. Старые данные останутся в браузере. При прямом соединении собеседнику может быть виден ваш IP-адрес.');
+    say('profileLocation','Профиль, друзья и комнаты хранятся на этом ПК. Обновления настольного приложения их сохраняют.');
+    for(const el of document.querySelectorAll('[data-start="browser"]')){
+      delete el.dataset.start;el.dataset.go='qualityBtn';
+      el.innerHTML='<svg class="icon" aria-hidden="true" width="19" height="19"><use href="#luSettings2"/></svg><span>Качество</span>';
+    }
+    // A Chrome tab capture grant is valid only in the browser that issued it.
+    for(const el of document.querySelectorAll('[data-kind="browser"],[data-swap="browser"],[data-browser-audio="tab"],[data-mix="tab"]'))el.hidden=true;
+    document.querySelector('#mixWindows .mix-help').textContent='Слышны все окна выбранного приложения, включая вкладки со звонками.';
+    document.querySelector('#mixExcept .mix-help').textContent='Исключения сохраняются на этом ПК. Если звонок идёт в браузере, исключите весь браузер.';
+  }
   const notice=text=>{
     say('alert',text);show('alert',!!text);
     if(text&&(!$('shareSheet').open||$('qualityBox').open))social?.flash(text);
@@ -51,32 +68,134 @@
   const chosen=name=>Number(document.querySelector('input[name="'+name+'"]:checked').value);
   const check=(key,val)=>{const el=document.querySelector('input[name="'+key+'"][value="'+val+'"]');if(el)el.checked=true;};
   const prefsKey='show-friend.settings.v2';
+  const codecPicker=$('videoCodec');
+  function syncCodec(){
+    if($('adaptive').checked||!$('steadyRate').checked)codecPicker.value='auto';
+  }
+  let previousQuality=null;
+  function priorityMode(on,override){
+    if(on){
+      previousQuality??={fps:chosen('fps'),auto:$('adaptive').checked,steady:$('steadyRate').checked};
+      check('fps',60);$('adaptive').checked=false;$('steadyRate').checked=true;
+    }else if(previousQuality){
+      if(override!=='fps')check('fps',previousQuality.fps);
+      if(override!=='adaptive')$('adaptive').checked=previousQuality.auto;
+      if(override!=='steadyRate')$('steadyRate').checked=previousQuality.steady;
+      previousQuality=null;
+    }
+    $('priority60').checked=on;
+    syncCodec();
+  }
   try {
     const p=JSON.parse(localStorage.getItem(prefsKey)||'{}');
     if([720,1080,1440].includes(p.height)) check('height',p.height);
     if([30,60].includes(p.fps)) check('fps',p.fps);
     if(typeof p.auto==='boolean') $('adaptive').checked=p.auto;
     if(typeof p.steady==='boolean') $('steadyRate').checked=p.steady;
+    if([...codecPicker.options].some(o=>o.value===p.videoCodec))codecPicker.value=p.videoCodec;
+    syncCodec();
     if([...$('videoRate').options].some(o=>o.value===p.videoRate))$('videoRate').value=p.videoRate;
     if(typeof p.fast==='boolean') $('fast').checked=p.fast;
     if([...$('videoBudget').options].some(o=>o.value===p.videoBudget))$('videoBudget').value=p.videoBudget;
     if(p.mode!=='phone'&&Object.hasOwn(kinds,p.mode)) mode=p.mode;
+    if(p.priority60===true&&FrameRelay.supported()){
+      const prev=p.previousQuality;
+      if([30,60].includes(prev?.fps)&&typeof prev.auto==='boolean'&&typeof prev.steady==='boolean')
+        previousQuality={fps:prev.fps,auto:prev.auto,steady:prev.steady};
+      priorityMode(true);
+    }
   } catch {}
+  if(desktop&&mode==='browser')mode='window';
   const profileRate=(height,fps)=>({720:[2700,4300],1080:[6800,14000],1440:[14000,22000]})[height][fps===60?1:0];
   function prefs() {
     const height=chosen('height'), fps=chosen('fps');
     const manual=FrameRelaySettings.casting()||!$('adaptive').checked;
     const kbits=manual&&Number($('videoRate').value)||profileRate(height,fps);
-    return {height,width:Math.round(height*16/9),fps,kbits,fast:$('fast').checked};
+    return {height,width:Math.round(height*16/9),fps,kbits,fast:$('fast').checked,priority60:$('priority60').checked,videoCodec:codecPicker.value};
   }
   function save() {
     const {height,fps,fast}=prefs();
     try {localStorage.setItem(prefsKey,JSON.stringify({height,fps,fast,mode,auto:adaptive(),videoBudget:$('videoBudget').value,
-      videoRate:$('videoRate').value,steady:$('steadyRate').checked}));} catch {}
+      videoRate:$('videoRate').value,steady:$('steadyRate').checked,priority60:$('priority60').checked,previousQuality,videoCodec:codecPicker.value}));} catch {}
   }
   function bounds() {
     const {width,height,fps}=prefs();
     return {width:{ideal:width,max:width},height:{ideal:height,max:height},frameRate:{ideal:fps,max:fps}};
+  }
+  // Exercise the same source and sink as a room without opening a capture
+  // permission, looking at the desktop, or creating any network connection.
+  if(desktop){
+    const box=$('codecCheck'),button=$('testCodec'),dialog=$('qualityBox');
+    const idleText=$('testResult').textContent;
+    let testing=false;
+    function resetTest(){
+      if(testing)return;
+      delete box.dataset.result;say('testResult',idleText);
+    }
+    $('options').addEventListener('change',resetTest);
+    button.onclick=async()=>{
+      if(testing||!dialog.open||box.hidden||source||node||social.viewing())return;
+      const {height,width,priority60,videoCodec}=prefs();
+      const kbits=Number($('videoRate').value)||profileRate(height,60);
+      const profile={width,height,kbits,fps:60,priority60,constant:true,videoCodec};
+      testing=true;button.disabled=true;
+      const controls=[...$('options').querySelectorAll('input,select')].filter(el=>!el.disabled);
+      for(const el of controls)el.disabled=true;
+      let output=0,error=false,enc,dec,track,writer,closed=false;
+      const cancel=()=>{closed=true;};
+      dialog.addEventListener('close',cancel);
+      const active=()=>!closed&&dialog.open&&!box.hidden&&!source&&!node&&!social.viewing()&&!document.hidden;
+      const fail=()=>{error=true;};
+      try{
+        delete box.dataset.result;
+        say('testResult','Запускаем локальный тест · '+height+'p, 60 FPS…');
+        const art=new Image();art.src='stream/assets/race.webp';await art.decode();
+        if(!active())return;
+        const canvas=new OffscreenCanvas(width,height),ctx=canvas.getContext('2d',{alpha:false});
+        track=new MediaStreamTrackGenerator({kind:'video'});
+        writer=track.writable.getWriter();
+        dec=new FrameRelayCodec.Sink({priority60,error:fail,needKey:()=>enc?.keyframe(),incompatible:()=>enc?.useCompatible('decoder')});
+        enc=new FrameRelayCodec.Source({profile,error:fail,output:(bytes,meta)=>{
+          output++;dec.push(bytes,meta);
+        }});
+        enc.start(track);
+        const start=performance.now(),period=1000/60;
+        let n=0,base=null;
+        while(active()&&!error){
+          const now=performance.now(),elapsed=now-start;
+          if(elapsed>=4000)break;
+          if(!base&&elapsed>=1000){
+            base={at:now,encoded:output,decoded:dec.decoded};
+            say('testResult','Измеряем скорость кодирования и декодирования…');
+          }
+          const due=start+n*period;
+          if(due-now>1){await delay(due-now);continue;}
+          n=Math.max(n,Math.floor(elapsed/period));
+          ctx.drawImage(art,-width*.1*(1+Math.sin(n/30)),-height*.1,width*1.2,height*1.2);
+          ctx.fillStyle='#bdfa6b';ctx.fillRect((n*17)%width,height*.65,64,64);
+          const frame=new VideoFrame(canvas,{timestamp:Math.round(n++*1000000/60)});
+          try{await writer.write(frame);}finally{frame.close();}
+        }
+        if(!active())return;
+        if(error||!base||dec.decoded===base.decoded)throw Error('codec');
+        const seconds=(performance.now()-base.at)/1000;
+        const rate=count=>Math.round(count/seconds);
+        const actual=FrameRelayCodec.label(enc.codec);
+        const switched=videoCodec!=='auto'&&FrameRelayCodec.family(enc.codec)!==videoCodec;
+        box.dataset.result=switched?'fallback':'done';
+        const msg=switched?(enc.fallbackReason==='decoder'?'Декодер недоступен. ':'Кодировщик недоступен. ')+'Переход на ':'';
+        say('testResult',msg+actual+' · '+height+'p · кодирование '+rate(output-base.encoded)+
+          ' FPS · декодирование '+rate(dec.decoded-base.decoded)+' FPS. Без сети.');
+      }catch{
+        if(active())say('testResult','Тест не завершён. Попробуйте меньшее разрешение или обычный режим.');
+      }finally{
+        enc?.stop();dec?.close();writer?.abort().catch(()=>{});track?.stop();
+        dialog.removeEventListener('close',cancel);
+        for(const el of controls)el.disabled=false;
+        button.disabled=false;testing=false;
+        if(!active())resetTest();
+      }
+    };
   }
   function encoding() {
     return {video:profile(0),audio:{maxBitrate:160000}};
@@ -202,7 +321,8 @@
     say('browserTitle','Звук · '+name);
     say('browserStatus',browserChange?'Подключаем…':state==='off'?'Выберите звук':
       review?'После подтверждения':state==='tab'?'Только вкладка':'Весь браузер');
-    say('browserNote',state==='tab'?'Передаётся звук выбранной вкладки. Другие вкладки в эфир не попадут.':
+    say('browserNote',desktop?'Звук браузера включает все вкладки и голосовые звонки. Отдельная вкладка доступна в браузерной версии.':
+      state==='tab'?'Передаётся звук выбранной вкладки. Другие вкладки в эфир не попадут.':
       'В режиме «Все вкладки» слышны и звонки в браузере. Если Discord открыт в браузере, выберите «Одна вкладка».');
     for(const b of document.querySelectorAll('[data-browser-audio]')){
       b.disabled=busy();b.setAttribute('aria-pressed',String(state===b.dataset.browserAudio));
@@ -462,7 +582,7 @@
     if(!active()&&!social.allowStart())return;
     const mobile=requested==='phone';
     if(mobile&&(!phone.ready()||active()||source||!$('shareSheet').open))return;
-    if((!mobile&&!navigator.mediaDevices?.getDisplayMedia)||!window.isSecureContext) {
+    if((!mobile&&!item&&!navigator.mediaDevices?.getDisplayMedia)||!window.isSecureContext) {
       notice('Откройте файл «index.html» в настольном Chrome или Edge.');return;
     }
     const id=epoch;
@@ -702,7 +822,10 @@
       const title=node.directOnly?'Стабильный битрейт':'Распределённый показ';
       const rateMode=node.source?.rateMode;
       $('stats').title=title+' · '+target+'. Открыть статистику';
-      say('statsMode',title+' · '+target+(meta?' · '+(meta.codec==='vp8'?'VP8':'H.264'):'')+' · цель '+mbps(node.profile.kbits*1000));
+      const modeHint=node.profile.priority60&&meta?({'prefer-hardware':' · приоритет GPU','prefer-software':' · программный режим'}[node.source?.acceleration]||' · авто'):'';
+      const reason=node.codecFallback==='viewer'?' · совместимость со зрителем':
+        node.source?.fallbackReason==='encoder'?' · резервный кодировщик':'';
+      say('statsMode',title+' · '+target+(meta?' · '+FrameRelayCodec.label(meta.codec):'')+modeHint+reason+' · цель '+mbps(node.profile.kbits*1000));
       say('budgetStats',node.directOnly?'Напрямую от ведущего · '+roots:
         'Напрямую — '+roots+' · через друзей — '+(routes.length-roots)+' · помощников — '+helpers);
       show('captureStats',true);
@@ -939,6 +1062,7 @@
   };
   $('quickQuality').onchange=()=>{
     const [height,fps]=$('quickQuality').value.split('-');
+    if(fps!=='60'&&$('priority60').checked)priorityMode(false,'fps');
     check('height',height);check('fps',fps);tune();
   };
   $('webForm').onsubmit=e=>{
@@ -961,6 +1085,22 @@
   $('mini').onclick=openMini;
   $('relayCast').addEventListener('hostchange',qualityText);
   $('options').onchange=e=>{
+    if(e.target===codecPicker){
+      if(codecPicker.value!=='auto'){
+        $('adaptive').checked=false;
+        $('steadyRate').checked=true;
+      }
+      save();rebalance();listStats();return;
+    }
+    if(['adaptive','steadyRate'].includes(e.target.id))syncCodec();
+    if(e.target.id==='priority60'){
+      priorityMode(e.target.checked);
+      return tune();
+    }
+    if($('priority60').checked&&(e.target.id==='adaptive'||e.target.id==='steadyRate'||e.target.name==='fps'&&chosen('fps')!==60)){
+      priorityMode(false,e.target.name||e.target.id);
+      return tune();
+    }
     if(!['videoBudget','videoRate','steadyRate'].includes(e.target.id))return tune();
     // A bandwidth change must not restart capture or change the phone's local preview.
     save();rebalance();listStats();
@@ -1131,12 +1271,42 @@
     return 'Смотрят '+count+' из '+peers.size+' · до '+mbps(profile(0,count).maxBitrate)+' каждому · до '+
       mbps(Math.min(count*kbits*1000,total))+' всего по видео.';
   }
+  let codecProfile='';
+  function describeCodec(){
+    const p=prefs(),name=p.videoCodec;
+    codecPicker.disabled=!!node||!FrameRelay.supported();
+    const hint={
+      auto:'В комнатах используем совместимый формат. Ручной выбор включает стабильный битрейт и отключает автокачество. По ссылке кодек выбирает браузер.',
+      h264:'Для разных компьютеров и версий FrameRoom. При отказе видеокарты попробуем программное кодирование.',
+      hevc:'На ПК ведущего нужен кодировщик HEVC. Если у зрителя нет поддержки, весь эфир перейдёт на H.264.',
+      av1:'Для современных видеокарт. Если у зрителя нет поддержки AV1, весь эфир перейдёт на H.264.',
+      vp9:'Может заметно загрузить процессор. Если у зрителя нет поддержки VP9, весь эфир перейдёт на H.264.'
+    }[name];
+    const key=[name,p.width,p.height,p.fps,p.kbits].join('/');
+    if(key===codecProfile)return;
+    codecProfile=key;
+    say('codecHint',hint);
+    if(!['hevc','av1','vp9'].includes(name))return;
+    const native=name==='hevc'&&!!window.FrameHevc;
+    Promise.all([native||FrameRelayCodec.canSend(name,p),FrameRelayCodec.canReceive(name,p.width,p.height,p.fps)])
+      .then(([send,receive])=>{
+        if(key!==codecProfile)return;
+        const encoder=native?'Кодирование через Windows. Запустите тест для проверки.':
+          send?'Кодирование доступно.':'Кодирование недоступно, выберем H.264.';
+        say('codecHint',encoder+' '+(receive?'': 'На этом ПК нет декодера для просмотра. ')+
+          (send?hint:''));
+      });
+  }
   function qualityText() {
+    describeCodec();
     const reduced=Array.from(peers.values()).filter(p=>!p.paused&&p.level>0).length;
     say('autoLabel',adaptive()&&reduced?'Авто · снижено для '+reduced:'Автокачество');
     const {height,fps,kbits}=prefs();
     const relay=FrameRelaySettings.casting(),manual=relay||!adaptive();
     const steady=node?!!node.distributed:relay||steadyRoom()&&$('target').value!=='link';
+    $('priority60').disabled=!!node||!!social?.viewing()||!FrameRelay.supported();
+    show('codecCheck',desktop&&!source&&!node&&!social?.viewing()&&FrameRelay.supported());
+    if(!FrameRelay.supported())say('priorityHint','В этой системе недоступен видеорежим WebCodecs.');
     show('steadyBox',!relay&&!adaptive()&&(!node||node.directOnly));
     $('steadyRate').disabled=!!node;
     $('videoRate').disabled=$('videoBudget').disabled=!!node?.distributed;
@@ -1347,7 +1517,7 @@
       const item=await FrameSources.restore(m.surface,m.continuity);
       if(stage!=='idle'||!valid()||!item)throw Error('source');
       const quality=prefs();
-      if(['height','fps','kbits','fast'].some(k=>quality[k]!==m.quality[k]))throw Error('profile');
+      if(['height','fps','kbits','fast','priority60','videoCodec'].some(k=>quality[k]!==m.quality[k]))throw Error('profile');
       mode=m.surface;
       $('autoWindow').checked=m.audio.type==='window';
       if(mode==='monitor')$('screenAudio').checked=m.audio.type==='screen'&&$('screenAudio').checked;

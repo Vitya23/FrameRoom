@@ -1,0 +1,305 @@
+// Optional Windows desktop shell. The web UI has no native objects and can
+// request only the tray action. Public links never carry our private path.
+using System;
+using System.Diagnostics;
+using System.Drawing;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Threading.Tasks;
+using System.Windows.Forms;
+using Microsoft.Web.WebView2.Core;
+using Microsoft.Web.WebView2.WinForms;
+
+internal static class DesktopWindow {
+    const string AppId="FrameRoom.Desktop";
+    const int RestoreMessage=0x8000+471;
+    static readonly Color Page=Color.FromArgb(17,18,22);
+    static readonly Color Surface=Color.FromArgb(31,32,38);
+    static readonly Color Accent=Color.FromArgb(189,248,106);
+
+    [DllImport("shell32.dll",CharSet=CharSet.Unicode)] static extern int SetCurrentProcessExplicitAppUserModelID(string id);
+    [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
+    [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern bool SetProp(IntPtr h,string key,IntPtr value);
+    [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern IntPtr GetProp(IntPtr h,string key);
+    [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern IntPtr RemoveProp(IntPtr h,string key);
+    [DllImport("user32.dll")] static extern bool PostMessage(IntPtr h,int msg,IntPtr w,IntPtr l);
+    delegate bool EnumProc(IntPtr h, IntPtr l);
+    [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc proc,IntPtr l);
+    [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr h,int attr,ref int value,int size);
+
+    static void DarkCaption(Form f){
+        int dark=1,caption=ColorTranslator.ToWin32(f.BackColor);
+        if(DwmSetWindowAttribute(f.Handle,20,ref dark,4)!=0)DwmSetWindowAttribute(f.Handle,19,ref dark,4);
+        DwmSetWindowAttribute(f.Handle,35,ref caption,4);
+    }
+    internal static void Run(string url,Func<bool> restarting){
+        SetCurrentProcessExplicitAppUserModelID(AppId);
+        SetProcessDPIAware();
+        Application.EnableVisualStyles();
+        using(var icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath))
+        using(var window=new Shell(url,icon))
+        using(var timer=new Timer{Interval=150}){
+            timer.Tick+=delegate{
+                if(!restarting())return;
+                timer.Stop();
+                window.Restart();
+            };
+            timer.Start();
+            Application.Run(window);
+        }
+    }
+    internal static bool ActivateExisting(){
+        // Unlike Process.MainWindowHandle this also finds an invisible tray window.
+        bool found=false;
+        EnumWindows(delegate(IntPtr h,IntPtr unused){
+            if(GetProp(h,AppId)!=IntPtr.Zero)found=PostMessage(h,RestoreMessage,IntPtr.Zero,IntPtr.Zero);
+            return !found;
+        },IntPtr.Zero);
+        return found;
+    }
+
+    // Mark only this window as full-screen. Explorer remains in control of its
+    // own taskbar and brings it back when the user switches to another app.
+    [ComImport,Guid("602D4995-B13A-429B-A66E-1935E44F4317"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface ITaskbarList2 {
+        void HrInit();
+        void AddTab(IntPtr h);
+        void DeleteTab(IntPtr h);
+        void ActivateTab(IntPtr h);
+        void SetActiveAlt(IntPtr h);
+        void MarkFullscreenWindow(IntPtr h,[MarshalAs(UnmanagedType.Bool)]bool full);
+    }
+    [ComImport,Guid("56FDF344-FD6D-11D0-958A-006097C9A090")] class TaskbarList {}
+
+    sealed class Shell : Form {
+        readonly WebView2 view;
+        readonly NotifyIcon tray;
+        readonly ContextMenuStrip menu;
+        readonly string home;
+        CoreWebView2 core;
+        HevcBridge hevc;
+        bool fullscreen,prompting,exiting;
+        Rectangle normalBounds;
+        FormWindowState normalState;
+
+        internal Shell(string url,Icon icon){
+            home=url;
+            Text="FrameRoom";Icon=icon;BackColor=Page;
+            StartPosition=FormStartPosition.CenterScreen;
+            var work=Screen.PrimaryScreen.WorkingArea;
+            float scale;
+            using(var g=Graphics.FromHwnd(IntPtr.Zero))scale=g.DpiX/96f;
+            MinimumSize=new Size(Math.Min(work.Width,(int)(780*scale)),Math.Min(work.Height,(int)(560*scale)));
+            Size=new Size(Math.Min(work.Width,1440),Math.Min(work.Height,936));
+            view=new WebView2 {Dock=DockStyle.Fill,DefaultBackgroundColor=Page};
+            Controls.Add(view);
+            menu=new ContextMenuStrip {ShowImageMargin=false,BackColor=Surface,ForeColor=Color.White};
+            menu.Renderer=new ToolStripProfessionalRenderer(new MenuColors()){RoundedEdges=false};
+            menu.Items.Add("Открыть FrameRoom",null,delegate{Restore();});
+            menu.Items.Add("Свернуть в трей",null,delegate{Request(false);});
+            menu.Items.Add(new ToolStripSeparator());
+            menu.Items.Add("Выйти",null,delegate{Request(true);});
+            menu.Opening+=delegate{menu.Items[1].Enabled=Visible&&!prompting;};
+            tray=new NotifyIcon {Icon=icon,Text=Text,ContextMenuStrip=menu,Visible=true};
+            tray.MouseClick+=(s,e)=>{if(e.Button==MouseButtons.Left)Restore();};
+            Shown+=Initialize;
+        }
+        sealed class MenuColors : ProfessionalColorTable {
+            public override Color ToolStripDropDownBackground {get{return Surface;}}
+            public override Color MenuItemSelected {get{return Color.FromArgb(57,61,67);}}
+            public override Color MenuItemBorder {get{return MenuItemSelected;}}
+            public override Color MenuBorder {get{return MenuItemSelected;}}
+        }
+        protected override void OnHandleCreated(EventArgs e){
+            base.OnHandleCreated(e);
+            DarkCaption(this);
+            SetProp(Handle,AppId,new IntPtr(1));
+        }
+        protected override void OnHandleDestroyed(EventArgs e){
+            RemoveProp(Handle,AppId);
+            base.OnHandleDestroyed(e);
+        }
+        protected override void WndProc(ref Message m){
+            if(m.Msg==RestoreMessage){Restore();return;}
+            base.WndProc(ref m);
+        }
+        void Restore(){
+            if(IsDisposed||exiting)return;
+            if(!Visible)Show();
+            if(WindowState==FormWindowState.Minimized)WindowState=FormWindowState.Normal;
+            Activate();view.Focus();
+        }
+        void Fullscreen(bool on){
+            if(fullscreen==on||IsDisposed)return;
+            fullscreen=on;
+            if(on){
+                var screen=Screen.FromControl(this).Bounds;
+                normalState=WindowState;
+                normalBounds=WindowState==FormWindowState.Normal?Bounds:RestoreBounds;
+                WindowState=FormWindowState.Normal;
+                FormBorderStyle=FormBorderStyle.None;
+                Bounds=screen;
+            }else{
+                FormBorderStyle=FormBorderStyle.Sizable;
+                Bounds=normalBounds;
+                WindowState=normalState;
+                DarkCaption(this);
+            }
+            ITaskbarList2 taskbar=null;
+            try{
+                taskbar=(ITaskbarList2)new TaskbarList();
+                taskbar.HrInit();taskbar.MarkFullscreenWindow(Handle,on);
+            }catch(COMException){} // Borderless bounds still work without Explorer.
+            finally{if(taskbar!=null)Marshal.ReleaseComObject(taskbar);}
+        }
+        async void Initialize(object sender,EventArgs e){
+            try{
+                var profile=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                    "FrameRoom","WebView2");
+                var environment=await CoreWebView2Environment.CreateAsync(null,profile);
+                if(IsDisposed)return;
+                await view.EnsureCoreWebView2Async(environment);
+                if(IsDisposed)return;
+                core=view.CoreWebView2;
+                hevc=new HevcBridge(core,this,home);
+                view.AllowExternalDrop=false;
+                var settings=core.Settings;
+                settings.AreHostObjectsAllowed=false;
+                settings.AreDevToolsEnabled=false;
+                settings.AreBrowserAcceleratorKeysEnabled=false;
+                settings.AreDefaultContextMenusEnabled=false;
+                settings.IsStatusBarEnabled=false;
+                settings.IsBuiltInErrorPageEnabled=false;
+                settings.IsSwipeNavigationEnabled=false;
+                settings.IsGeneralAutofillEnabled=false;
+                settings.IsPasswordAutosaveEnabled=false;
+                core.NavigationStarting+=(s,a)=>{a.Cancel=a.Uri!=home;};
+                core.FrameNavigationStarting+=(s,a)=>{a.Cancel=true;};
+                core.NewWindowRequested+=(s,a)=>{
+                    a.Handled=true;
+                    if(a.IsUserInitiated&&core.Source==home){
+                        string address=a.Uri;
+                        BeginInvoke(new Action(()=>OpenLink(address)));
+                    }
+                };
+                core.PermissionRequested+=(s,a)=>{
+                    if(a.PermissionKind!=CoreWebView2PermissionKind.Notifications||a.Uri!=home||!a.IsUserInitiated)
+                        a.State=CoreWebView2PermissionState.Deny;
+                };
+                core.DownloadStarting+=(s,a)=>{
+                    string uri=a.DownloadOperation.Uri;
+                    a.Cancel=core.Source!=home||(uri!=home+"player.html"&&uri!=home+"stream/FrameRoom-tabs.zip");
+                };
+                core.WebMessageReceived+=(s,a)=>{
+                    if(a.Source==home&&core.Source==home&&a.WebMessageAsJson=="\"frameroom:tray\"")
+                        BeginInvoke(new Action(()=>Request(false)));
+                };
+                core.ContainsFullScreenElementChanged+=(s,a)=>Fullscreen(core.ContainsFullScreenElement);
+                // Phone playback handles F11 at the dialog before the event bubbles here.
+                await core.AddScriptToExecuteOnDocumentCreatedAsync(@"window.frameRoomHevc=true;
+                window.addEventListener('keydown',event=>{
+                    if(event.key!=='F11'||!event.isTrusted||event.defaultPrevented||event.repeat||
+                        event.ctrlKey||event.altKey||event.shiftKey||event.metaKey)return;
+                    event.preventDefault();
+                    const theater=document.querySelector('#roomWatch')?.shadowRoot?.querySelector('#theater');
+                    const target=theater&&!theater.hidden?theater:document.documentElement;
+                    (document.fullscreenElement?document.exitFullscreen():target.requestFullscreen()).catch(()=>{});
+                });");
+                if(IsDisposed)return;
+                view.Focus();core.Navigate(home);
+            }catch(Exception){
+                if(IsDisposed||exiting)return;
+                MessageBox.Show(this,"Не удалось открыть окно FrameRoom. Проверьте установку Microsoft Edge WebView2 Runtime.",
+                    Text,MessageBoxButtons.OK,MessageBoxIcon.Error);
+                exiting=true;Close();
+            }
+        }
+        void OpenLink(string address){
+            if(IsDisposed||exiting)return;
+            foreach(string file in new[]{"help.txt","stream/receiver.txt","stream/scrcpy.txt","stream/LICENSE-qr.txt","stream/WebView2-LICENSE.txt","stream/WebView2-NOTICE.txt"}){
+                if(address!=home+file)continue;
+                string text=Encoding.UTF8.GetString(Updates.Resource(file)).Replace("\r\n","\n").Replace("\n","\r\n");
+                var help=new Form {Text=file=="help.txt"?"Справка FrameRoom":"Лицензии FrameRoom",Icon=Icon,
+                    BackColor=Surface,StartPosition=FormStartPosition.CenterParent,Padding=new Padding(20),
+                    Size=new Size(Math.Min(820,Width),Math.Min(760,Height))};
+                help.Controls.Add(new TextBox {Multiline=true,ReadOnly=true,BackColor=Surface,ForeColor=Color.WhiteSmoke,
+                    Dock=DockStyle.Fill,BorderStyle=BorderStyle.None,ScrollBars=ScrollBars.Vertical,
+                    Font=new Font("Segoe UI",11f),Text=text,SelectionLength=0});
+                DarkCaption(help);help.Show(this);return;
+            }
+            Uri link;
+            if(!Uri.TryCreate(address,UriKind.Absolute,out link)||link.Scheme!=Uri.UriSchemeHttps||
+                link.IsLoopback||link.UserInfo.Length!=0||address.Contains(new Uri(home).AbsolutePath))return;
+            try{Process.Start(new ProcessStartInfo(link.AbsoluteUri){UseShellExecute=true});}
+            catch(System.ComponentModel.Win32Exception){MessageBox.Show(this,"Не удалось открыть ссылку.",Text);}
+        }
+        bool Confirm(bool quit){
+            using(var dialog=new Form {Text="FrameRoom",BackColor=Surface,ForeColor=Color.White,
+                FormBorderStyle=FormBorderStyle.FixedDialog,ShowInTaskbar=false,ShowIcon=false,MinimizeBox=false,
+                MaximizeBox=false,StartPosition=FormStartPosition.CenterParent,Font=new Font("Segoe UI",10f),
+                ClientSize=new Size(440,174)}){
+                var heading=new Label {Left=22,Top=20,Width=400,Height=29,Font=new Font("Segoe UI",13f,FontStyle.Bold),
+                    Text=quit?"Закрыть FrameRoom?":"Свернуть в трей?"};
+                var body=new Label {Left=23,Top=57,Width=395,Height=52,ForeColor=Color.Gainsboro,Text=quit?
+                    "Захват экрана и текущий показ завершатся. Зрители отключатся.":
+                    "Захват продолжится в фоне. Если вы в эфире, зрители по-прежнему увидят трансляцию."};
+                var cancel=new Button {Left=166,Top=112,Width=112,Height=40,FlatStyle=FlatStyle.Flat,
+                    BackColor=Color.FromArgb(53,55,63),Text="Отмена",DialogResult=DialogResult.Cancel};
+                var accept=new Button {Left=288,Top=112,Width=128,Height=40,FlatStyle=FlatStyle.Flat,
+                    BackColor=Accent,ForeColor=Page,Text=quit?"Выйти":"Свернуть",DialogResult=DialogResult.OK};
+                cancel.FlatAppearance.BorderSize=accept.FlatAppearance.BorderSize=0;
+                dialog.CancelButton=cancel;
+                dialog.Controls.AddRange(new Control[]{heading,body,cancel,accept});
+                DarkCaption(dialog);
+                return dialog.ShowDialog(this)==DialogResult.OK;
+            }
+        }
+        async void Request(bool quit){
+            if(IsDisposed||prompting||exiting)return;
+            prompting=true;
+            try{
+                // Do not hide an active capture silently. On timeout require consent.
+                bool idle=core==null;
+                if(core!=null){
+                    try{
+                        var check=core.ExecuteScriptAsync("document.body?.dataset.state==='idle' && !document.querySelector('#phoneBox[open]')");
+                        idle=await Task.WhenAny(check,Task.Delay(1000))==check&&await check=="true";
+                    }catch(Exception){}
+                }
+                if(IsDisposed)return;
+                if(!idle){Restore();if(!Confirm(quit))return;}
+                if(quit){
+                    exiting=true;
+                    if(core!=null){
+                        try{
+                            var stop=core.ExecuteScriptAsync("window.dispatchEvent(new PageTransitionEvent('pagehide'))");
+                            await Task.WhenAny(stop,Task.Delay(400));
+                        }catch(Exception){}
+                    }
+                    if(!IsDisposed)Close();
+                }else Hide();
+            }finally{prompting=false;}
+        }
+        internal void Restart(){
+            exiting=true;
+            Close();
+        }
+        protected override void OnFormClosing(FormClosingEventArgs e){
+            if(!exiting&&e.CloseReason==CloseReason.UserClosing){
+                e.Cancel=true;
+                BeginInvoke(new Action(()=>Request(true)));
+            }
+            base.OnFormClosing(e);
+        }
+        protected override void Dispose(bool disposing){
+            if(disposing){
+                exiting=true;
+                if(hevc!=null){hevc.Dispose();hevc=null;}
+                if(tray!=null)tray.Dispose();
+                if(menu!=null)menu.Dispose();
+            }
+            base.Dispose(disposing);
+        }
+    }
+}

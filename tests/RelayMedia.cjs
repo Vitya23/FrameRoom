@@ -5,6 +5,8 @@ const path=require('node:path');
 const assert=require('node:assert/strict');
 // FR_REALISTIC=1 measures five simultaneous Full HD views in one browser.
 const direct=process.env.FR_DIRECT_RATE==='1';
+const priority60=process.env.FR_PRIORITY60==='1';
+const mixed=process.env.FR_MIXED_CODECS==='1';
 const realistic=direct||process.env.FR_REALISTIC==='1';
 
 async function run(){
@@ -44,7 +46,7 @@ async function run(){
     });
     for(const file of ['room-media','relay-codec','relay-plan','relay-wire','relay-media'])
       await p.addScriptTag({path:path.join(__dirname,'../app/stream',file+'.js')});
-    await p.evaluate(async ({realistic,direct})=>{
+    await p.evaluate(async ({realistic,direct,priority60,mixed})=>{
       if(realistic){
         const send=FrameRelayWire.send,encode=FrameRelay.Publisher.prototype.encode;
         window.trace={encoded:0,keys:0,hostGaps:0,volunteerGaps:0,peakQueue:0,peakBytes:0};
@@ -101,6 +103,8 @@ async function run(){
       const silence=audio.createConstantSource();silence.offset.value=0;
       silence.connect(dest);silence.start();await audio.resume();
       stream.addTrack(dest.stream.getAudioTracks()[0]);
+      profile.priority60=priority60;
+      if(mixed)profile.videoCodec='vp9';
       const publisher=window.publisher=new FrameRelay.Publisher({profile,limit:Infinity,directOnly:direct});
       const peers=window.peers=new Map();
       const id=window.id=n=>n.toString(16).padStart(32,'0');
@@ -121,7 +125,7 @@ async function run(){
           setTimeout(()=>{if(peers.get(key)===state)deliver(copy);},0);return true;
         };
         const viewer=state.viewer=new FrameRelay.Viewer('host',{configuration,
-          send:send(m=>publisher.connections.get(key)?.publisher.signal(m))},upload,direct);
+          send:send(m=>publisher.connections.get(key)?.publisher.signal(m))},upload,direct,priority60);
         const push=viewer.sink.push.bind(viewer.sink);
         state.accepted=0;
         viewer.sink.push=(data,meta)=>{const ok=push(data,meta);if(ok)state.accepted++;return ok;};
@@ -166,7 +170,7 @@ async function run(){
       await publisher.publish(stream,{media:{audio:{maxBitrate:160000},
         video:{maxFramerate:profile.fps,maxBitrate:profile.kbits*1000,scaleResolutionDownBy:1}}});
       publisher.gate(true);
-    },{realistic,direct});
+    },{realistic,direct,priority60,mixed});
     const wait=(fn,arg)=>p.waitForFunction(fn,arg,{timeout:14000,polling:80});
     const snapshot=()=>p.evaluate(()=>stats());
     const moving=async()=>{
@@ -181,6 +185,20 @@ async function run(){
     };
     await p.evaluate(upload=>join(1,upload),realistic?120:60);
     await moving();
+    if(mixed){
+      await wait(()=>FrameRelayCodec.family(all()[0].viewer.sink.codec)==='vp9');
+      await p.evaluate(async()=>{
+        FrameRelayCodec.canReceive=async()=>false;
+        await join(2);
+      });
+      await wait(()=>all().length===2&&all().every(s=>FrameRelayCodec.family(s.viewer.sink.codec)==='h264'));
+      await moving();
+      assert.equal(await p.evaluate(()=>publisher.codecFallback),'viewer');
+      await p.evaluate(async()=>{await leave(2);await leave(1);await publisher.disconnect();});
+      assert.deepEqual(errors,[]);
+      console.log('Two WebRTC viewers, VP9 to H.264 when the second decoder declines, one encoder, both moving OK');
+      return;
+    }
     if(direct){
       // The host must ignore even a previous client's offer to forward video.
       await p.evaluate(()=>{publisher.stats();all()[0].times.length=0;});

@@ -1,6 +1,6 @@
 #Requires -Version 7.2
 [CmdletBinding()]
-param([string]$PublishHash, [string]$Gh='gh.exe')
+param([string]$PublishHash, [string]$Gh='gh.exe', [string]$CompanionFolder)
 $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot
 Push-Location $root
@@ -17,11 +17,26 @@ try {
     $tag="v$version"
     $binary='dist/FrameRoom.exe'
     if (!$PublishHash) {
-        & ./scripts/Build.ps1
+        & ./scripts/Build.ps1 -Desktop
+        Copy-Item -LiteralPath 'dist/desktop/FrameRoom.exe' -Destination $binary -Force
+        if ((Get-Item $binary).Length -gt 32MB) { throw 'Executable exceeds the update size limit' }
         . ./scripts/Sign.ps1
         Write-FrameRoomReleaseSignature
         $hash=(Get-FileHash $binary).Hash
-        [PSCustomObject]@{hash=$hash;commit=$sha;signature=(Get-FileHash "$binary.sig").Hash} |
+        $extras=@()
+        if ($CompanionFolder) {
+            foreach ($file in 'FrameRoom.apk','FrameRoom-Air-source.zip') {
+                Copy-Item -LiteralPath (Join-Path $CompanionFolder $file) -Destination "dist/$file" -Force
+                $extras+="dist/$file"
+            }
+        }
+        $assets=@($binary,"$binary.sig")+$extras
+        $sums=foreach ($path in $assets) {
+            (Get-FileHash -LiteralPath $path).Hash.ToLowerInvariant()+'  '+(Split-Path $path -Leaf)
+        }
+        $sums | Set-Content -Encoding ascii -LiteralPath dist/SHA256SUMS.txt
+        [PSCustomObject]@{hash=$hash;commit=$sha;signature=(Get-FileHash "$binary.sig").Hash;
+            sums=(Get-FileHash dist/SHA256SUMS.txt).Hash;companions=[bool]$CompanionFolder} |
             ConvertTo-Json | Set-Content dist/prepared.json
         Write-Host "Inspect dist/FrameRoom.exe, then run ./scripts/Publish.ps1 -PublishHash $hash"
         return
@@ -30,6 +45,14 @@ try {
     if ($prepared.commit -cne $sha -or $prepared.hash -ne $PublishHash -or
         (Get-FileHash $binary).Hash -ne $PublishHash -or
         (Get-FileHash "$binary.sig").Hash -ne $prepared.signature) { throw 'Rebuild and review this release' }
+    $assets=@($binary,"$binary.sig")
+    if ($prepared.companions) { $assets+='dist/FrameRoom.apk','dist/FrameRoom-Air-source.zip' }
+    if ((Get-FileHash dist/SHA256SUMS.txt).Hash -cne $prepared.sums) { throw 'Checksum list changed' }
+    $sums=Get-Content dist/SHA256SUMS.txt
+    foreach ($path in $assets) {
+        $line=(Get-FileHash -LiteralPath $path).Hash.ToLowerInvariant()+'  '+(Split-Path $path -Leaf)
+        if ($line -cnotin $sums) { throw "Asset changed: $path" }
+    }
     $cli=(Get-Command $Gh -CommandType Application).Source
     $name=& $cli api user --jq .login
     if ($LASTEXITCODE -or $name -cne 'Vitya23') { throw 'Check GitHub account' }
@@ -39,6 +62,6 @@ try {
     $helper='credential.helper=!"'+$cli.Replace('\','/')+'" auth git-credential'
     git.exe -c credential.helper= -c $helper push -u origin HEAD:main
     if ($LASTEXITCODE) { throw 'Git push failed' }
-    & $cli release create $tag $binary "$binary.sig" --repo $repo --target $sha --latest --title "FrameRoom $version" --notes-file RELEASE.md
+    & $cli release create $tag @assets dist/SHA256SUMS.txt --repo $repo --target $sha --latest --title "FrameRoom $version" --notes-file RELEASE.md
     if ($LASTEXITCODE) { throw 'GitHub release was not published' }
 } finally { Pop-Location }

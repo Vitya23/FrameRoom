@@ -1,4 +1,4 @@
-// FrameRoom - local Chrome launcher and Windows hotkeys.
+// FrameRoom - local UI, desktop launcher and Windows hotkeys.
 // Only explicit shortcuts registered via RegisterHotKey. No keyboard hooks or startup tasks.
 using System;
 using System.IO;
@@ -19,6 +19,19 @@ internal class PanelHost {
     [DllImport("user32.dll")] static extern bool PeekMessage(out Msg msg,IntPtr hwnd,uint lo,uint hi,uint remove);
 
     static string Prefix="/"+Guid.NewGuid().ToString("N")+"/";
+#if DESKTOP
+    // A 1.x updater polls its existing URL once and reloads it. That URL must
+    // never expose the new desktop session or any of its capture capabilities.
+    static string previousBrowser;
+    static void BrowserNotice(NetworkStream s){
+        Respond(s,"text/html; charset=utf-8",Encoding.UTF8.GetBytes(
+            "<!doctype html><html lang=ru><meta charset=utf-8><meta name=referrer content=no-referrer>"+
+            "<title>FrameRoom · Обновлено</title><body style='background:#111216;color:#eee;font:18px/1.5 Segoe UI,sans-serif;max-width:560px;margin:14vh auto;padding:32px'>"+
+            "<h1 style='color:#bdf86a'>FrameRoom "+Updates.Current+"</h1>"+
+            "<p>Обновление установлено. Продолжайте в отдельном окне FrameRoom. Это окно можно закрыть.</p>"+
+            "<p>Откройте «Друзья», создайте новый профиль и обменяйтесь новыми кодами. Прежний профиль остался в браузере.</p></body></html>"));
+    }
+#endif
     static int sessions;
     static volatile bool restarting;
     static int port;
@@ -92,7 +105,13 @@ internal class PanelHost {
                     if(b.Length>=8192)return;
                     string[] lines=b.ToString().Split(new string[]{"\r\n"},StringSplitOptions.None);
                     string[] req=lines[0].Split(' ');
-                    if(req.Length!=3||(req[0]!="GET"&&req[0]!="POST")||!req[1].StartsWith(Prefix,StringComparison.Ordinal))return;
+                    if(req.Length!=3||(req[0]!="GET"&&req[0]!="POST"))return;
+                    bool current=req[1].StartsWith(Prefix,StringComparison.Ordinal);
+#if DESKTOP
+                    if(!current&&(previousBrowser==null||!req[1].StartsWith(previousBrowser,StringComparison.Ordinal)))return;
+#else
+                    if(!current)return;
+#endif
                     bool validHost=false, validOrigin=false, intent=false;
                     string target=null,audioKeys=null,windowHandle=null,videoKey=null;
                     int contentLength=-1;
@@ -102,9 +121,12 @@ internal class PanelHost {
                         if(line.StartsWith("Content-Length:",StringComparison.OrdinalIgnoreCase)){
                             if(contentLength!=-1||!Int32.TryParse(line.Substring(15).Trim(),out contentLength)||contentLength<0)return;
                         }
-                        if(line.StartsWith("Host:",StringComparison.OrdinalIgnoreCase))validHost=line.Substring(5).Trim()==host;
+                        if(line.StartsWith("Host:",StringComparison.OrdinalIgnoreCase)){
+                            if(validHost||line.Substring(5).Trim()!=host)return;
+                            validHost=true;
+                        }
                         if(line.StartsWith("Origin:",StringComparison.OrdinalIgnoreCase)){
-                            if(line.Substring(7).Trim()!="http://"+host)return;
+                            if(validOrigin||line.Substring(7).Trim()!="http://"+host)return;
                             validOrigin=true;
                         }
                         if(line.Equals("X-Update: 1",StringComparison.OrdinalIgnoreCase))intent=true;
@@ -115,6 +137,14 @@ internal class PanelHost {
                         if(line.StartsWith("X-Frame-Window:",StringComparison.OrdinalIgnoreCase))windowHandle=line.Substring(15).Trim();
                     }
                     if(!validHost)return;
+#if DESKTOP
+                    if(!current){
+                        if(req[0]=="GET"&&req[1]==previousBrowser)BrowserNotice(s);
+                        else if(req[0]=="POST"&&req[1]==previousBrowser+"version"&&validOrigin&&intent)
+                            Respond(s,"application/json",Encoding.UTF8.GetBytes("{\"current\":\""+Updates.Current+"\"}"));
+                        return;
+                    }
+#endif
                     string path=req[1].Substring(Prefix.Length).Split('?')[0];
                     if(path.StartsWith("video-",StringComparison.Ordinal)){
                         if(req[0]!="POST"||!validOrigin||String.IsNullOrEmpty(videoKey)||restarting||Thread.VolatileRead(ref sessions)<1)return;
@@ -209,6 +239,12 @@ internal class PanelHost {
         }
     }
 #endif
+    static void AcceptOne(Socket server){
+        if(!server.Poll(40000,SelectMode.SelectRead))return;
+        Socket c=server.Accept();
+        if(Interlocked.Increment(ref clients)>64){Interlocked.Decrement(ref clients);c.Close();}
+        else ThreadPool.QueueUserWorkItem(Serve,c);
+    }
     [STAThread]
     static void Main(string[] args){
         Socket server=null;
@@ -223,10 +259,19 @@ internal class PanelHost {
 #else
             port=57861;
 #endif
+#if DESKTOP
+            DesktopRuntime.Initialize();
+#endif
             try {
                 if(resume) {
                     server=Updates.Resume(ref Prefix,ref port);
                     if(server==null)return;
+#if DESKTOP
+                    if(Updates.FromBrowser){
+                        previousBrowser=Prefix;
+                        Prefix="/"+Guid.NewGuid().ToString("N")+"/";
+                    }
+#endif
                 } else {
                     server=new Socket(AddressFamily.InterNetwork,SocketType.Stream,ProtocolType.Tcp);
                     server.ExclusiveAddressUse=true;
@@ -237,6 +282,10 @@ internal class PanelHost {
             catch(SocketException){
 #if TEST
                 throw;
+#elif DESKTOP
+                if(!DesktopWindow.ActivateExisting())
+                    LauncherNotice("Закройте прежнее окно FrameRoom и повторите запуск через несколько секунд. Локальный порт приложения занят.");
+                return;
 #else
                 IntPtr handle=IntPtr.Zero;
                 foreach(var proc in Process.GetProcessesByName("chrome")){
@@ -250,6 +299,18 @@ internal class PanelHost {
             port=((IPEndPoint)server.LocalEndPoint).Port;
             host="127.0.0.1:"+port;
             if(resume)Updates.Cleanup();
+#if DESKTOP
+            // The native window owns the lifetime, including tray mode.
+            using(var closing=new ManualResetEvent(false)){
+                var listener=new Thread(delegate(){
+                    try{while(!closing.WaitOne(0))AcceptOne(server);}
+                    catch(SocketException){}catch(ObjectDisposedException){}
+                }) {IsBackground=true};
+                listener.Start();
+                try{DesktopWindow.Run("http://"+host+Prefix,()=>restarting);}
+                finally{closing.Set();listener.Join();}
+            }
+#else
             if(!resume){
             string url="http://"+host+Prefix;
 #if TEST
@@ -272,12 +333,9 @@ internal class PanelHost {
 #endif
             }
             while(!restarting&&Clock.ElapsedMilliseconds-Interlocked.Read(ref lastContact)<(Thread.VolatileRead(ref opened)==1?3500:45000)){
-                if(server.Poll(0,SelectMode.SelectRead)){
-                    Socket c=server.Accept();
-                    if(Interlocked.Increment(ref clients)>64){Interlocked.Decrement(ref clients);c.Close();}
-                    else ThreadPool.QueueUserWorkItem(Serve,c);
-                }else Thread.Sleep(40);
+                AcceptOne(server);
             }
+#endif
         }
 #if TEST
         catch(Exception error){
@@ -285,7 +343,11 @@ internal class PanelHost {
             Environment.ExitCode=2;
 #else
         catch(Exception){
+#if DESKTOP
+            if(args.Length==0)LauncherNotice("Не удалось открыть FrameRoom. Проверьте установку Microsoft Edge WebView2 Runtime и доступ к локальной папке приложения.");
+#else
             LauncherNotice("Проверьте наличие Chrome или Edge и запустите приложение ещё раз.");
+#endif
 #endif
         } finally {
             if(restarting){

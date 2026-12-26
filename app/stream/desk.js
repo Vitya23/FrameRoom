@@ -63,6 +63,13 @@ function art(key){
   return `<span class="scene"><img src="stream/assets/${key}.webp" alt=""></span>`;
 }
 function quickCard(kind){
+  if(kind==='browser'&&document.body.classList.contains('desktop-preview')){
+    const pic='<span class="quickMark web">'+icon('Settings2',21)+'</span>';
+    return '<button class="livecard quickCard" data-go="qualityBtn"><span class="cover">'+art('night')+
+      '<span class="shade"></span><span class="watch">'+icon('Settings2')+' Настроить</span></span>'+
+      '<span class="card-info">'+identity(pic,'Качество видео','Разрешение, битрейт и проверка 60 FPS')+
+      '<span class="source-kind">'+icon('Settings2',16)+' Настроить</span></span></button>';
+  }
   const site=kind==='browser',ic=site?'Globe':'ScreenShare',name=site?'Показать сайт':'Показать экран';
   const pic=`<span class="quickMark ${site?'web':''}">${icon(ic,21)}</span>`;
   return `<button class="livecard quickCard" data-start="${kind}"><span class="cover">${art(site?'form':'race')}<span class="shade"></span><span class="watch">${icon(ic)} ${name}</span></span>

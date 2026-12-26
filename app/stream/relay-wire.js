@@ -4,7 +4,7 @@
 'use strict';
 const algorithm={name:'ECDSA',namedCurve:'P-256'};
 const signature={name:'ECDSA',hash:'SHA-256'};
-const codecs=['avc1.42002a','avc1.420033','vp8'];
+const codecs=window.FrameRelayCodec.codecs;
 const header=20,sigSize=64,prefix=12,fragment=15*1024,max=4*1024*1024+header+sigSize;
 async function identity(){
   const keys=await crypto.subtle.generateKey(algorithm,false,['sign','verify']);
