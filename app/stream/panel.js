@@ -69,6 +69,11 @@
   const check=(key,val)=>{const el=document.querySelector('input[name="'+key+'"][value="'+val+'"]');if(el)el.checked=true;};
   const prefsKey='show-friend.settings.v2';
   const codecPicker=$('videoCodec');
+  const videoModes={games:'Игры',movies:'Фильмы',manual:'Вручную'};
+  const videoMode=()=>document.querySelector('input[name="videoMode"]:checked').value;
+  const canFixGame=()=>$('target').value!=='link'&&!FrameRelaySettings.casting()&&FrameRelay.supported()&&!!window.FrameRelayRtp?.supported();
+  const fixedGame=()=>videoMode()==='games'&&$('fixedGame').checked&&canFixGame();
+  let offerGames=false;
   function syncCodec(){
     if($('adaptive').checked||!$('steadyRate').checked)codecPicker.value='auto';
   }
@@ -88,9 +93,17 @@
   }
   try {
     const p=JSON.parse(localStorage.getItem(prefsKey)||'{}');
+    // A 2.0 host may have chosen a specific codec, bitrate or lower capture
+    // resolution. Keep that configuration intact until they choose a preset.
+    if(Object.hasOwn(videoModes,p.videoMode))check('videoMode',p.videoMode);
+    else if([720,1080,1440].includes(p.height)){
+      check('videoMode','manual');
+      offerGames=true;
+    }
     if([720,1080,1440].includes(p.height)) check('height',p.height);
     if([30,60].includes(p.fps)) check('fps',p.fps);
     if(typeof p.auto==='boolean') $('adaptive').checked=p.auto;
+    $('fixedGame').checked=p.fixedGame===true;
     if(typeof p.steady==='boolean') $('steadyRate').checked=p.steady;
     if([...codecPicker.options].some(o=>o.value===p.videoCodec))codecPicker.value=p.videoCodec;
     syncCodec();
@@ -108,14 +121,20 @@
   if(desktop&&mode==='browser')mode='window';
   const profileRate=(height,fps)=>({720:[2700,4300],1080:[6800,14000],1440:[14000,22000]})[height][fps===60?1:0];
   function prefs() {
+    const mode=videoMode();
+    if(mode!=='manual'){
+      const fps=mode==='games'?60:30;
+      return {mode,height:1440,width:2560,fps,kbits:profileRate(1440,fps),fast:true,priority60:mode==='games',videoCodec:'auto'};
+    }
     const height=chosen('height'), fps=chosen('fps');
     const manual=FrameRelaySettings.casting()||!$('adaptive').checked;
     const kbits=manual&&Number($('videoRate').value)||profileRate(height,fps);
-    return {height,width:Math.round(height*16/9),fps,kbits,fast:$('fast').checked,priority60:$('priority60').checked,videoCodec:codecPicker.value};
+    return {mode,height,width:Math.round(height*16/9),fps,kbits,fast:$('fast').checked,priority60:$('priority60').checked,videoCodec:codecPicker.value};
   }
   function save() {
-    const {height,fps,fast}=prefs();
-    try {localStorage.setItem(prefsKey,JSON.stringify({height,fps,fast,mode,auto:adaptive(),videoBudget:$('videoBudget').value,
+    // Presets never overwrite the separate manual profile or host upload cap.
+    try {localStorage.setItem(prefsKey,JSON.stringify({height:chosen('height'),fps:chosen('fps'),fast:$('fast').checked,
+      mode,videoMode:videoMode(),fixedGame:$('fixedGame').checked,auto:$('adaptive').checked,videoBudget:$('videoBudget').value,
       videoRate:$('videoRate').value,steady:$('steadyRate').checked,priority60:$('priority60').checked,previousQuality,videoCodec:codecPicker.value}));} catch {}
   }
   function bounds() {
@@ -337,9 +356,12 @@
     if(mix.parentNode!==mount)mount.appendChild(mix);
     if(inStage)$('shareSheet').close();
     else if(review&&!$('shareSheet').open)$('shareSheet').showModal();
-    const {height,fps}=prefs(),site=mode==='browser';
-    $('quickQuality').value=height+'-'+fps;
-    $('quickQuality').disabled=busy()||review||!!node?.distributed;
+    const {height,fps,mode:profileMode}=prefs(),site=mode==='browser';
+    $('quickFixed').hidden=!canFixGame();
+    $('quickQuality').value=profileMode==='manual'?height+'-'+fps:fixedGame()?'games-fixed':profileMode;
+    $('quickQuality').disabled=busy()||review||!!node;
+    show('tryGames',offerGames&&!node&&!review&&profileMode==='manual');
+    $('tryGames').disabled=busy();
     $('screenAudio').disabled=$('autoWindow').disabled=$('sourceAudio').disabled=busy();
     $('mixLive').disabled=$('mixSetup').disabled=$('mixEdit').disabled=busy()||review;
     $('dest').disabled=busy()||review;
@@ -414,7 +436,8 @@
     say('cropLabel',areas.has(cur)?'Изменить':'Область');
     qualityText();
     $('options').disabled=blocked||review;
-    for(const input of $('options').querySelectorAll('input[type=radio],#adaptive'))input.disabled=!!node?.distributed;
+    for(const input of $('options').querySelectorAll('input[type=radio],#adaptive'))
+      input.disabled=input.name==='videoMode'?!!node||!!social?.viewing():!!node?.distributed;
     $('fast').disabled=live;
     $('fast').parentElement.title=live?'Задержка выбирается до начала эфира':'Уменьшает буфер плеера. При рывках выключите перед запуском.';
     $('gain').disabled=blocked||review;
@@ -742,7 +765,7 @@
       if(capacity<need){notice('На один поток нужен лимит от '+Math.ceil(need)+' Мбит/с. Увеличьте его или выберите другой профиль.');return;}
     }
     const id=++epoch,streamID=roomChoice?null:newID(12),password=roomChoice?null:newID(20);
-    const sdk=encoded?new FrameRelay.Publisher({profile:{...preset,constant:true},limit:capacity,directOnly}):roomChoice?new FrameMedia.Publisher():new VDONinjaSDK({
+    const sdk=encoded?new FrameRelay.Publisher({profile:{...preset,constant:true},limit:capacity,directOnly}):roomChoice?new FrameMedia.Publisher({profile:preset}):new VDONinjaSDK({
       host:'wss://wss.vdo.ninja',salt:'vdo.ninja',password,debug:false,forceTURN:social.relay()
     });
     node=sdk;restoringPause=initialPause;stage='starting';notice('');render();
@@ -778,7 +801,7 @@
     for(const ev of ['connectionRecovering','connectionRecovered']) on(ev,d=>{
       const peer=peers.get(d.uuid);
       if(peer){
-        peer.recovering=ev==='connectionRecovering';delete peer.history;prior.delete(d.uuid);
+        peer.recovering=ev==='connectionRecovering';delete peer.history;delete peer.feedback;prior.delete(d.uuid);
         if(!peer.recovering)syncPeer(sdk,d.uuid,peer);
         listStats();
       }
@@ -807,7 +830,8 @@
       render();hotkeys();tick();statsTimer=setInterval(tick,1200);
     } catch {
       if(!valid()){disconnect(sdk);return;}
-      stop(encoded?'Не удалось запустить кодировщик. Проверьте настройки качества и повторите попытку.':'Не удалось подключиться к VDO.Ninja. Проверьте интернет и повторите попытку.');
+      stop(encoded?'Не удалось запустить кодировщик. Проверьте настройки качества и повторите попытку.':
+        roomChoice?'Не удалось запустить показ в комнате. Проверьте источник и подключение.':'Не удалось подключиться к VDO.Ninja. Проверьте интернет и повторите попытку.');
     }
   }
   function drawLiveQuality(){
@@ -819,7 +843,7 @@
       const meta=node.lastMeta;
       const quality=meta?fmt(meta.width,meta.height)+' · '+$('outFps').textContent+' FPS':'до '+target;
       say('liveQuality',quality);
-      const title=node.directOnly?'Стабильный битрейт':'Распределённый показ';
+      const title=node.directOnly?(node.profile.mode==='games'?'Игры · фиксированный 2K':'Стабильный битрейт'):'Распределённый показ';
       const rateMode=node.source?.rateMode;
       $('stats').title=title+' · '+target+'. Открыть статистику';
       const modeHint=node.profile.priority60&&meta?({'prefer-hardware':' · приоритет GPU','prefer-software':' · программный режим'}[node.source?.acceleration]||' · авто'):'';
@@ -847,7 +871,8 @@
     const actual=s&&s.size!=='—';
     say('liveQuality',actual?s.size+' · '+s.fps+' FPS':'до '+target);
     $('stats').title='Выбрано '+target+'. Открыть статистику передачи';
-    say('statsMode',(adaptive()?'Авто':'Ручной режим')+' · '+target);
+    say('statsMode',(videoMode()==='manual'?(adaptive()?'Авто':'Ручной режим'):videoModes[videoMode()])+
+      (node instanceof FrameMedia.Publisher?' · WebRTC RTP':'')+' · до '+target);
     say('budgetStats',budgetText());
   }
   function listStats() {
@@ -862,6 +887,7 @@
         const parent=node.parents.get(id);
         const jobs=[...node.parents.values()].filter(from=>from===id).length;
         title.textContent+=node.member(id)?.waiting?' · ждёт свободную отдачу':parent===undefined?' · выбор маршрута':parent===null?' · напрямую':' · через '+(social.viewerName(parent)||'помощника');
+        if(parent===null&&node.member(id)?.video?.ready)title.textContent+=' · RTP';
         if(jobs)title.textContent+=' · раздаёт для '+jobs;
       }
       info.textContent=held()?'Показ приостановлен':peer.paused?'Зритель поставил просмотр на паузу':peer.recovering?'Восстановление связи…':!s?'Собираем данные…':
@@ -869,6 +895,9 @@
       if(s&&!held()&&!peer.paused&&!peer.recovering){
         if(s.codec)info.textContent+=' · '+s.codec;
         if(Number.isFinite(s.encodeMs))info.textContent+=' · Кодирование '+num(s.encodeMs)+' мс/кадр';
+        if(Number.isFinite(s.queueMs))info.textContent+=' · В очереди отправки '+num(s.queueMs)+' мс/пакет';
+        if(!node?.distributed&&adaptive()&&peer.level)
+          info.textContent+=' · Лимит '+mbps(profile(peer.level).maxBitrate);
         if(s.reason==='cpu')info.textContent+=' · Высокая нагрузка на ПК';
         if(s.reason==='bandwidth')info.textContent+=' · WebRTC ограничивает битрейт';
         if(s.stalled)info.textContent+=adaptive()?' · Отправка отстаёт от захвата':' · Отправка отстаёт. Включите автокачество для плавности';
@@ -898,7 +927,7 @@
     const last=prior.get(id);
     const codec=video&&report.find(s=>s.type==='codec'&&s.id===video.codecId)?.mimeType?.split('/')[1];
     const load=FrameMedia.videoLoad(video,last,media,prefs().fps);
-    let rate=null,fps=video?.framesPerSecond,encodeMs;
+    let rate=null,fps=video?.framesPerSecond,encodeMs,queueMs;
     if(video) {
       prior.set(id,video);
       if(last&&video.id===last.id&&video.timestamp>last.timestamp&&video.bytesSent>=last.bytesSent) {
@@ -907,9 +936,11 @@
         fps??=load?.encoded;
         if(video.framesEncoded>last.framesEncoded&&video.totalEncodeTime>=last.totalEncodeTime)
           encodeMs=1000*(video.totalEncodeTime-last.totalEncodeTime)/(video.framesEncoded-last.framesEncoded);
+        if(video.packetsSent>last.packetsSent&&video.totalPacketSendDelay>=last.totalPacketSendDelay)
+          queueMs=1000*(video.totalPacketSendDelay-last.totalPacketSendDelay)/(video.packetsSent-last.packetsSent);
       }
     }
-    return {capture,input:media?.framesPerSecond,codec,encodeMs,stalled:load?.stalled,reason:video?.qualityLimitationReason,
+    return {capture,input:media?.framesPerSecond,codec,encodeMs,queueMs,stalled:load?.stalled,reason:video?.qualityLimitationReason,
       size:fmt(video?.frameWidth,video?.frameHeight),ping:ping(rtt),fps:Number.isFinite(fps)?Math.round(fps):'—',rate};
   }
   async function tick() {
@@ -1060,8 +1091,16 @@
     say('swapStatus',active()?'Показ на паузе':'Только у вас');
     $('switchSheet').showModal();gallery.swap(kind(source)==='phone'?'window':kind(source)||mode);
   };
+  $('tryGames').onclick=()=>{check('videoMode','games');offerGames=false;tune();};
   $('quickQuality').onchange=()=>{
-    const [height,fps]=$('quickQuality').value.split('-');
+    offerGames=false;
+    const selected=$('quickQuality').value;
+    if(selected==='games-fixed'||selected==='games'){
+      $('fixedGame').checked=selected==='games-fixed';check('videoMode','games');return tune();
+    }
+    if(Object.hasOwn(videoModes,selected)){check('videoMode',selected);return tune();}
+    check('videoMode','manual');
+    const [height,fps]=selected.split('-');
     if(fps!=='60'&&$('priority60').checked)priorityMode(false,'fps');
     check('height',height);check('fps',fps);tune();
   };
@@ -1083,8 +1122,9 @@
   $('gain').oninput=()=>{muted=false;applyGate();updateSource();};
   $('hidePreview').onclick=()=>{hiddenPreview=!hiddenPreview;render();};
   $('mini').onclick=openMini;
-  $('relayCast').addEventListener('hostchange',qualityText);
+  $('relayCast').addEventListener('hostchange',render);
   $('options').onchange=e=>{
+    if(e.target.name==='videoMode'){offerGames=false;return tune();}
     if(e.target===codecPicker){
       if(codecPicker.value!=='auto'){
         $('adaptive').checked=false;
@@ -1244,15 +1284,15 @@
 
   // Divide the video budget among active viewers. Network/CPU backoff stays
   // individual and can only lower that share. Neither changes source capture.
-  const adaptive=()=>$('adaptive').checked;
-  const steadyRoom=()=>!adaptive()&&!FrameRelaySettings.casting()&&$('steadyRate').checked;
-  const videoHint=()=>FrameMedia.videoHint(adaptive(),prefs().fps);
+  const adaptive=()=>videoMode()!=='manual'||$('adaptive').checked;
+  const steadyRoom=()=>fixedGame()||(!adaptive()&&!FrameRelaySettings.casting()&&$('steadyRate').checked);
+  const videoHint=()=>FrameMedia.videoHint(adaptive(),prefs().fps,videoMode());
   let policyVersion=0;
   const activeCount=()=>[...peers.values()].filter(p=>!p.paused).length;
   const mbps=bps=>(bps/1e6).toLocaleString('ru-RU',{maximumFractionDigits:2})+' Мбит/с';
   function budget(kbits) {
     const choice=$('videoBudget').value;
-    if(choice==='auto')return adaptive()?2*kbits*1000:Infinity;
+    if(choice==='auto')return fixedGame()?Math.ceil(FrameRelayPlan.required(kbits/1000)*2)*1e6:adaptive()?2*kbits*1000:Infinity;
     return choice==='off'?Infinity:Number(choice)*1e6;
   }
   function budgetText(){
@@ -1301,8 +1341,22 @@
     describeCodec();
     const reduced=Array.from(peers.values()).filter(p=>!p.paused&&p.level>0).length;
     say('autoLabel',adaptive()&&reduced?'Авто · снижено для '+reduced:'Автокачество');
-    const {height,fps,kbits}=prefs();
+    const {height,fps,kbits,mode}=prefs();
     const relay=FrameRelaySettings.casting(),manual=relay||!adaptive();
+    const custom=mode==='manual';
+    const fixed=fixedGame();
+    show('fixedGameBox',mode==='games'&&canFixGame());
+    $('fixedGame').disabled=!!node||!!social?.viewing();
+    show('manualVideo',custom);show('fastBox',custom);
+    say('manualSummary',chosen('height')+'p · '+chosen('fps')+' FPS');
+    const summary=custom?'Выберите разрешение, частоту кадров и кодек.'+
+      (!relay&&adaptive()?' Отключите автокачество, чтобы задать битрейт.':''):
+      'До 2560×1440 · '+fps+' FPS · '+mbps(relay||fixed?kbits*1000:profile(0).maxBitrate)+'. Минимальная задержка. '+
+      (relay?'Один поток для всех зрителей. Нужен запас скорости для раздачи.':
+        fixed?'Один кодировщик на всех. Каждый зритель получает видео напрямую от вас.':
+        mode==='games'?'При нагрузке сначала снизим битрейт, потом разрешение, чтобы сохранить плавность.':
+        'Сохраняем чёткость мелких деталей и субтитров.');
+    say('modeSummary',summary+(node||social?.viewing()?' Режим можно сменить до начала показа.':''));
     const steady=node?!!node.distributed:relay||steadyRoom()&&$('target').value!=='link';
     $('priority60').disabled=!!node||!!social?.viewing()||!FrameRelay.supported();
     show('codecCheck',desktop&&!source&&!node&&!social?.viewing()&&FrameRelay.supported());
@@ -1316,7 +1370,7 @@
     say('rateHint',steady?
       'На статичном экране трафик может быть ниже. При перегрузке возможны пропуски кадров. Профиль выбирается до запуска.':
       'WebRTC может снизить скорость. Стабильный битрейт доступен при запуске нового показа в комнате или для друзей.');
-    say('budgetAuto',adaptive()?'Авто · '+mbps(2*kbits*1000):'Авто · без лимита');
+    say('budgetAuto',adaptive()?'Авто · '+mbps(fixed?Math.ceil(FrameRelayPlan.required(kbits/1000)*2)*1e6:2*kbits*1000):'Авто · без лимита');
     say('budgetHint',budgetText());
     say('qualityModeHint',adaptive()
       ?(fps===60?'При нагрузке сначала снизим битрейт или разрешение, сохраняя цель 60 FPS.':'Если связь ухудшится, качество снизится только у этого зрителя.')
@@ -1329,7 +1383,7 @@
   function rebalance(){
     policyVersion++;
     for(const [id,p] of peers){
-      p.bad=p.good=0;
+      p.bad=p.good=0;delete p.feedback;
       p.after=Date.now()+3600;
       syncPeer(node,id,p);
     }
@@ -1344,13 +1398,13 @@
       if(!sender)return;
       const params=profile(adaptive()?p.level:0);
       if(sdk instanceof FrameMedia.Publisher)params.active=!p.paused;
-      const mode=await FrameMedia.setVideo(sender,params,adaptive());
+      const mode=await FrameMedia.setVideo(sender,params,adaptive(),videoMode());
       if(version===policyVersion&&sdk===node&&peers.get(id)===p)p.mode=mode;
     }catch {if(version===policyVersion&&sdk===node&&peers.get(id)===p)p.mode=null;}
   }
   async function renewMedia(sdk){
     const version=policyVersion;
-    try {await sdk.updatePublisherMedia({media:encoding(),adaptive:adaptive()});}
+    try {await sdk.updatePublisherMedia({media:encoding(),adaptive:adaptive(),profile:prefs()});}
     finally {
       if(sdk===node&&policyVersion===version)
         await Promise.all([...peers].map(([id,p])=>syncPeer(sdk,id,p)));
@@ -1359,7 +1413,7 @@
   function resetAdaptation(){
     policyVersion++;
     for(const p of peers.values()) {
-      p.level=0;p.bad=p.good=0;p.after=Date.now()+5700;p.checkAt=0;delete p.mode;
+      p.level=0;p.bad=p.good=0;p.after=Date.now()+5700;p.checkAt=0;delete p.mode;delete p.feedback;
     }
     qualityText();
   }
@@ -1373,16 +1427,7 @@
       p.bad=p.good=0;return;
     }
     const r=report.find(x=>x.type==='remote-inbound-rtp'&&x.kind==='video'&&(!x.localId||x.localId===v.id));
-    const sent=v.packetsSent-last.packetsSent;
-    const wait=sent>0?(v.totalPacketSendDelay-last.totalPacketSendDelay)/sent:0;
-    const loss=r?.fractionLost||0;
-    const pressure=load.stalled||load.struggling||loss>.045||wait>.065||v.qualityLimitationReason==='cpu'||
-      (v.qualityLimitationReason==='bandwidth'&&(loss>.01||wait>.022||r?.roundTripTime>.18||load.slow));
-    p.bad=pressure?p.bad+1:0;
-    p.good=!pressure&&loss<.015&&!(wait>.03)&&v.qualityLimitationReason!=='bandwidth'?p.good+1:0;
-    const high=prefs().fps===60;
-    const lower=Math.max(p.level+1,load.stalled?(high?3:2):0);
-    const next=p.bad>=2?Math.min(high?4:3,lower):p.good>=9?Math.max(0,p.level-1):p.level;
+    const next=FrameMedia.adaptVideo({profile:prefs(),peer:p,video:v,last,load,remote:r,report});
     if(p.level===next) return;
     const sdk=node,pc=sdk.connections.get(id)?.publisher?.pc;
     const sender=pc?.getSenders().find(s=>s.track?.kind==='video');
@@ -1390,9 +1435,12 @@
     const version=policyVersion;
     p.adjusting=true;
     try {
-      await FrameMedia.setVideo(sender,profile(next),true);
+      await FrameMedia.setVideo(sender,profile(next),true,videoMode());
       if(version===policyVersion&&sdk===node&&peers.get(id)===p&&adaptive()&&!editing){
-        p.level=next;p.bad=p.good=0;p.after=Date.now()+4000;qualityText();
+        // Give bitrate reduction a full sample to take effect, but avoid
+        // waiting four extra seconds on each step during a game freeze.
+        const settle=next>p.level&&videoMode()==='games'?1500:4000;
+        p.level=next;p.bad=p.good=0;p.after=Date.now()+settle;qualityText();
       }
     }catch {if(version===policyVersion)p.after=Date.now()+6000;}
     finally {p.adjusting=false;}
@@ -1517,7 +1565,8 @@
       const item=await FrameSources.restore(m.surface,m.continuity);
       if(stage!=='idle'||!valid()||!item)throw Error('source');
       const quality=prefs();
-      if(['height','fps','kbits','fast','priority60','videoCodec'].some(k=>quality[k]!==m.quality[k]))throw Error('profile');
+      if(quality.mode!==(m.quality.mode??'manual')||
+        ['height','fps','kbits','fast','priority60','videoCodec'].some(k=>quality[k]!==m.quality[k]))throw Error('profile');
       mode=m.surface;
       $('autoWindow').checked=m.audio.type==='window';
       if(mode==='monitor')$('screenAudio').checked=m.audio.type==='screen'&&$('screenAudio').checked;

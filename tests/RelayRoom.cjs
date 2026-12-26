@@ -186,6 +186,7 @@ async function run(){
     await helper.selectOption('#relayUpload','20');await helper.keyboard.press('Escape');
     await host.click('#tabCast');await host.click('#prefsBtn');
     await host.click('#prefsBox [data-go=qualityBtn]');
+    await host.click('input[name="videoMode"][value="manual"]');
     if(direct){
       step='choose manual bitrate without enabling redistribution';
       assert(await host.isChecked('#adaptive'));
@@ -275,9 +276,37 @@ async function run(){
       const title=ui.getElementById('resolution').title;
       return /[1-9]\d* FPS/.test(ui.getElementById('watchFps').textContent)&&
         /Битрейт [\d,]+ Мбит\/с\nЦель /.test(title)&&
-        /Минимум за 30 с[\s\S]*Приём \d+ → декодировано \d+ → на экране \d+ FPS/.test(title)&&
+        /Входящие фрагменты [\d,]+ Мбит/.test(title)&&/По меткам видео ≈ \d+ кадр/.test(title)&&
+        /Поступление \d+ кадр/.test(title)&&/Изменение задержки [+-]?\d+ мс/.test(title)&&
+        /Минимум за 30 с[\s\S]*Приём \d+ → декодировано \d+ → на (экране|отрисовку) \d+ FPS/.test(title)&&
         /Декодировано [1-9]\d* кадр/.test(title)&&/Запросы ключевого кадра \d+/.test(title);
     });
+    const diagnostic=await leaf.evaluate(async()=>{
+      const r=document.getElementById('roomWatch').shadowRoot.getElementById('resolution');
+      let report='';
+      const old=Object.getOwnPropertyDescriptor(navigator.clipboard,'writeText');
+      Object.defineProperty(navigator.clipboard,'writeText',{configurable:true,value:async s=>{report=s;}});
+      try{r.click();await Promise.resolve();return report;}
+      finally{
+        if(old)Object.defineProperty(navigator.clipboard,'writeText',old);
+        else delete navigator.clipboard.writeText;
+      }
+    });
+    assert.match(diagnostic,/Мбит\/с фрагменты\/видео/);
+    assert.match(diagnostic,/\n0,0 \| /);
+    assert(!/https?:|Host|Helper|Leaf|127\.0\.0\.1/.test(diagnostic));
+    step='compare compositor frames with an all-dropped WebView playback counter';
+    await leaf.evaluate(()=>{
+      const v=document.getElementById('roomWatch').shadowRoot.getElementById('film');
+      const read=v.getVideoPlaybackQuality.bind(v);
+      v.getVideoPlaybackQuality=()=>{
+        const q=read();
+        return {totalVideoFrames:q.totalVideoFrames,droppedVideoFrames:q.totalVideoFrames};
+      };
+    });
+    await leaf.waitForFunction(()=>/На отрисовку [1-9]\d* FPS · по счётчику воспроизведения 0 FPS/.test(
+      document.getElementById('roomWatch').shadowRoot.getElementById('resolution').title));
+    await leaf.evaluate(()=>{delete document.getElementById('roomWatch').shadowRoot.getElementById('film').getVideoPlaybackQuality;});
     assert(await host.evaluate(()=>[...caster.connections.values()].every(({publisher})=>
       publisher.pc.getSenders().every(s=>s.track?.kind!=='video'))));
     if(rejoin){

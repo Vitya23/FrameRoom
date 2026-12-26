@@ -65,6 +65,99 @@ window.FrameSources=(()=>{
   }
   for(const toggle of controls)toggle.onchange=updateBorder;
   const preset=bounds=>bounds.height.max*100+bounds.frameRate.max;
+  // Use two read-only WebView2 slots in the desktop shell. A failed mapping
+  // falls back before the one-shot offer is consumed. After capture begins,
+  // an error ends that source, without re-opening it or changing the target.
+  function readFrames(id,key,receive,end){
+    const web=window.frameRoomCapture&&window.chrome?.webview;
+    const stride=2560*1440*1.5,controller=new AbortController();
+    let worker,buffer,timer,refresh,last,lastTime=0,lastStamp=-1,border;
+    let closed=false,writing=false,waiting=false;
+    function post(op){web.postMessage('fr-capture '+op+' '+id);}
+    function stamp(){return lastStamp=Math.max(lastStamp+1,Math.round(performance.now()*1000));}
+    function unbind(){
+      clearTimeout(timer);clearInterval(refresh);
+      if(!web)return;
+      web.removeEventListener('sharedbufferreceived',onBuffer);
+      web.removeEventListener('message',onMessage);
+      try{post('close');}catch{}
+      if(buffer)try{web.releaseBuffer(buffer);}catch{}
+    }
+    function stop(){
+      if(closed)return;
+      closed=true;controller.abort();
+      if(worker)worker.terminate();else unbind();
+      last?.close();last=null;buffer=null;
+    }
+    function fallback(){
+      if(closed||worker||buffer)return;
+      unbind();
+      try{
+        worker=new Worker('stream/frames.js');
+        worker.onerror=end;
+        worker.onmessage=async({data})=>{
+          if(!data)return end();
+          await receive(data);
+          if(!closed&&typeof data.border!=='boolean')worker.postMessage('ready');
+        };
+        worker.postMessage(key);
+      }catch{end();}
+    }
+    async function onBuffer(event){
+      if(closed||worker||event.additionalData?.type!=='fr-capture'||event.additionalData.id!==id)return;
+      try{
+        const view=event.getBuffer();
+        if(buffer||view.byteLength!==2*stride){
+          web.releaseBuffer(view);
+          return buffer?end():fallback();
+        }
+        buffer=view;clearTimeout(timer);
+        // The validated HTTP session stays open until capture stops. NV12
+        // bypasses network buffers and the worker's packet reconstruction.
+        const response=await request('stream',key+'.shared',controller.signal);
+        if(response.ok)await response.body.getReader().read();
+      }catch{}
+      if(!closed)end();
+    }
+    async function onMessage({data}){
+      if(closed||worker||typeof data!=='string'||data.length>96)return;
+      const [tag,op,item,s,w,h,b]=data.split(' ');
+      if(tag!=='fr-capture'||item!==id)return;
+      if(op==='unavailable')return fallback();
+      const slot=Number(s),width=Number(w),height=Number(h);
+      if(!buffer||op!=='frame'||waiting||!['0','1'].includes(s)||!['0','1'].includes(b)||
+          !(width>=4&&width<=2560&&width%4===0&&height>=2&&height<=1440&&height%2===0))return end();
+      try{
+        waiting=true;
+        if(border!==b){border=b;receive({border:b==='1'});}
+        const bytes=new Uint8Array(buffer,slot*stride,width*height*1.5);
+        // VideoFrame copies NV12 synchronously. Never transfer or write the
+        // shared mapping. Keep only a clone for still-image refreshes.
+        const frame=new VideoFrame(bytes,{format:'NV12',codedWidth:width,codedHeight:height,
+          colorSpace:{matrix:'bt709',primaries:'bt709',transfer:'bt709',fullRange:false},timestamp:stamp()});
+        last?.close();last=frame.clone();lastTime=performance.now();
+        await receive(frame);
+        waiting=false;
+        if(!closed)post('ready');
+      }catch{end();}
+    }
+    if(web?.releaseBuffer&&/^[0-9a-f]{32}$/.test(id)){
+      try{
+        web.addEventListener('sharedbufferreceived',onBuffer);
+        web.addEventListener('message',onMessage);
+        timer=setTimeout(fallback,600);
+        refresh=setInterval(async()=>{
+          if(!last||waiting||closed||writing||performance.now()-lastTime<=700)return;
+          try{
+            writing=true;lastTime=performance.now();
+            await receive(new VideoFrame(last,{timestamp:stamp()}));
+          }catch{end();}finally{writing=false;}
+        },500);
+        post('open');
+      }catch{fallback();}
+    }else fallback();
+    return stop;
+  }
   const validIdentity=value=>typeof value==='string'&&/^[0-9a-f]{64}$/.test(value);
   // Compare against a fresh enumeration. Only a new single-use offer can
   // open capture, and Windows rechecks its identity before the first frame.
@@ -87,17 +180,16 @@ window.FrameSources=(()=>{
     return new Promise((resolve,reject)=>{
       if(item.restoredMode&&(mode!==item.restoredMode||!validIdentity(item.continuity)))return reject(Error('restore'));
       if(signal.aborted)return reject(Error('aborted'));
-      const worker=new Worker('stream/frames.js');
       const track=new MediaStreamTrackGenerator({kind:'video'}), writer=track.writable.getWriter();
       const stream=new MediaStream([track]);
-      let closed=false,started=false;
+      let closed=false,started=false,stop;
       const timeout=setTimeout(()=>close(true),6500);
       function close(ended=false){
         if(closed)return;
         closed=true;clearTimeout(timeout);
         captures.delete(info.get(track));paintBorder();
         signal.removeEventListener('abort',abort);
-        worker.terminate();track.stop();writer.abort().catch(()=>{});
+        stop?.();track.stop();writer.abort().catch(()=>{});
         if(!started)reject(Error('native'));
         else if(ended)track.dispatchEvent(new Event('ended'));
       }
@@ -108,9 +200,7 @@ window.FrameSources=(()=>{
         const res=await request('quality',item.id+'.'+preset(bounds),AbortSignal.timeout(2300));
         if(!res.ok||await res.json()!==true)throw Error('quality');
       }});
-      worker.onerror=()=>close(true);
-      worker.onmessage=async e=>{
-        const frame=e.data;
+      async function receive(frame){
         if(typeof frame?.border==='boolean'){
           if(!closed){
             const meta=info.get(track);meta.border=frame.border;
@@ -126,11 +216,11 @@ window.FrameSources=(()=>{
           if(!started){
             started=true;clearTimeout(timeout);signal.removeEventListener('abort',abort);resolve(stream);
           }
-          worker.postMessage('ready');
         }catch{close(true);}
         finally{frame.close();}
-      };
-      worker.postMessage(item.id+'.'+preset(bounds)+'.'+(showBorder?'on':'off')+(item.restoredMode?'.resume':''));
+      }
+      const key=item.id+'.'+preset(bounds)+'.'+(showBorder?'on':'off')+(item.restoredMode?'.resume':'');
+      stop=readFrames(item.id,key,receive,()=>close(true));
     });
   }
   function setup(choose,refresh,cropped){

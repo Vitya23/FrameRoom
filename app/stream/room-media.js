@@ -2,24 +2,66 @@
 // already authenticated profile channel. Each admission gets a new DTLS session.
 (()=>{
 'use strict';
-// A motion-heavy desktop can spend its whole VP8 budget on a handful of
-// sharp frames. Prefer packetized AVC on BOTH ends (including a legacy host).
-// Keep the original list, including repair codecs, for all other peers.
-function preferVideo(tx){
+const preset=mode=>mode==='games'||mode==='movies';
+// Prefer HEVC only if BOTH WebRTC implementations report a smooth,
+// power-efficient path at the requested size. A generic WebCodecs decoder
+// or the native encoder used by distributed rooms isn't an RTP capability.
+async function hardwareHevc(mode,sending){
+  if(!preset(mode))return false;
+  let timer;
+  try{
+    const caps=sending?RTCRtpSender:RTCRtpReceiver;
+    if(!caps.getCapabilities('video')?.codecs.some(c=>c.mimeType.toLowerCase()==='video/h265'))return false;
+    const query={type:'webrtc',video:{contentType:'video/H265',width:2560,height:1440,
+      framerate:mode==='games'?60:30,bitrate:mode==='games'?22000000:14000000}};
+    const info=await Promise.race([
+      navigator.mediaCapabilities[sending?'encodingInfo':'decodingInfo'](query),
+      new Promise(resolve=>{timer=setTimeout(()=>resolve(null),450);})
+    ]);
+    return !!(info?.supported&&info.smooth&&info.powerEfficient);
+  }catch{return false;}finally{clearTimeout(timer);}
+}
+function preferVideo(tx,hevc=false){
   if(tx.receiver.track.kind!=='video'||!tx.setCodecPreferences)return;
   try{
+    // Packetized AVC is the first fallback on both ends, including with a
+    // legacy host. Keep the whole original list, including RTX and FEC.
     const codecs=RTCRtpReceiver.getCapabilities('video').codecs;
     const avc=c=>c.mimeType.toLowerCase()==='video/h264'&&
       /(?:^|;)\s*packetization-mode=1(?:;|$)/i.test(c.sdpFmtpLine);
-    const first=codecs.filter(avc);
-    if(first.length)tx.setCodecPreferences([...first,...codecs.filter(c=>!avc(c))]);
+    const preferred=c=>hevc&&c.mimeType.toLowerCase()==='video/h265';
+    const first=[...codecs.filter(preferred),...codecs.filter(avc)];
+    if(first.length)tx.setCodecPreferences([...first,...codecs.filter(c=>!first.includes(c))]);
+    return first.some(preferred);
   }catch{} // Browser default when codec ordering isn't supported.
 }
-const videoHint=(auto,fps)=>auto||fps>30?'motion':'detail';
+const videoHint=(auto,fps,mode)=>mode==='movies'?'detail':auto||fps>30?'motion':'detail';
+// An initial estimate for Chromium's pacer, not a permanent minimum.
+// Constrain it to this guest's share. Never change audio or repair codecs.
+function initialRate(sdp,cap){
+  if(!Number.isFinite(cap)||cap<1000000)return sdp;
+  const kbps=Math.min(12000,Math.floor(cap/1000));
+  return sdp.split(/(?=^m=)/m).map(section=>{
+    if(!section.startsWith('m=video '))return section;
+    const ids=new Set(Array.from(section.matchAll(/^a=rtpmap:(\d+) H26[45]\/90000\r?$/gmi),m=>m[1]));
+    return section.replace(/^a=fmtp:(\d+) [^\r\n]+/gm,(line,id)=>
+      ids.has(id)&&!/x-google-start-bitrate/i.test(line)?line+';x-google-start-bitrate='+kbps:line);
+  }).join('');
+}
 
-// Preserve motion through the first two bandwidth steps. A sustained
-// near-freeze can still jump straight to the previous 720p30 safety profile.
-function videoProfile({height,fps,kbits},level,share){
+function videoProfile({height,fps,kbits,mode},level,share=Infinity){
+  if(preset(mode)){
+    // First reduce the bitrate cap at full size. At the bottom keep the
+    // original cadence. No synthetic/duplicated frames for slow sources.
+    const step=Math.max(0,Math.min(4,level));
+    const target=Math.min(height,[height,height,1080,900,720][step]);
+    const weight=(mode==='games'?[1,.76,.56,.38,.24]:[1,.8,.54,.36,.22])[step];
+    // If an explicit upload budget is below the nominal ladder, retain a
+    // real first step without multiplying every later cut into that budget.
+    const limit=step>0?Math.floor(share*.85):share;
+    return {maxBitrate:Math.min(limit,Math.round(kbits*1000*weight)),
+      maxFramerate:fps,scaleResolutionDownBy:height/target};
+  }
   const high=fps===60;
   const sizes=high?[height,height===1080?900:1080,720,720,540]:[height,1080,720,540];
   const weights=high?[1,.63,.37,.27,.19]:[1,.63,.37,.19];
@@ -42,7 +84,54 @@ function videoLoad(video,last,source,limit){
   const slow=expected>=12&&encoded<expected*.62;
   const stalled=Number.isFinite(input)&&expected>=15&&encoded<Math.min(12,expected*.4);
   const struggling=expected>=45&&Number.isFinite(input)&&slow;
-  return {encoded,slow,stalled,struggling};
+  return {encoded,slow,stalled,struggling,expected,input};
+}
+
+// One decision per publisher statistics sample, per viewer. WebRTC owns
+// transport pacing, congestion control, NACK/RTX and decoder recovery.
+// The application only changes the maximum rate and the scale, never
+// buffers media or forces a minimum bitrate through a congested link.
+function adaptVideo({profile,peer:p,video:v,last,load,remote:r,report=[]}){
+  const sent=v.packetsSent-last.packetsSent;
+  const wait=sent>0&&v.totalPacketSendDelay>=last.totalPacketSendDelay?
+    (v.totalPacketSendDelay-last.totalPacketSendDelay)/sent:0;
+  const loss=r?.fractionLost||0;
+  if(!preset(profile.mode)){
+    const pressure=load.stalled||load.struggling||loss>.045||wait>.065||v.qualityLimitationReason==='cpu'||
+      (v.qualityLimitationReason==='bandwidth'&&(loss>.01||wait>.022||r?.roundTripTime>.18||load.slow));
+    p.bad=pressure?p.bad+1:0;
+    p.good=!pressure&&loss<.015&&wait<=.03&&v.qualityLimitationReason!=='bandwidth'?p.good+1:0;
+    const high=profile.fps===60;
+    const lower=Math.max(p.level+1,load.stalled?(high?3:2):0);
+    return p.bad>=2?Math.min(high?4:3,lower):p.good>=9?Math.max(0,p.level-1):p.level;
+  }
+  // A stable long-distance route isn't a growing network queue. Track a
+  // slowly rising baseline on the selected candidate pair, reset on ICE
+  // migration, and require corroboration before reacting to an RTT spike.
+  const transport=report.find(s=>s.type==='transport'&&s.id===v.transportId);
+  const pair=report.find(s=>s.type==='candidate-pair'&&(transport?.selectedCandidatePairId?
+    s.id===transport.selectedCandidatePairId:s.nominated&&s.state==='succeeded'));
+  const rtt=pair?.currentRoundTripTime??r?.roundTripTime;
+  if(!p.feedback||p.feedback.route!==pair?.id){
+    p.feedback={route:pair?.id};p.bad=p.good=0;
+  }
+  const f=p.feedback;
+  let swelling=false;
+  if(Number.isFinite(rtt)&&rtt>=0){
+    f.floor=Math.min(rtt,(f.floor??rtt)+.002);
+    swelling=rtt-f.floor>Math.max(.035,f.floor*.5);
+  }
+  const busy=Number.isFinite(load.input)&&load.expected>=profile.fps*.75;
+  const late=busy&&load.encoded<load.expected*(profile.mode==='games' ? .9 : .82);
+  const cpu=v.qualityLimitationReason==='cpu';
+  const severe=load.stalled||loss>.1||wait>.16;
+  const pressure=severe||late||load.struggling||loss>.035||wait>.055||
+    (swelling&&(wait>.018||loss>.01))||(busy&&cpu);
+  p.bad=pressure?p.bad+1:0;
+  p.good=!pressure&&!swelling&&loss<.01&&wait<.025&&!cpu&&
+    v.qualityLimitationReason!=='bandwidth'&&busy?p.good+1:0;
+  if(severe||p.bad>=2)return Math.min(4,p.level+1);
+  return p.good>=8?Math.max(0,p.level-1):p.level;
 }
 
 // Keep matching counters from one sample, not unrelated minima. Discard
@@ -66,7 +155,9 @@ class Endpoint extends EventTarget {
     const signal=payload=>{if(!this.closed&&!entry.closed&&!transport.send(payload))this.drop(id,'lost');};
     entry.send=signal;
     entry.describe=()=>{
-      signal({description:{type:pc.localDescription.type,sdp:pc.localDescription.sdp}});
+      const payload={description:{type:pc.localDescription.type,sdp:pc.localDescription.sdp}};
+      if(entry.hevcMode)payload.hevcMode=entry.hevcMode;
+      signal(payload);
       entry.sent=true;
       for(const candidate of entry.pending)signal({candidate});
       entry.pending=[];
@@ -82,10 +173,17 @@ class Endpoint extends EventTarget {
         const {type,sdp}=m.description;
         if(entry.remote||type!==(role==='publisher'?'answer':'offer')||
            typeof sdp!=='string'||sdp.length>48000)throw new Error('Invalid session');
-        await pc.setRemoteDescription({type,sdp});
+        const adjusted=type==='answer'?initialRate(sdp,entry.startRate):sdp;
+        try{await pc.setRemoteDescription({type,sdp:adjusted});}
+        catch(error){
+          if(entry.closed||sdp===adjusted)throw error;
+          await pc.setRemoteDescription({type,sdp});
+        }
         entry.remote=true;
         if(role==='viewer'){
-          for(const tx of pc.getTransceivers())preferVideo(tx);
+          const hevc=await hardwareHevc(m.hevcMode,false);
+          if(entry.closed)return;
+          for(const tx of pc.getTransceivers())preferVideo(tx,hevc);
           await pc.setLocalDescription(await pc.createAnswer());
           entry.describe();
         }
@@ -165,24 +263,28 @@ function setEncoding(sender,profile){
       throw new Error('RTP state not applied');
   });
 }
-function matchesVideo(sender,profile,auto){
+function matchesVideo(sender,profile,auto,mode){
   const pref=applied.get(sender);
-  if(!pref||pref.auto!==auto)return false;
+  if(!pref||pref.auto!==auto||pref.mode!==(preset(mode)?mode:undefined))return false;
   const actual=sender.getParameters(),enc=actual.encodings?.[0];
   return !!enc&&(!pref.choice||actual.degradationPreference===pref.choice)&&
     (profile.active===undefined||enc.active===profile.active)&&
     enc.maxFramerate===profile.maxFramerate&&enc.maxBitrate===profile.maxBitrate&&
     Math.abs((enc.scaleResolutionDownBy??1)-profile.scaleResolutionDownBy)<.00001;
 }
-function setVideo(sender,profile,auto){
+function setVideo(sender,profile,auto,mode){
+  if(!preset(mode))mode=undefined;
   return enqueue(sender,async()=>{
     if(!sender.track||sender.track.readyState!=='live')return;
-    const hint=videoHint(auto,profile.maxFramerate);
+    const hint=videoHint(auto,profile.maxFramerate,mode);
     if(sender.track.contentHint!==hint)sender.track.contentHint=hint;
     const prior=applied.get(sender);
-    if(matchesVideo(sender,effective(sender,profile),auto))return prior.choice;
-    let choices=auto?['maintain-framerate',null]:[fixed,'maintain-resolution',null];
-    if(prior&&prior.auto===auto&&choices.includes(prior.choice))choices=choices.slice(choices.indexOf(prior.choice));
+    if(matchesVideo(sender,effective(sender,profile),auto,mode))return prior.choice;
+    // Don't stack a second resolution controller on top of adaptVideo.
+    // In particular, "maintain-framerate" can cut to 720p during probing
+    // even on an uncongested 1440p60 connection.
+    let choices=auto&&!preset(mode)?['maintain-framerate',null]:[fixed,'maintain-resolution',null];
+    if(prior&&prior.auto===auto&&prior.mode===mode&&choices.includes(prior.choice))choices=choices.slice(choices.indexOf(prior.choice));
     for(const choice of choices){
       const params=sender.getParameters();
       if(!params.encodings?.length)return;
@@ -195,13 +297,17 @@ function setVideo(sender,profile,auto){
         continue;
       }
       if(choice&&sender.getParameters().degradationPreference!==choice)continue;
-      applied.set(sender,{auto,choice});return choice;
+      applied.set(sender,{auto,choice,mode});return choice;
     }
   });
 }
 class Publisher extends Endpoint {
+  constructor({profile}={}){
+    super();this.rtpMode=profile?.mode;
+  }
   async connect(){}
-  async publish(stream,{media,adaptive=true,initialVideo}){
+  async publish(stream,{media,adaptive=true,initialVideo,profile}){
+    if(profile)this.rtpMode=profile.mode;
     this.stream=stream;this.media=media;this.adaptive=adaptive;this.initialVideo=initialVideo;
   }
   watchPause(id,entry){
@@ -240,15 +346,18 @@ class Publisher extends Endpoint {
   async admit(id,transport){
     const entry=this.create(id,'publisher',transport),pc=entry.pc;
     this.watchPause(id,entry);
+    const mode=this.rtpMode,hevc=await hardwareHevc(mode,true);
+    if(entry.closed)return;
     const video=this.initialVideo?.()??this.media.video;
+    if(mode==='games')entry.startRate=video?.maxBitrate;
     for(const track of this.stream.getTracks()){
       const profile=track.kind==='video'?video:this.media[track.kind];
       const tx=pc.addTransceiver(track,{direction:'sendonly',streams:[this.stream],
         sendEncodings:[{...profile,active:true}]});
-      if(track.kind==='video')preferVideo(tx);
+      if(track.kind==='video'&&preferVideo(tx,hevc))entry.hevcMode=mode;
       const {sender}=tx;
       owners.set(sender,entry);
-      if(track.kind==='video')await setVideo(sender,video,this.adaptive).catch(()=>{});
+      if(track.kind==='video')await setVideo(sender,video,this.adaptive,mode).catch(()=>{});
       if(entry.closed)return;
     }
     await pc.setLocalDescription(await pc.createOffer());
@@ -260,12 +369,13 @@ class Publisher extends Endpoint {
       Promise.all(p.pc.getSenders().filter(s=>s.track===prev).map(s=>enqueue(s,()=>s.replaceTrack(next))
           .catch(e=>{if(!p.closed)throw e;})))));
   }
-  async updatePublisherMedia({media,adaptive=this.adaptive}){
+  async updatePublisherMedia({media,adaptive=this.adaptive,profile}){
+    if(profile)this.rtpMode=profile.mode;
     this.media=media;this.adaptive=adaptive;
     const work=[];
     for(const {publisher} of this.connections.values())for(const sender of publisher.pc.getSenders()){
       if(!sender.track)continue;
-      if(sender.track.kind==='video'){work.push(setVideo(sender,media.video,adaptive));continue;}
+      if(sender.track.kind==='video'){work.push(setVideo(sender,media.video,adaptive,this.rtpMode));continue;}
       work.push(setEncoding(sender,media[sender.track.kind]));
     }
     await Promise.all(work);
@@ -288,7 +398,7 @@ class Publisher extends Endpoint {
   }
 }
 class Viewer extends Endpoint {
-  constructor(id,transport){
+  constructor(id,transport,{fast=false}={}){
     super();
     this.relay=transport.relay;
     const entry=this.create(id,'viewer',transport);
@@ -297,9 +407,21 @@ class Viewer extends Endpoint {
       entry.paused=paused;
       entry.send({viewerPaused:paused});
     };
-    entry.pc.ontrack=e=>this.emit('track',{track:e.track});
+    const tune=receiver=>{
+      try{
+        if('jitterBufferTarget' in receiver)receiver.jitterBufferTarget=0;
+        else if('playoutDelayHint' in receiver)receiver.playoutDelayHint=0;
+      }catch{}
+    };
+    if(fast)this.addEventListener('peerConnected',()=>{
+      for(const receiver of entry.pc.getReceivers())tune(receiver);
+    });
+    entry.pc.ontrack=e=>{
+      if(fast)tune(e.receiver);
+      this.emit('track',{track:e.track});
+    };
     this.signal=entry.signal;
   }
 }
-window.FrameMedia={Endpoint,Publisher,Viewer,setVideo,matchesVideo,fixed,videoHint,videoLoad,videoProfile,recentLow};
+window.FrameMedia={Endpoint,Publisher,Viewer,setVideo,matchesVideo,fixed,videoHint,videoLoad,videoProfile,adaptVideo,recentLow};
 })();

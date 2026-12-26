@@ -3,6 +3,7 @@
 (()=>{
 'use strict';
 const W=FrameRelayWire,codec=FrameRelayCodec,plan=FrameRelayPlan;
+const R=window.FrameRelayRtp;
 const token=()=>crypto.randomUUID();
 const optionalCodec=name=>['hevc','av1','vp9'].includes(name);
 async function acceptCodec({videoCodec,width,height,fps}){
@@ -53,7 +54,8 @@ class Publisher extends FrameMedia.Publisher {
   constructor({profile,limit=Infinity,directOnly=false}){
     super();
     this.directOnly=directOnly;
-    this.distributed=true;this.profile={...profile};this.limit=limit;this.budget=new W.Budget(limit);
+    this.distributed=true;this.profile={...profile};this.limit=limit;
+    this.budget=new W.Budget(limit,!!R?.supported());
     this.requestedCodec=optionalCodec(profile.videoCodec)?profile.videoCodec:null;
     this.codecFallback='';this.compatibleAfter=0;
     this.parents=new Map();this.edges=new Map();this.blocked=new Set();
@@ -77,9 +79,11 @@ class Publisher extends FrameMedia.Publisher {
   gate(allow){
     this.allowed=!!allow;
     const track=this.capture?.getVideoTracks()[0];
-    const run=!this.closed&&!this.failed&&!!this.allowed&&this.parents.size>0&&track?.enabled;
+    const route=[...this.parents].some(([id,p])=>p===null&&(!this.member(id)?.video||this.member(id).video.ready));
+    const run=!this.closed&&!this.failed&&!!this.allowed&&route&&track?.enabled;
     if(!!run===this.running)return;
     this.generation++;this.running=!!run;this.queued=0;this.queue=Promise.resolve();
+    for(const {publisher:e} of this.connections.values())e.video?.reset();
     this.waitKey=false;this.prev=null;this.encodedRate=null;
     this.history.length=0;this.lowPoint=null;this.inputFps=null;
     if(!run)this.source?.stop();
@@ -97,6 +101,7 @@ class Publisher extends FrameMedia.Publisher {
     // One shared stream for the rest of the broadcast. Invalidate pending
     // signatures before the legacy viewer can be added to a direct route.
     this.compatibleAfter=this.encodedFrames;
+    for(const {publisher:e} of this.connections.values())e.video?.reset();
     this.generation++;this.queued=0;this.queue=Promise.resolve();
     this.waitKey=true;
     try{this.source.useCompatible();}catch{this.fatal();}
@@ -118,13 +123,20 @@ class Publisher extends FrameMedia.Publisher {
     const current=()=>!this.closed&&version===this.generation&&this.running;
     this.queue=this.queue.then(async()=>{
       if(!current())return;
-      const packets=await W.pack(this.identity.privateKey,seq,data,meta);
+      const frame=await W.sign(this.identity.privateKey,seq,data,meta);
+      let packets;
       if(!current()||!this.capture.getVideoTracks()[0]?.enabled)return;
       for(const [id,parent] of this.parents){
         if(parent!==null)continue;
         const entry=this.member(id);
         if(!entry||entry.paused||entry.closed)continue;
         if(extended&&entry.videoCodec!==format)continue;
+        if(entry.video){
+          const sent=entry.video.push(frame,this.budget);
+          this.sentBytes+=sent;entry.sentBytes+=sent;
+          continue;
+        }
+        packets??=W.split(frame);
         for(const packet of packets){
           const sent=W.send(entry,packet,this.budget,this.profile.kbits,()=>this.source.keyframe());
           if(!sent)break;
@@ -140,6 +152,7 @@ class Publisher extends FrameMedia.Publisher {
   }
   create(id,role,transport){
     const e=super.create(id,role,transport);
+    e.canRtp=!!R?.supported();
     e.upload=transport.upload;e.sentBytes=0;e.waitKey=true;
     const dc=e.dc=W.channel(e.pc);
     const ready=()=>{
@@ -153,6 +166,7 @@ class Publisher extends FrameMedia.Publisher {
     wireControl(e,m=>{
       if(m.op==='ready'){
         if(e.receiving)return;
+        e.canRtp=e.canRtp&&m.rtp===1;
         e.videoCodec=request&&m.videoCodec===request?request:null;
         e.receiving=true;ready();return;
       }
@@ -160,10 +174,37 @@ class Publisher extends FrameMedia.Publisher {
     });
     const {kbits,width,height,fps}=this.profile;
     this.message(id,{op:'init',key:this.identity.publicKey,kbits,
+      ...(e.canRtp?{rtp:1}:{}),
       ...(request?{videoCodec:request,width,height,fps}:{})});
     return e;
   }
+  startVideo(id,e){
+    const tag=e.tag=token();
+    this.message(id,{op:'direct',rtp:1,token:tag});
+    const current=()=>!this.closed&&!e.closed&&e.tag===tag&&this.parents.get(id)===null;
+    try{
+      e.video=new R.Link({out:true,kbits:this.profile.kbits,transport:e.transport,
+        active:()=>current()&&this.running&&!e.paused&&this.capture.getVideoTracks()[0]?.enabled,
+        send:data=>{if(!current())return false;this.message(id,{op:'video',token:tag,data});return true;},
+        needKey:()=>this.source.keyframe(),onReady:()=>{if(current()){
+          this.gate(this.allowed);this.source.keyframe();
+        }},
+        onFail:()=>{if(current())this.fallback(id,e);}});
+    }catch{this.fallback(id,e);}
+  }
+  fallback(id,e){
+    e.video?.close();e.video=null;e.tag=null;e.canRtp=false;e.waitKey=true;
+    this.source.onDemandKeys=false;
+    this.message(id,{op:'direct'});this.gate(this.allowed);this.source.keyframe();
+  }
   control(id,e,m){
+    if(m.op==='video'||m.op==='fallback'){
+      if(e.video&&e.tag===m.token){
+        if(m.op==='fallback')this.fallback(id,e);
+        else e.video.signal(m.data);
+      }
+      return;
+    }
     if(m.op==='incompatible'){
       if(e.videoCodec&&m.videoCodec===e.videoCodec&&!e.paused&&!e.waiting&&this.parents.has(id))
         this.useCompatible();
@@ -182,7 +223,10 @@ class Publisher extends FrameMedia.Publisher {
       const parent=this.parents.get(id);
       // The SCTP association can stay open after its video has stalled.
       // Do not interpret a static source or the host's pause as a loss.
-      if(!m.fps&&this.running&&parent&&prev&&this.encodedFrames-prev.frames>=3){
+      if(!m.fps&&this.running&&prev&&this.encodedFrames-prev.frames>=3&&e.video?.ready){
+        if(++e.stalls>=3)this.fallback(id,e);
+        else this.source.keyframe();
+      }else if(!m.fps&&this.running&&parent&&prev&&this.encodedFrames-prev.frames>=3){
         if(++e.stalls>=3){
           this.blocked.add(keyFor(parent,id));this.route();
         }else this.source.keyframe();
@@ -194,7 +238,7 @@ class Publisher extends FrameMedia.Publisher {
     if(m.op==='failed'){
       this.blocked.add(keyFor(edge.from,edge.to));this.route();
     }else if(m.op==='ice'&&edge.count++<256){
-      const data=mediaSignal(m.data);
+      const data=edge.rtp?R.signal(m.data):mediaSignal(m.data);
       if(data)this.message(edge.from===id?edge.to:edge.from,{op:'ice',token:m.token,data});
     }
   }
@@ -224,22 +268,29 @@ class Publisher extends FrameMedia.Publisher {
       for(const id of [from,to])this.message(id,{op:'cut',token:edgeId});
     }
     for(const [id,parent] of old){
-      if(parent===null&&parents.get(id)!==null)this.message(id,{op:'stop'});
+      if(parent===null&&parents.get(id)!==null){
+        const e=this.member(id);
+        if(e){e.video?.close();e.video=null;e.tag=null;}
+        this.message(id,{op:'stop'});
+      }
     }
     // Configure direct recipients before asking them to help someone else.
     for(const [id,parent] of parents){
       if(parent!==null||old.get(id)===null)continue;
       const member=this.member(id);if(!member)continue;
-      member.waitKey=true;member.stalls=0;this.message(id,{op:'direct'});
+      member.waitKey=true;member.stalls=0;
+      if(member.canRtp)this.startVideo(id,member);
+      else this.message(id,{op:'direct'});
     }
     for(const [id,parent] of parents){
       if(parent===null||old.get(id)===parent)continue;
       const member=this.member(id);if(!member)continue;
       member.stalls=0;
       const edgeId=token();
-      this.edges.set(edgeId,{from:parent,to:id,count:0});
-      this.message(id,{op:'edge',token:edgeId,out:false});
-      this.message(parent,{op:'edge',token:edgeId,out:true,
+      const rtp=member.canRtp&&this.member(parent)?.canRtp?1:0;
+      this.edges.set(edgeId,{from:parent,to:id,count:0,rtp});
+      this.message(id,{op:'edge',token:edgeId,out:false,rtp});
+      this.message(parent,{op:'edge',token:edgeId,out:true,rtp,
         ...(this.compatibleAfter?{after:this.compatibleAfter}:{})});
     }
     // A simultaneous join or short pause by a volunteer should not eject
@@ -255,14 +306,16 @@ class Publisher extends FrameMedia.Publisher {
         if(!e.closed&&e.waiting)this.drop(id,'capacity');
       },18000);
     }
+    this.source.onDemandKeys=[...parents.keys()].every(id=>this.member(id)?.canRtp);
     this.gate(this.allowed);
-    if(this.running)this.source.keyframe();
+    if(this.running&&!this.source.onDemandKeys)this.source.keyframe();
     this.emit('routesChanged',{});
   }
   drop(id,reason){
     const e=this.member(id);
     if(!e)return;
     clearTimeout(e.readyTimer);clearTimeout(e.capacityTimer);
+    e.video?.close();
     for(const key of this.blocked)if(JSON.parse(key).includes(id))this.blocked.delete(key);
     super.drop(id,reason);
     this.route();
@@ -295,10 +348,11 @@ class Viewer extends FrameMedia.Viewer {
     super(id,transport);
     this.distributed=true;this.transport=transport;this.host=id;
     this.directOnly=directOnly;
-    this.upload=directOnly?0:budgetOf(upload);this.budget=new W.Budget(this.upload);
+    this.upload=directOnly?0:budgetOf(upload);this.budget=new W.Budget(this.upload,!!R?.supported());
     this.edges=new Map();this.input=null;this.forwardedBytes=0;
     this.frames=0;this.bytes=0;this.last=performance.now();this.keyTime=-Infinity;
     this.rxFrames=0;this.rxBytes=0;this.keyRequests=0;
+    this.timing=window.FrameRelayTiming?new FrameRelayTiming():null;
     this.priority60=priority60;
     this.sink=new codec.Sink({priority60,error:()=>this.drop(id,'lost'),needKey:()=>this.keyframe(),
       incompatible:name=>{
@@ -311,7 +365,9 @@ class Viewer extends FrameMedia.Viewer {
     entry.pc.ondatachannel=({channel:dc})=>{
       if(this.dc||dc.label!=='fr-video-v1'){dc.close();return;}
       this.dc=dc;
-      open(dc,p=>{if(this.input==='host'&&!entry.closed)this.reader?.push(p);},()=>this.drop(id,'lost'));
+      open(dc,p=>{
+        if(this.input==='host'&&!this.video&&!entry.closed&&!entry.paused&&!this.holding)this.reader?.push(p);
+      },()=>this.drop(id,'lost'));
       dc.onopen=()=>this.ready();
       this.ready();
     };
@@ -329,7 +385,7 @@ class Viewer extends FrameMedia.Viewer {
   send(mesh){if(!this.entry.closed)this.entry.send({mesh});}
   ready(){
     if(this.readySent||!this.reader||this.dc?.readyState!=='open')return;
-    this.readySent=true;this.send({op:'ready',...(this.videoCodec?{videoCodec:this.videoCodec}:{})});
+    this.readySent=true;this.send({op:'ready',...(this.canRtp?{rtp:1}:{}),...(this.videoCodec?{videoCodec:this.videoCodec}:{})});
   }
   report(){
     if(!this.readySent||this.entry.paused)return;
@@ -354,17 +410,20 @@ class Viewer extends FrameMedia.Viewer {
     clearTimeout(this.keyTimer);this.keyTimer=null;
   }
   reset(){
-    this.cancelKey();this.reader?.reset();this.sink.reset();
+    for(const link of this.edges.values())link.video?.reset();
+    this.cancelKey();this.reader?.reset();this.timing?.reset();this.sink.reset();
     this.last=performance.now();this.frames=this.bytes=0;
   }
   videoCounters(){
     return {generation:this.reader?.generation,frames:this.rxFrames,bytes:this.rxBytes,
+      payloadBytes:this.reader?.payloadBytes??0,expired:this.reader?.expired??0,
       discarded:this.reader?.discarded??0,...this.reader?.drops,decoded:this.sink.decoded,overloads:this.sink.overloads,
       requests:this.keyRequests};
   }
-  change(input){
+  change(input,request=true){
+    this.video?.close();this.video=null;this.tag=null;
     clearTimeout(this.startup);this.input=input;this.reset();this.info();
-    if(input==='host'){this.keyframe();this.armStartup();}
+    if(input==='host'){if(request)this.keyframe();this.armStartup();}
   }
   set held(value){
     if(!!value===!!this.holding)return;
@@ -381,7 +440,7 @@ class Viewer extends FrameMedia.Viewer {
     },14000);
   }
   info(){
-    const n=[...this.edges.values()].filter(e=>e.out&&e.dc?.readyState==='open').length;
+    const n=[...this.edges.values()].filter(e=>e.out&&(e.video?.ready||e.dc?.readyState==='open')).length;
     this.emit('route',{direct:this.input==='host',receiving:!!this.input,children:n,help:this.upload});
   }
   stopHelping(){
@@ -391,42 +450,74 @@ class Viewer extends FrameMedia.Viewer {
     this.send({op:'decline'});this.info();
   }
   forward(packet){
-    if(!this.upload||this.input!=='host'||this.entry.paused)return;
+    if(!this.upload||this.input!=='host'||this.entry.paused||this.holding||this.entry.closed)return;
     for(const link of this.edges.values()){
-      if(!link.out)continue;
+      if(!link.out||link.video)continue;
       // A relay can still be receiving old fragments on its ordered input
       // when a new viewer joins. Each fragment starts with its frame number.
       if(link.after&&new DataView(packet).getUint32(0)<=link.after)continue;
       this.forwardedBytes+=W.send(link,packet,this.budget,this.kbits,()=>this.keyframe());
     }
   }
+  forwardFrame(frame,seq,rtp){
+    if(!this.upload||this.input!=='host'||this.entry.paused||this.holding||this.entry.closed)return;
+    let packets;
+    for(const link of this.edges.values()){
+      if(!link.out||seq<=link.after)continue;
+      if(link.video)this.forwardedBytes+=link.video.push(frame,this.budget);
+      else if(rtp){
+        packets??=W.split(frame);
+        for(const packet of packets)this.forwardedBytes+=W.send(link,packet,this.budget,this.kbits,()=>this.keyframe());
+      }
+    }
+  }
   async init(m){
     if(this.initialized||![2700,4300,6800,14000,22000].includes(m.kbits))throw Error('Invalid stream');
     this.initialized=true;this.kbits=m.kbits;
+    this.canRtp=m.rtp===1&&!!R?.supported();
     const key=await W.importKey(m.key);
     if(!this.entry.closed&&optionalCodec(m.videoCodec))this.videoCodec=await acceptCodec(m);
     if(this.entry.closed)return;
-    this.reader=new W.Reader(key,(data,meta)=>{
+    this.reader=new W.Reader(key,(data,meta,seq,assembledAt)=>{
       if(this.entry.closed||this.entry.paused||this.holding||!this.input)return false;
+      this.timing?.frame(seq,meta.ts,assembledAt,meta.codec,meta.width,meta.height);
       this.rxFrames++;this.rxBytes+=data.length;
       if(!this.sink.push(data,meta))return false;
       if(meta.key)this.cancelKey();
       this.frames++;this.bytes+=data.length;
       clearTimeout(this.startup);
       return true;
-    },()=>this.keyframe(),packet=>this.forward(packet));
+    },()=>this.keyframe(),packet=>this.forward(packet),(...args)=>this.forwardFrame(...args));
     this.ready();
   }
   control(m){
     if(m.op==='init'){this.init(m).catch(()=>this.drop(this.host,'lost'));return;}
     if(!this.readySent)return;
     if(m.op==='capacity'){this.waiting=!!m.waiting;this.emit('waiting',{waiting:this.waiting});return;}
-    if(m.op==='direct'){this.change('host');return;}
+    if(m.op==='direct'){
+      const rtp=this.canRtp&&m.rtp===1&&typeof m.token==='string'&&/^[0-9a-f-]{36}$/.test(m.token);
+      this.change('host',!rtp);
+      if(rtp){
+        const tag=this.tag=m.token;
+        const live=()=>!this.entry.closed&&this.input==='host'&&this.tag===tag;
+        const fallback=()=>{if(live())this.send({op:'fallback',token:tag});};
+        try{
+          this.video=new R.Link({transport:this.transport,out:false,kbits:this.kbits,
+            send:data=>{if(!live())return false;this.send({op:'video',token:tag,data});return true;},
+            onFail:fallback,onReady:()=>{if(live())this.armStartup();},
+            receive:frame=>{if(live()&&!this.entry.paused&&!this.holding)this.reader?.whole(frame);}});
+        }catch{fallback();}
+      }
+      return;
+    }
+    if(m.op==='video'){if(this.tag===m.token)this.video?.signal(m.data);return;}
     if(m.op==='stop'){if(this.input==='host')this.change(null);return;}
     const id=m.token;
     if(typeof id!=='string'||!/^[0-9a-f-]{36}$/.test(id))return;
     if(m.op==='cut'){this.cut(id);return;}
     if(m.op==='ice'){
+      const edge=this.edges.get(id);
+      if(edge?.video){edge.video.signal(m.data);return;}
       const data=mediaSignal(m.data);
       if(data)this.edges.get(id)?.entry.signal(data);
       return;
@@ -437,7 +528,20 @@ class Viewer extends FrameMedia.Viewer {
       this.send({op:'failed',token:id});return;
     }
     const after=m.out&&Number.isInteger(m.after)&&m.after>0&&m.after<=0xffffffff?m.after:0;
-    this.attach(id,m.out,after).catch(()=>this.failed(id));
+    if(m.rtp===1&&this.canRtp){
+      const link={out:m.out,after};
+      this.edges.set(id,link);
+      if(!link.out)this.change(id);
+      const current=()=>this.edges.get(id)===link&&!this.entry.closed;
+      try{
+        link.video=new R.Link({transport:this.transport,out:link.out,kbits:this.kbits,
+          active:()=>current()&&this.upload&&this.input==='host'&&!this.entry.paused&&!this.holding,
+          send:data=>{if(!current())return false;this.send({op:'ice',token:id,data});return true;},
+          onReady:()=>{if(current()){if(!link.out)this.armStartup();else this.keyframe();this.info();}},
+          onFail:()=>this.failed(id),needKey:()=>this.keyframe(),
+          receive:frame=>{if(current()&&this.input===id&&!this.entry.paused&&!this.holding)this.reader?.whole(frame);}});
+      }catch{this.failed(id);}
+    }else this.attach(id,m.out,after).catch(()=>this.failed(id));
   }
   async attach(id,out,after){
     const link={out,endpoint:new FrameMedia.Endpoint(),waitKey:true,after};
@@ -454,7 +558,7 @@ class Viewer extends FrameMedia.Viewer {
       if(dc.label!=='fr-video-v1'||link.dc||this.edges.get(id)!==link){dc.close();return;}
       link.dc=dc;
       open(dc,packet=>{
-        if(!link.out&&this.input===id&&!this.entry.closed)this.reader?.push(packet);
+        if(!link.out&&this.input===id&&!this.entry.closed&&!this.entry.paused&&!this.holding)this.reader?.push(packet);
       },()=>this.failed(id));
       const start=()=>{
         if(this.edges.get(id)!==link)return;
@@ -479,12 +583,13 @@ class Viewer extends FrameMedia.Viewer {
   cut(id){
     const link=this.edges.get(id);if(!link)return;
     this.edges.delete(id);clearTimeout(link.timer);
-    link.endpoint.disconnect();
+    link.video?.close();link.endpoint?.disconnect();
     if(this.input===id)this.change(null);else this.info();
   }
   drop(id,reason){
     if(!this.connections.has(id))return;
     this.cancelKey();clearInterval(this.reportTimer);clearTimeout(this.startup);
+    this.video?.close();this.video=null;
     for(const key of this.edges.keys())this.cut(key);
     this.reader?.reset();this.sink?.close();
     super.drop(id,reason);

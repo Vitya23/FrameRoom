@@ -166,6 +166,12 @@ internal static class CaptureHost {
         public volatile int actual=-1;
     }
     static readonly Dictionary<string,Settings> live=new Dictionary<string,Settings>();
+#if DESKTOP
+    internal static bool Offered(string id){
+        Item item;
+        lock(offers)return offers.TryGetValue(id,out item)&&item.expires>clock.ElapsedMilliseconds;
+    }
+#endif
     static readonly Semaphore previews=new Semaphore(2,2);
     static byte[] Json(object value){return Encoding.UTF8.GetBytes(new JavaScriptSerializer().Serialize(value));}
     static byte[] List(string mode){
@@ -256,10 +262,11 @@ internal static class CaptureHost {
         uint build=ProcessAudio.WindowsBuild();
         return build>=19045&&build<20348;
     }
-    static void Send(Socket socket,NetworkStream stream,Item item,int preset,bool requestedBorder,bool restoring,Func<bool> alive){
+    static void Send(Socket socket,NetworkStream stream,Item item,int preset,bool requestedBorder,bool restoring,Func<bool> alive,
+                     Func<IntPtr,int,int,bool,bool> shared){
         var settings=new Settings{preset=preset,border=requestedBorder};
         lock(offers){
-            if(live.Count>=2||live.ContainsKey(item.key)||!offers.Remove(item.key))return;
+            if(live.Count>=2||live.ContainsKey(item.key)||item.expires<=clock.ElapsedMilliseconds||!offers.Remove(item.key))return;
             live[item.key]=settings;
         }
         try {
@@ -284,6 +291,9 @@ internal static class CaptureHost {
                         stream.Write(headers,0,headers.Length);
                         first=false;
                     }
+                    // In the desktop shell the authenticated request remains the
+                    // lifetime/consent check. Only the pixels take a shorter path.
+                    if(shared!=null)return shared(pixels,w,h,border)?1:0;
                     int count=w*h*3/2;
                     if(buffer==null||buffer.Length!=count+4)buffer=new byte[count+4];
                     buffer[0]=(byte)w;buffer[1]=(byte)(w>>8);
@@ -314,6 +324,14 @@ internal static class CaptureHost {
         var old=SetThreadDpiAwarenessContext(new IntPtr(-4));
         try{
             if(path=="video-list"&&(key=="window"||key=="monitor"))return List(key);
+            Func<IntPtr,int,int,bool,bool> shared=null;
+#if DESKTOP
+            if(path=="video-stream"&&key.EndsWith(".shared",StringComparison.Ordinal)){
+                key=key.Substring(0,key.Length-7);
+                shared=CaptureBridge.Writer(key.Split('.')[0]);
+                if(shared==null)return null;
+            }
+#endif
             var fields=key.Split('.');
             bool restoring=path=="video-stream"&&fields.Length==4&&fields[3]=="resume";
             int value=0;
@@ -345,7 +363,7 @@ internal static class CaptureHost {
             Item item;
             lock(offers)if(!offers.TryGetValue(fields[0],out item)||item.expires<=clock.ElapsedMilliseconds)return null;
             if(path=="video-still")return Still(item);
-            if(path=="video-stream")Send(socket,stream,item,value,fields.Length<3||fields[2]=="on",restoring,alive);
+            if(path=="video-stream")Send(socket,stream,item,value,fields.Length<3||fields[2]=="on",restoring,alive,shared);
             return null;
         }finally{if(old!=IntPtr.Zero)SetThreadDpiAwarenessContext(old);}
     }

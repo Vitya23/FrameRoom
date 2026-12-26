@@ -42,7 +42,7 @@ using System.Reflection;
         "/out:$exe","/resource:$key,public.xml",'/resource:app/index.html,index.html',
         '/resource:app/player.html,player.html','/resource:app/help.txt,help.txt')
     foreach ($file in 'icon.svg','panel.css','gallery.css','gallery.js','tabs.js','frames.js','mixer.css','mixer.js','pcm.js','lumo.css','desk.css','desk.js','panel.js','watch.js','watch.css','circle.js',
-        'security.js','security.css','room-media.js','hevc.js','relay-codec.js','relay-plan.js','relay-wire.js','relay-media.js','relay-settings.js',
+        'security.js','security.css','room-media.js','hevc.js','relay-codec.js','relay-plan.js','relay-wire.js','relay-timing.js','relay-rtp.js','relay-media.js','relay-settings.js',
         'updates.js','updates.css','vdoninja-sdk.js','LICENSE-vdoninja.txt') {
         $opts += "/resource:app/stream/$file,stream/$file"
     }

@@ -16,6 +16,8 @@
   <script defer src="stream/relay-codec.js"></script>
   <script defer src="stream/relay-plan.js"></script>
   <script defer src="stream/relay-wire.js"></script>
+  <script defer src="stream/relay-timing.js"></script>
+  <script defer src="stream/relay-rtp.js"></script>
   <script defer src="stream/relay-media.js"></script>
   <script defer src="stream/relay-settings.js"></script>
   <script defer src="stream/security.js"></script>
@@ -638,11 +640,21 @@
       </div>
     </div>
     <p class="notice" id="captureHint"></p>
+    <button type="button" id="tryGames" hidden>
+      <svg aria-hidden="true"><use href="#luGamepad2"/></svg>
+      <span><b>Новый режим «Игры»</b><small>Цель — 2K при 60 FPS с минимальной задержкой</small></span>
+      <strong>Выбрать</strong>
+    </button>
     <div class="sourcePrefs">
       <label>Качество <select id="quickQuality" aria-label="Качество">
+        <option value="games">Игры · 2K 60 FPS</option>
+        <option id="quickFixed" value="games-fixed">Игры · 2K 60 FPS · фикс.</option>
+        <option value="movies">Фильмы · 2K 30 FPS</option>
+        <optgroup label="Вручную">
         <option value="720-30">720p · 30 FPS</option><option value="720-60">720p · 60 FPS</option>
         <option value="1080-30">1080p · 30 FPS</option><option value="1080-60">1080p · 60 FPS</option>
         <option value="1440-30">1440p · 30 FPS</option><option value="1440-60">1440p · 60 FPS</option>
+        </optgroup>
       </select></label>
       <button class="ib" id="qualityBtn" title="Подробные настройки"><svg class="icon" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24"><use href="#luSettings2"/></svg></button>
       <div class="grow"></div>
@@ -780,7 +792,26 @@
   <div class="sheet-content scroll">
     <div id="soundSlot"></div>
       <fieldset id="options">
-        <legend>Качество видео</legend>
+        <legend>Режим показа</legend>
+        <div class="switch" id="videoModes" role="radiogroup" aria-label="Режим показа" aria-describedby="modeSummary">
+          <label><input type="radio" name="videoMode" value="games" checked>
+            <span><svg aria-hidden="true"><use href="#luGamepad2"/></svg>Игры<small>2K · 60 FPS</small></span>
+          </label>
+          <label><input type="radio" name="videoMode" value="movies">
+            <span><svg aria-hidden="true"><use href="#luFilm"/></svg>Фильмы<small>2K · 30 FPS</small></span>
+          </label>
+          <label><input type="radio" name="videoMode" value="manual">
+            <span><svg aria-hidden="true"><use href="#luSettings2"/></svg>Вручную<small id="manualSummary">1080p · 60 FPS</small></span>
+          </label>
+        </div>
+        <p id="modeSummary" aria-live="polite"></p>
+        <label class="border-setting" id="fixedGameBox" hidden>
+          <svg aria-hidden="true"><use href="#bolt"/></svg>
+          <span><b>Фиксировать 2K</b><small id="fixedGameHint">Прямой поток с целью 22 Мбит/с без автоснижения. На каждого зрителя нужно от 26 Мбит/с отдачи. При нехватке скорости возможны рывки.</small></span>
+          <input type="checkbox" id="fixedGame" role="switch" aria-label="Фиксировать 2K" aria-describedby="fixedGameHint">
+        </label>
+        <div id="manualVideo" hidden>
+        <h3>Разрешение</h3>
         <div class="switch quality">
           <label><input type="radio" name="height" value="720"><span>HD<small>720p</small></span></label>
           <label><input type="radio" name="height" value="1080" checked><span>Full HD<small>1080p</small></span></label>
@@ -830,6 +861,7 @@
           </select>
         </div>
         <p id="rateHint" hidden></p>
+        </div>
         <div class="video-budget" id="standardVideoBudget">
           <label for="videoBudget">Общая отдача видео</label>
           <select id="videoBudget" aria-describedby="budgetHint">
@@ -873,7 +905,7 @@
           <p id="relayHostHint">Автокачество для отдельных зрителей отключено. На каждое прямое соединение нужен полный битрейт с запасом 15%. Число мест зависит от отдачи. При скрытом IP соединение только через TURN.</p>
         </div>
         <p id="relayCastState" role="status" hidden></p>
-        <label class="low" title="Работает со следующего запуска показа"><svg><use href="#bolt"/></svg>Минимальная задержка<input type="checkbox" id="fast" checked role="switch"></label>
+        <label id="fastBox" class="low" title="Работает со следующего запуска показа"><svg><use href="#bolt"/></svg>Минимальная задержка<input type="checkbox" id="fast" checked role="switch"></label>
       </fieldset>
     <label class="border-setting">
         <svg aria-hidden="true"><use href="#luMonitor"/></svg>

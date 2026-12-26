@@ -39,6 +39,7 @@ struct Graphics {
     com_ptr<ID3D11Buffer> sizes,output,readback;
     com_ptr<ID3D11UnorderedAccessView> target;
     UINT srcW=0,srcH=0,w=0,h=0;
+    DXGI_FORMAT srcFormat=DXGI_FORMAT_UNKNOWN;
     Direct3D11::IDirect3DDevice graphics{nullptr};
 
     explicit Graphics(IDXGIAdapter* adapter=nullptr) {
@@ -90,15 +91,18 @@ struct Graphics {
         src->GetDesc(&desc);
 
         if(size.Width<4||size.Height<2||size.Width>int(desc.Width)||size.Height>int(desc.Height))return true;
-        if(srcW!=desc.Width||srcH!=desc.Height) {
+        // Sample an eligible capture surface directly. At 1440p60 this avoids
+        // an extra 885 MB/s BGRA copy. Never hold the view past ReleaseFrame.
+        com_ptr<ID3D11ShaderResourceView> direct;
+        if((desc.BindFlags&D3D11_BIND_SHADER_RESOURCE)&&desc.SampleDesc.Count==1)
+            device->CreateShaderResourceView(src.get(),nullptr,direct.put());
+        if(!direct&&(srcW!=desc.Width||srcH!=desc.Height||srcFormat!=desc.Format)) {
             texture=nullptr;view=nullptr;
-            srcW=desc.Width;srcH=desc.Height;
+            srcW=desc.Width;srcH=desc.Height;srcFormat=desc.Format;
             desc.BindFlags=D3D11_BIND_SHADER_RESOURCE;
             desc.MiscFlags=0;desc.CPUAccessFlags=0;desc.Usage=D3D11_USAGE_DEFAULT;
             check_hresult(device->CreateTexture2D(&desc,nullptr,texture.put()));
             check_hresult(device->CreateShaderResourceView(texture.get(),nullptr,view.put()));
-            auto srv=view.get();
-            ctx->CSSetShaderResources(0,1,&srv);
         }
         if(rotation==DXGI_MODE_ROTATION_ROTATE90||rotation==DXGI_MODE_ROTATION_ROTATE270)std::swap(size.Width,size.Height);
         double factor=std::min({1.,double(width)/size.Width,double(height)/size.Height});
@@ -107,10 +111,14 @@ struct Graphics {
         if(w!=dw||h!=dh)allocate(dw,dh);
         bool rotated=rotation>DXGI_MODE_ROTATION_IDENTITY;
         struct { UINT w,h;float x,y; UINT rotation,pad[3]; } data{w,h,
-            rotated?1.f/w:float(size.Width)/srcW/w,rotated?1.f/h:float(size.Height)/srcH/h,UINT(rotation),{}};
+            rotated?1.f/w:float(size.Width)/desc.Width/w,rotated?1.f/h:float(size.Height)/desc.Height/h,UINT(rotation),{}};
         ctx->UpdateSubresource(sizes.get(),0,nullptr,&data,0,0);
-        ctx->CopyResource(texture.get(),src.get());
+        if(!direct)ctx->CopyResource(texture.get(),src.get());
+        auto srv=direct?direct.get():view.get();
+        ctx->CSSetShaderResources(0,1,&srv);
         ctx->Dispatch((w+31)/32,(h+15)/16,1);
+        srv=nullptr;
+        ctx->CSSetShaderResources(0,1,&srv);
         ctx->CopyResource(readback.get(),output.get());
         D3D11_MAPPED_SUBRESOURCE map{};
         check_hresult(ctx->Map(readback.get(),0,D3D11_MAP_READ,0,&map));
@@ -181,6 +189,7 @@ struct PrintSurface {
         desc.Width=w;desc.Height=h;
         desc.MipLevels=desc.ArraySize=desc.SampleDesc.Count=1;
         desc.Format=DXGI_FORMAT_B8G8R8A8_UNORM;
+        desc.BindFlags=D3D11_BIND_SHADER_RESOURCE;
         check_hresult(gpu.device->CreateTexture2D(&desc,nullptr,upload.put()));
     }
 };

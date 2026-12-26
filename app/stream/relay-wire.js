@@ -14,7 +14,7 @@ function importKey(bytes){
   if(!Array.isArray(bytes)||bytes.length!==65||bytes.some(v=>!Number.isInteger(v)||v<0||v>255))throw Error('Invalid stream identity');
   return crypto.subtle.importKey('raw',new Uint8Array(bytes),algorithm,false,['verify']);
 }
-async function pack(privateKey,seq,data,meta){
+async function sign(privateKey,seq,data,meta){
   const codec=codecs.indexOf(meta.codec);
   if(codec<0||!data.length||data.length+header+sigSize>max)throw Error('Unsupported relay frame');
   const frame=new Uint8Array(header+data.length+sigSize),view=new DataView(frame.buffer);
@@ -24,6 +24,11 @@ async function pack(privateKey,seq,data,meta){
   frame.set(data,header);
   const signed=await crypto.subtle.sign(signature,privateKey,frame.subarray(0,-sigSize));
   frame.set(new Uint8Array(signed),frame.length-sigSize);
+  return frame;
+}
+async function pack(...args){return split(await sign(...args));}
+function split(frame){
+  const seq=new DataView(frame.buffer,frame.byteOffset).getUint32(0);
   const packets=[];
   for(let pos=0;pos<frame.length;pos+=fragment){
     const chunk=frame.subarray(pos,pos+fragment);
@@ -36,9 +41,12 @@ async function pack(privateKey,seq,data,meta){
 // Bound payload rate for the whole machine. Admit a complete frame at once,
 // allowing short keyframe bursts but never holding media in a JS send queue.
 class Budget {
-  constructor(mbps){
+  constructor(mbps,rtp=false){
     this.rate=mbps*125000;
-    this.burst=this.rate*.35;this.available=this.burst;this.last=performance.now();
+    // The first 1440p IDR can exceed 1.5 MiB. A 350 ms bucket at 26
+    // Mbps then rejects its very next delta and forces another IDR.
+    // Reserve burst credit only. This is not a queue or a rate increase.
+    this.burst=this.rate*(rtp ? .65 : .35);this.available=this.burst;this.last=performance.now();
   }
   take(size){
     if(this.rate===Infinity)return true;
@@ -90,13 +98,15 @@ function send(link,packet,budget,kbits,needKey){
   catch{link.accept=0;link.waitKey=true;link.requested=performance.now();needKey();return 0;}
 }
 class Reader {
-  constructor(publicKey,deliver,needKey,forward){
+  constructor(publicKey,deliver,needKey,forward,forwardFrame){
     this.publicKey=publicKey;this.deliver=deliver;this.needKey=needKey;this.forward=forward;
+    this.forwardFrame=forwardFrame;
     this.seq=0;this.generation=0;this.reset();
   }
   reset(){
     this.generation++;this.partial=null;this.ready=false;
     this.pending=0;this.pendingBytes=0;this.queue=Promise.resolve();
+    this.payloadBytes=0;this.expired=0;
     this.discarded=0;
     this.drops={incomplete:0,full:0,gap:0,waiting:0,invalid:0};
   }
@@ -116,6 +126,8 @@ class Reader {
     const h=new DataView(packet),seq=h.getUint32(0),pos=h.getUint32(4),size=h.getUint32(8);
     if(!seq||size>max||size<=header+sigSize||pos>=size||
         packet.byteLength!==prefix+Math.min(fragment,size-pos))return;
+    // Count the incoming payload before assembly and verification.
+    this.payloadBytes+=packet.byteLength-prefix;
     if(pos===0){
       if(seq<=this.seq)return;
       if(h.getUint32(prefix)!==seq||h.getUint8(prefix+4)>1)return;
@@ -130,13 +142,30 @@ class Reader {
     if(!part||part.seq!==seq||size!==part.frame.length||pos<part.at)return;
     // Ordered delivery means skipped bytes cannot arrive later. Duplicates
     // behind the cursor are harmless and must not cause a request.
-    if(pos>part.at||performance.now()-part.start>550){this.partial=null;this.discard('incomplete');return;}
+    const assembledAt=performance.now();
+    if(pos>part.at||assembledAt-part.start>550){
+      if(pos===part.at)this.expired++;
+      this.partial=null;this.discard('incomplete');return;
+    }
     // Start the second hop before decoding. Only the signed origin channel
     // may have outgoing children and all recipients verify independently.
     this.forward(packet);
     part.frame.set(new Uint8Array(packet,prefix),pos);part.at+=packet.byteLength-prefix;
     if(part.at!==size)return;
     this.partial=null;
+    this.complete(part.frame,seq,assembledAt);
+  }
+  // RTP has already reassembled the frame and performed packet repair.
+  // It must still pass exactly the same signature and sequence checks.
+  whole(frame){
+    if(!(frame instanceof Uint8Array)||frame.length<=header+sigSize||frame.length>max||frame[4]>1)return;
+    const seq=new DataView(frame.buffer,frame.byteOffset).getUint32(0);
+    if(seq<=this.seq)return;
+    this.payloadBytes+=frame.length;
+    this.complete(frame,seq,performance.now(),true);
+  }
+  complete(frame,seq,assembledAt,rtp=false){
+    const part={frame},size=frame.byteLength;
     // After losing a reference, don't spend verification slots on deltas
     // that cannot be decoded. A pending IDR may still restore the chain.
     const key=part.frame[4]===1;
@@ -152,19 +181,20 @@ class Reader {
     this.pending++;this.pendingBytes+=size;
     this.queue=this.queue.then(async()=>{
       if(this.generation!==version||seq<=this.seq)return;
-      const view=new DataView(part.frame.buffer);
+      const view=new DataView(frame.buffer,frame.byteOffset,frame.byteLength);
       if(!key&&(!this.ready||seq!==this.seq+1)){this.miss(this.ready?'gap':'waiting');return;}
       const valid=await checked;
       if(this.generation!==version)return;
       if(!valid){this.miss('invalid');return;}
       this.seq=seq;
+      this.forwardFrame?.(frame,seq,rtp);
       this.ready=this.deliver(part.frame.subarray(header,-sigSize),{
         key,codec:codecs[view.getUint8(5)],width:view.getUint16(6),height:view.getUint16(8),ts:view.getFloat64(12)
-      });
+      },seq,assembledAt);
     }).catch(()=>{if(this.generation===version)this.miss('invalid');}).finally(()=>{
       if(this.generation===version){this.pending--;this.pendingBytes-=size;}
     });
   }
 }
-window.FrameRelayWire={identity,importKey,pack,Budget,channel,send,Reader};
+window.FrameRelayWire={identity,importKey,sign,split,pack,Budget,channel,send,Reader};
 })();

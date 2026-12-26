@@ -95,6 +95,8 @@ async function checkFrames(){
   await r.submit(await frame(7));
   const expired=await frame(8);
   await r.submit([expired[0]]);now+=600;await r.submit(expired.slice(1));
+  assert.equal(r.reader.expired,1,'whole assembly deadline should distinguish slow from missing data');
+  assert(r.reader.payloadBytes>r.delivered.reduce((sum,x)=>sum+x.payload.length,0));
   assert.deepEqual(r.times(),[1,3,4,7]);
 
   const intact=await frame(9),changed=intact.map(p=>p.slice(0));
@@ -166,6 +168,12 @@ async function checkBudget(host){
   assert.equal(raw.take(12500),true);
   assert.equal(raw.take(1),false);
   assert.equal(new Budget(0).take(1),false);
+  const fast=new Budget(26,true);
+  assert(fast.take(1622505));
+  assert(fast.take(48000));
+  assert(!fast.take(1622505));
+  now+=640;
+  assert(fast.take(1622505));
   const key=await pack(host.privateKey,1,new Uint8Array(120000),meta(1,true));
   const delta=await pack(host.privateKey,2,data,meta(2,false));
   const link=()=>({waitKey:true,dc:{readyState:'open',bufferedAmount:0,sent:[],

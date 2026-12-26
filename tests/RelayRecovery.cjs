@@ -105,22 +105,22 @@ async function checkPublisher(identity){
     // Pause while packing is in flight, start a fresh generation and then
     // allow the old one to finish. No pre-pause payload may escape.
     const {host,sent,fill,frame}=publisher(identity);
-    const pack=W.pack;
+    const sign=W.sign;
     let release,started=false;
     const blocked=new Promise(resolve=>{release=resolve;});
-    W.pack=async(...args)=>{started=true;await blocked;return pack(...args);};
+    W.sign=async(...args)=>{started=true;await blocked;return sign(...args);};
     try{
       fill();frame(4,true);
       const stale=host.queue;
       await Promise.resolve();assert(started);
       host.gate(false);assert.equal(host.queued,0);
       frame(5);assert.equal(host.queued,0);
-      W.pack=pack;host.gate(true);
+      W.sign=sign;host.gate(true);
       frame(5,true);frame(6);await host.queue;
       release();await stale;
       assert.deepEqual(sent,[5,6]);
       assert.equal(host.queued,0);assert(host.running);
-    }finally{W.pack=pack;release();}
+    }finally{W.sign=sign;release();}
   }
 }
 FrameRelayCodec.Sink=class {

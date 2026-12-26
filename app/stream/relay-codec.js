@@ -143,8 +143,11 @@ class Source {
       s.timer=0;
       if(s!==this.session)return;
       if(!clean(s.track)){this.clear(s);return;}
-      if(performance.now()-s.keyAt<280){
-        s.timer=setTimeout(request,Math.max(5,285-(performance.now()-s.keyAt)));return;
+      // Coalesce recovery requests across all branches while a large
+      // refresh is still being sent. Small frames keep fast recovery.
+      const cooldown=this.onDemandKeys?Math.min(900,Math.max(280,(s.refreshBytes||0)*10/s.kbits)):280;
+      if(performance.now()-s.keyAt<cooldown){
+        s.timer=setTimeout(request,Math.max(5,cooldown+5-(performance.now()-s.keyAt)));return;
       }
       s.force=true;
       s.timer=setTimeout(()=>{
@@ -177,6 +180,7 @@ class Source {
               !(data[0]===0&&data[1]===0&&(data[2]===1||data[2]===0&&data[3]===1))){
             fail(Error('HEVC Annex B unavailable'));return;
           }
+          if(chunk.type==='key')s.refreshBytes=data.length;
           this.output(data,{codec,width,height,key:chunk.type==='key',ts:chunk.timestamp});
         }catch(e){this.fail(s,e);}
       }
@@ -224,7 +228,10 @@ class Source {
       }
       s.pending=s.codec.encodeQueueSize>=2;
       if(s.pending)return;
-      const keyFrame=s.force||now-s.keyAt>=2000;
+      // With RTP every consumer explicitly reports missing dependencies.
+      // Periodic multi-megabyte IDRs otherwise stall even an uncongested
+      // 60 Hz path. Keep the old refresh cadence for legacy data channels.
+      const keyFrame=s.force||(!this.onDemandKeys&&now-s.keyAt>=2000);
       // An unmuted track may restart its clock. Preserve the spacing as well
       // as increasing timestamps for the remainder of this capture.
       if(s.nextStamp===-Infinity)s.shift=Math.max(0,s.last+1-frame.timestamp);

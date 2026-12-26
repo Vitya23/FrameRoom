@@ -78,13 +78,13 @@ async function run(){
   {
     const host=await room(),first=member(host,'first',100);
     first.ready('hevc');await Promise.resolve();
-    const pack=W.pack;
+    const sign=W.sign;
     let release;
     const blocked=new Promise(resolve=>{release=resolve;});
-    W.pack=async(...args)=>{await blocked;return pack(...args);};
+    W.sign=async(...args)=>{await blocked;return sign(...args);};
     key(host,'hevc');await Promise.resolve();
     const stale=host.queue;
-    W.pack=pack;
+    W.sign=sign;
     const legacy=member(host,'legacy');
     legacy.ready();legacy.ready('hevc');await Promise.resolve();
     assert.equal(host.codecFallback,'viewer');

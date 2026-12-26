@@ -28,7 +28,45 @@
   let sdk=null,media=null,timer,idle,fail,paused=false,playing=false,low=false;
   let meter=null,recovering=false,routePending=false;
   const resolution=$('resolution'),fps=$('watchFps');
+  // This diagnostic stays in memory. Only a click copies a numeric summary,
+  // with relative times and no IDs, addresses, frame contents or room names.
+  let copiedTimer;
+  const copyHint=document.createElement('span');
+  copyHint.id='copyHint';copyHint.setAttribute('role','status');resolution.after(copyHint);
+  function enableCopy(on){
+    if(on){
+      resolution.setAttribute('role','button');resolution.tabIndex=0;
+      resolution.setAttribute('aria-label','Скопировать статистику за 30 секунд');
+    }else{
+      for(const k of ['role','tabindex','aria-label'])resolution.removeAttribute(k);
+      clearTimeout(copiedTimer);copyHint.textContent='';
+    }
+  }
+  resolution.onkeydown=e=>{
+    if(['Enter',' '].includes(e.key)&&!e.repeat){e.preventDefault();resolution.click();}
+  };
+  resolution.onclick=async()=>{
+    const session=sdk,h=meter?.history;
+    if(!session?.distributed||!h?.length||!measuring())return;
+    const rows=['FrameRoom · '+v.videoWidth+'×'+v.videoHeight+' · '+FrameRelayCodec.label(session.sink?.codec)+
+      ' · цель '+number(session.kbits/1000,1)+' Мбит/с',
+      'с от конца | FPS метки/приём/декодер/экран/на отрисовку | Мбит/с фрагменты/видео | изменение задержки, мс | возраст кадра, мс | пропуски номеров/неполные/из них по времени/ожидание ключа/очередь/ошибки проверки/перегрузка декодера/пропуски плеера'];
+    for(const s of h){
+      const t=s.timing;
+      rows.push([number((s.at-h.at(-1).at)/1000,1),
+        [t?.sourceFps,s.received,s.decoded,s.compositor?0:s.fps,s.submitted].map(n=>number(n)).join('/'),
+        number(s.incoming,2)+'/'+number(s.mbps,2),number(t?.driftMs),number(t?.ageMs),
+        [t?.skipped,s.incomplete,s.expired,s.waiting,s.full,s.invalid,s.overloads,s.drops].map(n=>number(n)).join('/')].join(' | '));
+    }
+    let ok=false;
+    try{await navigator.clipboard.writeText(rows.join('\n'));ok=true;}catch{}
+    if(sdk!==session||!measuring())return;
+    copyHint.textContent=ok?'Статистика скопирована':'Не удалось скопировать';
+    clearTimeout(copiedTimer);copiedTimer=setTimeout(()=>{copyHint.textContent='';},2200);
+  };
   function resetMeter(){
+    if(meter?.callback!=null)v.cancelVideoFrameCallback?.(meter.callback);
+    enableCopy(false);
     meter=null;fps.textContent='';resolution.removeAttribute('title');
   }
   const measuring=()=>sdk&&playing&&!paused&&!stopped&&!recovering&&!routePending&&!sdk.waiting&&!v.paused&&v.videoWidth;
@@ -37,34 +75,53 @@
   // counters here so the entire row covers the same interval as the player.
   function relayTitle(state,session,screenRate){
     const now=session.videoCounters(),prev=state.last;
+    const timing=session.timing?.sample(state.at);
     state.last={...now,at:state.at};
     if(!prev||prev.generation!==now.generation||!screenRate||state.at<=prev.at){
       state.history=[];return screenRate;
     }
     const seconds=(state.at-prev.at)/1000;
     const delta=key=>now[key]-prev[key];
-    const sample={fps:state.fps,received:delta('frames')/seconds,decoded:delta('decoded')/seconds,
+    const sample={fps:state.fps,compositor:state.compositor,submitted:state.submitted,
+      received:delta('frames')/seconds,decoded:delta('decoded')/seconds,
       mbps:delta('bytes')*8/seconds/1e6,drops:state.drops,discarded:delta('discarded'),
+      incoming:delta('payloadBytes')*8/seconds/1e6,expired:delta('expired'),timing,
       requests:delta('requests'),overloads:delta('overloads'),incomplete:delta('incomplete'),
       full:delta('full'),gap:delta('gap'),waiting:delta('waiting'),invalid:delta('invalid')};
     const low=FrameMedia.recentLow(state.history,state.at,sample);
-    const details=s=>'До декодера отброшено '+s.discarded+' · Перегрузки декодера '+s.overloads+
+    const timingLine=t=>!t?'':[
+      Number.isFinite(t.sourceFps)?'По меткам видео ≈ '+number(t.sourceFps)+' кадр/с':'',
+      Number.isFinite(t.arrivalFps)?'Поступление '+number(t.arrivalFps)+' кадр/с':'',
+      Number.isFinite(t.driftMs)?'Изменение задержки '+(t.driftMs>=0?'+':'')+number(t.driftMs)+' мс':'',
+      t.skipped?'Пропущено номеров '+number(t.skipped):'',
+      t.ageMs>=100?'С последнего кадра '+number(t.ageMs)+' мс':''
+    ].filter(Boolean).join(' · ');
+    const details=s=>'Входящие фрагменты '+number(s.incoming,2)+' Мбит/с'+
+      (s.expired?' · Превышений 550 мс при сборке '+s.expired:'')+'\n'+
+      [timingLine(s.timing),'До декодера отброшено '+s.discarded].filter(Boolean).join('\n')+' · Перегрузки декодера '+s.overloads+
       ' · Пропуски плеера '+s.drops+' · Запросы ключевого кадра '+s.requests+
       (s.discarded?'\nНеполные кадры '+s.incomplete+' · Очередь заполнена '+s.full+
         ' · Разрывы последовательности '+s.gap+' · В ожидании ключевого '+s.waiting+' · Ошибки проверки '+s.invalid:'');
-    return [screenRate,'Кодек '+FrameRelayCodec.label(session.sink?.codec),'Получено '+number(sample.received)+' кадр/с',
+    const rtp=(session.input==='host'?session:session.edges.get(session.input))?.video?.ready;
+    return [screenRate,'Кодек '+FrameRelayCodec.label(session.sink?.codec)+(rtp?' · RTP':' · канал данных'),'Получено '+number(sample.received)+' кадр/с',
       'Декодировано '+number(sample.decoded)+' кадр/с'+(session.priority60?
         (session.sink?.acceleration==='prefer-hardware'?' · приоритет GPU':' · автоматический выбор'):''),
       'Битрейт '+number(sample.mbps,2)+' Мбит/с','Цель '+number(session.kbits/1000,1)+' Мбит/с',
       details(sample),...(low?['','Минимум за 30 с · '+number((state.at-low.at)/1000)+' с назад',
-        'Приём '+number(low.received)+' → декодировано '+number(low.decoded)+' → на экране '+number(low.fps)+' FPS',
+        'Приём '+number(low.received)+' → декодировано '+number(low.decoded)+(low.compositor?' → на отрисовку ':' → на экране ')+number(low.fps)+' FPS',
         'Битрейт '+number(low.mbps,2)+' Мбит/с · '+details(low)]:[])].join('\n');
   }
   // Only retain video counters. No candidate pairs, addresses or raw reports.
   async function inbound(state,session){
-    const at=state.at,screenRate=fps.textContent?'На экране '+fps.textContent:'';
+    const at=state.at,screenRate=fps.textContent?(state.compositor?
+      'На отрисовку '+fps.textContent+' · по счётчику воспроизведения 0 FPS':
+      'На экране '+fps.textContent+(Number.isFinite(state.submitted)?' · на отрисовку '+number(state.submitted)+' FPS':'')):'';
     if(session.distributed){
-      resolution.title=relayTitle(state,session,screenRate);
+      const title=relayTitle(state,session,screenRate);
+      if(state.history.length){
+        enableCopy(true);
+        resolution.title=title+'\nНажмите на FPS, чтобы скопировать статистику за 30 с.';
+      }else{enableCopy(false);resolution.title=title;}
       return;
     }
     const pc=session.connections?.values().next().value?.viewer?.pc;
@@ -94,7 +151,7 @@
       const decoded=delta('framesDecoded'),received=delta('framesReceived')/seconds;
       const emitted=delta('jitterBufferEmittedCount');
       const bufferMs=emitted?1000*delta('jitterBufferDelay')/emitted:NaN;
-      const lowPoint=FrameMedia.recentLow(state.history,at,{fps:state.fps,received,decoded:decoded/seconds,
+      const lowPoint=FrameMedia.recentLow(state.history,at,{fps:state.fps,compositor:state.compositor,received,decoded:decoded/seconds,
         drops:state.drops,loss:delta('packetsLost'),freezes:delta('freezeCount')});
       const codec=report.get(codecId)?.mimeType?.match(/^video\/(H26[45]|VP[89]|AV1X?)$/i)?.[1]?.toUpperCase();
       title=[
@@ -102,12 +159,12 @@
         'Получено '+number(received)+' кадр/с',
         'Декодировано '+number(decoded/seconds)+' кадр/с',
         'Битрейт '+number(delta('bytesReceived')*8/seconds/1e6,2)+' Мбит/с',
-        'Кодек '+(codec||'—'),
+        'Кодек '+(codec||'—')+' · RTP',
         'Пропущено WebRTC '+number(delta('framesDropped')/seconds,1)+' кадр/с',
         'Декодирование '+number(decoded?delta('totalDecodeTime')*1000/decoded:NaN,2)+' мс/кадр',
         'Буфер '+number(bufferMs)+' мс · Джиттер '+number(video.jitter*1000)+' мс',
         ...(lowPoint?['','Минимум за 30 с · '+number((at-lowPoint.at)/1000)+' с назад',
-          'Приём '+number(lowPoint.received)+' → декодировано '+number(lowPoint.decoded)+' → на экране '+number(lowPoint.fps)+' FPS',
+          'Приём '+number(lowPoint.received)+' → декодировано '+number(lowPoint.decoded)+(lowPoint.compositor?' → на отрисовку ':' → на экране ')+number(lowPoint.fps)+' FPS',
           'Потери пакетов '+number(lowPoint.loss)+' · Пропуски плеера '+number(lowPoint.drops)+' · Зависания '+number(lowPoint.freezes)]:[])
       ].join('\n');
     }catch{state.last=null;}finally{
@@ -115,8 +172,19 @@
       if(title&&meter===state&&at===state.at&&measuring()&&resolution.title!==title)resolution.title=title;
     }
   }
-  // Reuse the existing player clock. No frame callbacks, pixel reads or
-  // additional signalling. Render rate and WebRTC reception are independent.
+  // A WebView2 surface may report every frame as dropped even though
+  // frames are reaching its compositor. Keep that observation separate
+  // from both playbackQuality and decode FPS. No pixel reads or signalling.
+  function observePresentation(state){
+    if(!v.requestVideoFrameCallback)return;
+    const update=(_,meta)=>{
+      if(meter!==state)return;
+      state.presented=meta.presentedFrames;
+      state.previous??=state.presented-1;
+      state.callback=v.requestVideoFrameCallback(update);
+    };
+    state.callback=v.requestVideoFrameCallback(update);
+  }
   function sample(){
     if(!measuring()){resetMeter();return;}
     const q=v.getVideoPlaybackQuality?.();
@@ -124,9 +192,14 @@
     const now=performance.now(),shown=q.totalVideoFrames-q.droppedVideoFrames;
     if(meter&&(shown<meter.shown||now-meter.at>2000))resetMeter();
     const state=meter??={history:[]};
+    if(state.at===undefined)observePresentation(state);
     if(state.at!==undefined){
       if(now-state.at<500)return;
-      state.fps=(shown-state.shown)*1000/(now-state.at);
+      const seconds=(now-state.at)/1000;
+      state.submitted=(state.presented-state.previous)/seconds;
+      state.previous=state.presented;
+      state.compositor=shown===state.shown&&state.submitted>0;
+      state.fps=state.compositor?state.submitted:(shown-state.shown)/seconds;
       state.drops=Math.max(0,q.droppedVideoFrames-state.dropped);
       fps.textContent=number(state.fps)+' FPS';
     }

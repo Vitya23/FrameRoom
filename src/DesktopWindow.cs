@@ -79,6 +79,7 @@ internal static class DesktopWindow {
         readonly string home;
         CoreWebView2 core;
         HevcBridge hevc;
+        CaptureBridge capture;
         bool fullscreen,prompting,exiting;
         Rectangle normalBounds;
         FormWindowState normalState;
@@ -175,6 +176,7 @@ internal static class DesktopWindow {
                 settings.IsGeneralAutofillEnabled=false;
                 settings.IsPasswordAutosaveEnabled=false;
                 core.NavigationStarting+=(s,a)=>{a.Cancel=a.Uri!=home;};
+                capture=new CaptureBridge(core,this,home);
                 core.FrameNavigationStarting+=(s,a)=>{a.Cancel=true;};
                 core.NewWindowRequested+=(s,a)=>{
                     a.Handled=true;
@@ -197,7 +199,7 @@ internal static class DesktopWindow {
                 };
                 core.ContainsFullScreenElementChanged+=(s,a)=>Fullscreen(core.ContainsFullScreenElement);
                 // Phone playback handles F11 at the dialog before the event bubbles here.
-                await core.AddScriptToExecuteOnDocumentCreatedAsync(@"window.frameRoomHevc=true;
+                await core.AddScriptToExecuteOnDocumentCreatedAsync(@"window.frameRoomHevc=true;window.frameRoomCapture=true;
                 window.addEventListener('keydown',event=>{
                     if(event.key!=='F11'||!event.isTrusted||event.defaultPrevented||event.repeat||
                         event.ctrlKey||event.altKey||event.shiftKey||event.metaKey)return;
@@ -295,6 +297,7 @@ internal static class DesktopWindow {
         protected override void Dispose(bool disposing){
             if(disposing){
                 exiting=true;
+                if(capture!=null){capture.Dispose();capture=null;}
                 if(hevc!=null){hevc.Dispose();hevc=null;}
                 if(tray!=null)tray.Dispose();
                 if(menu!=null)menu.Dispose();

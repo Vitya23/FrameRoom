@@ -7,6 +7,7 @@ const assert=require('node:assert/strict');
 const direct=process.env.FR_DIRECT_RATE==='1';
 const priority60=process.env.FR_PRIORITY60==='1';
 const mixed=process.env.FR_MIXED_CODECS==='1';
+const rtp=process.env.FR_LEGACY!=='1';
 const realistic=direct||process.env.FR_REALISTIC==='1';
 
 async function run(){
@@ -44,7 +45,7 @@ async function run(){
         return original.apply(this,args);
       };
     });
-    for(const file of ['room-media','relay-codec','relay-plan','relay-wire','relay-media'])
+    for(const file of ['room-media','relay-codec','relay-plan','relay-wire',...(rtp?['relay-rtp']:[]),'relay-media'])
       await p.addScriptTag({path:path.join(__dirname,'../app/stream',file+'.js')});
     await p.evaluate(async ({realistic,direct,priority60,mixed})=>{
       if(realistic){
@@ -112,7 +113,8 @@ async function run(){
       const frames=window.framesSeen=()=>all().map(s=>s.count);
       const stats=window.stats=()=>({
         frames:frames(),parents:[...publisher.parents],peak,encoded:publisher.encodedFrames,
-        sent:publisher.sentBytes,videoSenders:pcs.flatMap(pc=>pc.getSenders()).filter(s=>s.track?.kind==='video').length,
+        sent:publisher.sentBytes,videoSenders:pcs.filter(pc=>pc.connectionState!=='closed').flatMap(pc=>pc.getSenders()).filter(s=>s.track?.kind==='video').length,
+        rtpReceivers:all().filter(({viewer:v})=>(v.input==='host'?v:v.edges.get(v.input))?.video?.ready).length,
         viewers:all().map(s=>({id:s.n,upload:s.upload,audio:s.audio?.readyState,
           size:[s.v.videoWidth,s.v.videoHeight],out:[...s.viewer.edges.values()].filter(e=>e.out).length,
           forwarded:s.viewer.forwardedBytes,delays:s.times.length}))
@@ -178,7 +180,8 @@ async function run(){
       await wait(start=>all().every((s,i)=>s.count>=start[i]+6&&s.audio?.readyState==='live'),before);
       const report=await snapshot();
       assert.equal(report.peak,1);
-      assert.equal(report.videoSenders,0);
+      assert.equal(report.rtpReceivers,rtp?report.viewers.length:0);
+      assert.equal(report.videoSenders,report.rtpReceivers);
       for(const viewer of report.viewers)if(!viewer.upload){
         assert.equal(viewer.out,0);assert.equal(viewer.forwarded,0);
       }
@@ -253,7 +256,7 @@ async function run(){
     if(realistic){
       const {secs,counts,codec}=await p.evaluate(()=>({secs:(performance.now()-measureStart)/1000,
         counts:all().map(s=>s.rendered-s.initial),codec:publisher.source.codec}));
-      assert.equal(last.peak,1);assert.equal(last.videoSenders,0);
+      assert.equal(last.peak,1);assert.equal(last.videoSenders,rtp?5:0);
       assert.equal(last.viewers[0].out,4);assert(counts.every(n=>n>0));
       for(const s of last.viewers){
         assert.deepEqual(s.size,[1920,1080]);assert.equal(s.audio,'live');
