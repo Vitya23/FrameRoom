@@ -1,6 +1,7 @@
 // Optional Windows desktop shell. The UI uses scoped message bridges with
 // no host objects. Public links never carry our private path.
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
@@ -14,6 +15,7 @@ using Microsoft.Web.WebView2.WinForms;
 internal static class DesktopWindow {
     const string AppId=WindowsIntegration.AppId;
     const int RestoreMessage=0x8000+471;
+    const int TalkShortcut=472;
     static readonly Color Page=Color.FromArgb(17,18,22);
     static readonly Color Surface=Color.FromArgb(31,32,38);
     static readonly Color Accent=Color.FromArgb(189,248,106);
@@ -22,10 +24,24 @@ internal static class DesktopWindow {
     [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern IntPtr GetProp(IntPtr h,string key);
     [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern IntPtr RemoveProp(IntPtr h,string key);
     [DllImport("user32.dll")] static extern bool PostMessage(IntPtr h,int msg,IntPtr w,IntPtr l);
+    [DllImport("user32.dll")] static extern bool RegisterHotKey(IntPtr hwnd,int id,uint modifiers,uint key);
+    [DllImport("user32.dll")] static extern bool UnregisterHotKey(IntPtr hwnd,int id);
+    [DllImport("user32.dll")] static extern short GetAsyncKeyState(int key);
     delegate bool EnumProc(IntPtr h, IntPtr l);
     [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc proc,IntPtr l);
     [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr h,int attr,ref int value,int size);
 
+    // Depending on the runtime, PermissionRequested.Uri identifies the
+    // requesting origin or document. The top-level URL must be our exact
+    // per-launch home in either case. Frames are never allowed to navigate.
+    internal static bool VoiceRequest(string home,string source,string uri,bool action,bool call){
+        const string origin="http://127.0.0.1:57861";
+        Guid path;
+        return (action||call)&&source==home&&home!=null&&home.Length==origin.Length+34&&
+            home.StartsWith(origin+"/",StringComparison.Ordinal)&&home.EndsWith("/",StringComparison.Ordinal)&&
+            Guid.TryParseExact(home.Substring(origin.Length+1,32),"N",out path)&&
+            (uri==home||uri==origin||uri==origin+"/");
+    }
     static void DarkCaption(Form f){
         int dark=1,caption=ColorTranslator.ToWin32(f.BackColor);
         if(DwmSetWindowAttribute(f.Handle,20,ref dark,4)!=0)DwmSetWindowAttribute(f.Handle,19,ref dark,4);
@@ -84,6 +100,9 @@ internal static class DesktopWindow {
         readonly ContextMenuStrip menu;
         readonly string home;
         CoreWebView2 core;
+        CoreWebView2Environment runtime;
+        readonly Timer talkRelease=new Timer{Interval=16};
+        bool voiceCall,talkWanted,talkRegistered,talking,releasePending;
         HevcBridge hevc;
         PlayerBridge player;
         PreviewBridge preview;
@@ -94,6 +113,7 @@ internal static class DesktopWindow {
 
         internal Shell(string url,Icon icon,Icon small){
             home=url;
+            talkRelease.Tick+=delegate{if(releasePending||!TalkHeld())ReleaseTalk();};
             Text="FrameRoom";Icon=icon;ShowIcon=true;ShowInTaskbar=true;BackColor=Page;
             StartPosition=FormStartPosition.CenterScreen;
             var work=Screen.PrimaryScreen.WorkingArea;
@@ -129,15 +149,73 @@ internal static class DesktopWindow {
             WindowsIntegration.IdentifyWindow(Handle,true);
             DarkCaption(this);
             SetProp(Handle,AppId,new IntPtr(1));
+            if(talkWanted)EnableTalk();
         }
         protected override void OnHandleDestroyed(EventArgs e){
+            UnregisterTalk();
             RemoveProp(Handle,AppId);
             WindowsIntegration.IdentifyWindow(Handle,false);
             base.OnHandleDestroyed(e);
         }
         protected override void WndProc(ref Message m){
             if(m.Msg==RestoreMessage){Restore();return;}
+            if(m.Msg==0x0312&&m.WParam.ToInt64()==TalkShortcut){ // WM_HOTKEY
+                if(voiceCall&&talkRegistered&&!talking&&!exiting&&TalkHeld()&&TalkEvent("down")){
+                    talking=true;talkRelease.Start();
+                }
+                return;
+            }
+            if(m.Msg==0x0218&&m.WParam.ToInt64()==4)ReleaseTalk(); // PBT_APMSUSPEND
             base.WndProc(ref m);
+        }
+        // Register only Ctrl+Space for a call with push-to-talk enabled.
+        // WM_HOTKEY has no key-up notification. Check only these two keys,
+        // only while held, including when another window is in the foreground.
+        static bool TalkHeld(){return GetAsyncKeyState(0x11)<0&&GetAsyncKeyState(0x20)<0;}
+        bool TalkEvent(string state){
+            try{
+                if(core==null||core.Source!=home)return false;
+                core.PostWebMessageAsString("frameroom:voice-ptt:"+state);
+                return true;
+            }catch(Exception){return false;}
+        }
+        void EnableTalk(){
+            if(!voiceCall||exiting){TalkEvent("unavailable");return;}
+            if(!talkRegistered)talkRegistered=RegisterHotKey(Handle,TalkShortcut,0x4002,0x20);
+            talkWanted=talkRegistered;
+            TalkEvent(talkRegistered?"ready":"unavailable");
+        }
+        void ReleaseTalk(){
+            if(!talking)return;
+            // Don't forget a release on a transient WebView failure. Until
+            // it goes through, a second press must not hide the pending up.
+            if(!TalkEvent("up")&&voiceCall&&!exiting){
+                releasePending=true;
+                talkRelease.Interval=75;
+                return;
+            }
+            talking=releasePending=false;
+            talkRelease.Stop();talkRelease.Interval=16;
+        }
+        void UnregisterTalk(){
+            ReleaseTalk();
+            if(talkRegistered){UnregisterHotKey(Handle,TalkShortcut);talkRegistered=false;}
+        }
+        void StopVoice(){
+            voiceCall=talkWanted=false;
+            UnregisterTalk();
+        }
+        void RefreshAudioExclusions(object sender,object args){
+            if(exiting||runtime==null)return;
+            var pids=new List<int>();
+            try{pids.Add((int)core.BrowserProcessId);}catch(Exception){ProcessAudio.KeepWebViewProcesses(pids);}
+            try{
+                foreach(var process in runtime.GetProcessInfos())pids.Add(process.ProcessId);
+            }catch(Exception){
+                // A transient failure must not unprotect known audio helpers.
+                ProcessAudio.KeepWebViewProcesses(pids);
+            }
+            ProcessAudio.ProtectWebView(pids.ToArray());
         }
         void Restore(){
             if(IsDisposed||exiting)return;
@@ -182,6 +260,9 @@ internal static class DesktopWindow {
                 await view.EnsureCoreWebView2Async(environment);
                 if(IsDisposed)return;
                 core=view.CoreWebView2;
+                runtime=environment;
+                RefreshAudioExclusions(null,null);
+                try{runtime.ProcessInfosChanged+=RefreshAudioExclusions;}catch(NotImplementedException){}
                 hevc=new HevcBridge(core,this,home);
                 view.AllowExternalDrop=false;
                 var settings=core.Settings;
@@ -194,7 +275,15 @@ internal static class DesktopWindow {
                 settings.IsSwipeNavigationEnabled=false;
                 settings.IsGeneralAutofillEnabled=false;
                 settings.IsPasswordAutosaveEnabled=false;
-                core.NavigationStarting+=(s,a)=>{a.Cancel=a.Uri!=home;};
+                core.NavigationStarting+=(s,a)=>{
+                    a.Cancel=a.Uri!=home;
+                    if(!a.Cancel)StopVoice();
+                };
+                core.ProcessFailed+=(s,a)=>{
+                    if(a.ProcessFailedKind==CoreWebView2ProcessFailedKind.RenderProcessExited||
+                       a.ProcessFailedKind==CoreWebView2ProcessFailedKind.BrowserProcessExited)StopVoice();
+                    else ReleaseTalk();
+                };
                 capture=new CaptureBridge(core,this,home);
                 player=new PlayerBridge(core,this,view,home);
                 preview=new PreviewBridge(core,this,view,home);
@@ -207,25 +296,48 @@ internal static class DesktopWindow {
                     }
                 };
                 core.PermissionRequested+=(s,a)=>{
+                    if(a.PermissionKind==CoreWebView2PermissionKind.Microphone||
+                       a.PermissionKind==CoreWebView2PermissionKind.Camera){
+                        // Never grant in code or persist consent. WebView2
+                        // prompts the user, including on device changes where
+                        // the original activation may already have expired.
+                        try{
+                            a.SavesInProfile=false;
+                            a.State=!exiting&&VoiceRequest(home,core.Source,a.Uri,a.IsUserInitiated,voiceCall)?
+                                CoreWebView2PermissionState.Default:CoreWebView2PermissionState.Deny;
+                        }catch(Exception){a.State=CoreWebView2PermissionState.Deny;}
+                        return;
+                    }
                     if(a.PermissionKind!=CoreWebView2PermissionKind.Notifications||a.Uri!=home||!a.IsUserInitiated)
                         a.State=CoreWebView2PermissionState.Deny;
                 };
                 core.DownloadStarting+=(s,a)=>{
                     string uri=a.DownloadOperation.Uri;
-                    a.Cancel=core.Source!=home||uri!=home+"player.html";
+                    Guid blob;
+                    bool attachment=uri!=null&&uri.StartsWith("blob:http://127.0.0.1:57861/",StringComparison.Ordinal)&&
+                        Guid.TryParseExact(uri.Substring("blob:http://127.0.0.1:57861/".Length),"D",out blob);
+                    a.Cancel=core.Source!=home||(!attachment&&uri!=home+"player.html");
                 };
                 core.WebMessageReceived+=(s,a)=>{
-                    if(a.Source==home&&core.Source==home&&a.WebMessageAsJson=="\"frameroom:tray\"")
-                        BeginInvoke(new Action(()=>Request(false)));
+                    if(exiting||a.Source!=home||core.Source!=home)return;
+                    switch(a.WebMessageAsJson){
+                        case "\"frameroom:tray\"":BeginInvoke(new Action(()=>Request(false)));break;
+                        case "\"frameroom:voice-call:on\"":
+                            if(!voiceCall)RefreshAudioExclusions(null,null);
+                            voiceCall=true;break;
+                        case "\"frameroom:voice-call:off\"":StopVoice();break;
+                        case "\"frameroom:voice-ptt:on\"":EnableTalk();break;
+                        case "\"frameroom:voice-ptt:off\"":talkWanted=false;UnregisterTalk();break;
+                    }
                 };
                 core.ContainsFullScreenElementChanged+=(s,a)=>Fullscreen(core.ContainsFullScreenElement);
                 // Phone playback handles F11 at the dialog before the event bubbles here.
-                await core.AddScriptToExecuteOnDocumentCreatedAsync(@"window.frameRoomHevc=true;window.frameRoomCapture=true;window.frameRoomD3D=true;window.frameRoomPreview=true;
+                await core.AddScriptToExecuteOnDocumentCreatedAsync(@"window.frameRoomHevc=true;window.frameRoomCapture=true;window.frameRoomD3D=true;window.frameRoomPreview=true;window.frameRoomVoice=true;
                 window.addEventListener('keydown',event=>{
                     if(event.key!=='F11'||!event.isTrusted||event.defaultPrevented||event.repeat||
                         event.ctrlKey||event.altKey||event.shiftKey||event.metaKey)return;
                     event.preventDefault();
-                    const theater=document.querySelector('#roomWatch')?.shadowRoot?.querySelector('#theater');
+                    const theater=document.querySelector('#roomWatch:not([slot])')?.shadowRoot?.querySelector('#theater');
                     const target=theater&&!theater.hidden?theater:document.documentElement;
                     (document.fullscreenElement?document.exitFullscreen():target.requestFullscreen()).catch(()=>{});
                 });");
@@ -258,14 +370,15 @@ internal static class DesktopWindow {
             try{Process.Start(new ProcessStartInfo(link.AbsoluteUri){UseShellExecute=true});}
             catch(System.ComponentModel.Win32Exception){MessageBox.Show(this,"Не удалось открыть ссылку.",Text);}
         }
-        bool Confirm(bool quit){
+        bool Confirm(bool quit,bool sharing){
             using(var dialog=new Form {Text="FrameRoom",BackColor=Surface,ForeColor=Color.White,
                 FormBorderStyle=FormBorderStyle.FixedDialog,ShowInTaskbar=false,ShowIcon=false,MinimizeBox=false,
                 MaximizeBox=false,StartPosition=FormStartPosition.CenterParent,Font=new Font("Segoe UI",10f),
                 ClientSize=new Size(440,174)}){
                 var heading=new Label {Left=22,Top=20,Width=400,Height=29,Font=new Font("Segoe UI",13f,FontStyle.Bold),
                     Text=quit?"Закрыть FrameRoom?":"Свернуть в трей?"};
-                var body=new Label {Left=23,Top=57,Width=395,Height=52,ForeColor=Color.Gainsboro,Text=quit?
+                var body=new Label {Left=23,Top=57,Width=395,Height=52,ForeColor=Color.Gainsboro,Text=quit&&voiceCall?
+                    (sharing?"Звонок и показ завершатся. Зрители отключатся.":"Вы выйдете из голосового звонка. Микрофон отключится."):quit?
                     "Захват экрана и текущий показ завершатся. Зрители отключатся.":
                     "Захват продолжится в фоне. Если вы в эфире, зрители по-прежнему увидят трансляцию."};
                 var cancel=new Button {Left=166,Top=112,Width=112,Height=40,FlatStyle=FlatStyle.Flat,
@@ -292,8 +405,9 @@ internal static class DesktopWindow {
                     }catch(Exception){}
                 }
                 if(IsDisposed)return;
-                if(!idle){Restore();if(!Confirm(quit))return;}
+                if(!idle||(quit&&voiceCall)){Restore();if(!Confirm(quit,!idle))return;}
                 if(quit){
+                    StopVoice();
                     exiting=true;
                     if(core!=null){
                         try{
@@ -319,6 +433,11 @@ internal static class DesktopWindow {
         protected override void Dispose(bool disposing){
             if(disposing){
                 exiting=true;
+                StopVoice();talkRelease.Dispose();
+                if(runtime!=null){
+                    try{runtime.ProcessInfosChanged-=RefreshAudioExclusions;}catch(Exception){}
+                    runtime=null;
+                }
                 if(capture!=null){capture.Dispose();capture=null;}
                 if(preview!=null){preview.Dispose();preview=null;}
                 if(player!=null){player.Dispose();player=null;}

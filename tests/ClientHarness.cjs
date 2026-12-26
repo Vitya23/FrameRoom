@@ -1,0 +1,226 @@
+'use strict';
+const {chromium}=require(process.env.FR_PW||'playwright-core');
+const path=require('node:path');
+const assert=require('node:assert/strict');
+const app=path.resolve(__dirname,'../app');
+
+// Replace VDO.Ninja discovery only. Node exchanges the initial offer/answer.
+// The friend channel, its profile authentication and all subsequent admission
+// and media signalling remain real WebRTC connections between pages.
+class Discovery extends EventTarget {
+  constructor(options){
+    super();
+    if(options.forceTURN)throw Error('This offline fixture has no TURN service');
+    this.connections=new Map();
+    window.discovery=this;
+  }
+  async connect(){}
+  async publish(stream,{streamID}){
+    this.name=streamID;
+    await window.registerProfile(streamID);
+  }
+  async describe(pc){
+    await pc.setLocalDescription();
+    if(pc.iceGatheringState!=='complete')await new Promise(resolve=>{
+      const timer=setTimeout(resolve,2500);
+      pc.onicegatheringstatechange=()=>{
+        if(pc.iceGatheringState==='complete'){clearTimeout(timer);resolve();}
+      };
+    });
+    return pc.localDescription.toJSON();
+  }
+  link(streamID,type){
+    const pc=new RTCPeerConnection({iceServers:[]});
+    const uuid=crypto.randomUUID();
+    const register=dc=>{
+      this.connections.set(uuid,{[type]:{pc,dataChannel:dc}});
+      const open=()=>this.dispatchEvent(new CustomEvent('dataChannelOpen',{detail:{uuid,type,streamID}}));
+      if(dc.readyState==='open')open();
+      else dc.addEventListener('open',open,{once:true});
+    };
+    if(type==='viewer')register(pc.createDataChannel('friends'));
+    else pc.ondatachannel=e=>register(e.channel);
+    return pc;
+  }
+  async view(id){
+    const pc=this.link(id,'viewer');
+    const answer=await window.dialProfile(id,this.name,await this.describe(pc));
+    await pc.setRemoteDescription(answer);
+  }
+  async accept(id,offer){
+    const pc=this.link(id,'publisher');
+    await pc.setRemoteDescription(offer);
+    return this.describe(pc);
+  }
+  async disconnect(){
+    for(const pair of this.connections.values())for(const c of Object.values(pair))c.pc.close();
+  }
+}
+
+function fixtures(internet){
+  const f=window.fixture={pcs:[],audio:new Set(),noise:[],displays:[]};
+  // Observe the actual connections and forbid STUN and TURN. Discovery
+  // supplies no ICE servers and exchanges descriptions only via Node.
+  const local=options=>{
+    if(!internet&&options?.iceServers?.length)throw Error('External ICE server in offline test');
+  };
+  window.RTCPeerConnection=class extends RTCPeerConnection {
+    constructor(options){local(options);super(options);f.pcs.push(this);}
+    setConfiguration(options){local(options);return super.setConfiguration(options);}
+  };
+  f.calls=()=>f.pcs.filter(pc=>{
+    const tx=pc.getTransceivers();
+    return pc.connectionState==='connected'&&tx.length===1&&
+      tx[0].currentDirection==='sendrecv'&&tx[0].receiver.track.kind==='audio';
+  });
+  f.report=async pc=>{
+    const stats=await pc.getStats();
+    for(const row of stats.values()){
+      if(row.type!=='inbound-rtp'||row.kind!=='audio'||!(row.packetsReceived>=10))continue;
+      if(/^audio\/opus$/i.test(stats.get(row.codecId)?.mimeType)&&
+         (row.totalAudioEnergy>0||row.audioLevel>0))return row;
+    }
+  };
+  f.opus=async()=>{
+    for(const pc of f.calls())if(await f.report(pc))return true;
+    return false;
+  };
+  // Alpha stays muted while we identify the direct Bravo-Charlie connection
+  // by its audible Opus stream at both ends.
+  f.rememberPair=async()=>{
+    if(f.calls().length!==2)return false;
+    for(const pc of f.calls()){
+      const report=await f.report(pc),mic=pc.getSenders()[0].track;
+      if(!report||!mic?.enabled)continue;
+      f.pair={pc,report,mic,input:f.noise.at(-1).track,receiver:pc.getReceivers()[0].track};
+      return true;
+    }
+    return false;
+  };
+  f.continues=async()=>{
+    const {pc,report,mic,input,receiver}=f.pair,calls=f.calls();
+    if(calls.length!==1||calls[0]!==pc||mic!==pc.getSenders()[0].track||
+       receiver!==pc.getReceivers()[0].track||input!==f.noise.at(-1).track||
+       !mic.enabled||[input,mic,receiver].some(track=>track.readyState!=='live'))return false;
+    const next=await f.report(pc);
+    if(!next||next.packetsReceived<=report.packetsReceived||
+       next.totalAudioEnergy<=report.totalAudioEnergy)return false;
+    f.pair.report=next;
+    return true;
+  };
+  const play=HTMLMediaElement.prototype.play;
+  HTMLMediaElement.prototype.play=function(){
+    if(this instanceof HTMLAudioElement&&this.srcObject)f.audio.add(this);
+    return play.call(this);
+  };
+  f.playing=()=>[...f.audio].filter(a=>a.srcObject&&a.srcObject.getAudioTracks().length);
+  // Replace the device entry points before any application script runs.
+  // No references to the original capture methods are retained.
+  Object.defineProperties(MediaDevices.prototype,{
+    enumerateDevices:{value:async()=>[]},
+    getUserMedia:{value:async options=>{
+      if(options?.video&&!options.audio){
+        const canvas=document.createElement('canvas');canvas.width=640;canvas.height=360;
+        const context=canvas.getContext('2d'),stream=canvas.captureStream(24),track=stream.getVideoTracks()[0];
+        (f.cameras??=[]).push(track);
+        const timer=setInterval(()=>{
+          if(track.readyState==='ended'){clearInterval(timer);return;}
+          context.fillStyle='#4434ad';context.fillRect(0,0,640,360);
+          context.fillStyle='#ffd375';context.fillRect(Date.now()/8%620,40,40,280);
+        },42);return stream;
+      }
+      if(!options?.audio||options.video)throw Error('Expected an audio-only call');
+      const ctx=new AudioContext({sampleRate:48000});
+      const dst=ctx.createMediaStreamDestination(),src=ctx.createBufferSource();
+      const buffer=ctx.createBuffer(1,48000,48000),samples=buffer.getChannelData(0);
+      let seed=1787;
+      for(let i=0;i<samples.length;i++){
+        seed=(Math.imul(seed,1664525)+1013904223)>>>0;
+        samples[i]=(seed/4294967296-.5)*.35;
+      }
+      src.buffer=buffer;src.loop=true;src.connect(dst);src.start();
+      f.noise.push({ctx,src,track:dst.stream.getAudioTracks()[0]});
+      await ctx.resume();return dst.stream;
+    }},
+    getDisplayMedia:{value:async({video})=>{
+      if(!['browser','window','monitor'].includes(video?.displaySurface))throw Error('Expected synthetic display selection');
+      const canvas=document.createElement('canvas'),ctx=canvas.getContext('2d');
+      canvas.width=1280;canvas.height=720;
+      const stream=canvas.captureStream(f.fps||30),track=stream.getVideoTracks()[0];
+      const read=track.getSettings.bind(track);
+      track.getSettings=()=>({...read(),displaySurface:video.displaySurface});
+      f.displays.push(track);
+      let x=0;
+      const draw=()=>{
+        if(track.readyState==='ended'){clearInterval(timer);return;}
+        ctx.fillStyle='#163254';ctx.fillRect(0,0,1280,720);
+        ctx.fillStyle='#9ae794';ctx.fillRect(x,90,40,540);x=(x+12)%1280;
+      };
+      const timer=setInterval(draw,f.fps===60?16:33);draw();return stream;
+    }}
+  });
+  f.film=()=>document.getElementById('roomWatch')?.shadowRoot?.getElementById('film');
+}
+
+async function openClients(lumo=true,internet=false){
+  const browser=await chromium.launch({
+    ...(process.env.FR_CHROME?{executablePath:process.env.FR_CHROME}:{channel:'chrome'}),
+    headless:true,args:['--mute-audio','--use-fake-device-for-media-stream',
+      '--autoplay-policy=no-user-gesture-required','--disable-background-networking',
+      '--disable-background-timer-throttling','--disable-component-update','--disable-sync',
+      ...internet?[]:['--host-resolver-rules=MAP * ~NOTFOUND,EXCLUDE 127.0.0.1','--disable-features=WebRtcHideLocalIpsWithMdns']]
+  });
+  // Chromium fetches worklets outside Playwright's page route interceptor.
+  // Serve only the static processor script, bound to an ephemeral loopback port.
+  const worklet=require('node:fs').readFileSync(path.join(app,'stream/voice-audio.js'));
+  const server=require('node:http').createServer((req,res)=>{
+    if(req.url!=='/stream/voice-audio.js'||req.method!=='GET')return res.writeHead(404).end();
+    res.writeHead(200,{'Content-Type':'text/javascript','Cache-Control':'no-store'}).end(worklet);
+  });
+  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+  const site='http://127.0.0.1:'+server.address().port;
+  const pages=new Map(),profiles=new Map(),errors=[];
+
+  async function participant(name){
+    const ctx=await browser.newContext({viewport:{width:1440,height:900},serviceWorkers:'block',permissions:[]});
+    if(!internet)await ctx.routeWebSocket('**/*',s=>s.close());
+    await ctx.route('**/*',r=>{
+      const u=new URL(r.request().url());
+      if(internet&&u.origin==='https://turnservers.vdo.ninja')return r.continue();
+      if(u.origin!==site)return r.abort();
+      if(u.pathname==='/stream/voice-audio.js')return r.continue();
+      if(!internet&&u.pathname==='/stream/vdoninja-sdk.js')return r.fulfill({
+        contentType:'text/javascript',body:'window.VDONinjaSDK='+Discovery.toString()+';'
+      });
+      if(!lumo&&u.pathname==='/stream/lumo-v3.js')return r.fulfill({contentType:'text/javascript',body:''});
+      if(u.pathname==='/')return r.fulfill({path:path.join(app,'index.html')});
+      if(/^\/stream\/(assets\/)?[\w.-]+\.(js|css|svg|woff2|webp)$/.test(u.pathname))
+        return r.fulfill({path:path.join(app,u.pathname)});
+      if(u.pathname==='/hotkeys'||u.pathname==='/session')return r.fulfill({status:204,body:''});
+      return r.fulfill({json:{supported:false,available:false,version:'test',current:'test'}});
+    });
+    const p=await ctx.newPage();
+    p.setDefaultTimeout(lumo?8000:15000);pages.set(name,p);
+    p.on('pageerror',e=>{errors.push(name+' '+e.message);console.error(name,e.stack?.slice(0,420));});
+    p.on('requestfailed',r=>{if(r.url().includes('voice'))console.error(r.url(),r.failure());});
+    p.on('console',m=>{if(!internet&&m.type()==='error')console.error(name,m.text().slice(0,440));});
+    await p.addInitScript(fixtures,internet);
+    if(internet){
+      // Use the production SDK, fresh profiles and an actual relay. The only
+      // remaining fixture supplies synthetic devices and observes statistics.
+      await p.addInitScript(()=>localStorage.setItem('frameroom-privacy-1',JSON.stringify({relayOnly:true})));
+      await p.goto(site+'/');
+      return p;
+    }
+    await p.exposeFunction('registerProfile',id=>{profiles.set(id,p);});
+    await p.exposeFunction('dialProfile',async(id,from,offer)=>{
+      const other=profiles.get(id);
+      assert(other&&other!==p&&profiles.get(from)===p);
+      return other.evaluate(({from,offer})=>discovery.accept(from,offer),{from,offer});
+    });
+    await p.goto(site+'/');
+    return p;
+  }
+  return {participant,browser,profiles,pages,server,errors};
+}
+module.exports={openClients};

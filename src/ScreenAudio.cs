@@ -88,7 +88,14 @@ internal static partial class ProcessAudio {
         }
         return blocked;
     }
+    static void ProtectHosts(HashSet<int> denied){
+        // WASAPI includes a selected process's descendants. Protect the host
+        // and its own WebView2 runtime, including a separate audio service.
+        denied.Add(self);
+        denied.UnionWith(viewProcesses);
+    }
     static Dictionary<int,int> Snapshot(HashSet<string> blocked,HashSet<int> denied,Dictionary<int,string> names){
+        ProtectHosts(denied);
         var parents=new Dictionary<int,int>();
         using(var snap=CreateToolhelp32Snapshot(2,0)){
             var e=new ProcessEntry {size=(uint)Marshal.SizeOf(typeof(ProcessEntry))};
@@ -98,8 +105,9 @@ internal static partial class ProcessAudio {
                 var name=e.file??"";
                 if(name.EndsWith(".exe",StringComparison.OrdinalIgnoreCase))name=name.Substring(0,name.Length-4);
                 parents[pid]=(int)e.parent;
-                names[pid]=name;
-                if(blocked.Contains(name))denied.Add(pid);
+                if(names!=null)names[pid]=name;
+                if(String.Equals(name,"FrameRoom",StringComparison.OrdinalIgnoreCase)||
+                    (blocked!=null&&blocked.Contains(name)))denied.Add(pid);
             }while(Process32NextW(snap,ref e));
             if(Marshal.GetLastWin32Error()!=18)throw new IOException();
         }
@@ -116,7 +124,7 @@ internal static partial class ProcessAudio {
     }
     // Avoid both a child of an excluded program and a parent whose loopback
     // would include an excluded descendant. Keep independent siblings.
-    static HashSet<int> SelectRoots(HashSet<int> playing,Dictionary<int,int> parents,HashSet<int> denied){
+    static HashSet<int> Eligible(IEnumerable<int> playing,Dictionary<int,int> parents,HashSet<int> denied){
         var unsafeParents=new HashSet<int>();
         foreach(int pid in denied){
             int p=pid;
@@ -125,6 +133,17 @@ internal static partial class ProcessAudio {
         var candidates=new HashSet<int>();
         foreach(int pid in playing)if(parents.ContainsKey(pid)&&!denied.Contains(pid)&&
             !unsafeParents.Contains(pid)&&!HasAncestor(pid,parents,denied))candidates.Add(pid);
+        return candidates;
+    }
+    // Manual selection keeps all independent choices, including sibling
+    // browsers. It must never offer the app's own renderer or its ancestors.
+    static HashSet<int> MixerChoices(){
+        var denied=new HashSet<int>();
+        var parents=Snapshot(null,denied,null);
+        return Eligible(parents.Keys,parents,denied);
+    }
+    static HashSet<int> SelectRoots(HashSet<int> playing,Dictionary<int,int> parents,HashSet<int> denied){
+        var candidates=Eligible(playing,parents,denied);
         var roots=new HashSet<int>();
         foreach(int pid in candidates)if(!HasAncestor(pid,parents,candidates))roots.Add(pid);
         return roots;
@@ -173,6 +192,7 @@ internal static partial class ProcessAudio {
         readonly Input[] slots=new Input[24];
         readonly object output=new object();
         readonly NetworkStream stream;
+        int[] approved;
         volatile bool closed;
         bool warned;
         internal ScreenMix(NetworkStream s){stream=s;}
@@ -187,7 +207,7 @@ internal static partial class ProcessAudio {
                 var buffer=new byte[4+4*8192];
                 Action<byte[],int> send=(data,length)=>{
                     lock(output){
-                        if(!input.stopped&&!closed)stream.Write(data,0,length);
+                        if(!input.stopped&&!closed&&approved==viewProcesses)stream.Write(data,0,length);
                     }
                 };
                 while(!input.stopped&&!closed){
@@ -201,8 +221,9 @@ internal static partial class ProcessAudio {
                 pipe.signal.Close();
             }
         }
-        void Update(Dictionary<int,App> next){
+        void Update(Dictionary<int,App> next,int[] generation){
             lock(output){
+                if(generation!=viewProcesses)return;
                 bool failed=false;
                 for(int i=0;i<slots.Length;i++){
                     Input input=slots[i];
@@ -223,24 +244,30 @@ internal static partial class ProcessAudio {
                     new Thread(()=>Capture(input,index)){IsBackground=true}.Start();
                 }
                 if(failed&&!warned){warned=true;Event(255,4);}
+                approved=generation;
             }
         }
         internal void Run(Socket socket,HashSet<string> blocked,Func<bool> session){
             try{
                 var protectedTree=new Dictionary<int,string>();
+                var generation=viewProcesses;
                 var snapshot=Targets(blocked,protectedTree);
                 BeginAudio(stream);
                 Event(255,1);
                 int untilPulse=0;
                 while(session()&&!socket.Poll(0,SelectMode.SelectRead)){
-                    Update(snapshot);
+                    Update(snapshot,generation);
                     if(++untilPulse==3){
                         lock(output)Event(255,3);
                         untilPulse=0;
                     }
-                    // Only discovery is periodic. PCM goes straight to the
-                    // socket from event-driven capture as in manual mode.
-                    if(socket.Poll(300000,SelectMode.SelectRead))break;
+                    // Wake discovery early on a new exclusion list. No
+                    // enumeration or extra locks in the PCM callback.
+                    lock(viewChanged){
+                        if(generation==viewProcesses)Monitor.Wait(viewChanged,300);
+                        generation=viewProcesses;
+                    }
+                    if(!session()||socket.Poll(0,SelectMode.SelectRead))break;
                     snapshot=Targets(blocked,protectedTree);
                 }
             }finally{

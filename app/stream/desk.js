@@ -17,7 +17,7 @@ const icon=(id,n=20)=>`<svg class="icon" width="${n}" height="${n}" aria-hidden=
 const face=n=>Number.isInteger(n)&&n>=0&&n<16?n:3;
 const avatar=(n,size=36,online)=>`<span class="avatar av${size}"><img src="stream/assets/face-${face(n)}.webp" alt="">${online===undefined?'':'<i class="status '+(online?'online':'')+'"></i>'}</span>`;
 const theme=x=>['sunset','city','planet'].indexOf(x)===-1?0:['sunset','city','planet'].indexOf(x);
-const mark=(r,size=35)=>`<span class="gmark av${size} theme-${theme(r.theme)}">${icon(['Clapperboard','Gamepad2','MonitorPlay'][theme(r.theme)],20)}</span>`;
+const mark=(r,size=35)=>`<span class="gmark av${size} theme-${theme(r.theme)}">${icon(r.voice?'Headphones':['Clapperboard','Gamepad2','MonitorPlay'][theme(r.theme)],20)}</span>`;
 const ib=(action,ic,label,id='')=>`<button class="ib" data-op="${action}" data-id="${esc(id)}" title="${label}" aria-label="${label}">${icon(ic,18)}</button>`;
 const button=(action,label,id='',kind='quiet',ic='')=>`<button class="btn ${kind}" data-op="${action}" data-id="${esc(id)}" title="${label}">${ic?icon(ic,17):''}${label}</button>`;
 const textBlock=(title,note)=>`<span class="friend-info"><b class="truncate">${esc(title)}</b><small class="truncate">${esc(note)}</small></span>`;
@@ -34,6 +34,9 @@ const byID=(s,id)=>s.people.find(p=>p.id===id);
 const isLive=s=>['paused','live','starting'].includes(s.phase);
 const sourceName=kind=>({browser:'Сайт',window:'Окно',monitor:'Весь экран',phone:'Телефон'}[kind]||'Экран');
 const access=r=>r.open?'Все мои друзья':'Только приглашённые';
+const cinemas=s=>s.rooms.filter(r=>!r.voice);
+const inVoice=(s,r)=>!!s.voice?.active&&s.voice.roomId===r.id;
+const voiceLabel=(s,r)=>inVoice(s,r)?'Вернуться в разговор':'Войти в голосовой канал';
 let afterSetup=null,filter='all',channel='',recipientMode='rooms',recipients=new Set(),roomID='',capture='window',editing=false;
 let choosing=false,activeFocus='',profileFace=3;
 
@@ -54,7 +57,7 @@ function nav(to){
 function roomPage(id){
   dismissDrawer();
   if(model().watching)api.leave();
-  if(isLive(model()))return nav('live');
+  if(isLive(model())&&!model().rooms.some(r=>r.id===id&&r.voice))return nav('live');
   channel=id;api.navigate('channel');
 }
 function eye(n){return `<span class="views">${icon('Eye',16)} ${n}</span>`;}
@@ -65,15 +68,15 @@ function art(key){
 function quickCard(kind){
   if(kind==='browser'&&document.body.classList.contains('desktop-preview')){
     const pic='<span class="quickMark web">'+icon('Settings2',21)+'</span>';
-    return '<button class="livecard quickCard" data-go="qualityBtn"><span class="cover">'+art('night')+
+    return '<span class="cover">'+art('night')+
       '<span class="shade"></span><span class="watch">'+icon('Settings2')+' Настроить</span></span>'+
       '<span class="card-info">'+identity(pic,'Качество видео','Разрешение, битрейт и проверка 60 FPS')+
-      '<span class="source-kind">'+icon('Settings2',16)+' Настроить</span></span></button>';
+      '<span class="source-kind">'+icon('Settings2',16)+' Настроить</span></span>';
   }
   const site=kind==='browser',ic=site?'Globe':'ScreenShare',name=site?'Показать сайт':'Показать экран';
   const pic=`<span class="quickMark ${site?'web':''}">${icon(ic,21)}</span>`;
-  return `<button class="livecard quickCard" data-start="${kind}"><span class="cover">${art(site?'form':'race')}<span class="shade"></span><span class="watch">${icon(ic)} ${name}</span></span>
-    <span class="card-info">${identity(pic,name,site?'Одна вкладка браузера':'Окно, монитор или область')}<span class="source-kind">${icon(ic,16)} ${site?'Сайт':'Экран'}</span></span></button>`;
+  return `<span class="cover">${art(site?'form':'race')}<span class="shade"></span><span class="watch">${icon(ic)} ${name}</span></span>
+    <span class="card-info">${identity(pic,name,site?'Одна вкладка браузера':'Окно, монитор или область')}<span class="source-kind">${icon(ic,16)} ${site?'Сайт':'Экран'}</span></span>`;
 }
 function liveCard(s,offer){
   const p=offer.mine?s.me:byID(s,offer.id),waiting=s.grant===offer.id;
@@ -87,16 +90,21 @@ function liveCard(s,offer){
     ${waiting?button('cancel','Отменить',offer.id):offer.invite&&!offer.mine?ib('decline','X','Отклонить приглашение',offer.id):`<span class="source-kind">${icon(offer.kind==='browser'?'Globe':'Monitor',16)} ${sourceName(offer.kind)}</span>`}</div></article>`;
 }
 function roomCard(s,r){
-  const live=s.room===r.id, id=esc(r.id),ongoing=isLive(s);
-  return `<article class="group-card"><header><button data-op="room" data-id="${id}">${mark(r)}<h3 class="truncate">${esc(r.name)}</h3></button><div class="grow"></div>${live?ib('live','Radio','К эфиру'):ib('edit','Settings','Настроить комнату',id)}</header>
+  const live=s.room===r.id, id=esc(r.id),ongoing=isLive(s),talking=inVoice(s,r);
+  const op=r.voice?'voiceRoom':ongoing?'live':'share';
+  const label=r.voice?voiceLabel(s,r):ongoing?'Вернуться к эфиру':'Показать экран';
+  const glyph=r.voice?'Headphones':live?'Radio':'MonitorPlay';
+  return `<article class="group-card"><header><button data-op="room" data-id="${id}">${mark(r)}<h3 class="truncate">${esc(r.name)}</h3></button><div class="grow"></div>${talking?icon('AudioLines',20):live?ib('live','Radio','К эфиру'):ib('edit','Settings','Настроить комнату',r.id)}</header>
    <button class="jump" data-op="room" data-id="${id}">${icon(r.open?'UsersRound':'LockKeyhole',17)}${access(r)}</button>
-   <button class="jump" data-op="${ongoing?'live':'share'}" data-id="${id}">${icon(live?'Radio':'MonitorPlay',17)}${ongoing?'Вернуться к эфиру':'Начать показ'}</button></article>`;
+   <button class="jump" data-op="${op}" data-id="${id}">${icon(glyph,17)}${label}</button></article>`;
 }
 function catalog(s){
   const live=[...s.offers];
-  if(isLive(s))live.unshift({mine:true,id:'self',name:s.title,theme:s.selected?.theme,count:s.count,paused:s.paused,kind:s.kind});
-  html('feedTitle',live.length?'Сейчас в эфире <span>'+live.length+'</span>':'Начать показ');
-  html('visiting',live.length?list(live,o=>liveCard(s,o)):quickCard('window')+quickCard('browser'));
+  if(isLive(s)&&!s.selected?.voiceSid)live.unshift({mine:true,id:'self',name:s.title,theme:s.selected?.theme,count:s.count,paused:s.paused,kind:s.kind});
+  show('activeFeed',live.length>0);show('homeActions',!isLive(s));
+  html('feedTitle','Сейчас в эфире <span>'+live.length+'</span>');
+  html('liveOffers',list(live,o=>liveCard(s,o)));
+  html('showDisplay',quickCard('window'));html('showWeb',quickCard('browser'));
   put('rBadge',live.length);
   html('owned',s.rooms.length?list(s.rooms,r=>roomCard(s,r)):`<article class="group-card starter"><header>${mark({theme:'sunset'})}<h3>${s.me?'Новая комната':'Создайте профиль'}</h3></header>
     <p>${s.me?'Выберите название и настройте доступ.':'Придумайте имя, чтобы приглашать друзей без ссылок.'}</p>${button(s.me?'new':'me',s.me?'Создать комнату':'Создать профиль','','invite','Plus')}</article>
@@ -105,19 +113,28 @@ function catalog(s){
 }
 function sidebar(s){
   put('meName',s.me?.name||'Гость');
-  put('meStatus',s.me?(s.online?(s.relay?'В сети · TURN':'В сети'):'Подключение…'):'Создать профиль');
+  put('meStatus',s.voice?.active?'В разговоре':s.me?(s.online?(s.relay?'В сети · TURN':'В сети'):'Подключение…'):'Создать профиль');
   const src='stream/assets/face-'+face(s.me?.face)+'.webp';
   if($('mePic').firstElementChild.getAttribute('src')!==src)$('mePic').firstElementChild.src=src;
   $('dot').classList.toggle('online',s.online);
   const req=s.people.filter(p=>p.state==='incoming').length;
   put('pBadge',req);show('pBadge',req>0);
   const entries=s.rooms.map(r=>{
-    const live=s.room===r.id,opened=activeFocus===r.id||(!activeFocus&&r===s.rooms[0]);
+    const talking=inVoice(s,r),live=s.room===r.id||talking,opened=activeFocus===r.id||(!activeFocus&&r===s.rooms[0]);
+    const caption=r.voice?(talking?'В разговоре':'Голосовой канал'):live?'Вы в эфире':'Трансляция';
     return `<div class="group"><button class="g-head" data-op="foldRoom" aria-expanded="${opened}" data-id="${esc(r.id)}">${mark(r,33)}<span class="truncate">${esc(r.name)}</span>${icon(opened?'ChevronDown':'ChevronRight',16)}</button>
-      ${opened?`<div class="channel-list"><button class="channel ${channel===r.id||live?'active':''}" data-op="room" data-id="${esc(r.id)}">${icon('MonitorPlay',18)}<span class="truncate">${live?'Вы в эфире':'Трансляция'}</span>${live?icon('Radio',17):''}</button>
+      ${opened?`<div class="channel-list"><button class="channel ${channel===r.id||live?'active':''}" data-op="${r.voice?'voiceRoom':'room'}" data-id="${esc(r.id)}">${icon(r.voice?'Headphones':'MonitorPlay',18)}<span class="truncate">${caption}</span>${live?icon(talking?'AudioLines':'Radio',17):''}</button>
       ${live?'':`<button class="channel" data-op="edit" data-id="${esc(r.id)}">${icon('Settings',17)}Настроить</button>`}</div>`:''}</div>`;
   }).join('');
   html('railRooms',entries||`<button class="g-head" data-op="new">${mark({theme:'sunset'},33)}<span>Создать комнату</span>${icon('Plus',16)}</button>`);
+  const channels=s.voice?.channels||[];
+  show('voiceChannelsWrap',channels.length>0);
+  html('voiceChannels',list(channels,c=>{
+    const current=s.voice.active&&s.voice.host===c.id;
+    const action=current?'Вернуться в разговор':'Войти в голосовой канал';
+    return `<button class="buddy${current?' current':''}" data-op="voiceJoin" data-id="${esc(c.id)}" title="${action} · ${esc(c.title)}">
+      ${identity(avatar(c.face,32,true),c.title,c.name+' · '+c.count+' из 6')}${icon(current?'AudioLines':'Headphones',17)}</button>`;
+  }));
   const online=s.people.filter(p=>p.state==='friend'&&p.online);
   html('railOnlineList',list(online,p=>`<button class="buddy" data-op="person" data-id="${esc(p.id)}">${avatar(p.face,32,true)}<span class="truncate">${esc(p.name)}</span>${p.offer?icon('Radio',17):p.watching?icon('Eye',17):''}</button>`)||`<button class="channel addchannel" data-add>${icon('UserRoundPlus',17)}Добавить друга</button>`);
   const own=s.me?.face??3;
@@ -137,7 +154,7 @@ function people(s){
     let tools='';
     if(p.state==='incoming')tools=button('accept','Принять',p.id,'primary')+button('reject','Отклонить',p.id);
     else if(p.state==='sent')tools=button('reject','Отменить',p.id);
-    else if(s.room){
+    else if(s.room&&!s.selected?.voiceSid){
       if(p.excluded)tools='<small>Исключён</small>';
       else if(p.waiting||p.watching||p.admitted)tools=button('audience',p.waiting?'Запрос':'Смотрит эфир',p.id);
       else if(p.invited)tools=button('withdraw','Отозвать',p.id);
@@ -146,6 +163,7 @@ function people(s){
       if(p.offer)tools=button('join','Смотреть',p.id,'primary','Play');
       tools+=button('sitePerson','Показать сайт',p.id,'outline','Globe')+button('castPerson','Показать экран',p.id,'outline','ScreenShare');
     }
+    if(p.state==='friend'&&p.online)tools=ib('call','Phone','Позвонить',p.id)+tools;
     const note=p.state==='sent'?'Ожидает подтверждения':p.state==='incoming'?'Заявка в друзья':p.offer?'В эфире':p.watching?'Смотрит показ':p.invited?'Приглашение отправлено':p.online?'В сети':'Не в сети';
     return `<div class="friend-row"><button class="identity" data-op="person" data-id="${esc(p.id)}">${avatar(p.face,44,p.online)}${textBlock(p.name,note+' · '+short(p.id))}</button><div class="grow"></div>${tools}${p.state==='friend'?ib('person','Ellipsis','Профиль друга',p.id):''}</div>`;
   }));
@@ -158,7 +176,8 @@ function render(){
   const friendsPage=s.screen==='people'&&!player;
   if(player){
     dismissDrawer();
-    const host=byID(s,s.host),a=s.offers.find(o=>o.id===s.host),n=a?.count||0;
+    const host=byID(s,s.host)||s.watchingHost,n=s.watchingCount||0;
+    $('hostIdentity').disabled=!!s.watchingHost&&!byID(s,s.host);
     const unit=n%100>=11&&n%100<=14?'зрителей':n%10===1?'зритель':n%10>=2&&n%10<=4?'зрителя':'зрителей';
     $('hostIdentity').dataset.id=s.host;
     html('hostIdentity',avatar(host?.face,46)+'<span><b>'+esc(host?.name||'Ведущий')+icon('Radio',18)+'</b><small>'+esc(s.watchingTitle)+'</small></span>');
@@ -169,11 +188,19 @@ function render(){
   show('watchSlot',player);
   put('pageTitle',player?s.watchingTitle:active?s.title:inRoom?r.name:friendsPage?'Друзья':'Трансляции');
   show('crumb',player||inRoom);
-  show('showDisplay',!live&&!player&&!inRoom);show('showWeb',!live&&!player&&!inRoom);
   show('showPhone',location.hostname==='127.0.0.1'&&!live&&!player&&!inRoom);
   show('adjust',active);show('status',live&&!active);show('exitWatch',player);
   show('bell',!player);
-  if(inRoom)put('channelDesc',r.open?'После запуска комнату увидят ваши друзья.':'Выберите источник, а затем пригласите друзей в комнату.');
+  if(inRoom){
+    const talking=inVoice(s,r);
+    html('channelArt',icon(r.voice?'Headphones':'MonitorPlay',40));
+    put('channelTitle',r.voice?(talking?'Вы в разговоре':'Голосовой канал'):'В комнате пока нет трансляций');
+    put('channelDesc',r.voice?(r.open?'Пока вы в канале, ваши друзья могут войти без приглашения.':'Вход только по приглашению.')+' В канале до 6 человек. Каждый может пригласить своих друзей и показать экран.':
+      r.open?'После запуска комнату увидят ваши друзья.':'Выберите источник, а затем пригласите друзей в комнату.');
+    show('cinemaTools',!r.voice);show('voiceRoomEnter',!!r.voice);show('manageRoom',!talking);
+    $('voiceRoomEnter').dataset.id=r.id;
+    $('voiceRoomEnter').querySelector('span').textContent=voiceLabel(s,r);
+  }
   if(live){
     const link=!s.room;
     html('inviteMore',icon(link?'Link':'UserRoundPlus',18)+'<span>'+(link?'Копировать ссылку':'Пригласить')+'</span>');
@@ -199,6 +226,7 @@ function person(id){
   let actions='';
   if(p.offer&&!s.watching)actions+=button('join','Смотреть',id,'primary','Play');
   if(p.state==='friend'){
+    if(p.online)actions+=button('call','Позвонить',id,'quiet','Phone');
     if(!isLive(s)&&!s.watching)actions+=button('sitePerson','Показать сайт',id,'quiet','Globe')+button('castPerson','Показать экран',id,'primary','ScreenShare');
     if(s.room&&!p.excluded&&!p.admitted&&!p.invited)actions+=button('invite','Пригласить',id,'primary','UserRoundPlus');
     actions+=button('remove','Удалить из друзей',id,'cancelbtn');
@@ -208,7 +236,7 @@ function person(id){
 function search(){
   const s=model(),q=$('find').value;
   const rooms=s.rooms.filter(r=>match(r.name,q)),friends=s.people.filter(p=>match(p.name,q));
-  html('results',list(rooms,r=>`<button class="listline" data-op="room" data-id="${esc(r.id)}">${identity(mark(r),r.name,'Комната')}</button>`)+
+  html('results',list(rooms,r=>`<button class="listline" data-op="room" data-id="${esc(r.id)}">${identity(mark(r),r.name,r.voice?'Голосовой канал':'Кино')}</button>`)+
     list(friends,p=>`<button class="listline" data-op="person" data-id="${esc(p.id)}">${identity(avatar(p.face,36,p.online),p.name,p.offer?'В эфире':'Профиль')}</button>`)||
     (q?'<p>Ничего не найдено.</p>':button('add','Добавить друга','','quiet','UserRoundPlus')+button('new','Создать комнату','','quiet','Plus')));
 }
@@ -218,6 +246,7 @@ function markChoice(id,img,title,note,on){
 }
 function refreshChoices(){
   const s=model(),q=$('whoFilter').value,fromFriends=recipientMode==='friends',link=recipientMode==='link';
+  const rooms=cinemas(s);
   const contacts=s.people.filter(p=>p.state==='friend'&&!p.excluded&&(!choosing||(!p.admitted&&!p.invited)));
   recipients=new Set([...recipients].filter(id=>contacts.some(p=>p.id===id)));
   tabOn('[data-kindtab]','kindtab',recipientMode);
@@ -233,19 +262,19 @@ function refreshChoices(){
     rows=list(contacts.filter(p=>match(p.name,q)),p=>markChoice(p.id,avatar(p.face,36,p.online),p.name,p.online?'В сети':'Не в сети',recipients.has(p.id)));
     if(!contacts.length)note=choosing?'Нет других друзей для приглашения.':'Добавьте друзей или выберите комнату.';
   }else{
-    rows=list(s.rooms.filter(r=>match(r.name,q)),r=>markChoice(r.id,mark(r),r.name,access(r),roomID===r.id));
-    if(!s.rooms.length)note='Сначала создайте комнату.';
+    rows=list(rooms.filter(r=>match(r.name,q)),r=>markChoice(r.id,mark(r),r.name,access(r),roomID===r.id));
+    if(!rooms.length)note='Создайте комнату «Кино» или выберите друзей.';
   }
   html('choices',rows||'<p>'+(note||'Ничего не найдено.')+'</p>');
   html('whoHint',link?'':fromFriends?button('add','Добавить друга','','add-link','UserRoundPlus'):button('new','Создать комнату','','add-link','Plus'));
-  $('whoNext').disabled=link?s.private:fromFriends?!recipients.size:!s.rooms.some(r=>r.id===roomID);
+  $('whoNext').disabled=link?s.private:fromFriends?!recipients.size:!rooms.some(r=>r.id===roomID);
   put('whoNext',(choosing?'Пригласить':'Выбрать')+(fromFriends?' · '+recipients.size:''));
 }
 function chooseAudience(change=false,now=false){
   const s=model();
   editing=change;choosing=now;
   if(!change){
-    recipients.clear();roomID=s.rooms[0]?.id||'';
+    recipients.clear();roomID=cinemas(s)[0]?.id||'';
     recipientMode=now?'friends':!s.me?'link':s.people.some(p=>p.state==='friend')?'friends':'rooms';
   }
   $('whoFilter').value='';refreshChoices();modal('who');
@@ -253,6 +282,7 @@ function chooseAudience(change=false,now=false){
 function destination(){
   const s=model(),r=s.selected,group=r?.id==='personal'?api.selection():[];
   let label,detail,pic;
+  if(r?.voiceSid)return;
   if(group.length){
     const peers=group.map(id=>byID(s,id)).filter(Boolean);
     label=peers.map(x=>x.name).join(', ')||'Проверьте получателей';
@@ -274,21 +304,27 @@ function openSource(mode){
   modal('shareSheet');
   api.configure(mode);
 }
+function shareVoice(){
+  dismissDrawer();choosing=editing=false;
+  openSource('window');
+}
 function begin(mode,id='',personal=false){
   const s=model();dismissDrawer();
-  if(s.watching||isLive(s))return;
+  if(s.watching||isLive(s)||s.selected?.voiceSid)return;
   capture=mode;
   if(!s.me&&s.private)return needed(()=>begin(mode,id,personal));
   if(id&&personal){
     recipients=new Set([id]);recipientMode='friends';roomID='';
     api.choose('personal',[id]);openSource(mode);
   }else if(id||(channel&&s.screen==='channel')){
+    if(!cinemas(s).some(r=>r.id===(id||channel)))return;
     recipients.clear();roomID=id||channel;recipientMode='rooms';
     api.choose(roomID,[]);openSource(mode);
   }else if(!s.me){recipients.clear();recipientMode='link';api.choose('link',[]);openSource(mode);}
   else chooseAudience();
 }
 $('whoNext').onclick=()=>{
+  if(recipientMode==='rooms'&&!cinemas(model()).some(r=>r.id===roomID))return refreshChoices();
   const ids=[...recipients];
   close('who');
   if(choosing){ids.forEach(id=>api.invite(id));return;}
@@ -302,6 +338,9 @@ $('friendQuery').oninput=()=>people(model());
 $('find').oninput=search;
 $('searchAll').onclick=showSearch;
 $('homeLogo').onclick=()=>nav('cast');
+$('tabCalls').onclick=()=>{dismissDrawer();needed(()=>api.call());};
+$('openVoiceSettings').onclick=()=>{close('prefsBox');needed(()=>api.voiceSettings());};
+$('roomMode').addEventListener('change',()=>$('access').onchange?.());
 $('manageRoom').onclick=()=>api.edit(channel);
 $('createRoom').onclick=$('railPlus').onclick=()=>needed(()=>api.edit(''));
 $('inviteMore').onclick=()=>model().room?chooseAudience(false,true):api.copy();
@@ -343,6 +382,18 @@ document.addEventListener('click',e=>{
   if('add' in d)return add();
   if(!op)return;
   if(b.closest('#findBox,#personBox'))b.closest('dialog').close();
+  if(op==='call'){dismissDrawer();return api.call(id);}
+  if(op==='voiceRoom'||op==='voiceJoin'){
+    dismissDrawer();
+    const s=model();
+    if(op==='voiceRoom'){
+      const r=s.rooms.find(r=>r.id===id&&r.voice);
+      if(r)return inVoice(s,r)?api.call():api.voiceRoom(id);
+    }else if(s.voice?.channels.some(c=>c.id===id)){
+      return s.voice.active&&s.voice.host===id?api.call():api.voiceJoin(id);
+    }
+    return;
+  }
   if(op==='foldRoom'){activeFocus=b.getAttribute('aria-expanded')==='true'?'none':id;return sidebar(model());}
   if(op==='room')return roomPage(id);
   if(op==='new')return needed(()=>api.edit(''));
@@ -363,7 +414,7 @@ $('exitWatch').onclick=api.leave;
 $('status').onclick=()=>nav('live');
 $('tabPeople').addEventListener('click',()=>{filter='all';$('friendQuery').value='';});
 return {
-  render,showSearch,profileFace:()=>profileFace,
+  render,showSearch,shareVoice,profileFace:()=>profileFace,
   sharePhone:()=>needed(()=>{
     if(!api.phoneReady())return;
     capture='phone';chooseAudience();

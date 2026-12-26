@@ -28,6 +28,7 @@
   relay.append(route,decline);screen.append(relay);
   let sdk=null,media=null,timer,idle,fail,paused=false,playing=false,low=false;
   let player=null,native=null,placement=null,layoutFrame=0,allowNative=true;
+  let projection=null;
   const engine=$('engine');
   const dimensions=()=>native?native.width+'×'+native.height:v.videoWidth?v.videoWidth+'×'+v.videoHeight:'';
   // The native child stays within the theatre. Clip out the web controls
@@ -36,6 +37,12 @@
     layoutFrame=0;
     if(!native||!player)return;
     const r=screen.getBoundingClientRect(),zoom=window.devicePixelRatio||1;
+    if(projection){
+      const area=!screen.hidden&&!paused&&!stopped&&!recovering&&!routePending&&
+        !document.querySelector('dialog[open]')&&projection.viewport('watch');
+      player.place(area?area.map(n=>Math.round(n*zoom)):null);
+      return;
+    }
     const quiet=screen.classList.contains('quiet');
     if(screen.hidden||!r.width||!r.height||paused||stopped||recovering||routePending||
         document.querySelector('dialog[open]')||
@@ -70,6 +77,7 @@
       engine.setAttribute('aria-pressed',String(on));
       engine.title=on?'Direct3D 11 · перейти на обычный плеер для режима поверх окон':'Включить Direct3D 11';
       $('pip').hidden=on||!document.pictureInPictureEnabled;
+      projection?.changed();
     }
     const changed=s=>{
       if(sdk!==session)return;
@@ -127,6 +135,7 @@
   };
   function hint(text){
     copyHint.textContent=text;resize();
+    if(text)projection?.tell(text);
     clearTimeout(copiedTimer);copiedTimer=setTimeout(()=>{copyHint.textContent='';resize();},2200);
   }
   function relayRows(session,h){
@@ -366,6 +375,7 @@
   window.setRoomCount=n=>{$('watchCount').textContent=String(n);};
   function note(msg){$('notice').hidden=!msg;$('notice').textContent=msg;}
   function controls(){
+    projection?.motion();
     screen.classList.remove('quiet');clearTimeout(idle);
     resize();
     idle=setTimeout(()=>{if(playing&&!paused&&!stopped&&$('unlock').hidden&&!$('hud').querySelector(':hover')){screen.classList.add('quiet');resize();}},2450);
@@ -383,6 +393,7 @@
     recovering=routePending=false;resetMeter();resolution.hidden=true;$('watchSize').textContent='';$('unlock').hidden=true;
     if(last)last.disconnect().catch(()=>{});
     const cb=done;done=null;cb?.(msg);
+    projection?.changed();
   }
   function sound(){
     const off=v.muted||!v.volume;
@@ -390,6 +401,7 @@
     $('volume').value=off?0:Math.round(v.volume*100);
     $('vol').textContent=$('volume').value+'%';
     if(!off)$('unlock').hidden=true;
+    projection?.changed();
     controls();
   }
   function enable(){
@@ -427,6 +439,7 @@
     }else latency.title='Целевая задержка вывода Direct3D 11';
     latency.hidden=!!sdk.distributed&&!low&&!native&&!engine.hidden;
     if(!meter||!measuring())sample();
+    projection?.changed();
   }
   function tuneReceivers(session,restore=false){
     if(!low&&!native&&!restore)return;
@@ -499,6 +512,33 @@
   window.openRoomPlayer=join;
   window.roomPlayback=()=>sdk?{volume:v.volume,muted:v.muted,stopped}:null;
   window.hideRoomPlayer=()=>{if(sdk)leave();};
+  // Lumo projects this one theatre, including its existing audio/video node.
+  // Do not clone the stream or run another decoder for the mini player.
+  window.FrameLumoWatch={
+    project(ui){
+      projection=ui;
+      for(const el of [$('top'),$('hud'),relay])el.style.display=ui?'none':'';
+      screen.style.height=ui?'100%':'';
+      resize();
+    },
+    resize,
+    info:()=>sdk?{paused,stopped,playing,muted:v.muted,volume:v.volume,unlock:!$('unlock').hidden,
+      engine:engine.hidden?'':engine.textContent,dimensions:dimensions(),fps:fps.textContent,delay:$('watchLatency').textContent,
+      native:!!native,low,distribution:relay.hidden?'':route.textContent,helping:!relay.hidden&&!decline.hidden}:null,
+    volume(n){
+      if(!sdk)return;
+      $('volume').value=n;$('volume').oninput();
+      if(n&&v.paused&&!stopped&&media?.getAudioTracks().length)enable();
+    },
+    pause:()=>local.click(),
+    toggleEngine:()=>{if(!engine.hidden)engine.click();},
+    copy:()=>resolution.click(),
+    decline:()=>{if(!relay.hidden&&!decline.hidden)decline.click();},
+    latency(fast){
+      if(!sdk||native)return;
+      low=!!fast;tuneReceivers(sdk,!low);label();
+    }
+  };
   function started(){
     playing=true;clearTimeout(fail);const start=began;began=null;start?.();player?.updateButton();label();controls();
   }
@@ -519,6 +559,7 @@
   $('pip').hidden=!document.pictureInPictureEnabled;
   $('pip').onclick=()=>{if(!v.videoWidth)return;(document.pictureInPictureElement?document.exitPictureInPicture():v.requestPictureInPicture()).catch(()=>{});};
   $('full').onclick=v.ondblclick=()=>{
+    if(projection)return projection.fullscreen();
     (document.fullscreenElement?document.exitFullscreen():screen.requestFullscreen()).catch(()=>{
       if(native)hint('Для полноэкранного режима нажмите F11');
     });
@@ -526,7 +567,7 @@
   };
   screen.onpointermove=screen.onpointerdown=screen.onfocusin=controls;
   document.addEventListener('keydown',e=>{
-    if(!sdk||document.querySelector("dialog[open]")||e.ctrlKey||e.altKey||e.metaKey)return;
+    if(projection||!sdk||document.querySelector("dialog[open]")||e.ctrlKey||e.altKey||e.metaKey)return;
     if(e.code==='Escape'&&!document.fullscreenElement)leave();
     else if(e.code==='KeyF')$('full').click();
     else if(e.code==='KeyM')$('mute').click();

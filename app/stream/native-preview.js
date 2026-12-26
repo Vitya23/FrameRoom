@@ -8,11 +8,14 @@ const $=id=>document.getElementById(id);
 const box=$('preview'),video=$('video'),top=box.querySelector('.onair'),controls=$('broadcastControls');
 const engine=$('previewEngine');
 let source=null,active=null,failed=null,covered=false,minimized=false,paused=false;
+let projection=null;
 const inactive=()=>covered||((source||paused)&&(minimized||document.hidden));
 function status(text,title,retry=false){
+  const changed=engine.hidden||engine.textContent!==text;
   engine.hidden=false;engine.disabled=!retry;
   engine.textContent=text;engine.title=title;
   engine.setAttribute('aria-label',title);
+  if(changed)projection?.changed();
 }
 function send(id,op){web.postMessage('fr-preview '+id+' '+op);}
 function pause(){
@@ -23,6 +26,7 @@ function resume(){
   paused=false;video.play().catch(()=>{});
 }
 function hide(){
+  if(!engine.hidden)projection?.changed();
   engine.hidden=true;
   const s=active;
   if(!s)return;
@@ -37,6 +41,13 @@ function fail(s,reason='Не удалось запустить Direct3D 11.'){
 function layout(){
   if(inactive()){hide();pause();return;}
   if(!source){hide();resume();return;}
+  // In the messenger the same <video> is projected through a slot. Its
+  // original parent is parked in the old panel and has no usable bounds.
+  if(projection){
+    const area=projection.viewport('preview');
+    if(!area){hide();pause();return;}
+    return place(area);
+  }
   const full=document.fullscreenElement;
   if(box.closest('[hidden]')||video.hidden||!$('cover').hidden||!$('veil').hidden||
      (full&&!full.contains(box))||
@@ -57,11 +68,14 @@ function layout(){
   if(r.width<8||to-from<8||r.left<0||r.right>innerWidth+1){
     hide();resume();status('Web','Для Direct3D 11 разверните окно и покажите предпросмотр целиком.');return;
   }
+  place([r.left,y,r.width,end-y,from-y,end-to]);
+}
+function place(area){
   if(failed){
     resume();status('Web ↻',failed+' Нажмите, чтобы повторить попытку.',true);return;
   }
   const zoom=window.devicePixelRatio||1;
-  const rect=[r.left,y,r.width,end-y,from-y,end-to].map(n=>Math.round(n*zoom)).join(' ');
+  const rect=area.map(n=>Math.round(n*zoom)).join(' ');
   if(!active){
     const s=active={id:source.id};
     status('…','Ожидаем первый кадр Direct3D 11');
@@ -110,5 +124,5 @@ window.addEventListener('resize',layout);
 window.addEventListener('pagehide',clear);
 document.addEventListener('visibilitychange',layout);
 document.addEventListener('fullscreenchange',layout);
-window.FrameNativePreview={sync,clear};
+window.FrameNativePreview={sync,clear,layout,project(ui){projection=ui;layout();}};
 })();

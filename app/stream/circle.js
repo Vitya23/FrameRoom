@@ -144,7 +144,8 @@ class Network {
     const c=s.connections.get(d.uuid)?.[d.type],dc=c?.dataChannel,pc=c?.pc;
     if(!dc||!pc||dc.readyState!=='open')return;
     // Bind identity signatures to both DTLS certificates and fresh challenges.
-    const fingerprint=desc=>desc?.sdp?.match(/a=fingerprint:sha-256 ([A-F0-9:]+)/i)?.[1]?.toLowerCase();
+    // Keep the existing colon-separated proof format for stored friends.
+    const fingerprint=desc=>FrameCallSecurity.fingerprint(desc?.sdp).match(/../g)?.join(':');
     const mine=fingerprint(pc.localDescription),theirs=fingerprint(pc.remoteDescription);
     if(!mine||!theirs||(this.cb.relay&&pc.getConfiguration().iceTransportPolicy!=='relay')){
       dc.close();pc.close();this.cb.alert();return;
@@ -152,7 +153,9 @@ class Network {
     const n=random(16),me=this.me;
     let peer='',nonce='',key=null,ok=false,dead=false;
     const emit=data=>{
-      if(dead||dc.readyState!=='open'||dc.bufferedAmount>131072||s!==this.s)return false;
+      // Keep a small reserve for membership revocation and teardown.
+      const control=data.p?.op==='voice'&&['members','sync','handoff','end','leave'].includes(data.p.type);
+      if(dead||dc.readyState!=='open'||dc.bufferedAmount>(control?163840:131072)||s!==this.s)return false;
       try{dc.send(JSON.stringify({pipe:{[tag]:data}}));return true;}catch{return false;}
     };
     const drop=()=>{
@@ -170,6 +173,10 @@ class Network {
       if(dead||s!==this.s||!a||typeof a!=='object')return;
       if(a.t==='hello'&&!peer){
         if(!valid(a.n)||typeof a.pub!=='string'||a.pub.length>115)return drop();
+        // Check the actual transport of the authenticated control channel.
+        // Use the peer's advertised identity only after the checks below.
+        await FrameCallSecurity.verifyTransport(pc.sctp?.transport,theirs.replaceAll(':',''),pc);
+        if(dead||s!==this.s)return;
         const raw=decode(a.pub);
         peer=await digest(raw);nonce=a.n;
         if(peer===me.id||this.book.contacts[peer]?.state==='blocked')return drop();
@@ -220,6 +227,8 @@ const formatCode=id=>id.toUpperCase().match(/.{1,8}/g).join('-');
 const short=id=>formatCode(id).slice(-8);
 const pair=(id,r)=>({id,name:r.name||'Профиль '+short(id)});
 window.setupCircle=function(opts){
+  let voice=null,callTarget=null,previousTarget='',surface=null,shareDestination=null;
+  const screenAudience=new Set();
   let me=null,book=null,net=null,room=null,screen='cast',editID='',timer,loading=false,enabled=false,grant=null,watching=null;
   let phase='idle',count=0,isPaused=false,lastAd='';
   const available=new Map(),viewingFriends=new Set(),invited=new Map(),declined=new Set(),received=new Set();
@@ -227,8 +236,8 @@ window.setupCircle=function(opts){
   const friends=()=>entries().filter(([,r])=>r.state==='friend');
   const online=id=>!!net?.links.has(id);
   let selectedFriends=[];
-  const target=()=>room||($('target').value==='personal'&&selectedFriends.some(anyone)?
-    {id:'personal',name:'Личный показ',theme:'sunset',open:false}:book?.rooms.find(r=>r.id===$('target').value)||null);
+  const target=()=>room||callTarget||($('target').value==='personal'&&selectedFriends.some(anyone)?
+    shareDestination||{id:'personal',name:'Личный показ',theme:'sunset',open:false}:book?.rooms.find(r=>!r.voice&&r.id===$('target').value)||null);
   const busy=()=>['starting','paused','live'].includes(phase);
   const send=(id,m)=>net?.send(id,m)===true;
   const anyone=(id)=>book.contacts[id]?.state==='friend';
@@ -261,9 +270,11 @@ window.setupCircle=function(opts){
   function save(){
     const json=JSON.stringify(book);
     saving++;
-    writes=writes.then(()=>saveProfile(me,json)).catch(()=>{
+    const result=writes.then(()=>saveProfile(me,json));
+    writes=result.catch(()=>{
       flash('Не удалось сохранить изменения','Проверьте доступ к хранилищу браузера.');
     }).finally(()=>{saving--;});
+    return result;
   }
   const waiting=new Map(),admissions=new Map(),excluded=new Set(),anonymous=new Set();
   // A return reservation belongs to one authenticated friend in this live
@@ -277,8 +288,8 @@ window.setupCircle=function(opts){
     const p=JSON.parse(localStorage.getItem(preferenceKey)||'{}');
     for(const k of Object.keys(prefs))if(typeof p[k]==='boolean')prefs[k]=p[k];
   }catch{prefs.relayOnly=true;}
-  const canEdit=()=>!loading&&!watching&&!grant&&!restoring&&!prepared&&!changingKey&&phase==='idle'&&!opts.busy();
-  const nameOf=id=>book?.contacts[id]?.name||'Профиль';
+  const canEdit=()=>!voice?.busy()&&!loading&&!watching&&!grant&&!restoring&&!prepared&&!changingKey&&phase==='idle'&&!opts.busy();
+  const nameOf=id=>book?.contacts[id]?.name||voice?.profile(id)?.name||'Профиль';
   const who=id=>nameOf(id)+' · '+short(id);
   function history(){return book?(book.events??=[]):tempLog;}
   function record(action,detail=''){
@@ -320,6 +331,8 @@ window.setupCircle=function(opts){
   async function lock(){
     if(!canEdit()||!me?.pinSalt)return;
     changingKey=true;
+    await surface?.destroy();surface=null;
+    voice?.destroy();voice=null;
     net?.close();net=null;
     await writes;
     location.reload();
@@ -349,16 +362,21 @@ window.setupCircle=function(opts){
     if(!me)return;
     net=new Network(me,book,{
       relay:prefs.relayOnly,
-      status:on=>{enabled=on;if(!on)available.clear();draw();},
+      // Discovery can reconnect without interrupting established friend
+      // links. Their own gone event revokes access if the link closes.
+      status:on=>{enabled=on;draw();},
       alert:()=>warning('Профиль не прошёл проверку'),
       failed:()=>warning('Связь через TURN не установлена. Прямое соединение отключено.'),
-      receive,ready:id=>{greet(id);draw();},
+      receive,ready:id=>{greet(id);voice?.linkReady(id);draw();},
       gone:id=>{
-        revoke(id,'lost');forget(id);draw();
+        voice?.gone(id);revoke(id,'lost');forget(id);draw();
       }
     });
   }
-  function transport(id,session,token){
+  function sendMedia(id,sid,packet){
+    return sid?voice?.screen(sid,id,packet)===true:anyone(id)&&send(id,packet);
+  }
+  function transport(id,session,token,sid){
     const link=net?.links.get(id);
     if(!link)throw new Error('Offline');
     const config=link.pc.getConfiguration();
@@ -366,12 +384,12 @@ window.setupCircle=function(opts){
     return {
       configuration:{iceServers:config.iceServers,iceTransportPolicy:prefs.relayOnly?'relay':'all'},
       relay:prefs.relayOnly,
-      send:data=>send(id,{op:'signal',session,token,...data})
+      send:data=>sendMedia(id,sid,{op:'signal',session,token,...data})
     };
   }
   function canEnter(id,session){
-    return anyone(id)&&room&&room.session===session&&!excluded.has(id)&&
-      (room.open||invited.has(id))&&online(id);
+    return room&&room.session===session&&!excluded.has(id)&&online(id)&&
+      (room.voiceSid?screenAudience.has(id)&&voice?.member(room.voiceSid,id):anyone(id)&&(room.open||invited.has(id)));
   }
   function clearReturn(id){
     clearTimeout(returns.get(id)?.timer);returns.delete(id);
@@ -389,7 +407,7 @@ window.setupCircle=function(opts){
     if(!valid(m.token)||!valid(m.session))return;
     const distributed=!!room?.publisher.distributed;
     if(m.protocol!==(distributed?3:2)){
-      send(id,{op:'result',session:m.session,token:m.token});
+      sendMedia(id,room?.voiceSid,{op:'result',session:m.session,token:m.token});
       flash('Другу нужно обновить FrameRoom','Обновите приложение у обоих участников и повторите вход.');return;
     }
     const slot=returns.get(id);
@@ -397,13 +415,13 @@ window.setupCircle=function(opts){
       m.resume===1&&m.returnCode===slot.nonce;
     if(interrupted||!canEnter(id,m.session)||waiting.has(id)||admissions.has(id)||
        (m.returnCode!==undefined&&!returning)){
-      send(id,{op:'denied',session:m.session,token:m.token});
+      sendMedia(id,room?.voiceSid,{op:'denied',session:m.session,token:m.token});
       warning('Посторонний или повторный запрос входа');return;
     }
     clearReturn(id);
-    const item={session:m.session,token:m.token,upload:distributed?m.upload:0,resume:m.resume===1};
+    const item={session:m.session,token:m.token,voiceSid:room.voiceSid,upload:distributed&&!room.voiceSid?m.upload:0,resume:!room.voiceSid&&m.resume===1};
     waiting.set(id,item);
-    if(returning||!prefs.askFirst){decide(id,m.token,true);return;}
+    if(room.voiceSid||returning||!prefs.askFirst){decide(id,m.token,true);return;}
     record('Запрос на вход',who(id));
     flash('Запрос на вход',who(id),'Зрители',()=>safety.show('audience'),true);
     draw();
@@ -417,7 +435,7 @@ window.setupCircle=function(opts){
     clearTimeout(item.timer);waiting.delete(id);
     if($('flashAction').textContent==='Зрители')show('flash',false);
     if(!yes||interrupted||!canEnter(id,item.session)){
-      send(id,{op:'denied',session:item.session,token});
+      sendMedia(id,item.voiceSid,{op:'denied',session:item.session,token});
       record('Вход отклонён',who(id));draw();return;
     }
     const publisher=room.publisher;
@@ -425,8 +443,8 @@ window.setupCircle=function(opts){
     if(invited.has(id))invited.get(id).entered=true;
     record('Вход разрешён',who(id));
     try{
-      if(!send(id,{op:'admit',session:item.session,token,fast:room.fast,paused:isPaused,distributed:!!publisher.distributed,directOnly:!!publisher.directOnly}))throw new Error('Offline');
-      publisher.admit(id,transport(id,item.session,token),item.upload).catch(()=>{
+      if(!sendMedia(id,item.voiceSid,{op:'admit',session:item.session,token,fast:room.fast,paused:isPaused,distributed:!!publisher.distributed,directOnly:!!publisher.directOnly}))throw new Error('Offline');
+      publisher.admit(id,transport(id,item.session,token,item.voiceSid),item.upload).catch(()=>{
         if(admissions.get(id)===item)revoke(id,'lost');
       });
     }catch{revoke(id,'lost');}
@@ -437,7 +455,7 @@ window.setupCircle=function(opts){
     if(!item)return;
     clearTimeout(item.timer);waiting.delete(id);admissions.delete(id);viewingFriends.delete(id);
     room?.publisher.drop(id,reason);
-    if(reason!=='left'&&reason!=='update')send(id,{op:'closed',session:item.session,token:item.token,reason});
+    if(reason!=='left'&&reason!=='update')sendMedia(id,item.voiceSid,{op:'closed',session:item.session,token:item.token,reason});
     if(reason==='capacity')flash('Не хватает отдачи для подключения','Нужен ещё один помощник или больший лимит у ведущего.');
     record(reason==='kick'?'Зритель исключён':reason==='capacity'?'Недостаточно отдачи':reason==='lost'?'Соединение прервано':reason==='update'?'Зритель обновляет приложение':'Зритель вышел',who(id));
     draw();
@@ -474,6 +492,7 @@ window.setupCircle=function(opts){
     if(restoring?.saved.role==='viewer')cancelRestore();
     if(loading||changingKey||watching||grant||restoring||$('pinBox').open)return false;
     if(prepared&&!sameDestination(prepared,target()))return false;
+    if(callTarget)return callTarget.voiceSid===voice?.scope()?.sid;
     if(target())return true;
     if(!prefs.privateOnly&&$('target').value==='link')return true;
     if(!me)$('meBtn').click();else if($('target').value==='personal')flash('Выберите друзей для показа');else roomEditor();
@@ -488,7 +507,8 @@ window.setupCircle=function(opts){
   function destinations(next){
     const old=next??$('target').value;
     const list=$('target');list.replaceChildren();
-    if(me)for(const item of book.rooms)list.add(new Option(item.name,item.id));
+    if(me)for(const item of book.rooms)if(!item.voice)list.add(new Option(item.name,item.id));
+    if(callTarget)list.add(new Option(callTarget.name,'voice'));
     if(selectedFriends.some(anyone))list.add(new Option('Личный показ','personal'));
     if(!prefs.privateOnly)list.add(new Option('По ссылке','link'));
     if(!list.options.length)list.add(new Option(me?'Нужна комната':'Только комнаты','profile'));
@@ -497,26 +517,29 @@ window.setupCircle=function(opts){
 
   }
   function advertise(id){
-    if(!anyone(id))return;
-    const allowed=room&&!excluded.has(id)&&(room.open||invited.has(id));
+    if(room?.voiceSid?!voice?.member(room.voiceSid,id):!anyone(id))return;
+    const allowed=room&&canEnter(id,room.session);
     const slot=returns.get(id);
     const a=allowed?{protocol:room.publisher.distributed?3:2,directOnly:!!room.publisher.directOnly,
+      roomKey:room.chatAddress||undefined,
       returnCode:slot&&slot.expires>Date.now()?slot.nonce:undefined,
-      kind:opts.kind(),name:room.name,theme:room.theme,open:room.open,session:room.session,count,paused:isPaused,invite:invited.get(id)?.nonce||''}:null;
-    send(id,{op:'room',room:a});
+      voiceSid:room.voiceSid,kind:opts.kind(),name:room.name,theme:room.theme,open:room.open,session:room.session,count,paused:isPaused,invite:invited.get(id)?.nonce||''}:null;
+    sendMedia(id,room?.voiceSid,{op:'room',room:a});
   }
-  function broadcast(){for(const [id] of friends())advertise(id);}
+  function broadcast(){
+    if(room?.voiceSid){for(const id of screenAudience)advertise(id);}
+    else for(const [id] of friends())advertise(id);
+  }
   function greet(id){
     const r=book.contacts[id];if(!r)return;
     if(r.state==='sent'){
       r.requestAt=Date.now();send(id,{op:'request',name:book.name,face:book.face,ticket:r.ticket});
     }else if(r.state==='friend'){
-      send(id,{op:'friend',name:book.name,face:book.face,ticket:r.ticket});advertise(id);
-
+      send(id,{op:'friend',name:book.name,face:book.face,ticket:r.ticket});advertise(id);voice?.advertise(id);
     }else if(r.state==='declined')send(id,{op:'reject',ticket:r.ticket});
   }
   function invitation(id){
-    if(!room||!anyone(id)||excluded.has(id))return;
+    if(!room||room.voiceSid||!anyone(id)||excluded.has(id))return;
     const existing=invited.get(id);
     if(existing&&!existing.entered&&Date.now()-existing.time<4500)return;
     invited.set(id,{nonce:random(16),time:Date.now()});advertise(id);draw();
@@ -529,6 +552,12 @@ window.setupCircle=function(opts){
     if(waiting.has(id))decide(id,waiting.get(id).token,false);
     invited.delete(id);advertise(id);draw();
   }
+  function declineShare(id){
+      const a=available.get(id);if(!a?.invite)return;
+      if(restoring?.saved.host===id)cancelRestore();
+      declined.add(a.invite);send(id,{op:'decline',token:a.invite});show('flash',false);
+      if(a.open)a.invite='';else available.delete(id);draw();
+    }
   function closeViewer(){
     grant=null;watching=null;
     window.hideRoomPlayer?.();draw();
@@ -536,7 +565,7 @@ window.setupCircle=function(opts){
   // The updater transfers this once between local processes. All admission
   // tokens, invitation nonces, keys and transports are created afresh.
   function updateSnapshot(){
-    if(!me||loading||changingKey||$('pinBox').open)return null;
+    if(!me||voice?.busy()||loading||changingKey||$('pinBox').open)return null;
     const base={owner:me.id,relay:prefs.relayOnly,expires:Date.now()+restartWindow};
     if(watching&&anyone(watching.id)){
       const {id,session,receiver}=watching;
@@ -623,7 +652,7 @@ window.setupCircle=function(opts){
         s.invited.some(id=>s.excluded.includes(id))||
         s.admitted.some(id=>s.excluded.includes(id)||(!s.open&&!s.invited.includes(id))))return false;
     const choice=s.target==='personal'&&s.invited.length?{id:'personal',open:false}:
-      book.rooms.find(r=>r.id===s.target);
+      book.rooms.find(r=>!r.voice&&r.id===s.target);
     if(!sameDestination(s,choice))return false;
     selectedFriends=s.target==='personal'?[...s.invited]:[];
     destinations(s.target);
@@ -665,26 +694,26 @@ window.setupCircle=function(opts){
   function join(id,confirmedSession=null,upload=0,saved=null){
     if(!saved&&restoring)cancelRestore();
     const offer=available.get(id);
-    if(!offer||!anyone(id)||!online(id)){flash('Эфир больше не доступен');return;}
+    if(!offer||!online(id)||(offer.voiceSid?!voice?.member(offer.voiceSid,id):!anyone(id))){flash('Эфир больше не доступен');return;}
     if(phase!=='idle'){flash('Завершите свой показ или предпросмотр','Так изображение плеера не попадёт в ваш эфир.');return;}
     if(watching||grant||prepared||opts.busy()||$('pinBox').open||changingKey||document.body.hasAttribute('data-updating'))return;
     if(!offer.secure){flash('Ведущему нужно обновить FrameRoom','Обновите приложение у обоих участников и повторите вход.');return;}
     if(offer.distributed){
       if(!FrameRelay.supported()){flash('Режим показа недоступен','Обновите Chrome или Edge.');return;}
-      if(confirmedSession!==offer.session){
-        FrameRelaySettings.confirmJoin({room:offer.name,host:book.contacts[id].name,hideIp:prefs.relayOnly,directOnly:offer.directOnly},
+      if(confirmedSession!==offer.session&&!(offer.voiceSid&&offer.directOnly)){
+        FrameRelaySettings.confirmJoin({room:offer.name,host:nameOf(id),hideIp:prefs.relayOnly,directOnly:offer.directOnly},
           amount=>{if(available.get(id)?.directOnly===offer.directOnly)join(id,offer.session,amount);});
         return;
       }
     }else upload=0;
     const token=random(16);
-    grant={token,id,session:offer.session,distributed:offer.distributed,directOnly:offer.directOnly,upload,saved};
-    if(!send(id,{op:'join',protocol:offer.distributed?3:2,session:offer.session,token,upload,
+    grant={token,id,voiceSid:offer.voiceSid,session:offer.session,distributed:offer.distributed,directOnly:offer.directOnly,upload,saved};
+    if(!sendMedia(id,offer.voiceSid,{op:'join',protocol:offer.distributed?3:2,session:offer.session,token,upload,
         resume:1,returnCode:saved?offer.returnCode:undefined})){
       grant=null;draw();return false;
     }
     draw();
-    flash('Запрос отправлен','Ожидаем подтверждения ведущего.','Отменить',()=>cancelGrant(token));
+    if(!offer.voiceSid)flash('Запрос отправлен','Ожидаем подтверждения ведущего.','Отменить',()=>cancelGrant(token));
     setTimeout(()=>{
       if(grant?.token===token){cancelGrant(token);flash('Ведущий не ответил','Попробуйте ещё раз.');}
     },saved?Math.min(65000,Math.max(0,saved.expires-Date.now())):65000);
@@ -692,35 +721,35 @@ window.setupCircle=function(opts){
   }
   function cancelGrant(token){
     if(!grant||grant.token!==token)return;
-    send(grant.id,{op:'leave',session:grant.session,token});
+    sendMedia(grant.id,grant.voiceSid,{op:'leave',session:grant.session,token});
     grant=null;draw();
   }
   function joinResult(id,m){
     if(!grant||id!==grant.id||m.token!==grant.token||m.session!==grant.session)return;
-    const ad=available.get(id),{distributed,directOnly,upload,saved}=grant;
+    const ad=available.get(id),{distributed,directOnly,upload,saved,voiceSid}=grant;
     grant=null;show('flash',false);
-    if(m.op!=='admit'||!ad?.secure||ad.session!==m.session||ad.distributed!==distributed||
-        (m.distributed===true)!==distributed||ad.directOnly!==directOnly||(m.directOnly===true)!==directOnly||!anyone(id)||phase!=='idle'||
+    if(m.op!=='admit'||!ad?.secure||voiceSid!==ad.voiceSid||(voiceSid&&!voice?.member(voiceSid,id))||ad.session!==m.session||ad.distributed!==distributed||
+        (m.distributed===true)!==distributed||ad.directOnly!==directOnly||(m.directOnly===true)!==directOnly||(!voiceSid&&!anyone(id))||phase!=='idle'||
         (saved&&!currentUpdate(saved))||opts.busy()||document.body.hasAttribute('data-updating')||$('pinBox').open){
-      if(m.op==='admit')send(id,{op:'leave',token:m.token,session:m.session});
+      if(m.op==='admit')sendMedia(id,voiceSid,{op:'leave',token:m.token,session:m.session});
       draw();flash('Вход не разрешён','Запрос отклонён, истёк или комната уже закрыта.');return;
     }
     const token=m.token,session=ad.session;
     try{
-      const transportInfo=transport(id,session,token);
+      const transportInfo=transport(id,session,token,voiceSid);
       const mode=document.querySelector('input[name="videoMode"]:checked')?.value;
       const motion=$('priority60').checked||mode==='games'||FrameQuality.presets[mode]?.fps===60;
       const receiver=distributed?new FrameRelay.Viewer(id,transportInfo,upload,directOnly,motion):new FrameMedia.Viewer(id,transportInfo,{fast:!!m.fast});
-      watching={id,session,token,receiver};
-      window.openRoomPlayer({receiver,fast:!!m.fast,paused:!!m.paused,playback:saved?.playback,title:ad.name+'  ·  '+book.contacts[id].name},
+      watching={id,session,token,receiver,voiceSid};
+      window.openRoomPlayer({receiver,fast:!!m.fast,paused:!!m.paused,playback:saved?.playback,title:ad.name+'  ·  '+nameOf(id)},
         msg=>{
-          watching=null;send(id,{op:'leave',session,token});
+          watching=null;sendMedia(id,voiceSid,{op:'leave',session,token});
           record('Просмотр завершён',who(id));draw();if(msg)flash(msg);
         },
         ()=>record('Вход в комнату',who(id)));
       draw();
     }catch{
-      send(id,{op:'leave',session,token});closeViewer();flash('Не удалось подключить плеер');
+      sendMedia(id,voiceSid,{op:'leave',session,token});closeViewer();flash('Не удалось подключить плеер');
     }
   }
   function closedByHost(id,m){
@@ -737,15 +766,18 @@ window.setupCircle=function(opts){
   }
   function roomAd(id,a){
     const prev=available.get(id);
-    if(!a||!valid(a.session)||!clean(a.name,32)||(!a.open&&!valid(a.invite))){
+    const inCall=valid(a?.voiceSid)&&voice?.member(a.voiceSid,id)&&
+      (a.protocol===2||a.protocol===3&&a.directOnly===true);
+    if(!a||!valid(a.session)||!clean(a.name,32)||(a.voiceSid!==undefined?!inCall:!a.open&&!valid(a.invite))){
       if(prev?.invite)show('flash',false);forget(id);return;
     }
     if(prev&&prev.session!==a.session)forget(id);
-    const invitedNow=valid(a.invite)&&!declined.has(a.invite);
-    if(!a.open&&!invitedNow){forget(id);return;}
-    const info={kind:['browser','monitor','phone'].includes(a.kind)?a.kind:'window',secure:a.protocol===2||a.protocol===3,distributed:a.protocol===3,name:clean(a.name,32),theme:['city','planet'].includes(a.theme)?a.theme:'sunset',open:!!a.open,session:a.session,invite:invitedNow?a.invite:'',
+    const invitedNow=!inCall&&valid(a.invite)&&!declined.has(a.invite);
+    if(!inCall&&!a.open&&!invitedNow){forget(id);return;}
+    const info={voiceSid:inCall?a.voiceSid:undefined,kind:['browser','monitor','phone'].includes(a.kind)?a.kind:'window',secure:a.protocol===2||a.protocol===3,distributed:a.protocol===3,name:clean(a.name,32),theme:['city','planet'].includes(a.theme)?a.theme:'sunset',open:!!a.open,session:a.session,invite:invitedNow?a.invite:'',
       directOnly:a.protocol===3&&a.directOnly===true,paused:!!a.paused,count:Math.max(0,Math.min(999,+a.count||0))};
     if(valid(a.returnCode))info.returnCode=a.returnCode;
+    if(typeof a.roomKey==='string'&&/^[a-f0-9]{32}(:[a-f0-9]{32}){1,2}$/.test(a.roomKey))info.roomKey=a.roomKey;
     available.set(id,info);
     if(watching?.id===id)watching.receiver.emit('remoteVideoMuteState',{muted:info.paused});
     const returning=restoring?.saved.host===id;
@@ -759,11 +791,35 @@ window.setupCircle=function(opts){
     if(returning)tryReturn();
     draw();
   }
+  // A temporary link only carries the voice protocol. Screen commands
+  // arrive inside the matching call and pair, never the friend API.
+  function receiveScreen(id,sid,m){
+    if(!voice?.member(sid,id)||!m||typeof m!=='object')return;
+    if(m.op==='room'){
+      if(m.room===null){
+        if(available.get(id)?.voiceSid===sid)forget(id);
+      }else if(m.room?.voiceSid===sid&&m.room.open===false&&!m.room.invite)roomAd(id,m.room);
+      return;
+    }
+    if(!valid(m.session)||!valid(m.token))return;
+    const outgoing=room?.voiceSid===sid&&room.session===m.session;
+    const incoming=watching?.voiceSid===sid&&watching.id===id&&watching.session===m.session;
+    const pending=grant?.voiceSid===sid&&grant.id===id&&grant.session===m.session;
+    switch(m.op){
+      case 'join':if(outgoing)requestEntry(id,m);break;
+      case 'admit':
+      case 'denied':if(pending)joinResult(id,m);break;
+      case 'closed':if(incoming||pending)closedByHost(id,m);break;
+      case 'leave':if(outgoing&&admissions.get(id)?.token===m.token)revoke(id,'left');break;
+      case 'signal':if(outgoing||incoming)signal(id,m);break;
+    }
+  }
   function receive(id,m){
     if(!m||typeof m.op!=='string')return;
     const r=book.contacts[id],name=clean(m.name,24);
     const face=Number.isInteger(m.face)&&m.face>=0&&m.face<16?m.face:undefined;
     if(r?.state==='blocked')return;
+    if(m.op==='voice'){voice?.receive(id,m);return;}
     if(m.op==='request'&&valid(m.ticket)&&name){
       if(r?.state==='friend'){send(id,{op:'accept',ticket:m.ticket,name:book.name,face:book.face});advertise(id);return;}
       if(r?.state==='sent'){
@@ -773,7 +829,7 @@ window.setupCircle=function(opts){
       if(r?.state==='declined'&&r.ticket===m.ticket){send(id,{op:'reject',ticket:m.ticket});return;}
       if(r?.state==='incoming'&&r.ticket===m.ticket)return;
       book.contacts[id]={name,face,state:'incoming',ticket:m.ticket};
-      contacts();flash('Заявка в друзья',name+' · '+short(id),'Заявки',desk.requests,true);return;
+      contacts();flash('Заявка в друзья',name+' · '+short(id),'Заявки',()=>surface?surface.requests():desk.requests(),true);return;
     }
     if(r?.state!=='friend'&&m.op==='join'){warning('Запрос от неизвестного профиля');return;}
     if(!r)return;
@@ -781,15 +837,18 @@ window.setupCircle=function(opts){
     if(m.op==='reject'&&r.state==='sent'&&m.ticket===r.ticket){delete book.contacts[id];contacts();flash('Заявка отклонена');return;}
     if((m.op==='accept'||m.op==='friend')&&r.state==='sent'&&m.ticket===r.ticket&&name){
       r.state='friend';r.name=name;r.face=face;contacts();greet(id);
-      flash('Теперь вы друзья',name+' · '+short(id),'Друзья',()=>navigate('people'),true);return;
+      flash('Теперь вы друзья',name+' · '+short(id),'Друзья',()=>surface?surface.friends():navigate('people'),true);return;
     }
     if(r.state!=='friend')return;
     switch(m.op){
+      case 'chat':
+        if(m.body&&typeof m.body==='object')surface?.receive(id,m.body);
+        break;
       case 'friend':
         if(name&&(r.name!==name||(face!==undefined&&r.face!==face))){r.name=name;if(face!==undefined)r.face=face;contacts();}
         break;
       case 'remove':
-        clearReturn(id);
+        voice?.gone(id);clearReturn(id);
         if(restoring?.saved.host===id)cancelRestore();
         revoke(id,'lost');invited.delete(id);forget(id);delete book.contacts[id];contacts();break;
       case 'room':roomAd(id,m.room);break;
@@ -843,13 +902,16 @@ window.setupCircle=function(opts){
     confirmAction('Удалить друга?',book.contacts[id].name+' больше не увидит ваши комнаты. Для повторного добавления потребуется код.',()=>{
       if(room)return;
       if(restoring?.saved.host===id)cancelRestore();
-      send(id,{op:'remove'});book.contacts[id]={state:'blocked'};
+      voice?.gone(id);send(id,{op:'remove'});book.contacts[id]={state:'blocked'};
       forget(id);contacts();net.s.stopViewing(streamCode(id));net.links.get(id)?.drop();
     });
   }
 
   function roomEditor(r){
     if(prepared||phase==='starting'||(room?.id===r?.id&&r))return;
+    if(r&&voice?.state().roomId===r.id)return flash('Сначала выйдите из голосового канала.');
+    $('roomMode').disabled=$('who').open;
+    $('roomMode').value=r?.voice?'voice':'cinema';
     editID=r?.id||'';put('roomFormTitle',r?'Изменить комнату':'Новая комната');
     $('roomName').value=r?.name||'';$('access').value=r?.open?'open':'private';
     const theme=r?.theme||(r?'sunset':['sunset','city','planet'][book.rooms.length%3]);
@@ -866,11 +928,12 @@ window.setupCircle=function(opts){
     }
     let r=book.rooms.find(x=>x.id===editID);
     if(!r){r={id:random(10)};book.rooms.push(r);}
-    if(phase==='starting'||room?.id===r.id)return;
+    if(phase==='starting'||room?.id===r.id||voice?.state().roomId===r.id)return;
+    r.voice=!$('roomMode').disabled&&$('roomMode').value==='voice';
     r.theme=document.querySelector('input[name="theme"]:checked')?.value||'sunset';r.name=name;r.open=$('access').value==='open';save();
     $('editRoom').close();
     const choosing=$('who').open;
-    destinations(busy()||choosing?$('target').value:r.id);
+    destinations(busy()||choosing||r.voice?$('target').value:r.id);
     if(choosing)desk.selectRoom(r.id);
     draw();opts.render();
   }
@@ -879,26 +942,170 @@ window.setupCircle=function(opts){
     const r=book.rooms.find(x=>x.id===editID);
     if(!r||room?.id===r.id)return;
     confirmAction('Удалить комнату?','Комната «'+r.name+'» исчезнет из вашего списка.',()=>{
-      if(room?.id===r.id||phase==='starting')return;
+      if(room?.id===r.id||voice?.state().roomId===r.id||phase==='starting')return;
       $('editRoom').close();
       book.rooms=book.rooms.filter(x=>x.id!==r.id);save();destinations();navigate('cast');opts.render();
     });
   };
+  // A call screen is ephemeral. Membership, never an invitation or a public
+  // stream URL, is the only way to see it. A viewer still chooses to watch.
+  function shareInCall(){
+    const scope=voice?.scope();
+    if(!scope||callTarget||phase!=='idle'||watching||grant||opts.busy()||$('shareSheet').open)return;
+    previousTarget=$('target').value;
+    callTarget={id:'voice',voiceSid:scope.sid,name:scope.title,theme:'city',open:false};
+    destinations('voice');desk.shareVoice();
+  }
+  let endingCallScreen=false;
+  function syncCallScreen(){
+    if(endingCallScreen)return;
+    const scope=voice?.scope();
+    if(callTarget&&scope?.sid!==callTarget.voiceSid){
+      endingCallScreen=true;
+      try{opts.stop();}finally{endingCallScreen=false;}
+      return;
+    }
+    if(room?.voiceSid&&scope){
+      const {voiceSid}=room;
+      for(const id of screenAudience)if(!voice?.member(voiceSid,id)){
+        screenAudience.delete(id);revoke(id,'left');advertise(id);
+      }
+      for(const id of scope.ids)if(!screenAudience.has(id)){
+        screenAudience.add(id);advertise(id);
+      }
+    }
+    for(const [id,a] of available)if(a.voiceSid&&!voice?.member(a.voiceSid,id)){
+      available.delete(id);
+    }
+    if(grant?.voiceSid&&!voice?.member(grant.voiceSid,grant.id))cancelGrant(grant.token);
+    if(watching?.voiceSid&&!voice?.member(watching.voiceSid,watching.id))closeViewer();
+  }
   function draw(){
+    syncCallScreen();
     FrameRelaySettings.setBusy(!!watching||!!grant||['starting','live','paused'].includes(phase));
     safety.refresh();put('codeText',me?formatCode(me.id):'');
-    inboxUI();desk.render();
+    inboxUI();desk.render();voice?.refresh();surface?.update();
   }
-  async function open(name){
+  function setupVoice(){
+    const person=id=>{
+      if(!anyone(id))return null;
+      const r=book.contacts[id];
+      return {id,name:r.name,face:r.face??(parseInt(id.slice(0,2),16)%16),online:online(id)};
+    };
+    return window.createFrameVoice({
+      self:()=>({id:me.id,name:book.name,face:book.face??3}),
+      friend:person,friends:()=>friends().map(([id])=>person(id)),
+      online,permitted:id=>!['blocked','declined'].includes(book.contacts[id]?.state),
+      // The same identity proof is required for a guest as for a friend.
+      // A call never writes the guest's ID into the address book.
+      dial:id=>net?.dial(id,true),receiveScreen,
+      release:id=>{
+        const link=net?.links.get(id);
+        if(link&&!book.contacts[id])queueMicrotask(()=>{
+          if(!book.contacts[id]&&!voice?.pending(id)&&net?.links.get(id)===link)link.drop();
+        });
+      },
+      config:id=>transport(id).configuration,
+      send:(id,msg)=>{
+        const link=net?.links.get(id);
+        if(send(id,{...msg,op:'voice'}))return true;
+        // An undeliverable roster could leave a stale screen grant on a
+        // remote guest. Closing this link makes both ends retire it.
+        if(link&&['members','sync','handoff','end','leave'].includes(msg.type))queueMicrotask(()=>link.drop());
+        return false;
+      },
+      notify:id=>{
+        if(!book.alerts||window.Notification?.permission!=='granted'||(!document.hidden&&document.hasFocus()))return;
+        try{
+          const n=new Notification('Входящий звонок',{body:nameOf(id),icon:'stream/icon.svg'});
+          n.onclick=()=>{n.close();window.focus();};
+          return n;
+        }catch{}
+      },
+      allowed:()=>!loading&&!changingKey&&!restoring&&!prepared&&!$('pinBox').open&&
+        !document.body.hasAttribute('data-updating'),
+      screen:id=>!!available.get(id)?.voiceSid&&!busy()&&!grant&&(!watching||watching.id===id),
+      screenMode:()=>watching?.voiceSid?'viewer':grant?.voiceSid?'pending':room?.voiceSid?'host':'',
+      stopWatch:closeViewer,stopShare:()=>opts.stop(),
+      clearAlert:()=>{if(['Вызов отклонён.','Друг сейчас занят.','Разговор завершён.'].includes($('flashHead').textContent))show('flash',false);},
+      watch:id=>{if(watching?.id!==id)join(id);},
+      sharing:busy,show:()=>navigate('live'),share:shareInCall,
+      canShare:()=>phase==='idle'&&!watching&&!grant&&!opts.busy(),
+      active:opts.voiceActive,draw,flash
+    });
+  }
+  function surfaceApi(){
+    return {
+      snapshot:state,state,voice:()=>voice,
+      create:(name,face)=>open(clean(name,24),face),
+      request,accept,reject,remove,
+      rename:(name,face)=>{
+        const n=clean(name,24);
+        if(!n||!me||!Number.isInteger(face)||face<0||face>15)return false;
+        book.name=n;book.face=face;contacts();for(const [id] of friends())greet(id);
+        return true;
+      },
+      send:(id,body)=>!!me&&anyone(id)&&send(id,{op:'chat',body}),
+      secret:async()=>{
+        if(!book||!me)throw Error('No profile');
+        if(!book.chatSecret){
+          book.chatSecret=to64(crypto.getRandomValues(new Uint8Array(32)));
+          try{await save();}catch(e){delete book.chatSecret;throw e;}
+        }
+        return decode(book.chatSecret);
+      },
+      log:()=>book?.callLog||[],
+      saveLog:items=>{if(book){book.callLog=items.slice(0,100);save();}},
+      preferences:()=>book?.appearance||{},
+      savePreferences:values=>{if(book){book.appearance=values;save();}},
+      chooseShare:(key,title,ids,chatAddress)=>{
+        if(!me||callTarget||prepared||restoring||watching||grant||typeof key!=='string'||!Array.isArray(ids))return false;
+        if(room)return room.id==='personal'&&room.roomKey===key;
+        const selected=[...new Set(ids.filter(id=>valid(id)&&anyone(id)))];
+        if(!selected.length)return false;
+        selectedFriends=selected;
+        shareDestination={id:'personal',roomKey:key,chatAddress,name:clean(title,32)||'Личный показ',theme:'sunset',open:false};
+        destinations('personal');return true;
+      },
+      invite:invitation,withdraw,decline:declineShare,join:id=>join(id),leave:closeViewer,
+      admit:id=>{const item=waiting.get(id);if(item)decide(id,item.token,true);},
+      rejectViewer:id=>{const item=waiting.get(id);if(item)decide(id,item.token,false);},
+      exclude:kick,cancel:()=>{if(grant)cancelGrant(grant.token);},
+      openSite:value=>{
+        try{
+          const url=new URL(value);
+          if(url.protocol!=='https:'||url.username||url.password||url.origin===location.origin||
+             /^(localhost|127\.|\[::1\])/.test(url.hostname))return false;
+          window.open(url.href,'_blank','noopener,noreferrer');return true;
+        }catch{return false;}
+      }
+    };
+  }
+  async function mountSurface(){
+    if(!window.createFrameLumo)return;
+    const prev=surface;surface=null;
+    await prev?.destroy();
+    try{surface=await window.createFrameLumo(surfaceApi());}
+    catch(error){
+      console.error('FrameRoom UI',error);
+      document.getElementById('frameLumo')?.remove();
+      document.body.removeAttribute('data-lumo');
+      $('app').inert=false;
+      flash('Не удалось загрузить чаты','Открыта панель трансляций. Перезапустите FrameRoom.');
+    }
+  }
+  async function open(name,face){
     if(loading||me)return;
     loading=true;$('createUser').disabled=true;show('signupError',false);
     try{
       const p=await profile(name);
-      if(!p)return;
+      if(!p){await mountSurface();return;}
       me=p.identity;book=p.book;
-      if(name){book.face=desk.profileFace();save();}
+      if(name){book.face=Number.isInteger(face)&&face>=0&&face<16?face:desk.profileFace();save();}
+      voice=setupVoice();
+      await mountSurface();
       connectFriends();
-      destinations(busy()?'link':book.rooms[0]?.id||'link');
+      destinations(busy()?'link':book.rooms.find(r=>!r.voice)?.id||'link');
       navigate(screen);opts.render();
       if(name)desk.notifyCreated();
     }catch{
@@ -927,7 +1134,12 @@ window.setupCircle=function(opts){
     flash(book.alerts?'Уведомления включены':'Уведомления остаются в приложении',book.alerts?'Не закрывайте панель, её можно свернуть.':'Для системных уведомлений нужно разрешение браузера.');
   };
 
-  $('access').onchange=()=>put('roomHint',$('access').value==='open'?'При запуске эфира комнату увидят все ваши друзья.':'Комната будет видна только тем, кому вы отправите приглашение.');
+  $('access').onchange=()=>{
+    const channel=$('roomMode').value==='voice';
+    show('voiceRoomNote',channel);
+    put('roomHint',$('access').value==='open'?(channel?'Пока вы в канале, к вам смогут подключиться друзья.':
+      'При запуске эфира комнату увидят все ваши друзья.'):'Комната будет видна только тем, кому вы отправите приглашение.');
+  };
   $('roomForm').onsubmit=saveRoom;
   $('cancelRoom').onclick=()=>$('editRoom').close();
   $('confirmNo').onclick=()=>$('confirmSocial').close();
@@ -972,44 +1184,46 @@ window.setupCircle=function(opts){
   function state(){
     const people=entries().filter(([,r])=>['friend','incoming','sent'].includes(r.state)).map(([id,r])=>({
       id,name:r.name||'Профиль '+short(id),state:r.state,face:r.face??(parseInt(id.slice(0,2),16)%16),online:online(id),
-      offer:available.has(id),waiting:waiting.has(id),admitted:admissions.has(id)||returns.has(id),watching:viewingFriends.has(id),
+      offer:available.has(id)&&!available.get(id).voiceSid,waiting:waiting.has(id),admitted:admissions.has(id)||returns.has(id),watching:viewingFriends.has(id),
       invited:invited.has(id)&&!invited.get(id).entered,excluded:excluded.has(id)
     })).sort((a,b)=>Number(b.online)-Number(a.online)||a.name.localeCompare(b.name,'ru'));
-    return {me:me?{name:book.name,face:book.face??3}:null,people,rooms:book?.rooms||[],
-      offers:[...available].map(([id,a])=>({...a,id})),selected:target(),title:room?.name||'Показ по ссылке',
+    return {voice:voice?.state()||{active:false,channels:[]},me:me?{id:me.id,name:book.name,face:book.face??3}:null,people,rooms:book?.rooms||[],
+      roomKey:room?.roomKey,alerts:!!book?.alerts,
+      offers:[...available].filter(([,a])=>!a.voiceSid).map(([id,a])=>({...a,id})),selected:target(),title:room?.name||'Показ по ссылке',
       room:room?.id,kind:opts.kind(),count,phase,paused:isPaused,screen,grant:grant?.id,online:enabled,waiting:waiting.size,
+      watchingHost:watching?.voiceSid?voice?.profile(watching.id):null,
+      watchingCount:watching?available.get(watching.id)?.count:0,
       host:watching?.id,watching:!!watching,watchingTitle:watching?available.get(watching.id)?.name||'Просмотр':'',
       private:prefs.privateOnly,relay:prefs.relayOnly};
   }
   const desk=window.createDesk({
+    call:id=>voice?.open(id),voiceSettings:()=>voice?.settings(),
+    voiceRoom:id=>voice?.room(book.rooms.find(r=>r.id===id)),voiceJoin:id=>voice?.join(id),
     state,selection:()=>selectedFriends,choose:(id,ids)=>{
+      if(callTarget)return;
       if(prepared||restoring)cancelRestore();
-      selectedFriends=ids.filter(anyone);destinations(id);
+      shareDestination=null;selectedFriends=ids.filter(anyone);destinations(id);
     },
     configure:opts.configure,phoneReady:opts.phoneReady,render:opts.render,copy:opts.copy,flash,navigate,leave:closeViewer,
     edit:id=>roomEditor(book.rooms.find(r=>r.id===id)),manage:()=>safety.show('audience'),
     invite:invitation,join,accept,reject,remove,withdraw,
     cancel:()=>{if(restoring)cancelRestore();if(grant)cancelGrant(grant.token);show('flash',false);},
-    decline:id=>{
-      const a=available.get(id);if(!a?.invite)return;
-      if(restoring?.saved.host===id)cancelRestore();
-      declined.add(a.invite);send(id,{op:'decline',token:a.invite});show('flash',false);
-      if(a.open)a.invite='';else available.delete(id);draw();
-    }
+    decline:declineShare
   });
   destinations();draw();
 
-  window.addEventListener('pagehide',()=>{net?.close();window.hideRoomPlayer?.();});
+  window.addEventListener('pagehide',()=>{surface?.destroy();surface=null;voice?.destroy();voice=null;net?.close();window.hideRoomPlayer?.();});
   const initialProfile=open();
   return {
     updateSnapshot,interruptUpdate,restoreUpdate,cancelRestore,
     preparingUpdate:session=>!!prepared&&prepared.session===session&&sameDestination(prepared,target()),
-    selected:target,
+    selected:target,inCall:()=>!!callTarget,
     sharePhone:desk.sharePhone,
     shareReceiver:desk.shareReceiver,
-    flash,invite:()=>desk.invitePeople(),
+    flash,invite:()=>callTarget?voice?.show():desk.invitePeople(),
     live:(choice,publisher,fast)=>{
       if(!choice)return;
+      if(choice.voiceSid&&(choice!==callTarget||voice?.scope()?.sid!==choice.voiceSid))throw Error('Call ended');
       const s=prepared;
       if(s&&(!sameDestination(s,choice)||!sameMode(s,publisher)))throw Error('Room changed during update');
       prepared=null;
@@ -1022,9 +1236,17 @@ window.setupCircle=function(opts){
       }else if(room.id==='personal')for(const id of selectedFriends){
         if(anyone(id))invited.set(id,{nonce:random(16),time:Date.now()});
       }
-      broadcast();draw();
+      if(!room.voiceSid)broadcast();
+      draw();
     },
     end:()=>{
+      shareDestination=null;
+      const fromCall=!!callTarget;
+      if(fromCall){
+        if(room?.voiceSid)for(const id of screenAudience)sendMedia(id,room.voiceSid,{op:'room',room:null});
+        callTarget=null;screenAudience.clear();destinations(previousTarget);
+        if(!room&&voice?.scope())queueMicrotask(()=>voice?.show());
+      }
       screen='cast';
       cancelRestore();
       for(const id of returns.keys())clearReturn(id);
@@ -1050,12 +1272,13 @@ window.setupCircle=function(opts){
       $('target').disabled=busy()||loading;
       $('playerInfo').hidden=prefs.privateOnly;
       safety.refresh();
-      if(changed)desk.render();
+      if(changed){desk.render();voice?.refresh();surface?.update();}
       if(room){
         const ad=room.session+':'+viewers+':'+hold+':'+opts.kind();
         if(ad!==lastAd){lastAd=ad;broadcast();draw();}
       }
     },
+    talking:()=>!!voice?.busy(),
     viewing:()=>!!watching,
     joining:()=>!!grant||!!restoring||!!prepared||saving>0||changingKey||loading,
     notifyUpdate:(version,openUpdates)=>{

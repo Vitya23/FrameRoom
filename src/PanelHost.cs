@@ -33,10 +33,14 @@ internal class PanelHost {
         byte[] buf=Encoding.ASCII.GetBytes(text);
         s.Write(buf,0,buf.Length);
     }
-    static void Respond(NetworkStream s,string mime,byte[] data){
+    static string DevicePolicy(string request){
+        string devices=request==Prefix?"(self)":"()";
+        return "microphone="+devices+", speaker-selection="+devices+", camera="+devices+", geolocation=()";
+    }
+    static void Respond(NetworkStream s,string mime,byte[] data,string request=null){
         Write(s,"HTTP/1.1 200 OK\r\nContent-Type: "+mime+"\r\nContent-Length: "+data.Length+
             "\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\nX-Frame-Options: DENY\r\n"+
-            "Cross-Origin-Resource-Policy: same-origin\r\nPermissions-Policy: microphone=(), camera=(), geolocation=()\r\n"+
+            "Cross-Origin-Resource-Policy: same-origin\r\nPermissions-Policy: "+DevicePolicy(request)+"\r\n"+
             "Cache-Control: no-store\r\nConnection: close\r\n\r\n");
         s.Write(data,0,data.Length);
     }
@@ -180,7 +184,7 @@ internal class PanelHost {
                     if(file!="index.html"&&file!="player.html"&&file!="help.txt"&&!file.StartsWith("stream/",StringComparison.Ordinal))return;
                     string type=file.EndsWith(".js")?"text/javascript":file.EndsWith(".css")?"text/css":file.EndsWith(".svg")?"image/svg+xml":
                         file.EndsWith(".woff2")?"font/woff2":file.EndsWith(".webp")?"image/webp":file.EndsWith(".txt")?"text/plain":"text/html";
-                    Respond(s,type.StartsWith("text/")?type+"; charset=utf-8":type,Updates.Resource(file));
+                    Respond(s,type.StartsWith("text/")?type+"; charset=utf-8":type,Updates.Resource(file),req[1]);
                 }
             }
         } catch(IOException){} catch(SocketException){} catch(ObjectDisposedException){} catch(UnauthorizedAccessException){}

@@ -1,0 +1,855 @@
+// Calls use a separate set of WebRTC connections. All signaling
+// uses authenticated, ordered links in circle.js, including temporary links
+// between guests. The coordinator never forwards another person's media.
+(()=>{
+'use strict';
+const limit=5,ringMs=32000,connectMs=20000;
+const token=()=>crypto.randomUUID().replaceAll('-','');
+const valid=s=>typeof s==='string'&&/^[0-9a-f]{32}$/.test(s);
+const title=s=>typeof s==='string'?s.replace(/[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]/g,'').trim().slice(0,32):'';
+const failed='Не удалось подключить голос. Проверьте соединение и повторите звонок.';
+const unavailable='Не удалось подтвердить состав разговора.';
+const unverified='Защищённое соединение не подтверждено. Передача голоса и видео остановлена.';
+const roomKey=s=>typeof s==='string'&&/^[0-9a-f]{32}:[0-9a-f]{32}(?::[0-9a-f]{32})?$/.test(s)?s:'';
+// Legacy pairs keep exactly one Opus section. Both peers must opt into
+// one additional video section. No other tracks or data channels.
+function allowedMedia(s,video){
+  if(typeof s!=='string'||s.length>=32768||!FrameCallSecurity.fingerprint(s))return false;
+  const media=s.split(/^m=/im).slice(1);
+  if(media.length!==(video?2:1)||!media.every(m=>/^a=sendrecv\r?$/m.test(m)))return false;
+  return /^audio [1-9]\d* UDP\/TLS\/RTP\/SAVPF [0-9 ]+\r?(?:\n|$)/.test(media[0])&&
+    /^a=rtpmap:\d+ opus\/48000\/2\r?$/mi.test(media[0])&&(!video||(
+    /^video [1-9]\d* UDP\/TLS\/RTP\/SAVPF [0-9 ]+\r?(?:\n|$)/.test(media[1])&&
+    /^a=rtpmap:\d+ (?:VP8|VP9|H264|AV1)\/90000\r?$/mi.test(media[1])));
+}
+
+window.createFrameVoice=function(api){
+  const self=api.self().id,channels=new Map(),cooldown=new Map(),abort=new AbortController();
+  const bridge=window.frameRoomVoice&&window.chrome?.webview;
+  let call=null,incoming=null,error='',closed=false,ptt=false,surface=null;
+  const friend=id=>valid(id)&&id!==self&&api.friend(id)?.online===true;
+  const eligible=id=>valid(id)&&id!==self&&api.permitted(id);
+  const linked=id=>eligible(id)&&api.online(id);
+  const member=(sid,id)=>!!call&&call.sid===sid&&!!call.peers.get(id)?.ready&&linked(id);
+  const send=(id,type,body={})=>{
+    const p=call?.peers.get(id),key=p?.key||p?.ticket;
+    if(!friend(id)&&!(key&&linked(id)))return false;
+    return api.send(id,{sid:call?.sid,type,key,...body});
+  };
+  const profile=id=>api.friend(id)||call?.peers.get(id)?.profile||{id,name:'Участник',face:3};
+  const post=msg=>{if(bridge)bridge.postMessage('frameroom:voice-'+msg);};
+  const current=p=>call?.peers.get(p.id)===p;
+  const joined=()=>Array.from(call.peers.values()).filter(p=>p.joined);
+  const screens=()=>joined().filter(p=>p.phase==='active').map(p=>p.id);
+  const owner=()=>call?.host===self;
+  const canInvite=()=>!!call&&(owner()||!call.syncing&&member(call.sid,call.host));
+  const freeSeats=()=>Math.max(0,limit-call.peers.size-call.offers.size-call.reserved);
+  function state(){
+    return {active:!!call,roomId:call?.roomId||'',host:call?.host||'',
+      channels:Array.from(channels,([id,a])=>({...api.friend(id),...a,id})).filter(c=>c.online)};
+  }
+  // An unanswered invitation does not add a listener. Until all admitted
+  // peers on this client have verified DTLS there is no current group code.
+  function callPrivacy(){
+    const session=call,participants=joined();
+    const ready=!session.syncing&&participants.length&&participants.every(p=>p.secure&&p.phase==='active');
+    const ids=ready?[self,...participants.map(p=>p.id)].sort():[];
+    const label=ids.join('/');
+    if(label!==session.privacy?.label){
+      const next=session.privacy={label,secure:false,code:''};
+      if(ready)FrameCallSecurity.roster(session.sid,ids).then(code=>{
+        if(call!==session||session.privacy!==next)return;
+        next.code=code;next.secure=true;refresh();
+      }).catch(()=>{
+        if(call===session&&session.privacy===next)problem('Не удалось получить код состава разговора.');
+      });
+    }
+    return {secure:session.privacy.secure,code:session.privacy.code};
+  }
+  function refresh(command=''){
+    if(closed)return;
+    const peers=call&&Array.from(call.peers.values(),p=>({
+      ...profile(p.id),id:p.id,phase:p.phase,muted:p.muted,deaf:p.deaf,
+      volume:p.volume,speaking:p.speaking,screen:p.phase==='active'&&api.screen(p.id),
+      secure:!!p.secure,verificationCode:p.secure?p.verificationCode:'',
+      video:p.video,camera:p.secure&&p.showCamera&&!p.videoTrack?.muted?p.remoteCamera:null
+    }));
+    if(call)for(const id of call.offers.keys()){
+      if(!call.peers.has(id))peers.push({...profile(id),id,phase:'invited',muted:true,volume:1});
+    }
+    const active=call&&(call.channel&&owner()||peers.some(p=>p.phase==='active'));
+    const model={self:api.self(),friends:api.friends(),
+      call:call&&{title:call.title||(peers.length>1?'Групповой звонок':''),channel:call.channel,
+        sid:call.sid,roomKey:call.roomKey,host:call.host,video:call.video,camera:call.camera,
+        owner:owner(),canInvite:canInvite(),free:freeSeats(),peers,startedAt:call.startedAt,privacy:callPrivacy(),
+        phase:active?'active':peers.some(p=>p.phase!=='invited')?'connecting':'outgoing'},
+      incoming:incoming&&{...api.friend(incoming.id),title:incoming.title,group:incoming.group,
+        sid:incoming.sid,video:incoming.video,channel:incoming.channel,roomKey:incoming.roomKey},
+      error,busy:!!audio.local&&!audio.mic,settings:audio.settings,needsResume:audio.needsResume,
+      mic:!!audio.mic,deaf:audio.deaf,muted:audio.muted,speaking:!!call?.speaking,
+      inCallScreen:call&&api.screenMode?.()||'',sharing:api.sharing(),
+      canShare:!!call&&(!!screens().length||call.channel&&owner())&&api.canShare()};
+    if(surface)surface(model,actions,command);
+    else legacy.draw(model);
+  }
+  function problem(msg){error=msg;refresh();return false;}
+  function status(p){
+    const camera=!!(p.video&&call.camera&&p.cameraSender?.track);
+    const key=Number(audio.muted)+2*Number(audio.deaf)+4*Number(camera);
+    if(p.ready&&p.sent!==key&&send(p.id,'status',{key:p.key,muted:audio.muted,deaf:audio.deaf,camera}))p.sent=key;
+  }
+  function change(){
+    if(closed)return;
+    const wanted=!!(call&&audio.mic&&audio.settings.ptt&&!audio.deaf);
+    if(wanted!==ptt){ptt=wanted;post(ptt?'ptt:on':'ptt:off');}
+    if(call)for(const p of call.peers.values())status(p);
+    refresh();
+  }
+  function makeAudio(){
+    const a=new FrameVoiceAudio({
+      changed:()=>{if(!a.closed)change();},
+      error:msg=>{if(!a.closed)problem(msg);},
+      speaking:(id,on)=>{
+        if(!call||a.closed)return;
+        if(id==='self')call.speaking=on;
+        else if(call.peers.has(id))call.peers.get(id).speaking=on;
+        refresh();
+      },
+      track:track=>{
+        if(!call||a.closed)return;
+        if(track)try{track.contentHint='speech';}catch{}
+        for(const p of call.peers.values())if(p.sender&&p.secure)replace(p,track);
+      }
+    });
+    return a;
+  }
+  let audio=makeAudio();
+  function replace(p,track){
+    // The transceiver stays negotiated while mute releases the actual input.
+    return p.sender.replaceTrack(track).catch(()=>{if(current(p))fail(p);});
+  }
+  function stopCamera(){
+    if(!call?.camera)return;
+    for(const track of call.camera.getTracks()){
+      track.onended=null;track.stop();
+    }
+    call.camera=null;
+  }
+  async function sendCamera(p){
+    if(!current(p)||!p.cameraSender||!p.secure)return;
+    const stream=call.camera;
+    try{
+      await p.cameraSender.replaceTrack(stream?.getVideoTracks()[0]||null);
+      if(current(p)&&stream===call.camera)status(p);
+    }catch{
+      if(current(p)&&stream===call.camera)problem('Не удалось передать видео. Выключите и снова включите камеру.');
+    }
+  }
+  // Only the local preview's explicit confirmation hands us a live track.
+  // The signaling path has no access to capture or device permissions.
+  function camera(stream,sid){
+    if(!surface||!call||call.sid!==sid)return false;
+    const track=stream?.getVideoTracks()[0];
+    if(stream&&(stream.getTracks().length!==1||track?.readyState!=='live'))return false;
+    if(call.camera===stream)return true;
+    stopCamera();
+    if(stream){
+      call.camera=stream;call.video=true;
+      track.onended=()=>{
+        if(call?.camera!==stream)return;
+        camera(null,sid);problem('Камера отключена. Проверьте устройство и разрешение на доступ.');
+      };
+    }
+    for(const p of call.peers.values())if(p.cameraSender)sendCamera(p);
+    refresh();return true;
+  }
+  function hotkey({data}){
+    if(!ptt||!bridge||typeof data!=='string')return;
+    if(data==='frameroom:voice-ptt:down')audio.hold(true);
+    if(data==='frameroom:voice-ptt:up')audio.hold(false);
+    if(data==='frameroom:voice-ptt:unavailable'){
+      audio.hold(false);problem('Ctrl+Пробел недоступно. Освободите сочетание или выключите режим по нажатию.');
+    }
+  }
+  if(bridge)bridge.addEventListener('message',hotkey);
+  else{
+    window.addEventListener('keydown',e=>{
+      if(!ptt||e.code!=='Space'||!e.ctrlKey||e.altKey||e.metaKey||document.querySelector('dialog:modal')||
+         e.target?.closest?.('input,textarea,[contenteditable]'))return;
+      e.preventDefault();e.stopImmediatePropagation();audio.hold(true);
+    },{capture:true,signal:abort.signal});
+    window.addEventListener('keyup',e=>{
+      if(e.code==='Space'||!e.ctrlKey)audio.hold(false);
+    },{capture:true,signal:abort.signal});
+  }
+  const visible=id=>owner()&&call.open&&(!call.audience||call.audience.has(id));
+  function advertise(id){
+    if(visible(id))send(id,'channel',{roomKey:call.roomKey,title:call.title,count:joined().length+1});
+  }
+  function announce(){
+    if(owner()&&call.open)for(const f of api.friends())if(f.online)advertise(f.id);
+  }
+  function audience(key,ids){
+    if(!owner()||!call.audience||call.roomKey!==key||!Array.isArray(ids))return;
+    const next=new Set(ids.filter(eligible));
+    for(const id of call.audience)if(!next.has(id)&&friend(id))send(id,'offline');
+    const old=call.audience;
+    call.audience=next;
+    for(const id of next)if(!old.has(id)&&friend(id))advertise(id);
+  }
+  function start(host,sid,label,channel=false,room=null){
+    error='';
+    call={host,sid,title:label,channel,roomId:room?.id,open:room?.open===true,
+      camera:null,video:false,cameraCapable:!!surface,roomKey:'',
+      peers:new Map(),keys:new Map(),offers:new Map(),reserved:0,startedAt:room?Date.now():0};
+    api.clearAlert?.();post('call:on');api.active?.(true);
+    audio.resume();
+  }
+  function add(id,phase){
+    const p={id,phase,joined:false,volume:1,muted:true,deaf:false,speaking:false};
+    call.peers.set(id,p);
+    p.timer=setTimeout(()=>fail(p,phase==='invited'?'Нет ответа. Убедитесь, что у друга FrameRoom 2.3.0 или новее.':failed),
+      phase==='invited'?ringMs:connectMs);
+    return p;
+  }
+  function dispose(p){
+    call.peers.delete(p.id);clearTimeout(p.timer);clearTimeout(p.retry);
+    if(p.videoTrack){
+      p.videoTrack.onmute=p.videoTrack.onunmute=p.videoTrack.onended=null;
+      p.videoTrack.stop();
+    }
+    if(p.pc){
+      p.pc.onicecandidate=p.pc.onconnectionstatechange=p.pc.ontrack=null;
+      p.pc.close();
+    }
+    audio.remove(p.id);
+    if(p.joined||p.ticket)api.release(p.id);
+    for(const k of call.keys.keys())if(k.includes(p.id))call.keys.delete(k);
+  }
+  function finish(message='',notify=true){
+    if(!call)return;
+    stopCamera();
+    cancelOffers();
+    if(owner()){
+      // Pending invitations expire with this coordinator. Established
+      // participants retain their links, audio tracks and any ongoing shares.
+      if(notify)for(const p of call.peers.values())send(p.id,p.joined?'handoff':'end');
+      if(call.open)for(const f of api.friends())if(f.online&&visible(f.id))send(f.id,'offline');
+    }else if(notify){
+      // The coordinator and its successor can both leave before the first
+      // handoff arrives. Also tell the other members over their own links.
+      send(call.host,'leave');
+      for(const p of joined())if(p.id!==call.host)send(p.id,'leave');
+    }
+    for(const p of call.peers.values())dispose(p);
+    call=null;error='';ptt=false;post('ptt:off');post('call:off');
+    audio.close();if(!closed){audio=makeAudio();api.active?.(false);}
+    api.draw();
+    if(message)api.flash(message);
+  }
+  function inherit(p){
+    if(!current(p)||p.id!==call.host||!p.joined)return finish('Разговор завершён.',false);
+    cancelOffers();
+    const old=call.host;
+    if(channels.get(old)?.sid===call.sid)channels.delete(old);
+    dispose(p);
+    const others=joined();
+    if(!others.length&&!call.channel)return finish('',false);
+    // All members have the same authenticated roster. A deterministic
+    // successor also covers a coordinator closing the app without notice.
+    call.host=[self,...others.map(o=>o.id)].sort()[0];
+    call.open=false;call.reserved=0;call.syncing=!owner();
+    if(owner()){
+      call.startedAt||=Date.now();
+      for(const o of others){
+        call.keys.set(pair(self,o.id),o.key);
+        // The successor does not know other people's pair tokens. A null
+        // entry preserves an already known pair, never creates a new one.
+        for(const q of others)if(o.id<q.id)call.keys.set(pair(o.id,q.id),null);
+      }
+      roster();
+    }else{
+      const next=call.peers.get(call.host);
+      next.checked=true;
+      // Handoffs arrive on different links. The new coordinator pushes a
+      // roster to early switchers and answers late switchers individually.
+      if(next.ready)send(next.id,'sync');
+    }
+    api.draw();
+  }
+  function fail(p,message=failed,notify=true){
+    if(!current(p))return;
+    if(!owner()){
+      if(p.id===call.host)return finish(message,notify);
+      // A guest can lose the departing peer's link before the host sends
+      // the new roster. Remove only that pair and its screen immediately.
+      dispose(p);api.draw();return;
+    }
+    if(p.sponsor)send(p.sponsor,'cancelled',{target:p.id,nonce:p.invitation});
+    if(notify)send(p.id,'end');
+    dispose(p);
+    // A reservation exists only while its sponsor is a current member.
+    for(const candidate of call.peers.values())if(candidate.sponsor===p.id){
+      send(candidate.id,'end');dispose(candidate);
+    }
+    if(!call.peers.size&&!call.channel)return finish(message);
+    if(p.joined)roster();else notifySeats();
+    if(message)problem(message);
+    api.draw();
+  }
+  const pair=(a,b)=>a<b?a+b:b+a;
+  function pairKey(a,b){
+    const name=pair(a,b);
+    if(!call.keys.has(name))call.keys.set(name,token());
+    return call.keys.get(name);
+  }
+  // The inviter already counts their own offers locally. Other members
+  // only need a count, never the identities of people who haven't joined.
+  function notifySeats(){
+    const pending=Array.from(call.peers.values()).filter(p=>!p.joined);
+    for(const peer of joined()){
+      const count=pending.filter(p=>p.sponsor!==peer.id).length;
+      if(count!==(peer.lastCount||0)&&send(peer.id,'seats',{count}))peer.lastCount=count;
+    }
+  }
+  function sendRoster(p,ids){
+    send(p.id,'members',{list:ids.filter(id=>id!==p.id).map(id=>({id,key:pairKey(id,p.id)}))});
+  }
+  function roster(){
+    const peers=joined(),ids=[self,...peers.map(p=>p.id)];
+    for(const p of peers)sendRoster(p,ids);
+    for(const p of peers)if(!p.key)connect(p,pairKey(self,p.id));
+    notifySeats();announce();
+  }
+  function updateMembers(list){
+    if(!Array.isArray(list)||list.length<1||list.length>limit||
+       !list.some(m=>m?.id===call.host&&valid(m.key))||
+       list.some(m=>!valid(m?.id)||m.id===self||!(valid(m.key)||m.key===null))||
+       new Set(list.map(m=>m.id)).size!==list.length)return finish(unavailable);
+    call.syncing=false;
+    for(const p of call.peers.values())if(!list.some(m=>m.id===p.id))dispose(p);
+    for(const {id,key} of list){
+      if(!eligible(id)||key===null)continue;
+      clearOffer(id);
+      const p=call.peers.get(id)||add(id,'connecting');
+      if(p.key&&p.key!==key)return finish(failed);
+      if(!p.key){p.joined=true;connect(p,key);}
+    }
+    api.draw();
+  }
+  function check(p){
+    clearTimeout(p.timer);p.phase='connecting';
+    p.timer=setTimeout(()=>fail(p),connectMs);
+    p.check=token();p.others=joined().map(o=>o.id);
+    send(p.id,'check',{others:p.others,nonce:p.check});
+    refresh();
+  }
+  function admit(p){
+    const ids=joined().map(o=>o.id);
+    if(ids.join()!==p.others.join())return check(p);
+    if(p.sponsor&&!member(call.sid,p.sponsor))return fail(p,'');
+    p.check=null;p.sponsor=null;p.joined=true;
+    roster();api.draw();
+  }
+  // Invitations travel over the actual friendship link. The coordinator
+  // serializes seat reservations, but cannot accept on the guest's behalf.
+  function clearOffer(id,release=false,cancel=false){
+    const offer=call?.offers.get(id);
+    if(!offer)return;
+    call.offers.delete(id);clearTimeout(offer.timer);
+    if(release)send(call.host,'release',{target:id,nonce:offer.nonce});
+    if(cancel&&offer.ringing)send(id,'end',{nonce:offer.nonce});
+  }
+  function cancelOffers(){
+    for(const id of call.offers.keys())clearOffer(id,false,true);
+  }
+  function reservation(p,m){
+    const {target,nonce}=m;
+    if(!valid(target)||!valid(nonce)||!member(call.sid,p.id)||p.key!==m.key)return;
+    const prev=call.peers.get(target);
+    if(m.type==='release'){
+      if(prev?.sponsor===p.id&&prev.invitation===nonce)fail(prev,'');
+      return;
+    }
+    if(prev||!eligible(target)||call.peers.size>=limit){
+      send(p.id,'cancelled',{target,nonce,full:call.peers.size>=limit});return;
+    }
+    const guest=add(target,'invited');
+    guest.sponsor=p.id;guest.invitation=nonce;guest.ticket=token();
+    if(!send(p.id,'reserved',{target,nonce,ticket:guest.ticket}))dispose(guest);
+    notifySeats();api.draw();
+  }
+  function reserved(p,m){
+    const {target,nonce,ticket}=m,offer=call.offers.get(target);
+    if(!offer||offer.nonce!==nonce||!p.ready||p.key!==m.key)return;
+    if(m.type==='cancelled'){
+      clearOffer(target,false,true);
+      if(m.joining===true)return refresh();
+      problem(m.full?'Сейчас нет свободных мест.':'Приглашение недоступно или уже отправлено.');
+      return;
+    }
+    if(!valid(ticket)||offer.ringing)return;
+    offer.ringing=friend(target)&&send(target,'ring',{host:p.id,ticket,nonce,
+      title:call.title,channel:call.channel,group:true,video:!!call.camera});
+    if(!offer.ringing){
+      clearOffer(target,true);problem('Друг сейчас не в сети.');
+    }
+  }
+  function redeem(p){
+    if(!current(p)||!p.via||p.checked)return;
+    clearTimeout(p.retry);
+    if(linked(p.id))send(p.id,'redeem',{nonce:p.invitation,sponsor:p.via});
+    else api.dial(p.id);
+    p.retry=setTimeout(()=>redeem(p),3500);
+  }
+  function invite(ids,initial=false){
+    if(!canInvite()||!ids.length||ids.length>freeSeats()||
+       new Set(ids).size!==ids.length||ids.some(id=>!friend(id)||call.peers.has(id)||call.offers.has(id)))
+      return problem('Выберите друзей в сети, которых ещё нет в разговоре.');
+    error='';
+    if(!owner()){
+      let pending=false;
+      for(const id of ids){
+        const nonce=token();
+        if(!send(call.host,'reserve',{target:id,nonce}))continue;
+        const offer={nonce};
+        call.offers.set(id,offer);
+        offer.timer=setTimeout(()=>{
+          if(call?.offers.get(id)!==offer)return;
+          clearOffer(id,true,true);problem('Срок приглашения истёк.');
+        },ringMs+connectMs);
+        pending=true;
+      }
+      api.draw();return pending||problem(failed);
+    }
+    const group=call.channel||ids.length+call.peers.size>1;
+    let ok=false;
+    for(const id of ids){
+      const p=add(id,'invited');p.invitation=token();
+      if(send(id,'ring',{title:call.title,channel:call.channel,group,nonce:p.invitation,
+        roomKey:initial||call.audience?.has(id)?call.roomKey:'',video:initial?call.video:!!call.camera}))ok=true;
+      else dispose(p);
+    }
+    notifySeats();api.draw();
+    return ok||problem(failed);
+  }
+  function dial(ids,label='',video=false,key=''){
+    if(call||incoming||!api.allowed()||!ids?.length)return false;
+    start(self,token(),title(label));
+    call.video=call.cameraCapable&&video===true;call.roomKey=roomKey(key);
+    if(!invite(ids,true)){finish(failed);return false;}
+    ui.open();return true;
+  }
+  function clearIncoming(){
+    clearTimeout(incoming?.timer);incoming?.notice?.close();incoming=null;
+  }
+  function decline(){
+    if(!incoming)return;
+    const {id,sid,nonce}=incoming;
+    send(id,'decline',{sid,nonce});clearIncoming();api.draw();
+  }
+  function ring(id,m){
+    if(!valid(m.nonce)||incoming?.sid===m.sid||call?.sid===m.sid)return;
+    if(m.host!==undefined&&(!eligible(m.host)||m.host===id||!valid(m.ticket))){
+      send(id,'decline',{sid:m.sid,nonce:m.nonce});return;
+    }
+    if(call||incoming||!api.allowed()||Date.now()<(cooldown.get(id)||0)){
+      send(id,'busy',{sid:m.sid,nonce:m.nonce});return;
+    }
+    cooldown.set(id,Date.now()+2500);
+    incoming={id,sid:m.sid,nonce:m.nonce,host:m.host,ticket:m.ticket,title:title(m.title),group:m.group===true,channel:m.channel===true,
+      roomKey:roomKey(m.roomKey),video:m.video===true,
+      timer:setTimeout(decline,ringMs)};
+    incoming.notice=api.notify?.(id);
+    error='';api.draw();
+  }
+  function accept(){
+    if(!incoming||call)return;
+    if(!api.allowed()||!friend(incoming.id))return decline();
+    const {id,sid,title,nonce,channel,host,ticket,roomKey,video}=incoming;
+    if(host&&!eligible(host))return decline();
+    clearIncoming();start(host||id,sid,title,channel);
+    call.roomKey=roomKey;call.video=video;
+    const p=add(host||id,'connecting');
+    if(host){
+      p.ticket=ticket;p.via=id;p.invitation=nonce;
+      redeem(p);
+    }else if(!send(id,'accept',{nonce}))return finish(failed);
+    api.draw();ui.open();return true;
+  }
+  // Lumo channels are visible only to friends who belong to that group.
+  // The address is a navigation hint, never a membership credential.
+  function channel(key,label,ids){
+    if(!surface||call||incoming||!api.allowed()||!roomKey(key)||!Array.isArray(ids))return false;
+    start(self,token(),title(label),true,{id:key,open:true});
+    call.roomKey=key;call.audience=new Set(ids.filter(eligible));
+    announce();api.draw();ui.open();return true;
+  }
+  function room(r){
+    if(call)return ui.open();
+    if(!r?.voice||!api.allowed()||incoming)return;
+    start(self,token(),r.name,true,r);announce();api.draw();ui.open();
+  }
+  function join(id){
+    if(call)return ui.open();
+    const a=channels.get(id);
+    if(!a||!friend(id)||incoming||!api.allowed())return;
+    start(id,a.sid,a.title,true);call.roomKey=a.roomKey;add(id,'connecting');
+    if(!send(id,'join'))return finish(failed);
+    api.draw();ui.open();return true;
+  }
+
+  // The two ends agree on the offerer by profile ID. Wait for a mutual
+  // ready message because different friends can receive a roster out of order.
+  function connect(p,key){
+    p.key=key;p.ticket=null;p.via=null;p.phase='connecting';p.offer=self<p.id;
+    p.queue=Promise.resolve();p.ice=[];p.iceCount=0;
+    clearTimeout(p.timer);p.timer=setTimeout(()=>fail(p),connectMs);
+    ensureLink(p);
+  }
+  function hello(p){
+    const {name,face}=api.self();
+    return send(p.id,'ready',{name,face,cameraCapable:call.cameraCapable});
+  }
+  function ensureLink(p){
+    if(!current(p)||p.ready||!p.key)return;
+    clearTimeout(p.retry);
+    if(linked(p.id))hello(p);
+    else if(p.offer)api.dial(p.id);
+    // The two ends may receive their rosters in different orders.
+    p.retry=setTimeout(()=>ensureLink(p),3500);
+  }
+  function enqueue(p,task){
+    p.queue=p.queue.then(()=>current(p)&&task()).catch(()=>fail(p));
+  }
+  function setup(p,tx){
+    tx.direction='sendrecv';
+    const opus=RTCRtpReceiver.getCapabilities('audio')?.codecs.filter(c=>c.mimeType.toLowerCase()==='audio/opus');
+    if(opus?.length&&tx.setCodecPreferences)tx.setCodecPreferences(opus);
+    p.sender=tx.sender;
+  }
+  function setupCamera(p,tx){
+    tx.direction='sendrecv';
+    p.cameraSender=tx.sender;
+  }
+  async function local(p,desc){
+    if(!current(p))return;
+    await p.pc.setLocalDescription(desc);
+    if(!current(p))return;
+    const sdp=p.pc.localDescription.sdp;
+    if(!allowedMedia(sdp,p.video)||!send(p.id,desc.type,{key:p.key,sdp}))throw Error();
+    if(desc.type==='answer')await cap(p);
+  }
+  async function cap(p){
+    if(!current(p))return;
+    const params=p.sender.getParameters();
+    if(params.encodings?.length){
+      params.encodings[0].maxBitrate=64000;
+      await p.sender.setParameters(params);
+    }
+    // One 360p camera source is shared by all peers. Bound the per-peer
+    // encoder even on the answering side. A rejected hint must not drop audio.
+    if(current(p)&&p.cameraSender)try{
+      const video=p.cameraSender.getParameters();
+      if(video.encodings?.length){
+        video.encodings[0].maxBitrate=720000;
+        video.encodings[0].maxFramerate=24;
+        await p.cameraSender.setParameters(video);
+      }
+    }catch{}
+  }
+  function suspendMedia(p){
+    p.epoch=(p.epoch||0)+1;
+    if(!p.secure)return;
+    p.secure=false;p.verificationCode='';p.phase='connecting';
+    audio.remove(p.id);
+    if(p.sender)replace(p,null);
+    if(p.cameraSender)p.cameraSender.replaceTrack(null).catch(()=>{if(current(p))fail(p);});
+  }
+  async function activateMedia(p,epoch){
+    const pc=p.pc;
+    const live=()=>current(p)&&p.epoch===epoch&&pc.connectionState==='connected';
+    if(!live()||p.secure)return;
+    try{
+      const code=await FrameCallSecurity.verifyMedia(pc,self,p.id,call.sid,p.remoteFingerprint,p.video);
+      if(!live())return;
+      if(!member(call.sid,p.id))throw Error('Participant left');
+      p.verificationCode=code;p.secure=true;
+      clearTimeout(p.timer);p.established=true;p.phase='active';
+      if(!call.startedAt)call.startedAt=Date.now();
+      // Do not attach either device during SDP/ICE or wait for a UI tick.
+      // Read the current tracks so a mute during negotiation takes effect.
+      replace(p,audio.mic);
+      if(p.cameraSender)sendCamera(p);
+      if(p.track)audio.add(p.id,p.track);
+      api.draw();
+    }catch{
+      if(!live())return;
+      // A guest cannot revoke somebody else's membership. Leave instead
+      // of showing a verified subset of the coordinator's active roster.
+      if(owner())fail(p,unverified);
+      else finish(unverified);
+    }
+  }
+  function mediaLost(p){
+    if(!current(p))return;
+    suspendMedia(p);
+    // The audio connection may fail before the coordinator's ordered
+    // control link closes. Let that link decide the succession so the
+    // healthy guest-to-guest connections survive in either event order.
+    if(p.id===call.host&&p.established&&joined().length>1){
+      p.phase='connecting';refresh();return;
+    }
+    fail(p);
+  }
+  async function openPeer(p){
+    const pc=p.pc=new RTCPeerConnection(api.config(p.id));
+    p.epoch=0;
+    pc.onconnectionstatechange=()=>{
+      if(!current(p))return;
+      if(pc.connectionState==='connected'){
+        const epoch=p.epoch;
+        enqueue(p,()=>activateMedia(p,epoch));
+      }else if(pc.connectionState==='failed'||pc.connectionState==='closed')mediaLost(p);
+      else if(pc.connectionState==='disconnected'||(pc.connectionState==='connecting'&&p.secure)){
+        suspendMedia(p);
+        p.phase='connecting';clearTimeout(p.timer);
+        p.timer=setTimeout(()=>mediaLost(p),10000);refresh();
+      }
+    };
+    pc.onicecandidate=({candidate:c})=>{
+      if(c&&current(p))send(p.id,'ice',{key:p.key,candidate:c.candidate});
+    };
+    pc.ontrack=({track})=>{
+      if(current(p)&&track.kind==='audio'&&!p.track){
+        p.track=track;if(p.secure)audio.add(p.id,track);
+      }else if(current(p)&&p.video&&track.kind==='video'&&!p.videoTrack){
+        p.videoTrack=track;p.remoteCamera=new MediaStream([track]);
+        track.onmute=track.onunmute=()=>{if(current(p))refresh();};
+        track.onended=()=>{if(current(p)){p.remoteCamera=null;refresh();}};
+        refresh();
+      }else track.stop();
+    };
+    if(p.offer){
+      setup(p,pc.addTransceiver('audio',{direction:'sendrecv',sendEncodings:[{maxBitrate:64000}]}));
+      if(current(p)&&p.video)setupCamera(p,pc.addTransceiver('video',{
+        direction:'sendrecv',sendEncodings:[{maxBitrate:720000,maxFramerate:24}]
+      }));
+      if(current(p))await local(p,await pc.createOffer());
+    }
+  }
+  async function remote(p,type,sdp){
+    const pc=p.pc;
+    await pc.setRemoteDescription({type,sdp});
+    if(!current(p))return;
+    for(const ice of p.ice)await pc.addIceCandidate(ice);
+    p.ice=[];
+    if(type==='offer'){
+      const tracks=pc.getTransceivers();
+      if(tracks.length!==(p.video?2:1)||tracks[0].receiver.track.kind!=='audio'||
+        p.video&&tracks[1].receiver.track.kind!=='video')throw Error();
+      setup(p,tracks[0]);
+      if(current(p)&&p.video)setupCamera(p,tracks[1]);
+      if(current(p))await local(p,await pc.createAnswer());
+    }else await cap(p);
+  }
+  function signal(p,m){
+    if(m.type==='ready'&&!p.ready){
+      clearTimeout(p.retry);
+      p.profile={id:p.id,name:title(m.name)||'Участник',
+        face:Number.isInteger(m.face)&&m.face>=0&&m.face<16?m.face:3};
+      p.video=call.cameraCapable&&m.cameraCapable===true;
+      p.ready=true;hello(p);status(p);
+      if(call.syncing&&p.id===call.host)send(p.id,'sync');
+      enqueue(p,()=>openPeer(p));return;
+    }
+    if(!p.ready)return;
+    switch(m.type){
+      case 'screen':
+        api.receiveScreen(p.id,call.sid,m.packet);
+        break;
+      case 'status':{
+        const show=p.video&&m.camera===true;
+        if(typeof m.muted==='boolean'&&typeof m.deaf==='boolean'&&
+          (m.muted!==p.muted||m.deaf!==p.deaf||p.showCamera!==show)){
+          p.muted=m.muted;p.deaf=m.deaf;p.showCamera=show;refresh();
+        }
+        break;
+      }
+      case 'offer':
+      case 'answer':
+        if(p.received||p.offer!==(m.type==='answer')||!allowedMedia(m.sdp,p.video))return;
+        p.remoteFingerprint=FrameCallSecurity.fingerprint(m.sdp);
+        p.received=true;enqueue(p,()=>remote(p,m.type,m.sdp));break;
+      case 'ice':{
+        if(p.iceCount>=96||typeof m.candidate!=='string'||m.candidate.length>2048||
+           !/^candidate:[^\r\n]+$/.test(m.candidate))return;
+        p.iceCount++;
+        const ice={candidate:m.candidate,sdpMLineIndex:0};
+        enqueue(p,()=>{
+          if(p.pc.remoteDescription)return p.pc.addIceCandidate(ice);
+          p.ice.push(ice);
+        });break;
+      }
+    }
+  }
+  function receive(id,m){
+    if(closed||!linked(id)||!valid(m?.sid))return;
+    const known=friend(id);
+    const pending=call?.sid===m.sid&&call.peers.get(id);
+    // A friend of the creator may have clicked an open channel at the same
+    // time as a participant invited them. Reuse that seat for their join.
+    if(m.type==='join'&&known&&visible(id)&&pending?.phase==='invited'){
+      if(pending.sponsor)send(pending.sponsor,'cancelled',{target:id,nonce:pending.invitation,joining:true});
+      pending.ticket=null;pending.sponsor=null;
+      check(pending);notifySeats();return;
+    }
+    if(pending?.ticket){
+      // Before admission a temporary link can only finish the handshake.
+      // The one-time ticket is bound to this call, identity and inviter.
+      if(m.key!==pending.ticket||!['redeem','check','confirm','members','end','leave'].includes(m.type))return;
+    }else if(!known){
+      if(!pending?.joined||!pending.key||m.key!==pending.key||
+         ['channel','offline','ring','join','accept','decline','busy','check','confirm'].includes(m.type))return;
+    }
+    if(m.type==='channel'){
+      if(!title(m.title)||!Number.isInteger(m.count)||m.count<1||m.count>limit+1)return;
+      channels.set(id,{sid:m.sid,title:title(m.title),roomKey:roomKey(m.roomKey),count:m.count});api.draw();return;
+    }
+    if(m.type==='offline'){
+      if(channels.get(id)?.sid===m.sid){channels.delete(id);api.draw();}
+      return;
+    }
+    if(m.type==='ring')return ring(id,m);
+    if(m.type==='end'&&incoming?.id===id&&incoming.sid===m.sid){
+      if(incoming.host&&incoming.nonce!==m.nonce)return;
+      clearIncoming();api.draw();return;
+    }
+    if(!call||call.sid!==m.sid)return;
+    const p=call.peers.get(id);
+    const offer=call.offers.get(id);
+    if(offer&&offer.nonce===m.nonce&&(m.type==='decline'||m.type==='busy')){
+      clearOffer(id,true);
+      problem(m.type==='busy'?'Друг сейчас занят.':'Вызов отклонён.');return;
+    }
+    const coordinator=call.peers.get(call.host);
+    if(m.type==='end'&&coordinator?.via===id&&m.nonce===coordinator.invitation)
+      return finish('Приглашение отменено.');
+    if(!owner()&&m.type==='leave'&&p?.joined&&m.key===p.key){
+      if(id===call.host)return inherit(p);
+      dispose(p);api.draw();return;
+    }
+    if(owner()){
+      if(m.type==='sync'&&p?.joined&&m.key===p.key){
+        sendRoster(p,[self,...joined().map(o=>o.id)]);
+        p.lastCount=0;notifySeats();return;
+      }
+      if(p&&(m.type==='reserve'||m.type==='release'))return reservation(p,m);
+      if(m.type==='join'&&known&&visible(id)&&!p){
+        if(call.peers.size>=limit)return send(id,'end',{reason:'full'});
+        check(add(id,'connecting'));notifySeats();api.draw();return;
+      }
+      if(!p)return;
+      if(m.type==='leave')return fail(p,'',false);
+      if(m.type==='redeem'&&p.sponsor&&p.phase==='invited'&&p.invitation===m.nonce&&
+         m.sponsor===p.sponsor&&member(call.sid,p.sponsor))return check(p);
+      if(!p.sponsor&&p.phase==='invited'&&p.invitation===m.nonce){
+        if(m.type==='accept')return check(p);
+        if(m.type==='decline'||m.type==='busy')
+          return fail(p,m.type==='busy'?'Друг сейчас занят.':'Вызов отклонён.',false);
+      }
+      if(p.check&&p.check===m.nonce&&m.type==='confirm')
+        return m.ok===true?admit(p):fail(p,unavailable);
+    }else if(id===call.host&&p){
+      if(m.type==='reserved'||m.type==='cancelled')return reserved(p,m);
+      if(m.type==='seats'&&p.joined&&m.key===p.key&&Number.isInteger(m.count)&&m.count>=0&&m.count<limit){
+        call.reserved=m.count;refresh();return;
+      }
+      if(m.type==='handoff'&&p.joined&&m.key===p.key)return inherit(p);
+      if(m.type==='end')return finish(m.reason==='full'?'В канале уже шесть человек.':'Разговор завершён.',false);
+      if(m.type==='check'&&!p.joined&&valid(m.nonce)){
+        const ok=Array.isArray(m.others)&&m.others.length<limit&&m.others.every(eligible)&&
+          (!p.via||m.others.includes(p.via));
+        p.checked=ok;
+        send(id,'confirm',{nonce:m.nonce,ok});
+        if(!ok)finish(unavailable,false);
+        return;
+      }
+      if(m.type==='members'&&p.checked){
+        if(p.via&&(!Array.isArray(m.list)||!m.list.some(q=>q?.id===p.via&&valid(q.key))))return finish(unavailable);
+        return updateMembers(m.list);
+      }
+    }
+    if(p?.joined&&p.key&&p.key===m.key)signal(p,m);
+  }
+  function gone(id){
+    cooldown.delete(id);channels.delete(id);
+    if(incoming?.id===id)clearIncoming();
+    if(call?.offers.has(id))clearOffer(id,true);
+    if(call?.peers.get(call.host)?.via===id)return finish('Приглашение отменено.');
+    const p=call?.peers.get(id);
+    if(p?.joined&&id===call.host)return inherit(p);
+    if(p)fail(p,'Участник отключился.',false);
+  }
+  function destroy(){
+    closed=true;clearIncoming();finish();audio.close();
+    if(bridge)bridge.removeEventListener('message',hotkey);
+    abort.abort();legacy.destroy();channels.clear();cooldown.clear();
+    const previous=surface;surface=null;previous?.(null,null,'destroy');
+  }
+  const actions={
+    call:dial,invite,accept,decline,camera,hangup:()=>finish(),
+    mic:on=>{if(call){error='';audio.enable(on);refresh();}},
+    deafen:on=>{if(call)audio.deafen(on);},
+    volume:(id,v)=>{
+      const p=call?.peers.get(id);
+      if(p&&Number.isFinite(v)){p.volume=Math.min(1,Math.max(0,v));audio.setVolume(id,p.volume);}
+    },
+    share:()=>{
+      if(!call)return;
+      if(api.sharing())return api.show();
+      const ids=screens();
+      if((ids.length||call.channel&&owner())&&api.canShare())api.share();
+    },
+    stopShare:()=>{if(call&&api.screenMode()==='host')api.stopShare();},
+    stopWatch:()=>{if(call&&api.screenMode()==='viewer')api.stopWatch();},
+    watch:id=>{if(call?.peers.get(id)?.phase==='active'&&api.screen(id))api.watch(id);},
+    resume:()=>audio.resume(),devices:()=>audio.devices(),
+    configure:s=>{error='';return audio.configure(s);},
+    clearError:()=>{error='';refresh();}
+  };
+  const legacy=window.createVoiceUI(actions);
+  const ui={
+    open:()=>surface?refresh('open'):legacy.open(),
+    choose:()=>surface?refresh('choose'):legacy.choose(),
+    settings:()=>surface?refresh('settings'):legacy.settings()
+  };
+  return {receive,refresh,state,room,channel,audience,join,gone,advertise,destroy,busy:()=>!!call||!!incoming,
+    surface:listener=>{
+      if(closed||listener===surface)return;
+      if(surface&&call?.camera)camera(null,call.sid);
+      if(!surface&&listener)legacy.draw({call:null,incoming:null,error:''});
+      surface=typeof listener==='function'?listener:null;
+      refresh();
+    },
+    scope:()=>call&&{sid:call.sid,ids:screens(),title:call.title||(call.channel?'Голосовой канал':'Звонок')},
+    member,profile,
+    pending:id=>!!call?.peers.has(id),
+    linkReady:id=>{
+      const p=call?.peers.get(id);
+      if(p?.joined)ensureLink(p);
+      else if(p?.via)redeem(p);
+    },
+    screen:(sid,id,packet)=>member(sid,id)&&send(id,'screen',{packet}),
+    show:()=>{if(call)ui.open();},
+    settings:()=>{refresh();ui.settings();},
+    open:id=>{
+      if(call)return ui.open();
+      if(incoming)return;
+      error='';refresh();
+      if(!id)return ui.choose();
+      if(!friend(id))return api.flash('Друг сейчас не в сети.');
+      dial([id]);
+    }};
+};
+})();

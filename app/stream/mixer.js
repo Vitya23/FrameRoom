@@ -253,8 +253,8 @@ window.createFrameMixer=function(api){
     }catch(error){dispose(next);throw error;}
     finally{plan.loading=null;}
   }
-  function prepareScreen(track,enabled){
-    planned.set(track,{screen:true,enabled});
+  function prepareScreen(track,enabled,persist=true){
+    planned.set(track,{screen:true,enabled,persist});
   }
   function previewLabel(track){
     if(manual())return label();
@@ -276,7 +276,9 @@ window.createFrameMixer=function(api){
     if(plan?.screen){
       if(plan.enabled&&excluding())return;
       detach();
-      remember(plan.enabled);
+      // One-off audio consent in Lumo must not change the classic
+      // panel's default or replace its locally stored exclusion list.
+      if(plan.persist)remember(plan.enabled);
       if(!plan.enabled)return;
       const number=++attempt,next=connecting=newInput('exclude');
       next.names=saved.slice();

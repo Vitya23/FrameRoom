@@ -1,0 +1,121 @@
+function dispatch(button){
+ const {do:a,val:v=''}=button.dataset,n=+v;
+ if(popup.contains(button))closePopup();
+ hideTip();
+ if(!people[SELF].uid&&['addfriend','composeChat','newgroup','newCall','copyCode','soundSettings','alerts'].includes(a))return editIdentity();
+ if(voiceAction(a,v,button)||shareAction(a,v,button)||conversationAction(a,v,button)||extraAction(a,v,button))return;
+ switch(a){
+ case 'close':dismiss();break;
+ case 'navigate':navigate(v);break;
+ case 'room':room(v);break;
+ case 'collapse':S.drawer=!S.drawer;render();break;
+ case 'expand':S.expanded.has(n)?S.expanded.delete(n):S.expanded.add(n);render();break;
+ case 'profile':showProfile(n);break;
+ case 'filter':S.filter=v;render();break;
+ case 'theme':case 'paper':case 'hideSound':case 'reduce':{
+  const field=a==='theme'?'dark':a;S[field]=!S[field];saveAppearance();
+  button.setAttribute('aria-checked',S[field]);$('.toggle',button)?.classList.toggle('on',S[field]);render();break;
+ }
+ case 'toggleChat':resetRecording();if(surfaceCall())S.callChat=!S.callChat;else S.chat=!S.chat;render({bottom:true});break;
+ case 'settings':settings();break;
+ case 'soundSettings':dismiss();voiceSettings();break;
+ case 'setup':editIdentity();break;
+ case 'avatar':editFace=n;for(const b of $$('.faces button'))b.setAttribute('aria-pressed',+b.dataset.val===n);break;
+ case 'saveIdentity':saveIdentity();break;
+ case 'copyCode':copyCode();break;
+ case 'approveFriend':api.accept(people[n].uid);break;
+ case 'rejectFriend':api.reject(people[n].uid);break;
+ case 'removeFriend':dismiss();api.remove(people[n].uid);break;
+ case 'friendInbox':requests();break;
+ case 'alerts':dismiss();document.getElementById('notifyMe').click();break;
+ case 'legacy':
+  if(['desktopTray','safeBtn','prefsBtn','updatesButton','showPhone'].includes(v)){
+   dismiss();document.getElementById(v).click();
+  }
+  break;
+ case 'classic':dismiss();switchPanel(true);break;
+ case 'search':present('search','Поиск',queryField('Чат, друг или канал')+'<div id="results" class="picker-list scroll">'+searchAll()+'</div>','','picker');break;
+ case 'channels':present('list',groupName(n),'<div class="picker-list scroll">'+channelResults('','room',n)+'</div>',`<button class="btn quiet" ${act('newchannel',n)}>${icon('Plus',17)}Новый канал</button>`,'picker');break;
+ case 'newgroup':case 'newchannel':case 'addfriend':editName(a,n);break;
+ case 'saveName':create();break;
+ case 'select':S.selected.has(n)?S.selected.delete(n):S.selected.add(n);$('.checkbox',button).outerHTML=selectLine(n,S.selected.has(n));selectionCount();break;
+
+
+ }
+}
+listen(root,'click',e=>{
+ const button=e.target.closest('[data-do]');
+ if(button){if(!popup.hidden&&button!==lastPopup&&!popup.contains(button))closePopup();dispatch(button);return}
+ if(!popup.contains(e.target))closePopup();
+ if(e.target===dialog){const r=dialog.getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)dismiss()}
+});
+listen(root,'dblclick',e=>{if(e.target.matches('.player>.shade,.player>.scene')||e.target.closest('.player>.scene'))toggleFull()});
+dialog.addEventListener('cancel',e=>{e.preventDefault();dismiss()});
+listen(root,'input',e=>{
+ const t=e.target,v=t.value;
+ if(t.id==='nickname'){$('#submit').disabled=!v.trim();return}
+ if(voiceInput(t)||shareInput(t))return;
+ if(t.id==='newName')validate();
+ if(t.id==='compose'){saveDraft(t);updateSend()}
+ if(t.id==='query'&&['findText','newCall'].includes(S.dialog))return;
+ if(t.id==='query'&&S.dialog==='compose'){refreshCompose();return}
+ if(t.id==='filter'){S.search=v;$('#friendList').innerHTML=friendResults()}
+ if(t.id==='query'&&S.dialog==='voiceInvite')return;
+ if(t.id==='query'&&$('#results'))$('#results').innerHTML=S.dialog==='channels'?channelResults(v,'target'):S.dialog==='search'?searchAll(v):pickList(v);
+});
+
+listen(root,'change',e=>{
+ const t=e.target;
+ if(t.id==='defaultQuality'){S.defaultQuality=+t.value;saveAppearance();return}
+ if(!voiceInput(t))shareInput(t);
+});
+listen(window,'keydown',e=>{
+ if(host.hidden||document.querySelector('dialog[open]')||e.defaultPrevented||e.isComposing)return;
+ if(e.key==='F11'||e.ctrlKey&&['Space','F10'].includes(e.code))return;
+ const target=e.composedPath()[0];if(!target?.matches)return;
+ if((e.ctrlKey||e.metaKey)&&e.code==='KeyK'||e.code==='Space'||e.code==='KeyF')e.stopPropagation();
+ if(e.key==='Escape'){
+ if(dialog.open)return;
+ if(!popup.hidden){closePopup();return}
+ if(S.focus)toggleFull();
+ else if(S.info){S.info=false;render()}
+ else if(S.writing){resetRecording();render()}
+ else if(surfaceCall()&&S.callChat){S.callChat=false;render()}
+ else if(S.drawer){S.drawer=false;render()}
+ else if(S.pip){S.pip=false;render()}
+ else if(S.replies[S.room]!==undefined){cancelReply()}
+ else if(innerWidth<900&&S.chat&&hasSideChat()){S.chat=false;render()}
+ return;
+ }
+ if(dialog.open){
+ if(e.key==='Enter'&&target.id==='nickname'){e.preventDefault();saveIdentity()}
+ if(e.key==='Enter'&&target.id==='newName'){e.preventDefault();create()}
+ if(e.key==='Enter'&&target.id==='threadName'&&!$('#submit').disabled){e.preventDefault();$('#submit').click()}
+ if(e.key==='Enter'&&target.id==='query'&&S.dialog!=='newCall'){e.preventDefault();$('#results button')?.click()}
+ return;
+ }
+ if((e.ctrlKey||e.metaKey)&&e.code==='KeyK'){e.preventDefault();present('search','Поиск',queryField('Чат, друг или канал')+'<div id="results" class="picker-list scroll">'+searchAll()+'</div>','','picker');return}
+
+ if(target.id==='compose'&&e.key==='Enter'&&!e.shiftKey){e.preventDefault();sendMessage();return}
+ if(target.matches('input,select,textarea')||e.ctrlKey||e.metaKey||e.altKey||e.repeat)return;
+ if(e.code==='KeyV'&&S.call)toggleVideo();
+ if(e.code==='KeyM'&&S.call)toggleMic();
+ if(e.code==='KeyF')toggleFull();
+ if(e.code==='Space'&&S.view==='room'&&stream()&&!target.closest('button')){e.preventDefault();togglePause()}
+},true);
+listen(root,'pointerover',e=>{
+ const b=e.target.closest('[data-tip]');if(!b||dialog.open||!popup.hidden)return;
+ clearTimeout(hintTimer);hoverButton=b;hintTimer=setTimeout(()=>{if(root.contains(b)&&b.matches(':hover')&&!dialog.open&&popup.hidden){
+ hint.textContent=b.dataset.tip;hint.hidden=false;position(hint,b,true)}},520)
+});
+listen(root,'pointerout',e=>{
+ if(hoverButton&&!hoverButton.contains(e.relatedTarget)){clearTimeout(hintTimer);hideTip();hoverButton=null}
+});
+listen(root,'scroll',e=>{if(!popup.contains(e.target))closePopup();hideTip()},true);
+
+listen(window,'resize',()=>{
+ if(innerWidth>1230&&S.drawer){S.drawer=false;render()}
+ hideTip();closePopup();
+});
+let compact=innerWidth<950;
+listen(window,'resize',()=>{if(compact!==(innerWidth<950)){compact=innerWidth<950;S.chat=!compact;if(compact)S.callChat=false;render({bottom:true})}});

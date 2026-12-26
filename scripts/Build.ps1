@@ -33,18 +33,21 @@ using System.Reflection;
 [assembly: AssemblyVersion("$version.0")]
 [assembly: AssemblyFileVersion("$version.0")]
 "@ | Set-Content $meta -Encoding utf8BOM
+    & ./scripts/BundleLumo.ps1
     . ./scripts/Capture.ps1
     & ./receiver/Build.ps1
     $opts = @("/resource:$native\Capture.dll,Capture.dll",'/r:System.Drawing.dll','/nologo','/codepage:65001','/optimize+','/platform:anycpu','/warnaserror+','/win32icon:src\FrameRoom.ico',
         '/r:System.Web.Extensions.dll','/r:System.Windows.Forms.dll',
         "/out:$exe","/resource:$key,public.xml",'/resource:app/index.html,index.html',
         '/resource:app/player.html,player.html','/resource:app/help.txt,help.txt')
-    foreach ($file in 'icon.svg','panel.css','gallery.css','gallery.js','frames.js','mixer.css','mixer.js','pcm.js','lumo.css','desk.css','desk.js','panel.js','watch.js','watch.css','circle.js',
+    foreach ($file in 'icon.svg','panel.css','gallery.css','gallery.js','frames.js','mixer.css','mixer.js','pcm.js','lumo.css','desk.css','desk.js','voice-audio.js','voice-ui.js','voice.js','voice.css','panel.js','watch.js','watch.css','circle.js',
         'security.js','security.css','room-media.js','hevc.js','native-player.js','native-preview.js','relay-codec.js','relay-plan.js','relay-wire.js','relay-timing.js','relay-rtp.js','relay-media.js','relay-settings.js',
         'quality.js','updates.js','updates.css','vdoninja-sdk.js','LICENSE-vdoninja.txt') {
         $opts += "/resource:app/stream/$file,stream/$file"
     }
-    $assets = @('race.webp','film.webp','form.webp','night.webp','Onest-cyrillic.woff2',
+    $opts += '/resource:app/stream/lumo-v3.js,stream/lumo-v3.js','/resource:app/stream/lumo-v3.css,stream/lumo-v3.css',
+        '/resource:app/stream/call-security.js,stream/call-security.js'
+    $assets = @('lumo.svg','pattern.svg','race.webp','film.webp','form.webp','night.webp','Onest-cyrillic.woff2',
         'Onest-latin.woff2','Lucide.txt','Onest.txt') + (0..15 | ForEach-Object { "face-$_.webp" })
     foreach ($file in $assets) {
         $opts += "/resource:app/stream/assets/$file,stream/assets/$file"

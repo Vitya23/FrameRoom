@@ -1,0 +1,429 @@
+// Local state-machine checks. No browser, media devices, network or real RTC.
+'use strict';
+const assert=require('node:assert/strict');
+const vm=require('node:vm');
+const source=['call-security','voice'].map(name=>require('node:fs').readFileSync(require.resolve('../app/stream/'+name+'.js'),'utf8')).join('\n');
+const {createHash}=require('node:crypto');
+const hash=data=>createHash('sha256').update(data).digest();
+const leaf=Buffer.from('test certificate'),fingerprint=hash(leaf).toString('hex').match(/../g).join(':');
+const ids=['a','b','c','d'].map(c=>c.repeat(32)),[A,B,C,outside]=ids;
+const sdp='a=fingerprint:sha-256 '+fingerprint+'\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=rtpmap:111 opus/48000/2\r\na=sendrecv\r\n';
+const av=sdp+'m=video 9 UDP/TLS/RTP/SAVPF 96\r\na=rtpmap:96 VP8/90000\r\na=sendrecv\r\n';
+class VideoStream {
+  constructor(tracks=[{kind:'video',readyState:'live',stop(){this.readyState='ended';}}]){this.tracks=tracks;}
+  getVideoTracks(){return this.tracks.filter(t=>t.kind==='video');}
+  getTracks(){return this.tracks;}
+}
+let now=10000,serial=0;
+const token=()=>(++serial).toString(16).padStart(32,'0');
+const queue=[],sent=[],clients=new Map(),timers=new Set();
+function participant(id){
+  const p={id,blocked:new Set(),screens:[],contacts:new Set([A,B,C].filter(peer=>peer!==id)),enabled:0,pcs:[]};
+  clients.set(id,p);
+  class Audio {
+    settings={};mic=null;muted=true;deaf=false;
+    constructor(callbacks){this.callbacks=callbacks;}
+    enable(on){
+      if(on)++p.enabled;
+      this.local=this.mic=p.mic=on?{kind:'audio',enabled:!this.deaf}:null;
+      this.muted=!this.mic?.enabled;
+      if(!this.closed){this.callbacks.track(this.mic);this.callbacks.changed();}
+    }
+    deafen(on){
+      this.deaf=on;this.muted=on||!this.mic;
+      if(this.mic)this.mic.enabled=!on;
+      this.callbacks.changed();
+    }
+    close(){this.closed=true;this.enable(false);}
+    resume(){} remove(){}
+  }
+  class RTC {
+    constructor(){
+      p.pcs.push(this);
+      this.transport={state:'connected',getRemoteCertificates:()=>[p.certificate||leaf]};
+    }
+    addTransceiver(kind){
+      if(kind!=='audio')assert(p.video&&kind==='video');
+      const tx={receiver:{track:{kind,stop(){this.stopped=true;}}},sender:{
+        async replaceTrack(t){this.track=t;if(t)this.attached=true;},getParameters:()=>({})}};
+      tx.currentDirection='sendrecv';tx.receiver.transport=tx.sender.transport=this.transport;
+      if(kind==='audio')this.tx=tx;else this.camera=tx;
+      return tx;
+    }
+    getTransceivers(){return [this.tx,this.camera].filter(Boolean);}
+    async createOffer(){return {type:'offer',sdp:this.camera?av:sdp};}
+    async createAnswer(){return {type:'answer',sdp:this.camera?av:sdp};}
+    async setLocalDescription(desc){this.localDescription=desc;this.check();}
+    async setRemoteDescription(desc){
+      if(desc.sdp!==sdp&&(!p.video||desc.sdp!==av))p.unexpected=true;
+      if(!this.tx)this.addTransceiver('audio');
+      if(desc.sdp===av){
+        if(!this.camera)this.addTransceiver('video');
+        this.ontrack({track:this.camera.receiver.track});
+      }
+      this.remoteDescription=desc;this.check();
+    }
+    check(){
+      if(!this.localDescription||!this.remoteDescription)return;
+      this.connectionState='connected';this.onconnectionstatechange();
+    }
+    close(){this.closed=true;}
+  }
+  const page={
+    addEventListener(){},FrameVoiceAudio:Audio,RTCPeerConnection:RTC,MediaStream:VideoStream,
+    RTCRtpReceiver:{getCapabilities:()=>null},AbortController,TextEncoder,
+    crypto:{randomUUID:token,subtle:{digest:async(alg,data)=>{assert.equal(alg,'SHA-256');return hash(data);}}},Date:{now:()=>now},
+    setTimeout:fn=>{timers.add(fn);return fn;},clearTimeout:fn=>timers.delete(fn),
+    createVoiceUI(actions){
+      p.ui=actions;return {open(){},destroy(){},draw:model=>{p.view=model;}};
+    }
+  };
+  page.window=page;
+  vm.runInNewContext(source,page);
+  const person=id=>({id,name:id[0],online:true});
+  p.voice=page.createFrameVoice({
+    self:()=>person(id),friends:()=>[...p.contacts].map(person),
+    friend:peer=>p.contacts.has(peer)?person(peer):null,
+    online:peer=>clients.has(peer),permitted:peer=>!p.blocked.has(peer),
+    release(){},dial(){},receiveScreen:(from,sid,msg)=>p.screens.push({from,sid,msg}),
+    allowed:()=>true,config:()=>({}),screen:()=>false,sharing:()=>false,canShare:()=>true,
+    flash(){},draw:()=>p.voice.refresh(),
+    send(to,m){const packet={from:id,to,m};sent.push(packet);queue.push(packet);return true;}
+  });
+  p.voice.refresh();
+  return p;
+}
+const [a,b,c]=[A,B,C].map(participant);
+async function flush(){
+  for(let pass=0;pass<20;pass++){
+    await new Promise(resolve=>setImmediate(resolve));
+    if(!queue.length)return;
+    for(const {from,to,m} of queue.splice(0)){
+      const dest=clients.get(to);
+      if(m.type==='offer'){
+        // Same valid sender, session and pair key. Neither a video-only
+        // offer nor an extra video section may reach setRemoteDescription.
+        const video='m=video 9 UDP/TLS/RTP/SAVPF 96\r\n';
+        for(const body of [video,sdp+video,av+video,m.sdp===av?sdp:av,m.sdp.slice(m.sdp.indexOf('m=')),
+          m.sdp.replace(fingerprint,'00:11'),m.sdp.replace('SAVPF','AVP'),
+          m.sdp+'a=fingerprint:sha-256 '+Array(32).fill('11').join(':')+'\r\n'])
+          dest.voice.receive(from,{...m,sdp:body});
+      }
+      dest.voice.receive(from,m);
+    }
+  }
+  throw Error('Voice signaling did not settle');
+}
+const last=(from,to,type)=>sent.findLast(p=>p.from===from&&p.to===to&&p.m.type===type).m;
+const active=(p,n)=>assert.equal(p.view.call?.peers.filter(peer=>peer.phase==='active').length,n);
+function sending(p,track,n){
+  const current=p.pcs.filter(pc=>!pc.closed);
+  assert.equal(current.length,n);
+  assert.equal(p.mic??null,track);
+  for(const pc of current)assert.equal(pc.tx.sender.track,track);
+}
+async function run(){
+  for(const type of ['ring','channel','members','mic','accept'])
+    b.voice.receive(outside,{sid:token(),type,nonce:token(),title:'Other',count:1});
+  b.voice.open(outside);
+  assert(!b.voice.busy());assert.equal(b.voice.state().channels.length,0);assert.equal(sent.length,0);
+
+  a.voice.open(B);await flush();assert.equal(b.view.incoming.id,A);
+  const old=last(A,B,'ring');
+  b.ui.decline();await flush();assert(!a.voice.busy()&&!b.voice.busy());
+  now+=3000;a.voice.open(B);await flush();
+  const {sid}=last(A,B,'ring');assert.notEqual(sid,old.sid);
+  b.voice.receive(A,{type:'end',sid:old.sid});assert(b.view.incoming);
+  a.voice.receive(B,{type:'accept',sid,nonce:old.nonce});
+  assert(!sent.some(p=>p.m.sid===sid&&p.m.type==='check'));
+  b.ui.accept();
+  b.voice.receive(A,{type:'members',sid,list:[{id:A,key:token()}]});
+  assert(!sent.some(p=>p.m.sid===sid&&p.m.type==='ready'));
+  await flush();
+  for(const type of ['accept','check','confirm','members','offer','answer'])
+    assert(sent.some(p=>p.m.sid===sid&&p.m.type===type),type);
+  active(a,1);active(b,1);
+  const key=last(A,B,'ready').key;
+  for(const type of ['mic','enable','hold','status','configure','accept'])
+    b.voice.receive(A,{type,sid,key,on:true,muted:false,deaf:false});
+  b.voice.receive(C,{type:'end',sid});b.voice.receive(A,{type:'end',sid:old.sid});
+  active(b,1);assert.equal(a.enabled+b.enabled+c.enabled,0);
+  a.ui.mic(true);b.ui.mic(true);b.ui.deafen(true);
+  const first=a.mic,second=b.mic;
+  assert(first.enabled&&!second.enabled);
+  a.ui.invite([C]);await flush();
+  // An invitation alone gives Charlie neither a connection nor a track.
+  sending(a,first,1);sending(b,second,1);sending(c,null,0);
+  assert(!sent.some(p=>p.to===C&&p.m.type==='members'));
+  c.ui.accept();await flush();
+  assert.deepEqual(Array.from(last(A,C,'check').others),[B]);
+  assert.equal(last(C,A,'confirm').ok,true);
+  for(const p of clients.values())active(p,2);
+  // The existing inputs survive admission. Deafen still gates all senders,
+  // and Charlie has not explicitly enabled a microphone.
+  sending(a,first,2);sending(b,second,2);sending(c,null,2);
+  assert(first.enabled&&!second.enabled&&b.view.deaf&&b.view.muted);
+  assert.equal(last(A,C,'status').muted,false);
+  assert.equal(last(B,C,'status').deaf,true);
+  assert.equal(last(C,A,'status').muted,true);
+  // The departing guest's data channel closes before the updated roster.
+  b.voice.gone(C);active(b,1);sending(b,second,1);
+  assert(!b.voice.member(sid,C)&&b.voice.member(sid,A));
+  c.ui.hangup();await flush();active(a,1);active(b,1);assert(!c.voice.busy());
+  sending(a,first,1);sending(b,second,1);assert(b.view.deaf&&!second.enabled);
+  b.ui.deafen(false);await flush();assert(second.enabled&&!last(B,A,'status').muted);
+  b.voice.receive(A,{type:'members',sid,list:[{id:A,key},{id:A,key:token()}]});
+  await flush();assert(!a.voice.busy()&&!b.voice.busy());
+
+  now+=3000;sent.length=0;
+  a.voice.room({id:'private',name:'Private',voice:true,open:false});await flush();
+  assert(!sent.some(p=>p.m.type==='channel'));
+  a.ui.invite([B]);await flush();
+  const restricted=last(A,B,'ring').sid;
+  a.voice.receive(C,{type:'join',sid:restricted});
+  assert(!sent.some(p=>p.to===C));assert.equal(a.view.call.peers.length,1);
+  b.ui.accept();await flush();active(a,1);active(b,1);
+  a.ui.hangup();await flush();active(b,0);assert(b.view.call.owner);
+  b.ui.hangup();await flush();assert(!b.voice.busy());
+
+  a.voice.room({id:'public',name:'Public',voice:true,open:true});await flush();
+  assert.equal(b.voice.state().channels.length,1);
+  b.voice.receive(A,{type:'offline',sid:restricted});assert.equal(b.voice.state().channels.length,1);
+  a.ui.mic(true);const roomTrack=a.mic;
+  b.voice.join(A);await flush();active(a,1);active(b,1);
+  sending(a,roomTrack,1);sending(b,null,1);assert(roomTrack.enabled);
+  c.contacts.delete(B);b.contacts.delete(C);
+  c.blocked.add(B);
+  c.voice.join(A);await flush();assert.equal(last(C,A,'confirm').ok,false);
+  active(a,1);active(b,1);assert(!c.voice.busy());
+  sending(a,roomTrack,1);sending(c,null,0);assert(roomTrack.enabled);
+  c.blocked.clear();
+  const fromHost=b.pcs.find(pc=>!pc.closed);
+  c.voice.join(A);await flush();active(a,2);active(b,2);active(c,2);
+  assert(!b.contacts.has(C)&&!c.contacts.has(B));
+  const roomSid=b.voice.scope().sid,guestKey=last(B,C,'ready').key;
+  assert(b.voice.member(roomSid,C)&&c.voice.member(roomSid,B));
+  assert(!c.voice.screen(restricted,B,{op:'room'}));
+  b.voice.receive(C,{type:'screen',sid:roomSid,key:token(),packet:{op:'room'}});
+  assert.equal(b.screens.length,0);
+  assert(c.voice.screen(roomSid,B,{op:'room'}));await flush();assert.equal(b.screens.length,1);
+  fromHost.connectionState='failed';fromHost.onconnectionstatechange();
+  active(b,1);assert(b.voice.member(roomSid,C));
+  a.ui.hangup();await flush();
+  active(b,1);active(c,1);assert(b.view.call.owner&&!c.view.call.owner);
+  assert.equal(c.voice.scope().sid,roomSid);assert(!c.voice.member(roomSid,A));
+  assert(!a.voice.state().channels.length&&!b.voice.state().channels.length&&!c.voice.state().channels.length);
+  c.voice.receive(A,{sid:roomSid,type:'end'});active(c,1);
+  c.voice.receive(B,{sid:roomSid,type:'ring',key:guestKey,nonce:token()});assert(!c.view.incoming);
+  const established=c.pcs.filter(pc=>!pc.closed);
+  now+=3500;b.ui.invite([A]);await flush();a.ui.accept();await flush();
+  active(b,2);active(c,2);active(a,2);assert(!established[0].closed);
+  assert.equal(last(B,C,'ready').key,guestKey);
+  b.ui.hangup();await flush();active(a,1);active(c,1);assert(a.view.call.owner);
+  b.voice.receive(C,{type:'screen',sid:roomSid,key:guestKey,packet:{op:'room'}});
+  assert.equal(b.screens.length,1);
+  c.ui.hangup();await flush();active(a,0);
+  a.ui.hangup();await flush();
+
+  // Four-person personal call, two successive coordinators. Only the
+  // original caller knows everybody. No existing guest pair is rebuilt.
+  const D=outside,E='e'.repeat(32),d=participant(D),e=participant(E);
+  d.contacts=new Set([A]);a.contacts.add(D);e.contacts=new Set([B]);b.contacts.add(E);
+  now+=4000;assert(a.ui.call([B,C,D]));await flush();
+  for(const guest of [b,c,d])guest.ui.accept();
+  await flush();for(const peer of [a,b,c,d])active(peer,3);
+  const cd=last(C,D,'ready').key,previousOffers=sent.filter(p=>p.from===C&&p.to===D&&p.m.type==='offer').length;
+  a.ui.hangup();await flush();
+  for(const peer of [b,c,d])active(peer,2);
+  assert(b.view.call.owner);assert(b.ui.invite([E]));await flush();e.ui.accept();await flush();
+  for(const peer of [b,c,d,e])active(peer,3);
+  assert.equal(last(B,C,'members').list.find(m=>m.id===D).key,null);
+  assert.equal(last(C,D,'ready').key,cd);
+  assert.equal(sent.filter(p=>p.from===C&&p.to===D&&p.m.type==='offer').length,previousOffers);
+  b.ui.hangup();await flush();for(const peer of [c,d,e])active(peer,2);
+  assert(c.view.call.owner);
+  e.ui.hangup();await flush();active(c,1);active(d,1);
+  c.ui.hangup();await flush();assert(!d.voice.busy());
+
+  // Two guests compete for the last seat. Only the winner's friend rings.
+  const [host,p,q,r,s,t,u]=Array.from({length:7},(_,i)=>participant(String(i+1).repeat(32)));
+  for(const peer of [host,p,q,r,s,t,u])peer.contacts.clear();
+  for(const [x,y] of [[host,p],[host,q],[host,r],[host,s],[p,t],[q,t],[q,u],[r,u]]){
+    x.contacts.add(y.id);y.contacts.add(x.id);
+  }
+  host.voice.room({id:'seats',name:'Seats',voice:true,open:false});
+  assert(host.ui.invite([p.id,q.id,r.id,s.id]));await flush();
+  for(const peer of [p,q,r,s])peer.ui.accept();
+  await flush();
+  const group=host.voice.scope().sid;
+  for(const peer of [host,p,q,r,s]){active(peer,4);assert(peer.view.call.canInvite);}
+  p.ui.mic(true);const input=p.mic;
+  assert(p.ui.invite([t.id]));assert(q.ui.invite([u.id]));await flush();
+  assert.equal(t.view.incoming.id,p.id);assert(!u.voice.busy());
+  assert.equal(host.view.call.peers.length,5);assert.equal(q.view.call.peers.length,4);
+  for(const peer of [host,p,q,r,s])assert.equal(peer.view.call.free,0);
+  assert(!host.voice.member(group,t.id));assert(!host.voice.screen(group,t.id,{op:'room'}));
+  const invitation=last(p.id,t.id,'ring');
+  const attempt={type:'redeem',sid:group,sponsor:p.id,nonce:invitation.nonce,key:invitation.ticket};
+  host.voice.receive(t.id,{...attempt,key:token()});
+  host.voice.receive(t.id,{...attempt,sponsor:q.id});
+  host.voice.receive(u.id,attempt);
+  host.voice.receive(t.id,{type:'screen',sid:group,key:invitation.ticket,packet:{op:'room'}});
+  assert(!sent.some(packet=>packet.m.sid===group&&packet.m.type==='check'&&packet.to===t.id));
+  assert.equal(host.screens.length,0);sending(p,input,4);
+  t.ui.decline();await flush();
+  assert.equal(host.view.call.peers.length,4);assert.equal(p.view.call.peers.length,4);
+  for(const peer of [host,p,q,r,s])assert.equal(peer.view.call.free,1);
+
+  // Duplicate invitations and late use of a declined ticket do not join
+  // the call, even if there is another reservation for the same identity.
+  s.ui.hangup();await flush();now+=4000;
+  assert(p.ui.invite([t.id]));assert(q.ui.invite([t.id]));await flush();
+  assert.equal(t.view.incoming.id,p.id);
+  assert(!sent.some(packet=>packet.from===q.id&&packet.to===t.id&&packet.m.type==='ring'));
+  host.voice.receive(t.id,attempt);await flush();
+  assert.equal(host.view.call.peers.find(peer=>peer.id===t.id).phase,'invited');
+  t.ui.accept();await flush();
+  for(const peer of [host,p,q,r,t])active(peer,4);
+  assert(!host.contacts.has(t.id)&&!t.contacts.has(host.id));
+  sending(p,input,4);assert(input.enabled);
+
+  // An unanswered invitation expires on departure of the inviter or
+  // coordinator. Already admitted guests, even unrelated ones, remain.
+  assert(q.ui.invite([u.id]));await flush();assert.equal(u.view.incoming.id,q.id);
+  q.ui.hangup();await flush();assert(!u.voice.busy());active(host,3);
+  assert(r.ui.invite([u.id]));await flush();assert.equal(u.view.incoming.id,r.id);
+  host.ui.hangup();await flush();assert(!u.voice.busy());
+  for(const peer of [p,r,t]){active(peer,2);assert.equal(peer.view.call.free,3);}
+  assert(p.view.call.owner);assert(!r.view.call.owner);sending(p,input,2);
+  now+=4000;assert(r.ui.invite([u.id]));await flush();u.ui.accept();await flush();
+  for(const peer of [p,r,t,u])active(peer,3);
+  assert(!p.contacts.has(u.id));sending(p,input,3);assert(input.enabled);
+  for(const peer of [r,t,u,p]){peer.ui.hangup();await flush();}
+
+  // A public join can overtake an invitation to the same person.
+  now+=4000;host.contacts.add(t.id);t.contacts.add(host.id);
+  host.voice.room({id:'public-race',name:'Open',voice:true,open:true});await flush();
+  p.voice.join(host.id);q.voice.join(host.id);await flush();
+  assert(p.ui.invite([t.id]));t.voice.join(host.id);await flush();
+  for(const peer of [host,p,q,t]){active(peer,3);assert.equal(peer.view.call.free,2);}
+  assert(!t.view.incoming&&!p.view.error);
+  // The first two peers exit simultaneously before either gets the
+  // other's message. The surviving pair can still invite a new person.
+  host.ui.hangup();p.ui.hangup();await flush();
+  assert(q.view.call.owner&&t.view.call.canInvite);active(q,1);active(t,1);
+  assert(q.ui.invite([u.id]));await flush();u.ui.accept();await flush();
+  for(const peer of [q,t,u])active(peer,2);
+  for(const peer of [u,t,q]){peer.ui.hangup();await flush();}
+
+  // Delay one handoff beyond the new coordinator's first roster and
+  // reservation. The late peer must request a fresh list and seat count.
+  now+=4000;assert(host.ui.call([p.id,q.id,r.id]));await flush();
+  for(const peer of [p,q,r])peer.ui.accept();
+  await flush();host.ui.hangup();
+  const index=queue.findIndex(msg=>msg.to===r.id&&msg.m.type==='handoff');
+  assert(index>=0);const [delayed]=queue.splice(index,1);await flush();
+  assert(p.view.call.owner);assert(p.ui.invite([t.id]));await flush();
+  queue.push(delayed);await flush();
+  assert(r.view.call.canInvite);assert.equal(r.view.call.free,2);
+  t.ui.accept();await flush();for(const peer of [p,q,r,t])active(peer,3);
+  assert(r.ui.invite([u.id]));await flush();u.ui.accept();await flush();
+  for(const peer of [p,q,r,t,u])active(peer,4);
+  for(const peer of [q,r,t,u,p]){peer.ui.hangup();await flush();}
+  await checkCamera();
+  await checkSecurityGate();
+  for(const p of clients.values()){
+    assert(!p.voice.busy());assert.equal(p.voice.state().channels.length,0);
+    assert(!p.unexpected);assert(p.pcs.every(pc=>pc.closed));p.voice.destroy();
+  }
+  assert.deepEqual([a.enabled,b.enabled,c.enabled],[2,1,0]);
+  assert.equal(timers.size,0);
+  console.log('Voice protocol OK: admission, guest invitations, last seat races, handoff, audio-only fallback, camera, certificate gate, reconnect and cleanup');
+}
+async function checkSecurityGate(){
+  const x=participant('8'.repeat(32)),y=participant('9'.repeat(32));
+  for(const [p,q] of [[x,y],[y,x]]){
+    p.contacts=new Set([q.id]);p.video=true;
+    p.voice.surface((view,actions)=>{p.view=view;p.actions=actions;});
+    p.certificate=Buffer.from('different test certificate');
+  }
+  async function begin(){
+    now+=4000;assert(x.actions.call([y.id],'',true));await flush();
+    x.actions.mic(true);assert(x.actions.camera(new VideoStream(),x.view.call.sid));
+    y.actions.accept();y.actions.mic(true);assert(y.actions.camera(new VideoStream(),y.view.call.sid));
+    await flush();
+  }
+  // Even with both devices enabled, no live track may ever have been
+  // attached if the transport certificate did not match authenticated SDP.
+  await begin();
+  for(const client of [x,y]){
+    const pc=client.pcs.at(-1);
+    assert(pc.closed&&!client.voice.busy());
+    assert(pc.camera&&pc.tx&&!pc.camera.sender.attached&&!pc.tx.sender.attached);
+    client.certificate=leaf;
+  }
+  await begin();active(x,1);active(y,1);
+  const pc=x.pcs.at(-1),peer=x.view.call.peers[0];
+  assert(peer.secure&&peer.verificationCode&&x.view.call.privacy.secure);
+  assert(pc.tx.sender.track&&pc.camera.sender.track);
+  pc.connectionState='disconnected';pc.onconnectionstatechange();
+  assert(!x.view.call.privacy.secure&&!x.view.call.privacy.code);
+  assert.equal(pc.tx.sender.track,null);assert.equal(pc.camera.sender.track,null);
+  pc.connectionState='connected';pc.onconnectionstatechange();await flush();
+  active(x,1);assert(x.view.call.privacy.secure&&pc.tx.sender.track&&pc.camera.sender.track);
+  pc.connectionState='disconnected';pc.onconnectionstatechange();
+  x.certificate=Buffer.from('different test certificate');
+  pc.connectionState='connected';pc.onconnectionstatechange();await flush();
+  assert(pc.closed&&!x.voice.busy()&&!y.voice.busy());
+  assert.equal(pc.tx.sender.track,null);assert.equal(pc.camera.sender.track,null);
+}
+async function checkCamera(){
+  const x=participant('1'.repeat(32)),y=participant('2'.repeat(32)),z=participant('3'.repeat(32));
+  for(const p of [x,y,z]){
+    p.contacts=new Set([x,y,z].filter(q=>p!==q).map(q=>q.id));
+    if(p===z)continue;
+    p.video=true;
+    p.voice.surface((view,actions)=>{p.view=view;p.actions=actions;});
+  }
+  const channel=x.id+':'+token()+':'+token();
+  assert(x.voice.channel(channel,'Public',[y.id]));await flush();
+  const sid=x.view.call.sid;
+  assert.equal(y.voice.state().channels[0].roomKey,channel);
+  assert.equal(z.voice.state().channels.length,0);
+  x.voice.receive(z.id,{type:'join',sid});assert.equal(x.view.call.peers.length,0);
+  x.voice.audience(channel,[z.id]);await flush();
+  assert.equal(y.voice.state().channels.length,0);
+  assert.equal(z.voice.state().channels[0].roomKey,channel);
+  x.voice.receive(y.id,{type:'join',sid});assert.equal(x.view.call.peers.length,0);
+  x.ui.hangup();await flush();
+  const stream=new VideoStream(),track=stream.getVideoTracks()[0];
+  assert(!x.actions.camera(stream,sid));
+  assert(x.actions.call([y.id],'',true));await flush();
+  const current=x.view.call.sid;
+  assert(!x.actions.camera(stream,sid));
+  assert(x.actions.camera(stream,current));
+  assert(y.view.incoming.video);assert.equal(x.pcs.length+y.pcs.length,0);
+  y.actions.accept();await flush();
+  active(x,1);active(y,1);
+  const caller=x.pcs.at(-1),answer=y.pcs.at(-1);
+  assert.equal(caller.camera.sender.track,track);assert.equal(answer.camera.sender.track,null);
+  assert(y.view.call.peers[0].camera);assert(!x.view.call.peers[0].camera);
+  const status=last(x.id,y.id,'status');
+  y.voice.receive(x.id,{...status,type:'camera',on:true});
+  assert(!y.view.call.camera);assert.equal(y.enabled,0);
+  const local=new VideoStream();
+  assert(y.actions.camera(local,current));await flush();assert(x.view.call.peers[0].camera);
+  assert(y.actions.camera(null,current));await flush();
+  assert.equal(local.tracks[0].readyState,'ended');assert(!x.view.call.peers[0].camera);
+  assert.equal(x.pcs.length+y.pcs.length,2);assert.equal(track.readyState,'live');
+  // A participant still on the classic panel negotiates only an audio
+  // section, while the existing camera continues between the first pair.
+  assert(x.actions.invite([z.id]));await flush();z.ui.accept();await flush();
+  active(z,2);assert(z.pcs.every(pc=>!pc.camera));assert.equal(caller.camera.sender.track,track);
+  const lost=new VideoStream();
+  y.actions.camera(lost,current);await flush();lost.tracks[0].onended();await flush();
+  assert(!x.view.call.peers.find(p=>p.id===y.id).camera);assert(!y.view.call.camera);
+  x.actions.hangup();await flush();assert.equal(track.readyState,'ended');active(y,1);active(z,1);
+  y.actions.hangup();await flush();
+}
+run().catch(e=>{console.error(e);process.exitCode=1;});

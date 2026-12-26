@@ -300,3 +300,11 @@ dialog #flash{top:12px;bottom:auto;max-width:95%;padding:12px}
 @media(max-width:680px){#viewerTotal{display:none}#watchSlot .stream-info .identity small{max-width:26vw}}
 
 #previewSlot{width:100%}
+
+/* The media panel and native dialogs keep their original DOM and handlers. */
+body[data-lumo]>#app{visibility:hidden}
+body[data-lumo]>#app #flash{visibility:visible}
+body[data-lumo]>#flash{z-index:80;inset:90px 20px auto auto;transform:none;background:#252639;border-color:#393958;color:#fafaff}
+body[data-lumo]>#flash #flashAction{background:#7658fa;color:white}
+body[data-lumo] #backToChats{display:none}
+#backToChats{color:var(--accent)}

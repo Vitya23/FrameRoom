@@ -18,6 +18,19 @@ internal static partial class ProcessAudio {
     static int active;
     static readonly int desktopSession=Process.GetCurrentProcess().SessionId;
     static readonly int self=Process.GetCurrentProcess().Id;
+    static readonly object viewChanged=new object();
+    static volatile int[] viewProcesses=new int[0];
+    internal static void KeepWebViewProcesses(List<int> processes){
+        foreach(int pid in viewProcesses)if(!processes.Contains(pid))processes.Add(pid);
+    }
+    internal static void ProtectWebView(int[] processes){
+        // The array identity is also the generation. Invalidate existing
+        // approvals at call start, even if the process IDs look unchanged.
+        lock(viewChanged){
+            viewProcesses=processes;
+            Monitor.PulseAll(viewChanged);
+        }
+    }
 
     [DllImport("ntdll.dll")] static extern int RtlGetVersion(ref OsVersion value);
     [StructLayout(LayoutKind.Sequential,CharSet=CharSet.Unicode)]
@@ -108,6 +121,7 @@ internal static partial class ProcessAudio {
     // Resolve only an exact top-level window in this session, never a title, size or focus match.
     internal static byte[] List(string window=null){
         var supported=Supported();
+        var eligible=supported?MixerChoices():null;
         var apps=new Dictionary<int,App>();
         uint selected=0;
         int match=0;
@@ -115,7 +129,7 @@ internal static partial class ProcessAudio {
             System.Globalization.CultureInfo.InvariantCulture,out selected))selected=0;
         if(supported)EnumWindows(delegate(IntPtr w,IntPtr unused){
             int pid;
-            if(IsWindowVisible(w)&&GetWindowTextLengthW(w)>0&&GetWindowThreadProcessId(w,out pid)!=0){
+            if(IsWindowVisible(w)&&GetWindowTextLengthW(w)>0&&GetWindowThreadProcessId(w,out pid)!=0&&eligible.Contains(pid)){
                 Add(apps,pid);
                 if(selected!=0&&unchecked((uint)w.ToInt64())==selected)match=pid;
             }
@@ -125,7 +139,7 @@ internal static partial class ProcessAudio {
         if(supported&&window==null)try{
             var names=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach(var app in apps.Values)names.Add(app.name);
-            foreach(var pid in RenderProcesses())if(!apps.ContainsKey(pid)){
+            foreach(var pid in RenderProcesses())if(eligible.Contains(pid)&&!apps.ContainsKey(pid)){
                 Add(apps,pid,0);
                 App audio;
                 if(apps.TryGetValue(pid,out audio)&&!names.Add(audio.name))apps.Remove(pid);
@@ -166,6 +180,11 @@ internal static partial class ProcessAudio {
                 inputs.Add(a);
             }
         }
+        // A saved picker ticket predates this stream. Repeat the ancestry
+        // check before opening it. Pipe.Open also validates process creation.
+        var approved=viewProcesses;
+        var eligible=MixerChoices();
+        foreach(var input in inputs)if(!eligible.Contains(input.id))return;
         if(Interlocked.Increment(ref active)>2){Interlocked.Decrement(ref active);return;}
         var pipes=new Pipe[inputs.Count];
         var events=new List<WaitHandle>();
@@ -184,13 +203,22 @@ internal static partial class ProcessAudio {
             var pulse=new byte[]{255,3,0,0};
             var buffer=new byte[4+4*8192];
             int left=pipes.Length;
-            Action<byte[],int> write=(data,length)=>stream.Write(data,0,length);
+            Action<byte[],int> write=(data,length)=>{
+                if(approved==viewProcesses)stream.Write(data,0,length);
+            };
             while(left>0 && session() && !socket.Poll(0,SelectMode.SelectRead)){
                 WaitHandle.WaitAny(wake,50);
+                bool recheck=approved!=viewProcesses;
+                if(recheck){
+                    // Revalidate all open trees once per change, never per
+                    // packet. Unaffected selections keep their WASAPI pipe.
+                    approved=viewProcesses;
+                    eligible=MixerChoices();
+                }
                 for(int i=0;i<pipes.Length;i++){
                     var pipe=pipes[i];
                     if(pipe==null)continue;
-                    if(!pipe.SendPackets(write,buffer,i)){
+                    if((recheck&&!eligible.Contains(inputs[i].id))||!pipe.SendPackets(write,buffer,i)){
                         stream.Write(new byte[]{(byte)i,2,0,0},0,4);
                         pipe.CloseClient();pipes[i]=null;left--;
                     }

@@ -27,7 +27,8 @@
   }
   const notice=text=>{
     say('alert',text);show('alert',!!text);
-    if(text&&(!$('shareSheet').open||$('qualityBox').open))social?.flash(text);
+    if(text&&projection)projection.tell(text);
+    else if(text&&(!$('shareSheet').open||$('qualityBox').open))social?.flash(text);
   };
   const stopTracks = s => s?.getTracks().forEach(t=>{FrameSources.info(t)?.close();t.stop();});
   const disconnect = sdk => { if(sdk) sdk.disconnect().catch(()=>{}); };
@@ -52,6 +53,7 @@
   let audio=null, muted=false, hiddenPreview=false, mini=null, connecting=false, copied=false;
   let copyTimer, statsTimer, meterTimer, liveSince=0, viewerSeq=0, statSeq=0;
   let social=null,mixer=null,mixGuard=false,guardTimer;
+  let projection=null,shareRequest=0,shareReview=false;
   const peers=new Map();
   const prior=new Map();
   const active=()=>stage==='live'||stage==='paused';
@@ -75,7 +77,10 @@
   let liveSettings=null,applying=false,qualityError='';
   const selectedMode=()=>document.querySelector('input[name="videoMode"]:checked').value;
   const videoMode=()=>liveSettings?.videoMode??selectedMode();
-  const canFixGame=()=>$('target').value!=='link'&&!FrameRelaySettings.casting()&&FrameRelay.supported()&&!!window.FrameRelayRtp?.supported();
+  // Screens in a call go directly to participants. A previous cinema
+  // distribution preference must never turn a caller into a relay.
+  const distribute=()=>!social?.inCall?.()&&FrameRelaySettings.casting();
+  const canFixGame=()=>$('target').value!=='link'&&!distribute()&&FrameRelay.supported()&&!!window.FrameRelayRtp?.supported();
   const fixedGame=(q=settings())=>q.videoMode==='games'&&q.fixedGame&&(node?node.directOnly:canFixGame());
   const adaptiveDirect=(q=settings())=>!!FrameQuality.presets[q.videoMode]&&(node?node.directOnly:canFixGame());
   let offerGames=false;
@@ -153,7 +158,7 @@
       return {mode,height:1440,width:2560,fps,kbits:profileRate(1440,fps),fast:true,priority60:mode==='games',videoCodec:'auto'};
     }
     const {height,fps,fast,priority60,videoCodec}=q;
-    const manual=FrameRelaySettings.casting()||!q.auto;
+    const manual=distribute()||!q.auto;
     const kbits=manual&&Number(q.videoRate)||profileRate(height,fps);
     return {mode,height,width:Math.round(height*16/9),fps,kbits,fast,priority60,videoCodec};
   }
@@ -278,8 +283,12 @@
     if(s&&s===pending)return !!(mixer.previewLabel(vt(s))||embedded(s)&&at(s));
     return mixer.enabled()||!!(embedded(s)&&at(s));
   }
+  // Outside the desktop shell an entire browser process may include the
+  // call itself. Silence process capture for the duration of the call.
+  let externalVoice=false;
+  const unsafeMix=()=>externalVoice&&mixer.enabled();
   function soundEnabled() {
-    return hasSound(source)&&(!mixer.enabled()||mixer.audible())&&!muted&&+$('gain').value>0;
+    return !unsafeMix()&&hasSound(source)&&(!mixer.enabled()||mixer.audible())&&!muted&&+$('gain').value>0;
   }
   function applyGate() {
     const pass=!held();
@@ -313,12 +322,12 @@
       say('size',(areas.has(s)?'Область':mobile?phone.platform():type[0])+' '+fmt($('video').videoWidth||width,$('video').videoHeight||height)+
         (mobile&&phone.fps()!=null?' · '+phone.fps()+' FPS':''));
     }
-    const on=has && (!mixer.enabled()||mixer.audible()) && !muted && +$('gain').value>0;
-    $('sound').disabled=!has||busy()||!!pending;
+    const on=has && !unsafeMix() && (!mixer.enabled()||mixer.audible()) && !muted && +$('gain').value>0;
+    $('sound').disabled=!has||unsafeMix()||busy()||!!pending;
     $('sound').setAttribute('aria-pressed',String(on));
     icon('soundIcon',on?'volume':'mute');
     const missing=!!s&&!has;
-    say('soundText',!has?'Без звука':on?'Звук включён':'Звук выключен');
+    say('soundText',unsafeMix()?'Звук программ отключён на время звонка':!has?'Без звука':on?'Звук включён':'Звук выключен');
     $('sound').title=!has?'Выберите звук в микшере':on?'Выключить звук для зрителей (M)':'Включить звук для зрителей (M)';
     show('meter',has&&!pending);show('gainLabel',has&&!pending);
     show('soundHint',missing||!!pending);
@@ -378,7 +387,7 @@
     const mix=$('sound').parentNode,mount=$(inStage?'soundSlot':'audioslot');
     if(mix.parentNode!==mount)mount.appendChild(mix);
     if(inStage)$('shareSheet').close();
-    else if(review&&!$('shareSheet').open)$('shareSheet').showModal();
+    else if(review&&!projection&&!$('shareSheet').open)$('shareSheet').showModal();
     const {height,fps,mode:profileMode}=prefs(),site=mode==='browser';
     $('quickFixed').hidden=!canFixGame();
     $('quickQuality').value=profileMode==='manual'?height+'-'+fps:fixedGame()?'games-fixed':videoMode();
@@ -387,7 +396,9 @@
     $('tryGames').disabled=busy();
     $('screenAudio').disabled=$('autoWindow').disabled=$('sourceAudio').disabled=busy();
     $('mixLive').disabled=$('mixSetup').disabled=$('mixEdit').disabled=busy()||review;
-    $('dest').disabled=busy()||review;
+    const inCall=social?.inCall?.();
+    show('dest',!inCall);
+    $('dest').disabled=busy()||review||!!inCall;
     $('cancelX').disabled=$('end').disabled=review&&replacing;
     $('liveSwap').disabled=$('replaceBtn').disabled=busy()||review;
     $('liveSound').disabled=$('sound').disabled;
@@ -419,7 +430,7 @@
     show('castPill',inStage);
     show('swapSource',!review);
     show('captureHint',!inStage);
-    say('shareTitle',review?'Сменить источник':mobile?'Показать '+phone.platform():site?'Показать сайт':'Показать экран');
+    say('shareTitle',review?'Сменить источник':inCall?'Показать экран в разговоре':mobile?'Показать '+phone.platform():site?'Показать сайт':'Показать экран');
     say('scopeHint',review?'Сейчас пауза':cur?'Видите только вы':'Приватно');
 
     say('castDetail',cur?$('size').textContent+'  ·  '+$('soundText').textContent:'');
@@ -526,6 +537,12 @@
           'Вход только по приглашению. Нажмите «Пригласить» и выберите, кому отправить уведомление.';
       }
     }
+    if(room?.voiceSid&&!review){
+      title=live?'Показ в разговоре':'Показать экран в разговоре';
+      detail=live?'Показ видят участники этого разговора.':
+        'Экран смогут смотреть все участники разговора, включая тех, кто подключится позже.'+
+        (kind(cur)==='monitor'?' Уведомления могут попасть в кадр.':'');
+    }
     say('statusText',status);say('nextTitle',title);say('nextDetail',detail);
     say('primaryText',action);icon('primaryIcon',glyph);
     $('primary').disabled=blocked||(preview&&!pictureOK);
@@ -552,9 +569,11 @@
     $('gallery').inert=blocked;
     $('systemPick').disabled=$('swapSystem').disabled=blocked;
     for(const el of document.querySelectorAll('[data-swap]'))el.disabled=blocked;
+    projection?.changed();
   }
 
   function stop(message='') {
+    shareRequest++;shareReview=false;
     if(liveSettings)restoreQuality(liveSettings);
     liveSettings=null;applying=false;qualityError='';
     window.FrameNativePreview?.clear();
@@ -592,7 +611,7 @@
     if($('sound').disabled) return;
     if(+$('gain').value===0) { $('gain').value='100';muted=false; }
     else muted=!muted;
-    applyGate();updateSource();
+    applyGate();updateSource();projection?.changed();
   }
   function checkPreview() {
     const v=$('video'), t=vt(display(current()));
@@ -633,7 +652,7 @@
     track.addEventListener('mute',checkPreview);
     track.addEventListener('unmute',checkPreview);
   }
-  async function selectSource(requested=mode,item=null){
+  async function selectSource(requested=mode,item=null,requestedSound=null){
     if(busy()||pending) return;
     if(!active()&&!social.allowStart())return;
     const mobile=requested==='phone';
@@ -641,15 +660,18 @@
     if((!mobile&&!item&&!navigator.mediaDevices?.getDisplayMedia)||!window.isSecureContext) {
       notice('Откройте файл «index.html» в настольном Chrome или Edge.');return;
     }
-    const id=epoch;
+    const id=epoch,request=shareRequest;
     if(mobile)mode='phone';
     picking=true;applyGate();resetStats();notice('');render();
     let fresh;
     try {
       const switching=$('switchSheet').open;
-      const tabSound=requested==='browser'&&!mixer.manual()&&(switching?$('switchAudio'):$('sourceAudio')).checked;
-      const appSound=requested==='window'&&!mixer.manual()&&(switching?$('switchWindow'):$('autoWindow')).checked;
-      const screenSound=(switching?$('switchScreen'):$('screenAudio')).checked;
+      // A Lumo approval applies to this source only. It must not read or
+      // change the classic panel's persistent audio and replacement toggles.
+      const consent=(initial,swap)=>requestedSound===null?$(switching?swap:initial).checked:requestedSound===true;
+      const tabSound=requested==='browser'&&!mixer.manual()&&consent('sourceAudio','switchAudio');
+      const appSound=requested==='window'&&!mixer.manual()&&consent('autoWindow','switchWindow');
+      const screenSound=requested==='monitor'&&consent('screenAudio','switchScreen');
       opening=new AbortController();
       if(mobile)mixer.reset();
       fresh=mobile?phone.take(captureProfile()):
@@ -660,16 +682,16 @@
         windowAudio:'exclude',systemAudio:'exclude',monitorTypeSurfaces:'include',
         selfBrowserSurface:'exclude',surfaceSwitching:'exclude'
       });
-      if(id!==epoch) {stopTracks(fresh);return;}
+      if(id!==epoch||request!==shareRequest) {stopTracks(fresh);return;}
       if(vt(fresh)?.readyState!=='live'||!Object.hasOwn(kinds,kind(fresh))) throw new Error('unavailable');
       if(kind(fresh)!==requested)throw new Error('surfaceMismatch');
       // Even if a picker unexpectedly returns system audio, a window or screen is video-only.
       if(!tabSound&&!mobile)for(const track of fresh.getAudioTracks()){track.stop();fresh.removeTrack(track);}
       if(tabSound&&!at(fresh))notice('Вкладка без звука. Выберите звук в микшере или повторите захват со звуком вкладки.');
-      if(requested==='monitor'&&!mixer.manual())mixer.prepareScreen(vt(fresh),screenSound);
+      if(requested==='monitor'&&!mixer.manual())mixer.prepareScreen(vt(fresh),screenSound,requestedSound===null);
       if(appSound){
         const warning=await mixer.prepareWindow(vt(fresh));
-        if(id!==epoch){stopTracks(fresh);return;}
+        if(id!==epoch||request!==shareRequest){release(fresh);return;}
         if(vt(fresh).readyState!=='live')throw new Error('closed');
         if(warning)notice(warning);
       }
@@ -688,7 +710,7 @@
     } catch(err) {
       if(mobile){phone.close();mode='window';notice('Связь с телефоном прервана. Подключите его заново.');}
       if(fresh&&fresh!==source&&fresh!==pending) stopTracks(fresh);
-      if(id!==epoch) return;
+      if(id!==epoch||request!==shareRequest) return;
       if(fresh===source||fresh===pending) {stop('Не удалось подготовить источник. Повторите выбор.');return;}
       if(item)notice('Не удалось получить кадры. Обновите список или нажмите «Через браузер».');
       else if(err.message==='surfaceMismatch')notice('Выберите «'+kinds[requested][1]+'» в окне браузера. Другой источник не передаётся.');
@@ -713,7 +735,7 @@
       }
       source=next;pending=null;mode=kind(source);save();
       hiddenPreview=mode==='monitor';release(old);
-      if(mode==='window')$('autoWindow').checked=$('switchWindow').checked;
+      if(mode==='window'&&!shareReview)$('autoWindow').checked=$('switchWindow').checked;
       await mixer.follow(vt(next));
       if(sdk!==node)return;
       replacing=false;
@@ -883,7 +905,7 @@
     if(!window.VDONinjaSDK) {notice('Не найдена библиотека. Проверьте папку stream рядом с файлом панели.');return;}
     const roomChoice=social?.selected();
     const preset=prefs(),directOnly=!!roomChoice&&steadyRoom();
-    const encoded=directOnly||FrameRelaySettings.casting();
+    const encoded=directOnly||distribute();
     const capacity=directOnly?budget(preset.kbits)/1e6:FrameRelaySettings.hostLimit();
     if(encoded){
       if(!roomChoice){notice('Для распределённого показа выберите друзей или комнату. По ссылке доступен обычный показ.');return;}
@@ -1160,6 +1182,7 @@
   }
   function keys(e) {
     if(e.ctrlKey&&e.shiftKey&&e.code==='F10'&&stage!=='idle'){e.preventDefault();stop();return;}
+    if(projection&&e.currentTarget===window)return;
     if(social?.viewing()||e.target.matches?.('input[type=text], input:not([type]), textarea, select'))return;
     if(e.repeat||e.ctrlKey||e.metaKey||e.altKey||e.isComposing||e.target.isContentEditable) return;
     if(e.currentTarget===window&&document.querySelector('dialog[open]')) return;
@@ -1205,7 +1228,7 @@
     clearTimeout(privacyTimer);
     if(on&&active()){privacyGuard=true;applyGate();render();}
     else if(!on&&privacyGuard)privacyTimer=setTimeout(()=>{
-      if(!miniConfirm&&!$('switchSheet').open&&!$('finishBox').open){privacyGuard=false;applyGate();render();}
+      if(!shareReview&&!miniConfirm&&!$('switchSheet').open&&!$('finishBox').open){privacyGuard=false;applyGate();render();}
     },240);
   }
   $('switchSheet').addEventListener('close',()=>shield(false));
@@ -1453,7 +1476,7 @@
   // Divide the video budget among active viewers. Network/CPU backoff stays
   // individual and can only lower that share. Neither changes source capture.
   const adaptive=(q=settings())=>q.videoMode!=='manual'||q.auto;
-  const steadyRoom=()=>adaptiveDirect()||fixedGame()||(!adaptive()&&!FrameRelaySettings.casting()&&$('steadyRate').checked);
+  const steadyRoom=()=>adaptiveDirect()||fixedGame()||(!adaptive()&&!distribute()&&$('steadyRate').checked);
   const videoHint=()=>{const {fps,mode}=prefs();return FrameMedia.videoHint(adaptive(),fps,mode);};
   let policyVersion=0;
   const activeCount=()=>[...peers.values()].filter(p=>!p.paused).length;
@@ -1523,7 +1546,7 @@
     const reduced=Array.from(peers.values()).filter(p=>!p.paused&&p.level>0).length;
     say('autoLabel',adaptive(q)&&reduced?'Авто · снижено для '+reduced:'Автокачество');
     const {height,width,fps,kbits,mode,adaptiveQuality}=p;
-    const relay=FrameRelaySettings.casting(),manual=relay||!adaptive(q);
+    const relay=distribute(),manual=relay||!adaptive(q);
     const custom=mode==='manual';
     const fixed=fixedGame(q);
     show('fixedGameBox',q.videoMode==='games'&&canFixGame()&&(!node||node.directOnly));
@@ -1708,17 +1731,149 @@
       mode='window';mixer.surfaceChanged(mode);$('sourceAudio').checked=false;notice('');render();
     }
   });
-  social=window.setupCircle({render,busy,copy,kind:()=>kind(source)||mode,phoneReady:phone.ready,
+  // A second set of controls for the same capture session. Only the panel
+  // owns tracks, the privacy gate, the audio graph and the publisher. The
+  // messenger never receives a MediaStream or a desktop capture capability.
+  function shareState(){
+    const cur=current(),q=settings(),p=prefs(q);
+    return {desktop,stage,kind:kind(cur),active:active(),pending:!!pending,busy:busy(),
+      paused:stage==='paused',held:held(),hidden:hiddenPreview,ready:pictureOK,
+      sound:soundEnabled(),hasSound:hasSound(cur),browser:cur&&mixer.browserChoice(vt(cur),!!pending),
+      quality:q.videoMode,height:p.height,fps:p.fps,since:liveSince,viewers:peers.size,
+      error:$('alert').hidden?'':$('alert').textContent};
+  }
+  async function shareQuality(name){
+    if(!Object.hasOwn(videoModes,name)||name===videoMode()||name==='manual')return;
+    if(busy()||pending)throw Error('Дождитесь завершения выбора источника.');
+    const q={...settings(),videoMode:name};
+    if(active()){
+      const plan=livePlan(q);
+      if(plan.problem)throw Error(plan.problem);
+      restoreQuality(q);
+      try{await applyLiveQuality();}
+      finally{if(liveSettings)restoreQuality(liveSettings);}
+      if(qualityError||videoMode()!==name)throw Error(qualityError||'Не удалось изменить качество.');
+    }else{
+      restoreQuality(q);await tune();
+    }
+  }
+  async function resetSelection(){
+    if(!shareReview||busy())return;
+    if(pending)return back();
+    if(stage!=='ready')return;
+    epoch++;window.FrameNativePreview?.clear();
+    mixer.reset();release(source);source=null;destroyAudio();
+    $('video').srcObject=null;pictureOK=false;stage='idle';notice('');render();
+  }
+  function cancelSelection(){
+    if(!shareReview)return;
+    shareReview=false;shareRequest++;
+    if(!active()||pending&&replacing){stop();return;}
+    if(picking)opening?.abort();
+    if(pending&&!replacing)back();
+    shield(false);
+  }
+  window.FrameLumoShare={
+    state:shareState,
+    project(ui){
+      projection=ui;
+      window.FrameNativePreview?.project(ui);
+      window.FrameLumoWatch?.project(ui);
+    },
+    begin(){
+      if(shareReview||busy()||social.viewing()||social.joining()||phone.active()||
+          !active()&&stage!=='idle')return false;
+      shareReview=true;notice('');
+      if(active())shield(true);
+      else{mixer.reset();muted=true;}
+      return true;
+    },
+    protect:shield,reset:resetSelection,cancel:cancelSelection,
+    async pick(requested,item,audioOn,quality){
+      if(!shareReview||busy()||pending||!['window','monitor','browser'].includes(requested))return false;
+      const ticket=shareRequest;
+      if(!active()){
+        if(stage!=='idle')return false;
+        mode=requested;mixer.surfaceChanged(mode);
+        if(quality!==videoMode())await shareQuality(quality);
+        if(ticket!==shareRequest||!shareReview)return false;
+      }
+      await selectSource(requested,item,audioOn===true);
+      return ticket===shareRequest&&!!(active()?pending:source);
+    },
+    async browserSound(){
+      if(!shareReview||busy()||!(pending||stage==='ready'))return;
+      await chooseBrowserSound('all');
+    },
+    async configureSound(on){
+      if(!shareReview||busy()||!(pending||stage==='ready'))return;
+      const s=current(),track=vt(s),surface=kind(s),ticket=shareRequest,id=epoch;
+      if(surface==='browser')return;
+      editing=true;render();
+      try{
+        mixer.releaseWindow(track);
+        if(surface==='monitor')mixer.prepareScreen(track,on,false);
+        if(surface==='window'&&on){
+          const warning=await mixer.prepareWindow(track);
+          if(ticket!==shareRequest||s!==current())return;
+          if(warning)notice(warning);
+        }
+        if(s===source){
+          await mixer.follow(track);
+          if(ticket===shareRequest&&s===source)routeAudio(s);
+        }
+      }finally{
+        if(id===epoch){editing=false;render();}
+      }
+    },
+    async publish(key,quality,sound){
+      if(!shareReview||busy())return false;
+      const ticket=shareRequest;
+      if(!active()){
+        if(stage!=='ready'||!pictureOK)return false;
+        if(videoMode()!==quality)await shareQuality(quality);
+        if(ticket!==shareRequest)return false;
+        // Re-check the authenticated target after any asynchronous retune.
+        // An invite-only show must never fall back to a link or public room.
+        const selected=social.selected();
+        if(selected?.id!=='personal'||selected.roomKey!==key||selected.open)
+          throw Error('Проверьте получателей показа.');
+        muted=!sound||!hasSound(source);
+        await start();
+      }else{
+        if(!pending||!pictureOK)return false;
+        // Keep the replacement silent until the previously approved input
+        // has been detached and the new source's audio plan is in force.
+        muted=true;
+        await commit();
+        if(ticket!==shareRequest||pending||!active())return false;
+        muted=!sound||!hasSound(source);
+        applyGate();
+        if(videoMode()!==quality)await shareQuality(quality);
+      }
+      if(ticket!==shareRequest||!active())return false;
+      shareReview=false;shield(false);render();return true;
+    },
+    quality:shareQuality,
+    stop:()=>stop(),pause,
+    reveal(){if(active()&&!pending){hiddenPreview=!hiddenPreview;render();}},
+    sound:toggleSound
+  };
+  social=window.setupCircle({render,busy,copy,
+    voiceActive:on=>{
+      if(window.frameRoomVoice&&window.chrome?.webview)return;
+      externalVoice=on;applyGate();updateSource();
+    },kind:()=>kind(source)||mode,phoneReady:phone.ready,
     configure:m=>{
       if(m==='phone'){selectSource('phone');return;}
       mode=m;if(!source)mixer.surfaceChanged(m);notice('');render();
     },confirmStop,stop:()=>stop('Показ остановлен. Доступ закрыт.')});
-  const updateIdle=()=>stage==='idle'&&!busy()&&!phone.active()&&!$('shareSheet').open&&!$('mixBox').open&&
-    !social.viewing()&&!social.joining();
+  const updateIdle=()=>stage==='idle'&&!busy()&&!phone.active()&&!shareReview&&!$('shareSheet').open&&!$('mixBox').open&&
+    !social.viewing()&&!social.joining()&&!social.talking();
   // Take the final snapshot only after the signed package is ready. No
   // capture, tokens, or screen identifiers are written to browser storage.
   function updateSnapshot(){
-    if(busy()||pending||$('mixBox').open||mixGuard||privacyGuard)return null;
+    if(busy()||pending||social.talking()||$('mixBox').open||mixGuard||privacyGuard)return null;
     if(social.viewing())return social.updateSnapshot();
     if(!active())return null;
     const room=social.updateSnapshot(),native=FrameSources.info(vt(source));

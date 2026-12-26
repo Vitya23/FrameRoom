@@ -1,4 +1,6 @@
 /dist/
+/app/stream/lumo-v3.js
+/app/stream/lumo-v3.css
 /test-output/
 /receiver/target/
 /android/build/

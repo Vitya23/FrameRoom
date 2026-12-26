@@ -1,0 +1,18 @@
+:host{position:fixed;inset:0;display:block;z-index:16;text-align:left;letter-spacing:normal;user-select:auto;direction:ltr}
+:host([hidden]){display:none!important}
+.welcome{flex:auto;min-width:0;display:grid;place-items:center;padding:26px;background:var(--stage-bg);overflow:auto}
+.welcome-card{max-width:430px;text-align:center;margin:auto;line-height:1.55}
+.welcome-icon{display:grid;place-items:center;width:78px;height:78px;color:var(--accent);margin:0 auto 24px;border-radius:26px;background:var(--paper);box-shadow:0 9px 36px #564ae515}
+.welcome h1{font-size:26px;margin-bottom:10px}
+.welcome p,.idle-note{color:var(--muted);font-size:15px}
+.welcome p{margin:0 auto 23px;max-width:350px}
+.welcome .profile-buttons{margin-bottom:14px;flex-wrap:wrap}
+.faces{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:7px;margin-bottom:19px}
+.faces button{border:2px solid transparent;padding:2px;border-radius:100%;aspect-ratio:1}
+.faces button[aria-pressed=true]{border-color:var(--accent)}
+.faces img{width:100%;border-radius:100%}
+.my-code{display:flex;gap:10px;justify-content:center;color:var(--accent);background:var(--accent-bg);border-radius:12px;font-size:13px;font-weight:550;margin:0 auto 15px;padding:10px 16px;max-width:100%;overflow-wrap:anywhere}
+.danger-link{display:block;color:var(--danger);margin:22px auto 0}
+.settings-sheet .choice>b{font-size:14px;font-weight:540}
+.profile-view small,.profile-view h2,.sheet-heading h2,.sheet-content .friend-info b{overflow-wrap:anywhere}
+@media(max-width:760px){.welcome{padding:16px}.welcome h1{font-size:22px}.my-code{flex-wrap:wrap}.faces{grid-template-columns:repeat(6,minmax(0,1fr))}}

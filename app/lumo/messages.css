@@ -1,0 +1,15 @@
+.chat-member{display:flex;gap:4px;align-items:center;min-width:0}
+.chat-member>.listline{flex:1;min-width:0}
+.chat-member>.ib{color:var(--muted);flex:none}
+.chat-member>.ib:hover{color:var(--red,#da4054)}
+.chat-readonly{color:var(--muted);padding:14px 18px;font-size:14px;text-align:center}
+.msg-state{display:inline-flex;align-items:center;color:inherit}
+.msg-state.queued,.msg-state.sent,.msg-state.delivered{opacity:.7}
+.msg-state.read{color:#8df9d4}
+.rail-chat .msg-state.read{color:var(--accent)}
+.retry-message{width:22px;height:22px;color:inherit}
+.note-voice .wave i{opacity:.52}
+.chat-member .friend-info,.sent-file .truncate{min-width:0}
+.sent-file{max-width:100%;overflow:hidden}
+.body-text,.transcript{overflow-wrap:anywhere;white-space:pre-wrap}
+.record-length{font-variant-numeric:tabular-nums}
