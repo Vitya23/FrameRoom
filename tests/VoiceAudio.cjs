@@ -55,10 +55,11 @@ function setup(){
       gate.port.postMessage=data=>this.port.onmessage?.({data});
       f.gates.push(this);
     }
-    process(level){
+    process(level){return this.block(level)[0];}
+    block(level){
       const out=new Float32Array(128);
       assert(this.gate.process([[new Float32Array(128).fill(level)]],[[out]]));
-      return out[0];
+      return out;
     }
   }
   class Audio {
@@ -199,6 +200,49 @@ function microphoneTrack(values={},mode='ok'){
     }
   };
   return raw;
+}
+async function micVolume(){
+  const f=setup(),e=f.engine;
+  assert.equal(e.settings.micVolume,100);
+  for(const value of [-1,201,12.5,NaN,'0',null]){
+    assert(await e.configure({micVolume:value}));
+    assert.equal(e.settings.micVolume,100);
+  }
+  assert(await e.configure({micVolume:200,threshold:50}));
+  assert.equal(f.requests.length,0);
+  const reloaded=f.create();assert.equal(reloaded.settings.micVolume,200);reloaded.close();
+  const opening=e.enable(true),raw=f.grant(0,microphoneTrack());
+  assert(await opening);
+  const gate=f.gates[0],sender=e.mic;
+  assert.equal(gate.process(.008),0,'Boost must not change the speech threshold');
+  assert.equal(gate.process(.125),.25);
+  const peak=gate.process(1);
+  assert(peak>.95&&peak<1);assert.equal(gate.process(-1),-peak);
+  assert(await e.configure({micVolume:50}));
+  const ramp=gate.block(.125);
+  assert(ramp[0]>.24&&ramp[0]<.25);assert.equal(ramp.at(-1),.0625);
+  assert.equal(gate.process(.125),.0625);
+  assert(await e.configure({micVolume:100}));
+  gate.process(.125);
+  assert.equal(gate.process(1),1);assert.equal(gate.process(-1),-1);
+  assert.equal(gate.process(.999),Math.fround(.999));
+  const silent=e.configure({micVolume:0});
+  assert(e.muted);assert(await silent);
+  assert.deepEqual(f.speaking.at(-1),['self',false]);
+  assert.equal(gate.process(.9),0);
+  e.deafen(true);e.deafen(false);e.hold(true);assert(e.muted);
+  assert(await e.configure({micVolume:170,ptt:true}));assert(e.muted);
+  e.hold(true);assert(!e.muted);assert.equal(gate.process(.25),Math.fround(.425));
+  assert(await e.configure({micVolume:0}));e.hold(true);assert(e.muted);
+  assert(await e.configure({micVolume:100}));assert(e.muted);
+  e.hold(true);assert.equal(gate.process(.25),.25);
+  raw.muted=true;raw.onmute();assert(await e.configure({micVolume:125}));assert(e.muted);
+  assert.equal(gate.process(.25),0);
+  assert.equal(e.settings.threshold,50);assert.equal(e.settings.agc,true);
+  assert.equal(raw.count,0);assert.equal(f.requests.length,1);
+  assert.equal(e.mic,sender);assert.equal(f.published.length,1);
+  await e.enable(false);await e.configure({micVolume:200});assert.equal(e.mic,null);
+  assert.equal(f.requests.length,1);f.finish();
 }
 async function filters(){
   const f=setup(),e=f.engine;
@@ -413,7 +457,7 @@ async function peers(){
   f.finish();assert.equal(a.stops+b.stops+replacement.stops,0);
 }
 (async()=>{
-  await microphone();await races();await filters();await filterRaces();
+  await microphone();await micVolume();await races();await filters();await filterRaces();
   await exclusiveFilters();await exclusiveFailures();await exclusiveRace();await peers();
-  console.log('Voice audio OK: consent, verified processing, same-input retries, rollback, PTT, speech gate, routing and stale permission cleanup');
+  console.log('Voice audio OK: mic volume, peak limiting, consent, verified processing, same-input retries, rollback, PTT, speech gate, routing and stale permission cleanup');
 })().catch(e=>{console.error(e);process.exitCode=1;});

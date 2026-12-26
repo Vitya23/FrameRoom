@@ -11,9 +11,20 @@ window.FrameSources=(()=>{
   const controls=[$('showCaptureBorder'),$('qualityCaptureBorder')];
   const captures=new Set();
   let legacy=false,hasCrop;
-  let showBorder=false,canChange=null,checking=false,updating=false,unsaved=false;
-  try{showBorder=localStorage.getItem(borderKey)==='true';}
+  let showBorder=false,explicit=false,canChange=null,checking=false,updating=false,unsaved=false;
+  try{
+    const saved=localStorage.getItem(borderKey);
+    showBorder=saved==='true';explicit=showBorder||saved==='false';
+  }
   catch{showBorder=true;unsaved=true;}
+  // The original .off request is automatic: use WGC if the preferred
+  // Windows 10 backend is unavailable. An explicit opt-out survives swaps.
+  const borderToken=()=>showBorder?'on':explicit?'strict':'off';
+  function borderState(id){
+    const input=id&&[...captures].find(c=>c.id===id);
+    return {local:!!local,legacy,supported:canChange,checking,updating,unsaved,
+      mode:showBorder?'on':explicit?'off':'auto',actual:input?.border??null};
+  }
   function paintBorder(){
     const mismatch=[...captures].some(input=>input.border!==showBorder);
     let note=updating?'Применяем…':!local?'Доступно в FrameRoom для Windows x64.':
@@ -24,7 +35,8 @@ window.FrameSources=(()=>{
       captures.size?(showBorder?'Рамка включена для текущего захвата.':'Рамка выключена для текущего захвата.'):
       'Видна только вам при показе окна или монитора. Выбор сохраняется на этом ПК.';
     if(legacy&&canChange&&!showBorder&&!updating&&!mismatch)
-      note='Windows 10 · без рамки. Если окно игры чёрное или тормозит, включите рамку.';
+      note=explicit?'Windows 10 · без рамки. Если окно игры чёрное или тормозит, включите рамку.':
+        'Авто · сначала без рамки. Если источник не поддерживает этот режим, Windows покажет рамку.';
     if(unsaved)note+=' Настройка не сохранена.';
     for(const toggle of controls){
       toggle.disabled=!canChange||updating;toggle.checked=canChange===false||showBorder;
@@ -41,17 +53,23 @@ window.FrameSources=(()=>{
       canChange=status.supported===true;
     }catch{}finally{checking=false;paintBorder();}
   }
-  async function updateBorder(event){
-    if(updating||!canChange)return paintBorder();
-    showBorder=event.currentTarget.checked;
-    try{localStorage.setItem(borderKey,String(showBorder));unsaved=false;}catch{unsaved=true;}
+  async function setBorder(mode,id){
+    if(updating||!canChange||!['auto','off','on'].includes(mode))return paintBorder();
+    showBorder=mode==='on';explicit=mode!=='auto';
+    try{
+      if(explicit)localStorage.setItem(borderKey,String(showBorder));
+      else localStorage.removeItem(borderKey);
+      unsaved=false;
+    }catch{unsaved=true;}
     updating=true;paintBorder();
     try{
       if(legacy&&hasCrop?.())return;
-      await Promise.all([...captures].map(async input=>{
+      // The replacement sheet can change the preference for the next pick
+      // (id === '') or its private preview, never the held original.
+      await Promise.all([...captures].filter(c=>id===undefined||id===c.id).map(async input=>{
         input.requested=showBorder;
         try{
-          const res=await request('border',input.id+'.'+(showBorder?'on':'off'),AbortSignal.timeout(3200));
+          const res=await request('border',input.id+'.'+borderToken(),AbortSignal.timeout(3200));
           const {actual}=await res.json();
           input.border=actual===0?false:actual===1?true:null;
         }catch{input.border=null;}
@@ -63,7 +81,7 @@ window.FrameSources=(()=>{
     const box=$(id);
     new MutationObserver(()=>{if(box.open)checkBorder();}).observe(box,{attributes:true,attributeFilter:['open']});
   }
-  for(const toggle of controls)toggle.onchange=updateBorder;
+  for(const toggle of controls)toggle.onchange=()=>setBorder(toggle.checked?'on':'off');
   const preset=bounds=>bounds.height.max*100+bounds.frameRate.max;
   // Use two read-only WebView2 slots in the desktop shell. A failed mapping
   // falls back before the one-shot offer is consumed. After capture begins,
@@ -182,6 +200,7 @@ window.FrameSources=(()=>{
       if(signal.aborted)return reject(Error('aborted'));
       const track=new MediaStreamTrackGenerator({kind:'video'}), writer=track.writable.getWriter();
       const stream=new MediaStream([track]);
+      const token=borderToken();
       let closed=false,started=false,stop;
       const timeout=setTimeout(()=>close(true),6500);
       function close(ended=false){
@@ -190,7 +209,7 @@ window.FrameSources=(()=>{
         captures.delete(info.get(track));paintBorder();
         signal.removeEventListener('abort',abort);
         stop?.();track.stop();writer.abort().catch(()=>{});
-        if(!started)reject(Error('native'));
+        if(!started)reject(Error(legacy&&token==='strict'?'noBorder':'native'));
         else if(ended)track.dispatchEvent(new Event('ended'));
       }
       const abort=()=>close();
@@ -219,7 +238,7 @@ window.FrameSources=(()=>{
         }catch{close(true);}
         finally{frame.close();}
       }
-      const key=item.id+'.'+preset(bounds)+'.'+(showBorder?'on':'off')+(item.restoredMode?'.resume':'');
+      const key=item.id+'.'+preset(bounds)+'.'+token+(item.restoredMode?'.resume':'');
       stop=readFrames(item.id,key,receive,()=>close(true));
     });
   }
@@ -328,6 +347,7 @@ window.FrameSources=(()=>{
       $(swap?'sourcesSwap':'sourcesStart').append(root);
       layout(mode,swap,visible);
       if(!visible)return;
+      if(explicit&&!showBorder)checkBorder();
       root.dataset.mode=mode;
       $('sourceCount').textContent='';input.disabled=true;$('refreshSources').disabled=true;
       message('Ищем доступные источники…');
@@ -363,5 +383,6 @@ window.FrameSources=(()=>{
     };
     return {sync,clear,swap(mode){swapMode=mode;show(mode,true);}};
   }
-  return {setup,open,restore,info:t=>info.get(t),kind:t=>info.get(t)?.mode||t?.getSettings().displaySurface};
+  return {setup,open,restore,border:{state:borderState,check:checkBorder,set:setBorder},
+    info:t=>info.get(t),kind:t=>info.get(t)?.mode||t?.getSettings().displaySurface};
 })();

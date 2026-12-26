@@ -2,8 +2,9 @@ function channelsCatalog(){
  const list=Object.keys(rooms).filter(k=>stream(k));
  return `<div class="catalog-inner channel-hub"><div class="page-title">${ib('collapse','PanelLeftOpen','Открыть список','','open-side')}<h1>Сейчас в эфире</h1><span class="grow"></span><button class="btn quiet" ${act('newgroup')}>${icon('Plus',18)}Создать группу</button></div>
  <div class="live-grid">${list.map(liveCard).join('')||'<p class="idle-note">Сейчас никто не ведёт трансляцию.</p>'}</div>
+ ${friendsDirectory()}
  <div class="section-title"><h2>Мои группы</h2></div>
- <div class="room-list">${groups.map(g=>`<section class="group-card"><header>${groupMark(g.id,36)}<h3 class="truncate">${esc(g.name)}</h3><span class="grow"></span>${canManageGroup(g.id)?ib('newchannel','Plus','Новый канал',g.id,'',17):''}</header>${g.channels.map(k=>`<button class="jump" ${act('room',k)}>${icon(roomIcon(rooms[k]),17)}<span class="truncate">${esc(rooms[k].name)}</span><span class="grow"></span>${stream(k)?icon('Radio',16):''}<small>${shareCount(k)||listeners(k).length||''}</small></button>`).join('')}</section>`).join('')}</div></div>`
+ <div class="room-list">${groups.map(g=>`<section class="group-card"><header>${groupMark(g.id,36)}<h3 class="truncate">${esc(g.name)}</h3><span class="grow"></span>${canManageGroup(g.id)?ib('newchannel','Plus','Новый канал',g.id,'',17):''}</header>${g.channels.map(k=>channelRow(k,false)).join('')}</section>`).join('')}</div></div>`
 }
 function catalog(){
  return `<main class="catalog scroll">${S.view==='channels'?channelsCatalog():S.view==='calls'?journal():S.view==='chats'?welcome():peopleCatalog()}</main>`

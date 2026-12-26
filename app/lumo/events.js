@@ -3,7 +3,7 @@ function dispatch(button){
  if(popup.contains(button))closePopup();
  hideTip();
  if(!people[SELF].uid&&['addfriend','composeChat','newgroup','newCall','copyCode','soundSettings','alerts'].includes(a))return editIdentity();
- if(voiceAction(a,v,button)||shareAction(a,v,button)||conversationAction(a,v,button)||extraAction(a,v,button))return;
+ if(channelAction(a,v,button)||voiceAction(a,v,button)||shareAction(a,v,button)||conversationAction(a,v,button)||extraAction(a,v,button))return;
  switch(a){
  case 'close':dismiss();break;
  case 'navigate':navigate(v);break;
@@ -20,7 +20,9 @@ function dispatch(button){
  case 'settings':settings();break;
  case 'soundSettings':dismiss();voiceSettings();break;
  case 'setup':editIdentity();break;
- case 'avatar':editFace=n;for(const b of $$('.faces button'))b.setAttribute('aria-pressed',+b.dataset.val===n);break;
+ case 'avatar':selectAvatar(n);break;
+ case 'pickAvatar':$('#avatarFile').click();break;
+ case 'clearAvatar':selectAvatar(editFace);break;
  case 'saveIdentity':saveIdentity();break;
  case 'copyCode':copyCode();break;
  case 'approveFriend':api.accept(people[n].uid);break;
@@ -51,9 +53,15 @@ listen(root,'click',e=>{
 });
 listen(root,'dblclick',e=>{if(e.target.matches('.player>.shade,.player>.scene')||e.target.closest('.player>.scene'))toggleFull()});
 dialog.addEventListener('cancel',e=>{e.preventDefault();dismiss()});
+listen(root,'paste',e=>{
+ if(e.target.id!=='compose'||dialog.open||host.hidden||!e.clipboardData)return;
+ const image=Array.from(e.clipboardData.files).find(file=>chatStore.images.includes(file.type));
+ if(!image)return;
+ e.preventDefault();pasteScreenshot(image);
+});
 listen(root,'input',e=>{
  const t=e.target,v=t.value;
- if(t.id==='nickname'){$('#submit').disabled=!v.trim();return}
+ if(t.id==='nickname'){validateIdentity();return}
  if(voiceInput(t)||shareInput(t))return;
  if(t.id==='newName')validate();
  if(t.id==='compose'){saveDraft(t);updateSend()}
@@ -66,6 +74,7 @@ listen(root,'input',e=>{
 
 listen(root,'change',e=>{
  const t=e.target;
+ if(t.id==='avatarFile')return readAvatar(t);
  if(t.id==='defaultQuality'){S.defaultQuality=+t.value;saveAppearance();return}
  if(!voiceInput(t))shareInput(t);
 });

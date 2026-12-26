@@ -1,0 +1,40 @@
+.channel-access{padding:13px 2px;border-block:1px solid var(--outline);margin:12px 0}
+.channel-access .choice{gap:12px;width:100%;text-align:left}
+.channel-access .friend-info{flex:1}
+.channel-access .toggle{flex:none}
+.channel-row{display:flex;align-items:center;gap:2px;min-width:0}
+.channel-row .jump{gap:7px;padding-right:5px;flex:1;min-width:0}
+.channel-row .ib{color:var(--muted);width:25px;height:28px;flex:none}
+.channel-row .channel-join{color:var(--accent)}
+.channel-row .jump>.truncate{min-width:28px}
+.access-badge,.seat-count{display:inline-flex;gap:4px;font-size:11px;align-items:center;white-space:nowrap;flex:none;color:var(--muted);font-weight:540}
+.access-badge.public{color:var(--accent)}
+.channel-people{display:grid;gap:2px;margin:0 6px 5px 25px;padding-left:8px;border-left:1px solid var(--line);grid-template-columns:minmax(0,1fr)}
+.channel-person{display:flex;justify-content:flex-start;align-items:center;gap:9px;border-radius:8px;min-width:0;padding:4px 8px;font-size:13px;color:var(--text)}
+button.channel-person:hover{background:var(--ctrl)}
+.channel-person>.icon{margin-left:auto;color:var(--muted)}
+.channel-person.says .avatar{border-radius:50%;box-shadow:0 0 0 2px #30bd85}
+.public-rooms{margin:24px 0;min-width:0}
+.public-rooms h2{margin-bottom:14px}
+.public-list{display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(min(310px,100%),1fr))}
+.public-call{background:var(--paper);border-radius:18px;padding:16px;border:1px solid var(--line);min-width:0}
+.public-head{display:flex;align-items:center;gap:10px;margin:0 0 6px 2px}
+.public-head>.icon{color:var(--accent)}
+.public-head .btn{height:32px;padding-inline:13px;font-size:13px}
+.in-tree{margin:4px 0 14px;padding:0 6px 12px;border-bottom:1px solid var(--line)}
+.in-tree h2{font-size:13px;font-weight:540;color:var(--muted);margin:8px}
+.in-tree .public-call{padding:6px;background:none;border:0}
+.in-tree .public-list{gap:6px}
+.in-tree .public-head .btn{height:28px}
+.lobby-cover>.access-badge{padding:5px 11px;background:#ffffff13;border-radius:14px;color:#e0defa}
+.lobby-cover,.channel-item,.group-card{min-width:0;max-width:100%}
+.lobby-cover h2{overflow-wrap:anywhere}
+.lobby-people{flex-wrap:wrap;gap:16px}
+.lobby-people button,.lobby-people b{max-width:100px}
+.lobby-people button:disabled{opacity:1}
+.voice-lobby{overflow:auto;justify-content:safe center}
+.channels-tree,.group-card{container-type:inline-size}
+@container (max-width:315px){
+ .channel-row .access-badge{font-size:0;gap:0}
+ .channel-row .jump{padding-left:6px;gap:6px}
+}

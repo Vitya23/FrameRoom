@@ -1,0 +1,10 @@
+.avatar-edit{display:flex;align-items:center;gap:16px;margin-bottom:16px}
+.avatar-edit img{flex:none;width:72px;height:72px;border-radius:50%;object-fit:cover;box-shadow:0 0 0 1px var(--outline)}
+.avatar-edit small{display:block;line-height:1.4}
+.avatar-buttons{display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px;margin-bottom:6px}
+.avatar-buttons .btn{padding:0 13px;height:36px}
+.avatar-buttons .remove-photo{color:var(--danger);font-size:13px;padding:5px 0}
+.avatar-buttons .remove-photo:hover{text-decoration:underline}
+#avatarNotice{font-size:13px;color:var(--muted);margin:-4px 0 12px}
+#avatarNotice.error{color:var(--danger)}
+@media(max-width:440px){.avatar-edit{gap:12px}.avatar-edit img{width:56px;height:56px}}

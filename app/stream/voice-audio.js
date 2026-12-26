@@ -11,7 +11,9 @@ if(typeof AudioWorkletProcessor!=='undefined'){
       this.live=true;this.sound=false;this.noise=.0015;this.remaining=0;
       this.port.onmessage=({data})=>{
         if(data==='close'){this.live=false;return;}
-        this.active=data.active;this.ptt=data.ptt;
+        this.target=(data.micVolume??100)/100;
+        if(!this.active||!data.active)this.gain=this.target;
+        this.active=data.active&&this.target>0;this.ptt=data.ptt;
         this.threshold=data.threshold?10**((-66+.54*data.threshold)/20):0;
         if(!this.active){this.remaining=0;this.sound=false;}
       };
@@ -32,7 +34,22 @@ if(typeof AudioWorkletProcessor!=='undefined'){
       }
       const speaking=this.remaining>0;
       if(this.sound!==speaking){this.sound=speaking;this.port.postMessage(speaking);}
-      if(src&&(speaking||this.ptt))out.set(src);
+      // The gate always measures the unscaled input. Ramp an in-call level
+      // change over one audio block. At unity preserve the exact samples.
+      const start=this.gain,end=this.target;
+      this.gain=end;
+      if(src&&(speaking||this.ptt)){
+        if(start===1&&end===1)out.set(src);
+        else{
+          const step=(end-start)/out.length;
+          for(let i=0;i<out.length;i++){
+            const gain=start+(i+1)*step,x=src[i]*gain;
+            // Smooth knee for boosted peaks only. Match the linear slope
+            // at 0.9, then approach +/-1 without hard clipping.
+            out[i]=gain>1&&Math.abs(x)>.9?Math.sign(x)*(1-.01/(Math.abs(x)-.8)):x;
+          }
+        }
+      }
       return true;
     }
   });
@@ -40,7 +57,7 @@ if(typeof AudioWorkletProcessor!=='undefined'){
 }
 
 const storage='frameroom.voice.audio.v1';
-const defaults={input:'',output:'',noise:true,echo:true,agc:true,threshold:0,ptt:false};
+const defaults={input:'',output:'',noise:true,echo:true,agc:true,threshold:0,ptt:false,micVolume:100};
 function settings(values,current=defaults){
   const next={...current};
   for(const key of Object.keys(defaults)){
@@ -48,6 +65,7 @@ function settings(values,current=defaults){
     if(typeof value!==typeof defaults[key])continue;
     if(typeof value==='string'&&value.length>512)continue;
     if(key==='threshold'&&(!Number.isInteger(value)||value<0||value>100))continue;
+    if(key==='micVolume'&&(!Number.isInteger(value)||value<0||value>200))continue;
     next[key]=value;
   }
   return Object.freeze(next);
@@ -158,7 +176,7 @@ window.FrameVoiceAudio=class FrameVoiceAudio {
     if(this.closed)return false;
     const old=this.settings,next=settings(values,old);
     const request=this.config={next};
-    if(old.ptt!==next.ptt)this.held=false;
+    if(old.ptt!==next.ptt||next.micVolume===0)this.held=false;
     const switching=this.local&&this.local.choice.input!==next.input;
     if(switching){
       // Only an explicit device change may replace the selected input.
@@ -236,7 +254,8 @@ window.FrameVoiceAudio=class FrameVoiceAudio {
     // that same device, never for whatever happens to be the new default.
     const device=before.deviceId||next.input;
     const revision=s.revision;
-    const allowed=()=>current()&&this.mic&&(this.mic.enabled||this.settings.ptt||next.ptt)&&!this.deaf&&!s.raw.muted&&
+    const allowed=()=>current()&&this.mic&&(this.mic.enabled||this.settings.ptt||next.ptt||
+      this.settings.micVolume===0||next.micVolume===0)&&!this.deaf&&!s.raw.muted&&
       s.raw.readyState==='live'&&revision===s.revision;
     if(!device||alias(device)&&!before.groupId||!allowed())return false;
     // Only reuse an existing microphone grant. Do not prompt from a settings
@@ -381,16 +400,16 @@ window.FrameVoiceAudio=class FrameVoiceAudio {
   }
   gate(){
     if(!this.mic)return;
-    const {threshold}=this.settings,s=this.local;
+    const {threshold,micVolume}=this.settings,s=this.local;
     const ptt=this.settings.ptt||!!this.config?.next.ptt;
-    const active=!!s.raw&&!this.deaf&&!s.raw.muted&&(!ptt||this.held);
+    const active=micVolume>0&&this.config?.next.micVolume!==0&&!!s.raw&&!this.deaf&&!s.raw.muted&&(!ptt||this.held);
     if(!active&&this.mic.enabled)s.revision++;
     this.mic.enabled=active;
-    s.node.port.postMessage({threshold,ptt,active});
+    s.node.port.postMessage({threshold,ptt,active,micVolume});
     if(!active)this.indicate(s,false);
   }
   hold(on){
-    const held=!!on&&this.settings.ptt&&!!this.mic&&!this.deaf;
+    const held=!!on&&this.settings.ptt&&this.settings.micVolume>0&&this.config?.next.micVolume!==0&&!!this.mic&&!this.deaf;
     if(this.held===held)return;
     this.held=held;this.gate();this.changed();
   }

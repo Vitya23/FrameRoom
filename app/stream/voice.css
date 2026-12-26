@@ -231,6 +231,12 @@
 .voice-switches input:checked+.toggle i{background:var(--ink);transform:translateX(15px)}
 .voice-level{display:flex;align-items:center;justify-content:space-between}
 .voice-level output{font-weight:580;color:var(--accent)}
+#voiceDeviceHint+.voice-level{margin-top:16px}
+#voiceMicVolume{display:block;width:calc(100% - 8px);margin:13px 4px 9px}
+.voice-mic-scale{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;font-size:12px;color:var(--muted)}
+.voice-mic-scale span:last-child{text-align:right}
+.voice-mic-scale button{color:var(--accent);background:var(--ctrl);font-weight:650;border-radius:9px;padding:3px 11px}
+.voice-mic-scale button:hover{background:var(--hover)}
 #voiceThreshold{width:calc(100% - 8px);margin:15px 4px}
 #voiceOptions .sheet-content>small{display:block;font-size:12px}
 #voiceError{display:flex;align-items:center;gap:10px;flex:none;background:var(--danger-bg);color:#ffadb3;

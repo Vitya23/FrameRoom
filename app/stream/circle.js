@@ -9,6 +9,21 @@ const EC={name:'ECDSA',namedCurve:'P-256'},signature={name:'ECDSA',hash:'SHA-256
 const digest=async data=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',data)).slice(0,16),x=>x.toString(16).padStart(2,'0')).join('');
 const clean=(value,n=25)=>typeof value==='string'?value.replace(/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g,'').trim().slice(0,n):'';
 const valid=x=>typeof x==='string'&&/^[0-9a-f]{32}$/.test(x);
+// The friend protocol only accepts an opaque, single-frame WebP thumbnail.
+// No URLs, animation, colour profiles, EXIF or arbitrary trailing chunks.
+const avatarSize=128;
+function validAvatar(value){
+  if(typeof value!=='string'||value.length<40||value.length>8192||value.length%4||
+     !/^[A-Za-z0-9+/]+={0,2}$/.test(value))return false;
+  try{
+    const bytes=decode(value),v=new DataView(bytes.buffer);
+    const n=v.getUint32(16,true);
+    return v.getUint32(0)===0x52494646&&v.getUint32(4,true)===bytes.length-8&&
+      v.getUint32(8)===0x57454250&&v.getUint32(12)===0x56503820&&n+(n%2)===bytes.length-20&&
+      !(bytes[20]&1)&&bytes[23]===0x9d&&bytes[24]===1&&bytes[25]===0x2a&&
+      v.getUint16(26,true)===avatarSize&&v.getUint16(28,true)===avatarSize;
+  }catch{return false;}
+}
 const streamCode=id=>'pf4'+id;
 const tag='screen-friends-v4';
 function database(){
@@ -45,7 +60,7 @@ async function saveProfile(identity,json){
   const db=await database();
   try{await storeProfile(db,record,false);}finally{db.close();}
 }
-async function profile(newName){
+async function profile(newName,face,avatar){
   const db=await database();
   const read=()=>new Promise((resolve,reject)=>{
     const req=db.transaction('identity','readonly').objectStore('identity').get('self');
@@ -69,7 +84,8 @@ async function profile(newName){
       const raw=await crypto.subtle.exportKey('raw',keys.publicKey);
       identity={id:await digest(raw),pub:to64(raw),key:keys.privateKey};
       identity.storageKey=await crypto.subtle.generateKey({name:'AES-GCM',length:256},false,['encrypt','decrypt']);
-      book={name:newName,contacts:{},alerts:false,rooms:[{name:'Кинозал',id:random(10),open:false}]};
+      book={name:newName,face,contacts:{},alerts:false,rooms:[{name:'Кинозал',id:random(10),open:false}]};
+      if(avatar)book.avatar=avatar;
       const json=JSON.stringify(book);
       await storeProfile(db,await seal(identity,json),true);
       if(JSON.stringify(await unseal(await read()))!==json)throw new Error('Could not confirm profile');
@@ -499,6 +515,40 @@ window.setupCircle=function(opts){
     return false;
   }
   function contacts(){save();draw();}
+  // Keep large strings out of state snapshots, chat rosters and voice offers.
+  let avatarVersion=0;
+  const avatars={
+    size:avatarSize,valid:validAvatar,
+    get version(){return avatarVersion;},
+    get:id=>id&&me?.id===id?book.avatar:id&&book?.contacts[id]?.state==='friend'?book.contacts[id].avatar:undefined
+  };
+  const pendingAvatars=new WeakMap();
+  async function receiveAvatar(id,r,avatar){
+    if(avatar===undefined)return; // Older clients only know the numeric face.
+    if(avatar===null){
+      pendingAvatars.delete(r);
+      if(r.avatar){delete r.avatar;avatarVersion++;contacts();}
+      return;
+    }
+    if(avatar===r.avatar){pendingAvatars.delete(r);return;}
+    if(!validAvatar(avatar))return;
+    const current=pendingAvatars.get(r);
+    if(current){current.next=avatar;return;}
+    // Decode at most one thumbnail per friend at a time. A reset, removal
+    // or newer choice while decoding must win over the older frame.
+    const job={next:avatar};
+    pendingAvatars.set(r,job);
+    while(pendingAvatars.get(r)===job){
+      const next=job.next,img=new Image();
+      img.src='data:image/webp;base64,'+next;
+      let ok=false;
+      try{await img.decode();ok=img.naturalWidth===avatarSize&&img.naturalHeight===avatarSize;}catch{}
+      if(pendingAvatars.get(r)!==job||book?.contacts[id]!==r||r.state!=='friend')return;
+      if(next!==job.next)continue;
+      pendingAvatars.delete(r);
+      if(ok){r.avatar=next;avatarVersion++;contacts();}
+    }
+  }
   function navigate(tab){
     if(!['cast','rooms','people','channel','live'].includes(tab))return;
     closeMenu();screen=tab==='rooms'?'cast':tab;draw();
@@ -535,7 +585,7 @@ window.setupCircle=function(opts){
     if(r.state==='sent'){
       r.requestAt=Date.now();send(id,{op:'request',name:book.name,face:book.face,ticket:r.ticket});
     }else if(r.state==='friend'){
-      send(id,{op:'friend',name:book.name,face:book.face,ticket:r.ticket});advertise(id);voice?.advertise(id);
+      send(id,{op:'friend',name:book.name,face:book.face,avatar:book.avatar||null,ticket:r.ticket});advertise(id);voice?.advertise(id);
     }else if(r.state==='declined')send(id,{op:'reject',ticket:r.ticket});
   }
   function invitation(id){
@@ -821,10 +871,10 @@ window.setupCircle=function(opts){
     if(r?.state==='blocked')return;
     if(m.op==='voice'){voice?.receive(id,m);return;}
     if(m.op==='request'&&valid(m.ticket)&&name){
-      if(r?.state==='friend'){send(id,{op:'accept',ticket:m.ticket,name:book.name,face:book.face});advertise(id);return;}
+      if(r?.state==='friend'){send(id,{op:'accept',ticket:m.ticket,name:book.name,face:book.face});greet(id);return;}
       if(r?.state==='sent'){
         book.contacts[id]={name,face,state:'friend',ticket:m.ticket};
-        send(id,{op:'accept',ticket:m.ticket,name:book.name,face:book.face});advertise(id);contacts();return;
+        send(id,{op:'accept',ticket:m.ticket,name:book.name,face:book.face});greet(id);contacts();return;
       }
       if(r?.state==='declined'&&r.ticket===m.ticket){send(id,{op:'reject',ticket:m.ticket});return;}
       if(r?.state==='incoming'&&r.ticket===m.ticket)return;
@@ -837,6 +887,7 @@ window.setupCircle=function(opts){
     if(m.op==='reject'&&r.state==='sent'&&m.ticket===r.ticket){delete book.contacts[id];contacts();flash('Заявка отклонена');return;}
     if((m.op==='accept'||m.op==='friend')&&r.state==='sent'&&m.ticket===r.ticket&&name){
       r.state='friend';r.name=name;r.face=face;contacts();greet(id);
+      if(m.op==='friend')receiveAvatar(id,r,m.avatar);
       flash('Теперь вы друзья',name+' · '+short(id),'Друзья',()=>surface?surface.friends():navigate('people'),true);return;
     }
     if(r.state!=='friend')return;
@@ -846,6 +897,7 @@ window.setupCircle=function(opts){
         break;
       case 'friend':
         if(name&&(r.name!==name||(face!==undefined&&r.face!==face))){r.name=name;if(face!==undefined)r.face=face;contacts();}
+        if(name)receiveAvatar(id,r,m.avatar);
         break;
       case 'remove':
         voice?.gone(id);clearReturn(id);
@@ -1037,11 +1089,16 @@ window.setupCircle=function(opts){
   function surfaceApi(){
     return {
       snapshot:state,state,voice:()=>voice,
-      create:(name,face)=>open(clean(name,24),face),
+      avatars,create:(name,face,avatar)=>open(clean(name,24),face,avatar),
       request,accept,reject,remove,
-      rename:(name,face)=>{
+      rename:(name,face,avatar=book?.avatar)=>{
         const n=clean(name,24);
         if(!n||!me||!Number.isInteger(face)||face<0||face>15)return false;
+        if(avatar&&!validAvatar(avatar))return false;
+        if((book.avatar||null)!==(avatar||null)){
+          if(avatar)book.avatar=avatar;else delete book.avatar;
+          avatarVersion++;
+        }
         book.name=n;book.face=face;contacts();for(const [id] of friends())greet(id);
         return true;
       },
@@ -1094,14 +1151,15 @@ window.setupCircle=function(opts){
       flash('Не удалось загрузить чаты','Открыта панель трансляций. Перезапустите FrameRoom.');
     }
   }
-  async function open(name,face){
+  async function open(name,face,avatar){
     if(loading||me)return;
     loading=true;$('createUser').disabled=true;show('signupError',false);
     try{
-      const p=await profile(name);
+      const p=await profile(name,Number.isInteger(face)&&face>=0&&face<16?face:name?desk.profileFace():undefined,
+        validAvatar(avatar)?avatar:undefined);
       if(!p){await mountSurface();return;}
       me=p.identity;book=p.book;
-      if(name){book.face=Number.isInteger(face)&&face>=0&&face<16?face:desk.profileFace();save();}
+      for(const p of [book,...Object.values(book.contacts)])if(p.avatar&&!validAvatar(p.avatar))delete p.avatar;
       voice=setupVoice();
       await mountSurface();
       connectFriends();
@@ -1123,7 +1181,9 @@ window.setupCircle=function(opts){
   $('cancelName').onclick=()=>$('profileBox').close();
   $('renameForm').onsubmit=e=>{
     e.preventDefault();const n=clean($('editName').value,24);if(!n)return;
-    book.name=n;book.face=desk.profileFace();$('profileBox').close();contacts();for(const [id] of friends())greet(id);
+    const face=desk.profileFace();
+    if(face!==(book.face??3)&&book.avatar){delete book.avatar;avatarVersion++;}
+    book.name=n;book.face=face;$('profileBox').close();contacts();for(const [id] of friends())greet(id);
   };
   $('notifyMe').onclick=async()=>{
     closeMenu();if(!me){$('meBtn').click();return;}

@@ -182,7 +182,7 @@ function chatPanel(compact){
  ${!chatStore.writable(r)?`<div class="chat-readonly">${chatStore.needsRepair()?option('retrySave','Повторить сохранение','RotateCw'):r.retired?'Доступ к группе закрыт':'Переписка недоступна'}</div>`:`
  ${reply?`<div class="reply-preview">${icon('Reply',18)}<span class="friend-info"><b>Ответ · ${nameOf(reply.user)}</b><small class="truncate">${esc(reply.text||reply.file?.name)}</small></span>${ib('cancelReply','X','Отменить ответ','','',17)}</div>`:''}
  ${file?`<div class="reply-preview">${file.local?`<img src="${file.local}" width="54" height="38">`:icon('FileText')}<span class="truncate">${esc(file.file.name)}</span><span class="grow"></span>${ib('removeFile','X','Убрать вложение')}</div>`:''}
- ${S.writing?`<div class="compose-line">${ib('discard','Trash2','Удалить запись','','red')}<i class="hot"></i><b class="record-length">${recording?.start?duration((Date.now()-recording.start)/1000):'0:00'}</b><small>${recording?.start?'Запись':'Ожидаем разрешения…'}</small>${recording?.start?ib('recognizeNote','TextCursorInput','Приложить локальную расшифровку'):''}<span class="grow"></span>${ib('sendNote','ArrowUp','Отправить голосовое','','send-action',21)}</div>`:`<div class="compose-line">${ib('attach','Plus','Вложение или показ экрана','','plus-btn',23)}<textarea id="compose" rows="1" aria-label="Сообщение" placeholder="${esc(placeholder)}" maxlength="3000">${esc(S.drafts[S.room]||'')}</textarea>${ib('smile','Smile','Эмодзи','compose','emoji-button',23)}${ib('record','Mic','Голосовое сообщение','','send-action',21)}</div>`}
+ ${S.writing?`<div class="compose-line">${ib('discard','Trash2','Удалить запись','','red')}<i class="hot"></i><b class="record-length">${recording?.start?duration((Date.now()-recording.start)/1000):'0:00'}</b><small>${recording?.start?'Запись':'Ожидаем разрешения…'}</small>${recording?.start?ib('recognizeNote','TextCursorInput','Приложить локальную расшифровку'):''}<span class="grow"></span>${ib('sendNote','ArrowUp','Отправить голосовое','','send-action',21)}</div>`:`<div class="compose-line">${ib('attach','Plus','Добавить вложение','','plus-btn',23)}<textarea id="compose" rows="1" aria-label="Сообщение" placeholder="${esc(placeholder)}" maxlength="3000">${esc(S.drafts[S.room]||'')}</textarea>${ib('smile','Smile','Эмодзи','compose','emoji-button',23)}${ib('record','Mic','Голосовое сообщение','','send-action',21)}</div>`}
  `}
  </div></div></section>`
 }
@@ -219,18 +219,61 @@ function removeAttachment(k){
  chatStore.forgetUrl(S.pendingFile[k]?.local);
  delete S.pendingFile[k];
 }
+function attachFile(key,file,photos){
+ if(!file||signal.aborted||!chatStore.writable(rooms[key])||posting.has(key)||S.writing)return;
+ const pic=chatStore.images.includes(file.type);
+ if(photos&&!pic){toast('Выберите изображение PNG, JPEG, WebP или GIF.');return;}
+ if(!file.size||file.size>chatStore.fileLimit){toast('Выберите непустой файл до 8 МБ.');return;}
+ removeAttachment(key);
+ S.pendingFile[key]={file,local:pic?chatStore.objectUrl(file):''};
+ if(roomOpen()&&S.room===key){render({bottom:true});$('#compose')?.focus();}
+}
 function pickFile(photos){
  const key=S.room,inp=document.createElement('input');
  inp.type='file';if(photos)inp.accept=chatStore.images.join(',');
- inp.addEventListener('change',()=>{
-  const f=inp.files?.[0];if(!f||signal.aborted||!chatStore.writable(rooms[key]))return;
-  const pic=chatStore.images.includes(f.type);
-  if(photos&&!pic){toast('Выберите фотографию');return;}
-  if(!f.size||f.size>chatStore.fileLimit){toast('Выберите непустой файл до 8 МБ.');return;}
-  removeAttachment(key);
-  S.pendingFile[key]={file:f,local:pic?chatStore.objectUrl(f):''};
-  if(S.room===key){render({bottom:true});$('#compose')?.focus();}
- },{once:true});inp.click();
+ inp.addEventListener('change',()=>attachFile(key,inp.files?.[0],photos),{once:true});inp.click();
+}
+// An image from the clipboard is only a local draft. An asynchronous read
+// must never move the picture to another chat or replace a newer selection.
+let screenshotRequest=0;
+async function pasteScreenshot(image){
+ const key=S.room,previous=S.pendingFile[key],request=++screenshotRequest;
+ const active=()=>request===screenshotRequest&&!signal.aborted&&roomOpen()&&S.room===key&&
+   S.pendingFile[key]===previous&&!dialog.open&&!S.writing&&!!$('#compose');
+ if(!active())return;
+ if(previous)return toast('Сначала отправьте или удалите текущее вложение.');
+ const hint=()=>{if(active()){toast('Сделайте снимок через Win + Shift + S и вставьте в чат Ctrl + V.');$('#compose').focus();}};
+ if(!image){
+  try{
+   const items=await navigator.clipboard.read();
+   for(const item of items){
+    const mime=chatStore.images.find(t=>item.types.includes(t));
+    if(mime){image=await item.getType(mime);break;}
+   }
+  }catch{return hint();}
+ }
+ if(!active())return;
+ if(!image||!chatStore.images.includes(image.type))return hint();
+ try{
+  if(image.size>chatStore.fileLimit){
+   // A full-resolution 4K PNG can exceed the attachment limit.
+   if(image.size>48*1024*1024)throw Error();
+   const bitmap=await createImageBitmap(image);
+   try{
+    if(!active())return;
+    const canvas=document.createElement('canvas');
+    const scale=Math.min(1,4096/Math.max(bitmap.width,bitmap.height));
+    canvas.width=Math.max(1,Math.round(bitmap.width*scale));
+    canvas.height=Math.max(1,Math.round(bitmap.height*scale));
+    canvas.getContext('2d').drawImage(bitmap,0,0,canvas.width,canvas.height);
+    image=await new Promise(resolve=>canvas.toBlob(resolve,'image/webp',.9));
+    if(!image)throw Error();
+   }finally{bitmap.close();}
+  }
+  if(!active())return;
+  const stamp=new Date().toISOString().slice(0,19).replace(/[T:]/g,'-');
+  attachFile(key,new File([image],'Снимок '+stamp+'.'+image.type.split('/')[1],{type:image.type}),true);
+ }catch{if(active())toast('Не удалось подготовить снимок. Выберите область поменьше.');}
 }
 async function downloadMessage(m){
  if(!m?.file)return;
@@ -266,7 +309,8 @@ function extraAction(a,v,b){
  case 'info':if(hasSideChat()){if(r.kind==='direct')showProfile(r.dm);else conversationAction('members','',b)}else{S.info=!S.info;render()}break;
  case 'more':menu(b,option('info',r.kind==='direct'?'Профиль':r.g!=null?'О канале':'О группе',r.kind==='direct'?'UserRound':'UsersRound')+memberControls(r)+(isPrivate()?option('pinThread',S.pins.has(S.room)?'Открепить чат':'Закрепить чат',S.pins.has(S.room)?'PinOff':'Pin'):manageChat(r)?option('newchannel','Создать канал','Plus',r.g):'')+'<hr>'+shareMenu());break;
  case 'pinThread':if(S.pins.has(S.room))S.pins.delete(S.room);else S.pins.add(S.room);chatStore.schedule();render({reveal:true});break;
- case 'attach':menu(b,option('attachPhoto','Фото','Image')+option('attachFile','Файл','Paperclip')+'<hr>'+shareMenu());break;
+ case 'attach':menu(b,option('attachPhoto','Фото','Image')+option('pasteShot','Скриншот <kbd>Ctrl V</kbd>','ImagePlus')+option('attachFile','Файл','Paperclip'));break;
+ case 'pasteShot':pasteScreenshot();break;
  case 'attachPhoto':case 'attachFile':pickFile(a==='attachPhoto');break;
  case 'removeFile':removeAttachment(S.room);render();break;
  case 'zoom':{

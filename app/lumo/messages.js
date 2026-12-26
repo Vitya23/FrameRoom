@@ -63,7 +63,7 @@ const chatStore=(()=>{
   for(const [k,r] of Object.entries(rooms)){
    if(r.kind!=='direct'&&!own(r)?.gid)continue;
    const {name,kind,dm,g,owner,gid,cid,version,retired,audience}=r;
-   histories.push({k,name,kind,dm,g,owner,gid,cid,version,retired,audience,people:r.people,
+   histories.push({k,name,kind,dm,g,owner,gid,cid,version,retired,audience,people:r.people,friendsOpen:r.friendsOpen,
     draft:S.drafts[k],reply:S.replies[k],pin:S.pins.has(k),messages:r.messages.map(m=>{
      const {local,show,...data}=m;return data;
     })});
@@ -98,7 +98,7 @@ const chatStore=(()=>{
  async function commit(){
   if(dead||!ready)return false;
   dirty=true;
-  clearTimeout(timer);
+  clearTimeout(timer);timer=null;
   if(writing)return writing;
   writing=(async()=>{
    try{
@@ -213,7 +213,8 @@ const chatStore=(()=>{
   const audience=ids.map(uid),removed=(g.audience||[]).filter(id=>!audience.includes(id));
   g.audience=audience;
   const manifest={kind:'group',gid:g.gid,name:clean(g.name,48),version:g.version,
-    members:[SELF,...ids].map(profile),channels:g.channels?.map(k=>({id:rooms[k].cid,kind:rooms[k].kind,name:clean(rooms[k].name,48)}))};
+    members:[SELF,...ids].map(profile),channels:g.channels?.map(k=>({id:rooms[k].cid,kind:rooms[k].kind,name:clean(rooms[k].name,48),
+      friendsOpen:rooms[k].kind==='voice'&&rooms[k].friendsOpen===true||undefined}))};
   for(const id of removed){
    for(const q of pending.values())if(q.to===id&&(q.body.gid===g.gid||q.body.a?.startsWith(g.gid)))remove(q.tag);
    enqueue(id,{kind:'retire',gid:g.gid,version:g.version});
@@ -258,7 +259,8 @@ const chatStore=(()=>{
    g.channels=channels.map(c=>{
     const k=old.get(c.id)||'chan'+nonce();
     const r=rooms[k]??={messages:[],voice:[]};
-    Object.assign(r,{name:clean(c.name,48),g:g.id,cid:c.id,kind:c.kind,people:[...peers],retired:false});
+    Object.assign(r,{name:clean(c.name,48),g:g.id,cid:c.id,kind:c.kind,people:[...peers],retired:false,
+      friendsOpen:c.kind==='voice'&&c.friendsOpen===true});
     return k;
    });
   }else g.people=peers;
@@ -478,6 +480,7 @@ const chatStore=(()=>{
    const q=pending.get(tag);
    if(q?.to!==from||jobs.get(from)?.tag!==tag)return;
    remove(tag);
+   if(op==='ack'&&q.body.kind==='group')renderSoon();
    if(op==='reject'&&q.body.kind==='message'&&q.body.author===self()){
     const k=q.body.a?lookup(q.body.a):'dm'+index(from);
     const m=rooms[k]?.messages.find(v=>v.id===q.body.id);
@@ -540,7 +543,13 @@ const chatStore=(()=>{
   m.failed=m.delayed=false;commit();render();
  }
  return {init,receive,mark,destroy,onlineChanged,schedule,commit,post,react,retry,sync,address,lookup,
+   waitingGroup:(to,gid)=>{
+    for(const q of pending.values())if(q.to===to&&q.body.kind==='group'&&q.body.gid===gid)return true;
+    return false;
+   },
    needsRepair:()=>damaged&&ready,
+   canRestart:()=>!ready||!damaged&&!dirty&&!timer&&!writing&&!unsaved.size&&
+    ![...rx.values()].some(j=>Date.now()-j.at<=60000),
    canManage,writable,nonce,file,fileLimit,images,photo,objectUrl,forgetUrl,maxMembers,clean};
 })();
 const initMessages=()=>chatStore.init(),receiveChat=(uid,body)=>chatStore.receive(uid,body);

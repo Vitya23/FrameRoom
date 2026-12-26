@@ -8,7 +8,7 @@ const act=(action,v='',tip='')=>`data-do="${action}" data-val="${esc(v)}"${tip?`
 const ib=(a,ic,tip,v='',cl='',n=20)=>`<button type="button" class="ib ${cl}" ${act(a,v,tip)}>${icon(ic,n)}</button>`;
 const nameOf=id=>esc(people[id]?.name);
 const displayName=id=>esc(people[id]?.display||people[id].name);
-const ava=(id,size=36,status=false)=>`<span class="avatar" style="--size:${size}px"><img src="${ASSETS['face-'+(people[id]?.face??3)]}" alt="" draggable="false">${status?`<i class="status ${online(id)?'online':''}"></i>`:''}</span>`;
+const ava=(id,size=36,status=false)=>`<span class="avatar" style="--size:${size}px"><img src="${esc(personAvatar(people[id]))}" alt="" draggable="false">${status?`<i class="status ${online(id)?'online':''}"></i>`:''}</span>`;
 function groupMark(id,size=33){
  const symbols=[
  '<path fill="#fff" d="M9 4h6v2h3v3h2v11h-3v-2h-3v2h-4v-2H7v2H4V9h2V6h3Z"/><path fill="#5844D6" d="M8 10h2.8v4H8zm5.2 0H16v4h-2.8z"/>',

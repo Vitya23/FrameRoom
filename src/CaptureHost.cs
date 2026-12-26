@@ -108,15 +108,21 @@ internal static class CaptureHost {
         public IntPtr handle;
         public bool window;
         public int pid;
+        public uint thread;
         public string app,title,continuity,key=Guid.NewGuid().ToString("N");
         public Rect bounds;
         public long expires;
         public int Width { get{return bounds.right-bounds.left;} }
         public int Height { get{return bounds.bottom-bounds.top;} }
+        public bool SameWindow(){
+            int owner;
+            uint tid=GetWindowThreadProcessId(handle,out owner);
+            return tid!=0&&owner==pid&&(thread==0||tid==thread);
+        }
         public bool Valid(){
             if(window) {
-                int owner,cloak;uint flags;
-                return GetWindowThreadProcessId(handle,out owner)!=0&&owner==pid&&IsWindowVisible(handle)&&
+                int cloak;uint flags;
+                return SameWindow()&&IsWindowVisible(handle)&&
                     !IsIconic(handle)&&(!GetWindowDisplayAffinity(handle,out flags)||flags==0)&&
                     (DwmGetWindowAttribute(handle,14,out cloak,4)!=0||cloak==0);
             }
@@ -167,8 +173,35 @@ internal static class CaptureHost {
     static readonly Dictionary<string,Item> offers=new Dictionary<string,Item>();
     sealed class Settings {
         public volatile int preset;
-        public volatile bool border;
+        public volatile bool border,strict;
         public volatile int actual=-1;
+        // DuplicateOutput permits a single duplicator per process and
+        // monitor. Hand it to the replacement while the old share is on
+        // hold for review. Cancel releases it back to the previous share.
+        public Item item;
+        public Settings previous;
+        public volatile Settings next;
+        public bool duplicating;
+        public bool Paused {
+            get{var other=next;return other!=null&&!other.border;}
+        }
+        public void Link(Settings older){
+            if(item.window||older.item.window||item.handle!=older.item.handle||
+                item.continuity==null||item.continuity!=older.item.continuity)return;
+            previous=older;older.next=this;
+        }
+        public void Unlink(){
+            if(previous!=null)previous.next=null;
+            if(next!=null)next.previous=null;
+        }
+        public bool Reserve(){
+            return duplicating=!Paused&&(previous==null||!previous.duplicating);
+        }
+        public bool CanRestoreWgc(bool first,bool previousBorder){
+            // Auto prefers an image over no image. With an explicit no-border
+            // choice only restore WGC if it was already serving this source.
+            return !strict||(!first&&previousBorder);
+        }
     }
     static readonly Dictionary<string,Settings> live=new Dictionary<string,Settings>();
 #if DESKTOP
@@ -193,14 +226,15 @@ internal static class CaptureHost {
         if(mode=="window")EnumWindows(delegate(IntPtr h,IntPtr param){
             try{
                 int pid;
-                if(GetWindowThreadProcessId(h,out pid)==0||pid<=0)return true;
+                uint thread=GetWindowThreadProcessId(h,out pid);
+                if(thread==0||pid<=0)return true;
 #if DESKTOP
                 if(pid==ownPid)return true;
 #endif
 #if TEST
                 if(pid!=only)return true;
 #endif
-                var i=new Item{handle=h,window=true,pid=pid};
+                var i=new Item{handle=h,window=true,pid=pid,thread=thread};
                 if((GetWindowLongW(h,-20)&0x80)!=0||!i.Valid()||!GetWindowRect(h,out i.bounds)||i.Width<60||i.Height<40)return true;
                 var title=new StringBuilder(300);
                 if(GetWindowTextW(h,title,title.Capacity)<=0)return true;
@@ -267,17 +301,29 @@ internal static class CaptureHost {
         uint build=ProcessAudio.WindowsBuild();
         return build>=19045&&build<20348;
     }
-    static void Send(Socket socket,NetworkStream stream,Item item,int preset,bool requestedBorder,bool restoring,Func<bool> alive,
+    static bool Refused(int hr){
+        return hr==unchecked((int)0x80070005)||hr==unchecked((int)0x887A002B)||hr==unchecked((int)0x887A0028);
+    }
+    static bool Retryable(int hr,bool window){
+        // A repaint, display mode change or release of a previous duplicate
+        // can race the next capture. Never retry access or session refusals.
+        return hr==unchecked((int)0x80004005)||(!window&&(hr==unchecked((int)0x80070057)||
+            hr==unchecked((int)0x887A0026)||hr==unchecked((int)0x887A0022)));
+    }
+    static void Send(Socket socket,NetworkStream stream,Item item,int preset,bool requestedBorder,bool strict,bool restoring,Func<bool> alive,
                      Func<IntPtr,int,int,bool,bool> shared){
-        var settings=new Settings{preset=preset,border=requestedBorder};
+        bool win10=Compatibility();
+        var settings=new Settings{item=item,preset=preset,border=requestedBorder,strict=strict};
         lock(offers){
             if(live.Count>=2||live.ContainsKey(item.key)||item.expires<=clock.ElapsedMilliseconds||!offers.Remove(item.key))return;
+            if(win10&&!item.window)foreach(var older in live.Values)settings.Link(older);
             live[item.key]=settings;
         }
         try {
             byte[] buffer=null;
             bool first=true,border=true;
-            bool win10=Compatibility(),compat=false,switching=false;
+            bool compat=false,switching=false;
+            int failures=0;
 #if DESKTOP
             // The authenticated capture owns the texture regardless of how
             // its NV12 frames reach the publisher (shared memory or HTTP).
@@ -290,14 +336,14 @@ internal static class CaptureHost {
                     height=value/100; width=height*16/9; fps=value%100;
                     if(pixels==IntPtr.Zero){
                         if(w==-1){border=h!=0;settings.actual=h;}
-                        int owner;
-                        if(item.window?(GetWindowThreadProcessId(item.handle,out owner)==0||owner!=item.pid):!item.Valid())return 0;
-                        if(win10&&compat==settings.border){switching=true;return 0;}
+                        if(item.window?!item.SameWindow():!item.Valid())return 0;
+                        if(win10&&(compat==settings.border||compat&&settings.Paused)){switching=true;return 0;}
 #if DESKTOP
                         if(w==-2&&preview!=null)preview.CheckStatus();
 #endif
                         return settings.border?1:2;
                     }
+                    failures=0;
                     if(first){
                         if(!item.CanStart(restoring))return 0;
                         var headers=Encoding.ASCII.GetBytes("HTTP/1.1 200 OK\r\nX-Frame-Border: "+(border?"required":"off")+"\r\nContent-Type: application/octet-stream\r\nCache-Control: no-store\r\nCross-Origin-Resource-Policy: same-origin\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n");
@@ -326,12 +372,24 @@ internal static class CaptureHost {
             // backend. Keep the transport, sender, audio, and viewer session.
             do{
                 switching=false;
-                if(!item.CanStart(first&&restoring)||!alive()||socket.Poll(0,SelectMode.SelectRead))break;
+                if(!alive()||socket.Poll(0,SelectMode.SelectRead))break;
                 compat=win10&&!settings.border;
-                int result=Native.Value(item.handle,(item.window?1:0)+(compat?2:0),write);
+                if(compat&&!item.window){
+                    lock(offers)switching=!settings.Reserve();
+                    if(switching){Thread.Sleep(40);continue;}
+                }
+                int result;
+                try{
+                    if(!item.CanStart(first&&restoring||!item.window&&item.continuity!=null))break;
+                    result=Native.Value(item.handle,(item.window?1:0)+(compat?2:0),write);
+                }finally{
+                    if(compat&&!item.window)lock(offers)settings.duplicating=false;
+                }
                 if(result<0&&compat&&alive()){
-                    // The chosen app refused PrintWindow or DXGI is unavailable.
-                    // Retain the same source; show the Windows indicator instead.
+                    if(Refused(result))break;
+                    if(settings.border||settings.Paused){switching=true;continue;}
+                    if(Retryable(result,item.window)&&failures++<2){Thread.Sleep(75);switching=true;continue;}
+                    if(!settings.CanRestoreWgc(first,border))break;
                     settings.border=true;
                     switching=true;
                 }
@@ -340,7 +398,7 @@ internal static class CaptureHost {
 #if DESKTOP
             }
 #endif
-        }finally{lock(offers)live.Remove(item.key);}
+        }finally{lock(offers){settings.Unlink();live.Remove(item.key);}}
     }
     internal static byte[] Request(Socket socket,NetworkStream stream,string path,string key,Func<bool> alive){
         var old=SetThreadDpiAwarenessContext(new IntPtr(-4));
@@ -359,10 +417,11 @@ internal static class CaptureHost {
             int value=0;
             if(path=="video-border"){
                 if(key=="support")return Json(new {supported=Environment.Is64BitProcess&&ProcessAudio.WindowsBuild()>=19045,compatibility=Compatibility()});
-                if(fields.Length!=2||(fields[1]!="on"&&fields[1]!="off"))return null;
+                if(fields.Length!=2||(fields[1]!="on"&&fields[1]!="off"&&fields[1]!="strict"))return null;
                 Settings settings;
                 lock(offers)if(!live.TryGetValue(fields[0],out settings))return null;
                 bool show=fields[1]=="on";
+                settings.strict=fields[1]=="strict";
                 if(show!=settings.border){
                     settings.actual=-1;
                     settings.border=show;
@@ -371,7 +430,7 @@ internal static class CaptureHost {
                 return Json(new {actual=settings.actual});
             }
             if(path=="video-stream"||path=="video-quality"){
-                bool withBorder=path=="video-stream"&&(fields.Length==3||restoring)&&(fields[2]=="on"||fields[2]=="off");
+                bool withBorder=path=="video-stream"&&(fields.Length==3||restoring)&&(fields[2]=="on"||fields[2]=="off"||fields[2]=="strict");
                 if((!withBorder&&fields.Length!=2)||!int.TryParse(fields[1],out value)||
                    !(value==72030||value==72060||value==108030||value==108060||value==144030||value==144060))return null;
                 if(path=="video-quality"){
@@ -385,7 +444,7 @@ internal static class CaptureHost {
             Item item;
             lock(offers)if(!offers.TryGetValue(fields[0],out item)||item.expires<=clock.ElapsedMilliseconds)return null;
             if(path=="video-still")return Still(item);
-            if(path=="video-stream")Send(socket,stream,item,value,fields.Length<3||fields[2]=="on",restoring,alive,shared);
+            if(path=="video-stream")Send(socket,stream,item,value,fields.Length<3||fields[2]=="on",fields.Length>=3&&fields[2]=="strict",restoring,alive,shared);
             return null;
         }finally{if(old!=IntPtr.Zero)SetThreadDpiAwarenessContext(old);}
     }

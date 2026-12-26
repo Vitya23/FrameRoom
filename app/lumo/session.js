@@ -38,7 +38,7 @@ function update(){
  scheduled=true;
  queueMicrotask(()=>{
   scheduled=false;if(signal.aborted)return;
-  const s=api.snapshot(),key=JSON.stringify([s.me,s.online,s.people,s.voice.channels,s.offers,s.host,s.grant,s.count,s.phase,s.paused,s.watchingCount,s.alerts]);
+  const s=api.snapshot(),key=JSON.stringify([s.me,api.avatars.version,s.online,s.people,s.voice.channels,s.offers,s.host,s.grant,s.count,s.phase,s.paused,s.watchingCount,s.alerts]);
   if(key===fingerprint)return;
   fingerprint=key;
   updateContacts(s);chatOnline();
@@ -48,8 +48,11 @@ function update(){
 const layoutChanges=new MutationObserver(rows=>{
  if(rows.some(row=>Array.from(row.addedNodes).some(node=>node.nodeType===1)))applyStyles(root);
 });
+const canRestartLumo=()=>!dialog.open&&!recording&&!posting.size&&!S.call&&!voiceModel?.incoming&&
+ !Object.keys(S.pendingFile).length&&chatStore.canRestart();
 function destroy(){
  if(signal.aborted)return;
+ if(window.FrameLumoCanRestart===canRestartLumo)delete window.FrameLumoCanRestart;
  abortController.abort();layoutChanges.disconnect();
  clearInterval(clockTimer);clearTimeout(hintTimer);clearTimeout(toastTimer);
  if(dialog.open)dialog.close();
@@ -73,5 +76,7 @@ try{
  api.voice()?.surface(voiceUpdate);
  render({bottom:true});
  document.fonts.ready.then(()=>{const h=$('.history');if(h&&!signal.aborted)h.scrollTop=h.scrollHeight});
- return {update,receive:receiveChat,destroy,requests,friends:()=>navigate('friends')};
+ window.FrameLumoCanRestart=canRestartLumo;
+ return {update,receive:(id,b)=>b?.op==='channelPresence'?receivePresence(id,b):receiveChat(id,b),
+  destroy,requests,friends:()=>navigate('friends')};
 }catch(error){destroy();throw error;}

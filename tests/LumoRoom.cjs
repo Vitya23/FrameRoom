@@ -208,9 +208,39 @@ const run=async()=>{
   }
   step='show in a call';await chat(b,'Alpha');await action(a,'video',null,'.topbar ');await modal(a,'startVideo');
   await modal(b,'accept');await checkMedia(b,'video');
+  const qualityDialog=async live=>{
+   const gear=()=>live?action(a,'streamSettings',null,'.player-controls '):modal(a,'streamSettings');
+   const form=a.locator('#frameLumo #dialog[open].fr-quality-sheet');
+   const field=name=>form.locator('#frVideo-'+name);
+   await gear();await form.waitFor();
+   assert.equal(await field('height').inputValue(),'1080');
+   assert.equal(await field('fps').inputValue(),'60');
+   assert.equal(await field('videoRate').inputValue(),'profile');
+   assert.match(await form.locator('#frVideoSummary').textContent(),/14 Мбит\/с/);
+   assert(await field('auto').isChecked());
+   assert(await field('videoRate').isDisabled());
+   if(live)assert(await field('videoCodec').isDisabled());
+   await field('auto').click();
+   await field('videoRate').selectOption('6800');
+   assert.equal(await field('videoRate').inputValue(),'6800');
+   assert.match(await form.locator('#frVideoSummary').textContent(),/6,8 Мбит\/с/);
+   await shot(a,live?'quality-live':'quality-preview');
+   // Cancel the manual draft. Reopen and submit the unchanged preset so
+   // subsequent media tests still run with the original encoder settings.
+   await modal(a,'close');await form.waitFor({state:'hidden'});
+   await gear();await form.waitFor();
+   assert(await field('auto').isChecked());
+   assert.equal(await field('videoRate').inputValue(),'profile');
+   await modal(a,'applyVideo');await form.waitFor({state:'hidden'});
+   if(!live){
+    await visible(a,'.fr-preview');
+    assert.equal(await a.locator('#frameLumo #shareQuality').inputValue(),'balanced');
+   }
+  };
   const source=async i=>{
    if(i!==1)await modal(a,'sourceTab',String(i));
    await shot(a,'choose'+i);await modal(a,'systemSource');await visible(a,'.fr-preview');await shot(a,'source'+i);
+   if(i===2){step='quality before sharing';await qualityDialog(false);step='show in a call';}
    await modal(a,'start');await visible(a,'.fr-player');
   };
   await action(a,'share',null,'.dock ');
@@ -222,6 +252,14 @@ const run=async()=>{
   const playing=async page=>page.waitForFunction(()=>{let v=fixture.film();return v&&v.currentTime>.4&&v.readyState>=2&&v.videoWidth>0});
   await playing(b);await action(a,'toggleChat',null,'.dock ');await visible(a,'.rail-chat');
   await shot(a,'cowatch');await shot(b,'viewer');
+  step='quality in a call';
+  await action(a,'quality',null,'.player-controls ');await visible(a,'#popup [data-do=setquality][data-val=balanced]');
+  await shot(a,'quality-quick');await a.keyboard.press('Escape');
+  await qualityDialog(true);
+  await b.locator('#frameLumo .fr-player').hover();
+  await action(b,'streamSettings',null,'.player-controls ');await visible(b,'#popup [data-do=shareStats]');
+  assert.equal(await b.locator('#frameLumo #popup [data-do=setquality], #frameLumo #dialog[open].fr-quality-sheet').count(),0);
+  await b.keyboard.press('Escape');await visible(a,'.dock');await playing(b);
   step='call guest without screen access';
   await action(a,'voiceInvite');await modal(a,'voicePick');await modal(a,'addToVoice');await modal(c,'accept');
   await connected(c,2);await checkMedia(c,'video');
@@ -245,7 +283,7 @@ const run=async()=>{
   await action(a,'stop',null,'.player-controls ');await modal(a,'endshare');
   await a.waitForFunction(()=>fixture.displays.every(t=>t.readyState==='ended'));
   await visible(b,'#compose');
-  step='show without call';await action(a,'attach');await action(a,'share',null,'#popup ');await source(1);
+  step='show without call';await action(a,'more');await action(a,'share',null,'#popup ');await source(1);
   await visible(b,'[data-do=watchShare]');await action(a,'stop',null,'.player-controls ');await modal(a,'endshare');
   await a.waitForFunction(()=>fixture.displays.every(t=>t.readyState==='ended'));
   step='stop screen and keep call';

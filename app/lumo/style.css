@@ -294,6 +294,11 @@ select{background:var(--ctrl);border:1px solid var(--outline);min-height:36px;bo
 .audio-prefs input[type=range]{width:calc(100% - 8px);background:linear-gradient(to right,var(--accent) var(--fraction),var(--soft) var(--fraction))}
 .audio-prefs output{color:var(--accent)}
 .audio-prefs .volume-line{display:flex;align-items:center;justify-content:space-between;font-size:13px}
+.audio-prefs .mic-volume input{display:block;margin:13px 4px 9px}
+.audio-prefs .mic-scale{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;color:var(--muted);font-size:12px}
+.audio-prefs .mic-scale span:last-child{text-align:right}
+.audio-prefs .mic-scale button{padding:3px 11px;border-radius:9px;background:var(--accent-bg);color:var(--accent);font-weight:650}
+.audio-prefs .mic-scale button:hover{background:var(--hover)}
 .audio-prefs small{overflow-wrap:anywhere}
 @media(max-width:460px){
  .audio-prefs .camera-device{grid-template-columns:minmax(0,1fr);gap:5px}

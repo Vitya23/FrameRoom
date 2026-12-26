@@ -23,7 +23,8 @@ function room(key,mini=false){
  S.room=key;S.view='room';S.info=false;S.focus=false;S.drawer=false;S.paused=false;S.pip=false;S.miniCall=mini;
  if(!same||S.miniCall||surfaceCall())stopAudio();if(!same)S.chat=innerWidth>=950;
  const r=here();
- if(r.g!=null){S.expanded.add(r.g);S.lastChannel=key}
+ if(r.guest){S.chat=false;S.callChat=false;}
+ else if(r.g!=null){S.expanded.add(r.g);S.lastChannel=key}
  else{S.activeThread=key;if(!recent.includes(key))promote(key);if(S.folder==='new'||S.folder==='group'&&r.kind!=='group'||S.folder==='direct'&&r.kind!=='direct')S.folder='all'}
  render({top:true,reveal:true,bottom:true});
 }
@@ -72,12 +73,10 @@ function threadSidebar(){
 function channelSidebar(){
  return `<div class="side-head"><button ${act('navigate','channels')}><h1>Каналы</h1></button>${ib('newgroup','Plus','Создать группу','','new-button',21)}</div>${finder()}
  <div class="side-scroll scroll channels-tree"><button class="jump overview ${S.view==='channels'?'active':''}" ${act('navigate','channels')}>${icon('Radio',20)} Обзор каналов</button>
- ${groups.map(g=>{
+ ${friendsDirectory(true)}${groups.map(g=>{
   const open=S.expanded.has(g.id);
   return `<section class="group-block"><button class="group-title" ${act('expand',g.id)} aria-expanded="${open}">${groupMark(g.id,33)}<b class="truncate">${esc(g.name)}</b><span class="grow"></span>${icon(open?'ChevronDown':'ChevronRight',17)}</button>
-  ${open?`<div class="group-indent">${g.channels.map(k=>{
-   const r=rooms[k];return `<button class="jump channel ${roomOpen()&&S.room===k?'active':''}" ${act('room',k)}>${icon(roomIcon(r),18)}<span class="truncate">${esc(r.name)}</span><span class="grow"></span>${stream(k)?'<i class="hot"></i>':listeners(k).length?levels():''}</button>`
-  }).join('')}${canManageGroup(g.id)?`<button class="jump add-channel" ${act('newchannel',g.id)}>${icon('Plus',17)}Новый канал</button>`:''}
+  ${open?`<div class="group-indent">${g.channels.map(k=>channelRow(k,true)).join('')}${canManageGroup(g.id)?`<button class="jump add-channel" ${act('newchannel',g.id)}>${icon('Plus',17)}Новый канал</button>`:''}
   </div>`:''}</section>`
  }).join('')}</div>`
 }

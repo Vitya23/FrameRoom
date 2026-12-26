@@ -40,7 +40,7 @@ async function run(){
    const metrics=await modal.evaluate(d=>{
     const content=d.querySelector('.sheet-content'),grid=d.querySelector('.audio-prefs');
     const {left,right}=grid.getBoundingClientRect();
-    const nodes=[...grid.querySelectorAll('select,.toggle,#voiceThreshold,#voiceLevel,small:not([hidden])')];
+    const nodes=[...grid.querySelectorAll('select,.toggle,#voiceThreshold,#voiceLevel,#voiceMicVolume,#voiceMicLevel,#voiceMicReset,small:not([hidden])')];
     const outside=nodes.filter(n=>{
      const r=n.getBoundingClientRect();
      return r.left<left-1||r.right>right+1||r.width<1||r.height<1;
@@ -48,12 +48,16 @@ async function run(){
     return {width:content.clientWidth,scroll:content.scrollWidth,outside,count:nodes.length};
    });
    console.log(name,metrics);
-   assert.ok(metrics.count>=9);assert.deepEqual(metrics.outside,[]);
+   assert.ok(metrics.count>=12);assert.deepEqual(metrics.outside,[]);
    assert.ok(metrics.scroll<=metrics.width+1);
   };
   for(const name of ['night','day']){
    if(await p.locator('#frameLumo').getAttribute('data-theme')!==name)await action('theme');
    await open();await layout(name,1440,900);
+   assert.equal(await modal.locator('#voiceMicLevel').textContent(),'100%');
+   await modal.locator('#voiceMicVolume').press('End');
+   assert.equal(await modal.locator('#voiceMicLevel').textContent(),'200%');
+   assert.equal(await modal.locator('#voiceLevel').textContent(),'Авто');
    await modal.locator('#voiceIn').selectOption('in');await modal.locator('#voiceOut').selectOption('out');
    for(const w of [780,460,360])await layout(name+'-'+w,w,w===780?802:600);
    for(const k of keys){
@@ -66,16 +70,19 @@ async function run(){
     await p.keyboard.press('Escape');await modal.waitFor({state:'hidden'});assert.equal(await saved(),null);
    }else{
     await action('voiceSave');await modal.waitFor({state:'hidden'});
-    assert.deepEqual(await saved(),{input:'in',output:'out',noise:false,echo:false,agc:false,ptt:true,threshold:100});
+    assert.deepEqual(await saved(),{input:'in',output:'out',noise:false,echo:false,agc:false,ptt:true,threshold:100,micVolume:200});
     await open();
     for(const k of keys)await verify(k,k==='ptt');
     assert.equal(await modal.locator('#voiceOut').inputValue(),'out');
     assert.equal(await modal.locator('#voiceIn').inputValue(),'in');
+    assert.equal(await modal.locator('#voiceMicVolume').inputValue(),'200');
+    await modal.locator('#voiceMicReset').click();
+    assert.equal(await modal.locator('#voiceMicVolume').inputValue(),'100');
     assert.equal(await modal.locator('#voiceLevel').textContent(),'100%');
    }
   }
   assert.equal(await p.evaluate(()=>fixture.noise.length),0);
-  console.log('Voice settings OK: long devices, four switches, threshold, cancel, save and reopen without capture');
+  console.log('Voice settings OK: long devices, four switches, mic volume, threshold, cancel, save and reopen without capture');
   // Reset to the system default and verify an error + retry through the
   // in-call dialog. ClientHarness supplies artificial Web Audio tracks.
   for(const k of keys)await row(k).click();
@@ -110,6 +117,16 @@ async function run(){
     for(const k of Object.keys(filters))filters[k]=values[k].exact??values[k];
    };
   });
+  await action('voiceSettings');
+  await modal.locator('#voiceMicVolume').press('Home');
+  assert.equal(await modal.locator('#voiceMicLevel').textContent(),'0%');
+  await action('voiceSave');await modal.waitFor({state:'hidden'});
+  await p.waitForFunction(()=>!fixture.sender.enabled);
+  assert.equal((await saved()).micVolume,0);
+  await action('voiceSettings');
+  await modal.locator('#voiceMicReset').click();await action('voiceSave');await modal.waitFor({state:'hidden'});
+  await p.waitForFunction(()=>fixture.sender.enabled&&fixture.callPC().getSenders().some(s=>s.track===fixture.sender));
+  assert.equal((await saved()).micVolume,100);
   await action('voiceSettings');
   for(const k of ['noise','echo'])await row(k).click();
   await action('voiceSave');

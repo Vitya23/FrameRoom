@@ -13,3 +13,5 @@
 .sent-file{max-width:100%;overflow:hidden}
 .body-text,.transcript{overflow-wrap:anywhere;white-space:pre-wrap}
 .record-length{font-variant-numeric:tabular-nums}
+.popup-row[data-do=pasteShot] kbd{margin-left:auto;color:var(--muted);font:inherit;font-size:12px}
+.composer .reply-preview img{border-radius:5px;object-fit:contain;background:var(--ctrl);flex:none}

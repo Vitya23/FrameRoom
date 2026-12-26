@@ -80,7 +80,7 @@
   // Screens in a call go directly to participants. A previous cinema
   // distribution preference must never turn a caller into a relay.
   const distribute=()=>!social?.inCall?.()&&FrameRelaySettings.casting();
-  const canFixGame=()=>$('target').value!=='link'&&!distribute()&&FrameRelay.supported()&&!!window.FrameRelayRtp?.supported();
+  const canFixGame=()=>(shareReview||$('target').value!=='link')&&!distribute()&&FrameRelay.supported()&&!!window.FrameRelayRtp?.supported();
   const fixedGame=(q=settings())=>q.videoMode==='games'&&q.fixedGame&&(node?node.directOnly:canFixGame());
   const adaptiveDirect=(q=settings())=>!!FrameQuality.presets[q.videoMode]&&(node?node.directOnly:canFixGame());
   let offerGames=false;
@@ -712,7 +712,8 @@
       if(fresh&&fresh!==source&&fresh!==pending) stopTracks(fresh);
       if(id!==epoch||request!==shareRequest) return;
       if(fresh===source||fresh===pending) {stop('Не удалось подготовить источник. Повторите выбор.');return;}
-      if(item)notice('Не удалось получить кадры. Обновите список или нажмите «Через браузер».');
+      if(item&&err.message==='noBorder')notice('Не удалось открыть источник без рамки. Включите жёлтую рамку и выберите источник ещё раз.');
+      else if(item)notice('Не удалось получить кадры. Обновите список или повторите выбор через системное окно.');
       else if(err.message==='surfaceMismatch')notice('Выберите «'+kinds[requested][1]+'» в окне браузера. Другой источник не передаётся.');
       else if(!['AbortError','NotAllowedError'].includes(err.name)) notice('Не удалось открыть источник. Проверьте, что окно доступно, и повторите выбор.');
       else if(!source) notice('Выбор отменён или захват запрещён. Можно выбрать источник ещё раз.');
@@ -922,7 +923,7 @@
     const on=(name,fn)=>sdk.addEventListener(name,e=>{if(valid()) fn(e.detail);});
     if(encoded){
       on('relayError',()=>stop('Не удалось закодировать видео. Попробуйте меньшую частоту кадров или обычный показ.'));
-      on('routesChanged',()=>{drawLiveQuality();listStats();});
+      on('routesChanged',()=>{drawLiveQuality();listStats();projection?.changed();});
     }
     on('peerConnected',d=>{
       const first=!peers.has(d.uuid);
@@ -1735,27 +1736,90 @@
   // owns tracks, the privacy gate, the audio graph and the publisher. The
   // messenger never receives a MediaStream or a desktop capture capability.
   function shareState(){
-    const cur=current(),q=settings(),p=prefs(q);
+    const cur=current(),q=settings(),p=node?.currentQuality??prefs(q);
     return {desktop,stage,kind:kind(cur),active:active(),pending:!!pending,busy:busy(),
       paused:stage==='paused',held:held(),hidden:hiddenPreview,ready:pictureOK,
       sound:soundEnabled(),hasSound:hasSound(cur),browser:cur&&mixer.browserChoice(vt(cur),!!pending),
-      quality:q.videoMode,height:p.height,fps:p.fps,since:liveSince,viewers:peers.size,
+      quality:q.videoMode,height:p.height,fps:p.fps,rate:node?.distributed?p.kbits:0,since:liveSince,viewers:peers.size,
       error:$('alert').hidden?'':$('alert').textContent};
   }
-  async function shareQuality(name){
-    if(!Object.hasOwn(videoModes,name)||name===videoMode()||name==='manual')return;
-    if(busy()||pending)throw Error('Дождитесь завершения выбора источника.');
-    const q={...settings(),videoMode:name};
+  // Read-only planning for the Lumo editor. Use the same budget, supported
+  // rates and encoder validation as the classic panel, without writing its DOM.
+  function shareQualityInfo(value=settings()){
+    const before=settings(),manual=typeof value!=='string',q={...before};
+    const relay=node?!!node.distributed&&!node.directOnly:distribute();
+    const supported=FrameRelay.supported(),rtp=supported&&!!window.FrameRelayRtp?.supported();
+    const accept=(id,v)=>Array.from($(id).options).some(o=>o.value===v);
+    if(!manual){
+      if(!Object.hasOwn(videoModes,value)||value==='manual')throw Error('Выберите профиль качества.');
+      q.videoMode=value;
+      if(value==='games'&&node)q.fixedGame=!!node.directOnly;
+    }else{
+      if(!value||!Object.hasOwn(videoModes,value.videoMode)||!accept('videoBudget',value.videoBudget))
+        throw Error('Проверьте режим и общую скорость отдачи.');
+      q.videoMode=value.videoMode;
+      if(!relay)q.videoBudget=value.videoBudget;
+      if(value.videoMode==='manual'){
+        if(![720,1080,1440].includes(value.height)||![30,60].includes(value.fps)||
+           !accept('videoRate',value.videoRate)||!accept('videoCodec',value.videoCodec))throw Error('Проверьте параметры видео.');
+        q.height=value.height;q.fps=value.fps;
+        q.auto=!relay&&!node?.directOnly&&!!value.auto;
+        q.steady=node?!!node.distributed:relay||supported&&!q.auto&&!!value.steady;
+        q.videoRate=relay&&node?String(node.profile.kbits):value.videoRate;
+        q.priority60=!!value.priority60&&q.steady&&q.fps===60;
+        q.previousQuality=null;
+        if(!node){
+          q.fast=!!value.fast;
+          q.videoCodec=q.steady?value.videoCodec:'auto';
+        }
+      }
+    }
+    const p=prefs(q),target=captureProfile(q);
+    const encoded=node?!!node.distributed:relay||adaptiveDirect(q)||fixedGame(q)||q.videoMode==='manual'&&!q.auto&&q.steady;
+    const total=relay?(node?.limit??FrameRelaySettings.hostLimit()):budget(p.kbits,q)/1e6;
+    let problem='';
+    if(node&&active()&&qualityChanged(q)&&!applying)problem=livePlan(draftSettings(q)).problem;
+    else if(!node&&encoded){
+      const need=FrameRelayPlan.required(p.kbits/1000);
+      if(!supported)problem='Кодирование WebCodecs недоступно. Выберите обычный режим WebRTC.';
+      else if(total<need)problem='Для одного зрителя нужно от '+mbps(Math.ceil(need*100)*10000)+'. Увеличьте отдачу или уменьшите битрейт.';
+    }
+    const rate=encoded?p.kbits:profile(0,activeCount(),q).maxBitrate/1000;
+    return {q,problem,encoded,relay,supported,rtp,live:active(),total,rate,
+      codec:node?.lastMeta?.codec?FrameRelayCodec.label(node.lastMeta.codec):'',
+      height:target.height,fps:target.fps,goal:p.kbits,actualHeight:p.height,
+      automatic:!!p.adaptiveQuality||!encoded&&adaptive(q),fast:p.fast,priority:p.priority60,
+      recommended:profileRate(target.height,target.fps)};
+  }
+  async function shareQuality(value){
+    if(busy()||pending||node&&!active())throw Error('Дождитесь завершения выбора источника.');
+    if(!active()&&!shareReview)throw Error('Откройте выбор источника.');
+    const plan=shareQualityInfo(value);
+    if(plan.problem)throw Error(plan.problem);
+    const before=settings(),q=plan.q;
+    if(JSON.stringify(q)===JSON.stringify(before))return plan;
     if(active()){
-      const plan=livePlan(q);
-      if(plan.problem)throw Error(plan.problem);
+      const sdk=node,ticket=epoch;
       restoreQuality(q);
       try{await applyLiveQuality();}
       finally{if(liveSettings)restoreQuality(liveSettings);}
-      if(qualityError||videoMode()!==name)throw Error(qualityError||'Не удалось изменить качество.');
+      if(sdk!==node||ticket!==epoch||!active())throw Error('Показ уже завершён.');
+      if(qualityError||qualityChanged(q))throw Error(qualityError||'Не удалось изменить качество.');
     }else{
-      restoreQuality(q);await tune();
+      const id=epoch,old=captureProfile(before),next=captureProfile(q);
+      if(source&&(old.height!==next.height||old.fps!==next.fps)){
+        editing=true;render();
+        try{await tuneCapture(q);}
+        catch{
+          if(id===epoch&&source)try{await tuneCapture(before);}catch{}
+          throw Error('Источник не принял параметры. Проверьте разрешение и частоту кадров.');
+        }finally{if(id===epoch){editing=false;render();}}
+      }
+      if(id!==epoch||!shareReview)throw Error('Выбор источника закрыт.');
+      if(source)hintTracks(q);
+      restoreQuality(q);save();render();
     }
+    return shareQualityInfo();
   }
   async function resetSelection(){
     if(!shareReview||busy())return;
@@ -1854,7 +1918,7 @@
       if(ticket!==shareRequest||!active())return false;
       shareReview=false;shield(false);render();return true;
     },
-    quality:shareQuality,
+    quality:shareQuality,qualityInfo:shareQualityInfo,
     stop:()=>stop(),pause,
     reveal(){if(active()&&!pending){hiddenPreview=!hiddenPreview;render();}},
     sound:toggleSound
@@ -1945,8 +2009,10 @@
       return false;
     }
   }
+  const restartSafe=()=>window.FrameLumoCanRestart?.()!==false;
   if(hasHost)window.setupUpdates({
-    idle:updateIdle,snapshot:updateSnapshot,interrupt:interruptUpdate,restore:restoreUpdate,
+    idle:()=>updateIdle()&&restartSafe(),inCall:()=>social.talking(),
+    snapshot:()=>restartSafe()?updateSnapshot():null,interrupt:interruptUpdate,restore:restoreUpdate,
     notify:social.notifyUpdate,flash:social.flash
   });
   hotkeys();

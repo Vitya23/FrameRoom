@@ -48,10 +48,10 @@ function membershipControls(r,ids){
 }
 function roomIcon(r){return formats[r.kind]?.[0]||'MessagesSquare'}
 function roomType(r){return formats[r.kind]?.[1]||'Чат'}
-function isPrivate(){return here()?.g==null}
+function isPrivate(){return here()?.g==null&&!here()?.guest}
 
 function channelTypes(){
- return `<div class="type-list">${Object.entries(formats).map(([key,[ic,label,sub]])=>`<button class="type-row ${key===channelKind?'chosen':''}" ${act('kind',key)} aria-pressed="${key===channelKind}">${icon(ic,21)}<span class="friend-info"><b>${label}</b><small>${sub}</small></span>${icon('Check',18)}</button>`).join('')}</div>`
+ return `<div class="type-list">${Object.entries(formats).map(([key,[ic,label,sub]])=>`<button class="type-row ${key===channelKind?'chosen':''}" ${act('kind',key)} aria-pressed="${key===channelKind}">${icon(ic,21)}<span class="friend-info"><b>${label}</b><small>${sub}</small></span>${icon('Check',18)}</button>`).join('')}${channelKind==='voice'?accessChoice():''}</div>`
 }
 function startConversation(){
  if(!friends.length){toast('Добавьте друга для переписки.');return;}

@@ -44,7 +44,7 @@ function selectionCount(){
 }
 function editName(key,g=0){
  if(key==='newchannel'&&!canManageGroup(g))return toast('Каналы создаёт владелец группы.');
- dialogGroup=g;channelKind='text';
+ dialogGroup=g;channelKind='text';channelPublic=false;
  const group=key==='newgroup',friend=key==='addfriend';
  const txt=group?'Название группы':friend?'Код друга':'Название канала',title=group?'Создать группу':friend?'Добавить друга':'Создать канал';
  const desc=group?'В новой группе появится текстовый канал «Общий».':friend?'Попросите друга открыть свой профиль в FrameRoom и скопировать код.':'Группа «'+groupName(g)+'»';
@@ -76,23 +76,23 @@ function create(){
  if(!canManageGroup(g))return;
  groups[g].channels.push(k);
  rooms[k]={name:key==='newgroup'?'Общий':v,g,kind:key==='newgroup'?'text':channelKind,people:[],voice:[],messages:[]};
+ if(rooms[k].kind==='voice')rooms[k].friendsOpen=channelPublic;
  if(!syncGroup(g)){groups[g].channels.pop();delete rooms[k];if(key==='newgroup')groups.pop();return;}
  dismiss();room(k);toast(key==='newgroup'?'Группа создана':'Канал создан');
 }
-let editFace=3;
 function editIdentity(){
- const p=people[SELF],existing=!!p.uid;editFace=p.face;
+ const p=people[SELF],existing=!!p.uid;
  present('identity',existing?'Изменить профиль':'Создать профиль',
- `<div class="faces">${Array.from({length:16},(_,n)=>`<button ${act('avatar',n)} aria-pressed="${editFace===n}" aria-label="Аватар ${n+1}"><img alt="" src="${ASSETS['face-'+n]}"></button>`).join('')}</div>
+ `${avatarEditor(p)}
  <label class="inputwrap">Ваше имя<span class="field">${icon('UserRound',18)}<input id="nickname" maxlength="24" autofocus value="${existing?esc(p.name):''}" placeholder="Имя в FrameRoom"></span></label>
  <p class="hint">Профиль и история хранятся на этом компьютере. При прямом соединении собеседники могут видеть ваш IP-адрес.</p>`,
  actions('saveIdentity',existing?'Сохранить':'Создать профиль',!existing),'form-sheet')
 }
 async function saveIdentity(){
- const n=$('#nickname')?.value.trim();if(!n)return;
- if(people[SELF].uid){if(api.rename(n,editFace))dismiss();return;}
+ const n=$('#nickname')?.value.trim();if(!n||readingPhoto||$('#submit').disabled)return;
+ if(people[SELF].uid){if(api.rename(n,editFace,editPhoto))dismiss();return;}
  $('#submit').disabled=true;
- await api.create(n,editFace);
+ await api.create(n,editFace,editPhoto);
  if(!signal.aborted){$('#submit').disabled=false;toast('Не удалось создать профиль. Проверьте хранилище.');}
 }
 async function copyCode(){

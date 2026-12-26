@@ -182,20 +182,46 @@ window.createFrameVoice=function(api){
       if(e.code==='Space'||!e.ctrlKey)audio.hold(false);
     },{capture:true,signal:abort.signal});
   }
-  const visible=id=>owner()&&call.open&&(!call.audience||call.audience.has(id));
+  const visible=id=>owner()&&call.open&&(!call.audience||call.friendsOpen||call.audience.has(id));
+  // A directory entry is for display only. No pair keys, profiles of
+  // unanswered invitees or group address go to friends outside the group.
+  function directory(group){
+    return [self,...joined().map(p=>p.id)].map(id=>{
+      const f=id===self?api.self():profile(id);
+      return {name:title(f.name)||'Участник',face:f.face,
+        id:group&&(id===self||call.audience.has(id))?id:undefined};
+    });
+  }
   function advertise(id){
-    if(visible(id))send(id,'channel',{roomKey:call.roomKey,title:call.title,count:joined().length+1});
+    if(!visible(id))return;
+    const group=call.audience?.has(id);
+    send(id,'channel',{roomKey:group?call.roomKey:'',title:call.title,count:joined().length+1,
+      access:call.audience?(call.friendsOpen?'friends':'group'):undefined,
+      occupants:call.audience?directory(group):undefined});
   }
   function announce(){
     if(owner()&&call.open)for(const f of api.friends())if(f.online)advertise(f.id);
   }
-  function audience(key,ids){
-    if(!owner()||!call.audience||call.roomKey!==key||!Array.isArray(ids))return;
+  function audience(key,ids,friendsOpen=false){
+    if(!owner()||!call.channel||!key||call.roomKey!==key||!Array.isArray(ids))return;
     const next=new Set(ids.filter(eligible));
-    for(const id of call.audience)if(!next.has(id)&&friend(id))send(id,'offline');
-    const old=call.audience;
-    call.audience=next;
-    for(const id of next)if(!old.has(id)&&friend(id))advertise(id);
+    const old=call.audience,wasPublic=call.friendsOpen;
+    // A successor may keep the group reachable, never advertise to a
+    // different circle of friends when the original speaker leaves.
+    call.audience=next;call.open=true;call.friendsOpen=!call.inherited&&friendsOpen===true;
+    for(const f of api.friends())if(f.online){
+      const was=wasPublic||old?.has(f.id);
+      if(visible(f.id)){
+        if(!was||wasPublic!==call.friendsOpen||old?.has(f.id)!==next.has(f.id))advertise(f.id);
+      }else if(was)send(f.id,'offline');
+    }
+    for(const p of call.peers.values())if(!p.joined&&!admissionAllowed(p))fail(p,'');
+  }
+  // Invitations have their own sponsor and nonce. Directory joins must
+  // still be eligible after the asynchronous membership check returns.
+  function admissionAllowed(p){
+    if(p.groupJoin)return !!call.audience?.has(p.id);
+    return !p.directoryJoin||friend(p.id)&&visible(p.id);
   }
   function start(host,sid,label,channel=false,room=null){
     error='';
@@ -258,7 +284,7 @@ window.createFrameVoice=function(api){
     // All members have the same authenticated roster. A deterministic
     // successor also covers a coordinator closing the app without notice.
     call.host=[self,...others.map(o=>o.id)].sort()[0];
-    call.open=false;call.reserved=0;call.syncing=!owner();
+    call.open=false;call.inherited=true;call.friendsOpen=false;call.reserved=0;call.syncing=!owner();
     if(owner()){
       call.startedAt||=Date.now();
       for(const o of others){
@@ -345,6 +371,7 @@ window.createFrameVoice=function(api){
     refresh();
   }
   function admit(p){
+    if(!admissionAllowed(p))return fail(p,'');
     const ids=joined().map(o=>o.id);
     if(ids.join()!==p.others.join())return check(p);
     if(p.sponsor&&!member(call.sid,p.sponsor))return fail(p,'');
@@ -477,12 +504,11 @@ window.createFrameVoice=function(api){
     }else if(!send(id,'accept',{nonce}))return finish(failed);
     api.draw();ui.open();return true;
   }
-  // Lumo channels are visible only to friends who belong to that group.
-  // The address is a navigation hint, never a membership credential.
-  function channel(key,label,ids){
+  // Closed by default. Only the starter's friends can use public entry.
+  function channel(key,label,ids,friendsOpen=false){
     if(!surface||call||incoming||!api.allowed()||!roomKey(key)||!Array.isArray(ids))return false;
     start(self,token(),title(label),true,{id:key,open:true});
-    call.roomKey=key;call.audience=new Set(ids.filter(eligible));
+    call.roomKey=key;call.audience=new Set(ids.filter(eligible));call.friendsOpen=friendsOpen===true;
     announce();api.draw();ui.open();return true;
   }
   function room(r){
@@ -490,13 +516,28 @@ window.createFrameVoice=function(api){
     if(!r?.voice||!api.allowed()||incoming)return;
     start(self,token(),r.name,true,r);announce();api.draw();ui.open();
   }
-  function join(id){
+  function join(id,sid){
     if(call)return ui.open();
     const a=channels.get(id);
-    if(!a||!friend(id)||incoming||!api.allowed())return;
+    if(!a||sid&&sid!==a.sid||!friend(id)||incoming||!api.allowed())return;
     start(id,a.sid,a.title,true);call.roomKey=a.roomKey;add(id,'connecting');
     if(!send(id,'join'))return finish(failed);
     api.draw();ui.open();return true;
+  }
+  // The group owner can tell two non-friends about a live channel. The
+  // authenticated endpoint still checks its own current membership list.
+  function joinGroup(id,sid,address,label){
+    if(!surface||call||incoming||!api.allowed()||!eligible(id)||!valid(sid)||!roomKey(address))return false;
+    start(id,sid,title(label),true);call.roomKey=address;
+    const p=add(id,'connecting');p.ticket=token();p.groupJoin=true;
+    requestGroup(p);api.draw();ui.open();return true;
+  }
+  function requestGroup(p){
+    if(!current(p)||p.checked||p.joined)return;
+    clearTimeout(p.retry);
+    if(linked(p.id))send(p.id,'joinGroup',{roomKey:call.roomKey});
+    else api.dial(p.id);
+    p.retry=setTimeout(()=>requestGroup(p),3500);
   }
 
   // The two ends agree on the offerer by profile ID. Wait for a mutual
@@ -576,6 +617,7 @@ window.createFrameVoice=function(api){
       if(!member(call.sid,p.id))throw Error('Participant left');
       p.verificationCode=code;p.secure=true;
       clearTimeout(p.timer);p.established=true;p.phase='active';
+      if(owner()&&call.audience)announce();
       if(!call.startedAt)call.startedAt=Date.now();
       // Do not attach either device during SDP/ICE or wait for a UI tick.
       // Read the current tracks so a mute during negotiation takes effect.
@@ -697,11 +739,20 @@ window.createFrameVoice=function(api){
     if(closed||!linked(id)||!valid(m?.sid))return;
     const known=friend(id);
     const pending=call?.sid===m.sid&&call.peers.get(id);
+    if(m.type==='joinGroup'){
+      if(call?.sid!==m.sid||!owner()||!call.open||!call.audience?.has(id)||!valid(m.key)||
+         m.roomKey!==call.roomKey||pending&&pending.phase!=='invited')return;
+      if(!pending&&!freeSeats())return api.send(id,{type:'end',sid:call.sid,key:m.key,reason:'full'});
+      const p=pending||add(id,'connecting');
+      if(p.sponsor)send(p.sponsor,'cancelled',{target:id,nonce:p.invitation,joining:true});
+      p.sponsor=null;p.ticket=m.key;p.groupJoin=true;
+      check(p);notifySeats();api.draw();return;
+    }
     // A friend of the creator may have clicked an open channel at the same
     // time as a participant invited them. Reuse that seat for their join.
     if(m.type==='join'&&known&&visible(id)&&pending?.phase==='invited'){
       if(pending.sponsor)send(pending.sponsor,'cancelled',{target:id,nonce:pending.invitation,joining:true});
-      pending.ticket=null;pending.sponsor=null;
+      pending.ticket=null;pending.sponsor=null;pending.directoryJoin=true;
       check(pending);notifySeats();return;
     }
     if(pending?.ticket){
@@ -714,7 +765,11 @@ window.createFrameVoice=function(api){
     }
     if(m.type==='channel'){
       if(!title(m.title)||!Number.isInteger(m.count)||m.count<1||m.count>limit+1)return;
-      channels.set(id,{sid:m.sid,title:title(m.title),roomKey:roomKey(m.roomKey),count:m.count});api.draw();return;
+      const access=['friends','group'].includes(m.access)?m.access:'';
+      const occupants=access&&Array.isArray(m.occupants)&&m.occupants.length===m.count?
+        m.occupants.map(p=>({id:valid(p?.id)?p.id:'',name:title(p?.name)||'Участник',
+          face:Number.isInteger(p?.face)&&p.face>=0&&p.face<16?p.face:3})):undefined;
+      channels.set(id,{sid:m.sid,title:title(m.title),roomKey:roomKey(m.roomKey),count:m.count,access,occupants});api.draw();return;
     }
     if(m.type==='offline'){
       if(channels.get(id)?.sid===m.sid){channels.delete(id);api.draw();}
@@ -746,8 +801,9 @@ window.createFrameVoice=function(api){
       }
       if(p&&(m.type==='reserve'||m.type==='release'))return reservation(p,m);
       if(m.type==='join'&&known&&visible(id)&&!p){
-        if(call.peers.size>=limit)return send(id,'end',{reason:'full'});
-        check(add(id,'connecting'));notifySeats();api.draw();return;
+        if(!freeSeats())return send(id,'end',{reason:'full'});
+        const guest=add(id,'connecting');guest.directoryJoin=true;
+        check(guest);notifySeats();api.draw();return;
       }
       if(!p)return;
       if(m.type==='leave')return fail(p,'',false);
@@ -824,7 +880,7 @@ window.createFrameVoice=function(api){
     choose:()=>surface?refresh('choose'):legacy.choose(),
     settings:()=>surface?refresh('settings'):legacy.settings()
   };
-  return {receive,refresh,state,room,channel,audience,join,gone,advertise,destroy,busy:()=>!!call||!!incoming,
+  return {receive,refresh,state,room,channel,audience,join,joinGroup,gone,advertise,destroy,busy:()=>!!call||!!incoming,
     surface:listener=>{
       if(closed||listener===surface)return;
       if(surface&&call?.camera)camera(null,call.sid);
@@ -838,6 +894,7 @@ window.createFrameVoice=function(api){
     linkReady:id=>{
       const p=call?.peers.get(id);
       if(p?.joined)ensureLink(p);
+      else if(p?.groupJoin&&!owner())requestGroup(p);
       else if(p?.via)redeem(p);
     },
     screen:(sid,id,packet)=>member(sid,id)&&send(id,'screen',{packet}),

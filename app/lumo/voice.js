@@ -6,19 +6,13 @@ let voiceDialList=null,voiceDeclined='',voiceIncomingKey='',voiceDestroyed=false
 const voiceFeeds=new Map(),voicePeers=new Map();
 const inCall=(k=S.room)=>!!S.call&&S.call.key===k;
 const voiceUids=k=>[...new Set((rooms[k]?.people||[]).map(i=>people[i]?.uid).filter(uid=>uid&&uid!==people[SELF]?.uid))];
-const voiceOpenChannel=k=>{
- const address=rooms[k]?.kind==='voice'&&chatAddress(k);
- if(!address)return null;
- const members=voiceUids(k);
- return api.voice()?.state().channels.find(c=>c.roomKey===address&&members.includes(c.id));
-};
+const voiceOpenChannel=k=>findChannel(k);
 const voiceSeats=()=>voiceModel?.call?.canInvite&&voiceModel.call.phase==='active'?voiceModel.call.free:0;
 const voicePeer=i=>i===SELF?voiceModel:voicePeers.get(i);
 const voiceMuted=i=>!!voicePeer(i)?.muted||!!voicePeer(i)?.deaf;
 function listeners(k=S.room){
  if(inCall(k))return [...S.call.others,SELF];
- const host=voiceOpenChannel(k);
- return host?[personIndex(host)]:[];
+ return rosterFor(k).map(p=>p.i).filter(i=>i!=null);
 }
 const levels=()=>'<span class="speaking" aria-label="Говорит"><i></i><i></i><i></i><i></i><i></i></span>';
 function dialTools(k){
@@ -93,7 +87,7 @@ function callDock(){
  <i></i>
  ${S.share?.room===S.call.key?dockKey('stop','ScreenShareOff','Остановить','Остановить показ','sharing'):dockKey('share','ScreenShare','Экран','Показать окно, экран или сайт')}
  ${dockKey('voiceInvite','UserRoundPlus','Пригласить',voiceSeats()?'Пригласить в разговор':'Нет свободных мест или идёт подключение')}
- ${dockKey('toggleChat','MessageCircleMore','Чат',S.callChat?'Скрыть чат':'Открыть чат',S.callChat?'active':'')}
+ ${here()?.guest?'':dockKey('toggleChat','MessageCircleMore','Чат',S.callChat?'Скрыть чат':'Открыть чат',S.callChat?'active':'')}
  <i></i>
  ${dockKey('leave','PhoneOff','Завершить','Выйти из разговора','danger')}
  </div></div>`
@@ -103,11 +97,12 @@ function callRoom(){
  return `<div class="call-body ${live?'on-air':''}">${live?`<div class="shared-frame"><div class="stage-media">${player()}</div></div>${videoGrid(true)}`:videoGrid()}</div>${callDock()}`
 }
 function lobby(){
- const list=listeners(),n=voiceOpenChannel(S.room)?.count||0;
+ const entry=findChannel(S.room),list=rosterFor(S.room,entry),n=entry?.count||0,full=n>=6;
  return `<div class="voice-lobby"><div class="lobby-cover">${n?levels():icon('Headphones',31)}<h2>${esc(here().name)}</h2>
+ ${channelAccessLabel(entry?.access?entry.access==='friends':here().friendsOpen)}
  <span>${n?countName(n)+' в разговоре':'В канале пока тихо'}</span>
- <div class="lobby-people">${list.slice(0,5).map(id=>`<button ${act('profile',id)}>${ava(id,66)}<b>${nameOf(id)}</b></button>`).join('')}</div>
- <div class="lobby-tools"><button class="btn primary" ${act('join',S.room)}>${icon('Headphones',18)}Войти в разговор</button>${ib('video','Video','Войти с видео',S.room,'lobby-video')}</div>
+ <div class="lobby-people">${list.map(p=>`<button ${p.i!=null?act('profile',p.i):'disabled'}>${channelFace(p,54)}<b class="truncate">${esc(p.name)}</b></button>`).join('')}</div>
+ <div class="lobby-tools"><button class="btn primary" ${act('join',S.room)} ${full?'disabled':''}>${icon('Headphones',18)}${full?'Канал заполнен':'Войти в разговор'}</button>${full?'':ib('video','Video','Войти с видео',S.room,'lobby-video')}</div>
  <small>Микрофон при входе выключен</small></div>
  <div class="start-tools">${shareTools()}</div></div>`
 }
@@ -299,7 +294,10 @@ function beginVoice(key,video,incoming,ids){
   if(incoming)return voiceActions.accept();
   if(r.kind==='voice'){
    const open=voiceOpenChannel(key);
-   return open?control.join(open.id):control.channel(chatAddress(key),r.name,voiceUids(key));
+   if(open?.via)return control.joinGroup(open.id,open.sid,open.roomKey,r.name);
+   if(open)return control.join(open.id,open.sid);
+   if(r.guest||r.retired)return false;
+   return control.channel(chatAddress(key),r.name,voiceUids(key),r.friendsOpen===true);
   }
   const valid=voiceCandidates(key);
   if(!ids?.length||ids.some(i=>!valid.includes(i))){toast('Кто-то из друзей вышел из сети. Выберите участников заново.');return false;}
@@ -327,6 +325,10 @@ function toggleEars(){if(S.call)voiceActions.deafen(!voiceModel.deaf);}
 // Reuse each video element while pinning tiles or updating the chat DOM.
 // Speaking changes touch only the corresponding status and waveform.
 function paintSpeakers(){
+ for(const el of $$('.channel-person[data-seated]')){
+  const i=+el.dataset.seated;
+  el.classList.toggle('says',!!voicePeer(i)?.speaking&&!voiceMuted(i));
+ }
  for(const tile of $$('.tile[data-camera]')){
   const i=+tile.dataset.camera;
   tile.classList.toggle('says',!!voicePeer(i)?.speaking&&!voiceMuted(i));
@@ -348,6 +350,7 @@ function releaseFeed(i,v){
 }
 function renderVoice(){
  if(voiceDestroyed)return;
+ distributePresence();
  updateVoicePrivacy();
  const keep=new Set();
  for(const el of $$('.tile[data-camera]')){
@@ -371,8 +374,9 @@ function renderVoice(){
  if(call?.channel&&call.owner&&call.roomKey&&S.call){
   const key=S.call.key;
   const ids=rooms[key]&&chatAddress(key)===call.roomKey?voiceUids(key):[];
-  const next=[call.sid,...ids].join(':');
-  if(next!==voiceAudience){voiceAudience=next;api.voice()?.audience(call.roomKey,ids);}
+  const open=rooms[key]?.friendsOpen===true&&chatAddress(key)===call.roomKey;
+  const next=[call.sid,open,...ids].join(':');
+  if(next!==voiceAudience){voiceAudience=next;api.voice()?.audience(call.roomKey,ids,open);}
  }
  if(S.dialog==='voiceInvite'||S.dialog==='voiceGroup')refreshVoiceInvite();
 }
@@ -420,6 +424,10 @@ function voiceUpdate(model,control,command=''){
   const prev=S.call;
   recordCall({key:prev.key,type:prev.direction,start:prev.connected?prev.start:0,video:prev.video});
   S.call=null;S.mic=false;S.cam=false;S.ears=true;S.spot=null;
+  if(rooms[prev.key]?.guest&&!stream(prev.key)){
+   if(S.room===prev.key){S.room='';if(roomOpen())S.view='channels';}
+   delete rooms[prev.key];
+  }
   S.miniCall=false;S.callChat=false;S.focus=false;voiceRoster='';voiceAudience='';voicePeers.clear();
   if(['outgoing','callList','voiceInvite','switchCall','voicePrivacy'].includes(S.dialog)||voicePreview?.direction==='current'){
    discardCamera(voicePreview);voicePreview=null;voiceSwitch=null;voiceCloseDialog();
@@ -439,7 +447,7 @@ function voiceUpdate(model,control,command=''){
   S.call={sid:call.sid,key,start:Date.now(),connected:false,direction:voiceIntent?.direction||'out',
    video:!!voiceIntent?.video||call.video,others:[],channel:call.channel};
   S.miniCall=false;S.spot=null;
-  S.callChat=innerWidth>=1270&&(!stream(key)||innerWidth>=1400)&&rooms[key].kind!=='direct';
+  S.callChat=!rooms[key].guest&&innerWidth>=1270&&(!stream(key)||innerWidth>=1400)&&rooms[key].kind!=='direct';
  }
  if(call.startedAt){S.call.start=call.startedAt;S.call.connected=true;}
  S.mic=model.mic&&!model.deaf;S.cam=!!call.camera;S.ears=!model.deaf;
@@ -530,6 +538,11 @@ function voiceInput(el){
   if(p?.id&&p.phase==='active')voiceActions.volume(p.id,+el.value/100);
   el.nextElementSibling.textContent=el.value+'%';el.style.setProperty('--fraction',el.value+'%');return true;
  }
+ if(el.id==='voiceMicVolume'&&voiceOptions){
+  voiceOptions.micVolume=+el.value;el.style.setProperty('--fraction',el.value/2+'%');
+  $('#voiceMicLevel').textContent=el.value+'%';
+  el.setAttribute('aria-valuetext',el.value==='0'?'0%, без звука':el.value+'%');return true;
+ }
  if(el.id==='voiceThreshold'&&voiceOptions){
   voiceOptions.threshold=+el.value;el.style.setProperty('--fraction',el.value+'%');
   $('#voiceLevel').textContent=el.value==='0'?'Авто':el.value+'%';
@@ -545,7 +558,7 @@ function voiceSettingsError(message){
 }
 async function voiceSettings(){
  if(!voiceActions||!voiceModel)return toast('Откройте профиль для настройки звука');
- const options=voiceOptions={...voiceModel.settings};
+ const options=voiceOptions={micVolume:100,...voiceModel.settings};
  const device=(id,label)=>`<label class="camera-device">${label}<select id="${id}" disabled><option>По умолчанию</option></select></label>`;
  const switches=[['noise','AudioLines','Шумоподавление'],['echo','Volume2','Эхоподавление'],
   ['agc','Mic','Автогромкость микрофона'],['ptt','MicOff','Говорить по нажатию','Удерживайте Ctrl + Пробел']];
@@ -553,6 +566,11 @@ async function voiceSettings(){
  const level=options.threshold?options.threshold+'%':'Авто';
  present('voiceSettings','Голос и звук',`<div class="audio-prefs">
   ${device('voiceIn','Микрофон')}${device('voiceOut','Вывод звука')}
+  <div class="mic-volume">
+   <div class="volume-line"><label for="voiceMicVolume">Громкость микрофона</label><output id="voiceMicLevel" for="voiceMicVolume"></output></div>
+   <input type="range" id="voiceMicVolume" min="0" max="200" value="${options.micVolume}">
+   <div class="mic-scale"><span>0%</span><button type="button" id="voiceMicReset" aria-label="Вернуть громкость микрофона на 100%">100%</button><span>200%</span></div>
+  </div>
   <div class="voice-switches">${switches.map(([key,sym,name,note])=>{
    if(actual&&key!=='ptt'&&actual[key]!==options[key]){
     note=actual[key]==null?'Устройство не сообщает состояние':actual[key]?'Сейчас включено':'Сейчас выключено';
@@ -564,6 +582,9 @@ async function voiceSettings(){
   <small>При нуле порог определяется автоматически. Чем выше значение, тем громче нужно говорить.</small>
   <small id="voiceSettingsError" class="danger-text" role="alert" hidden></small></div>`,
   actions('voiceSave','Сохранить'),'form-sheet');
+ const volume=$('#voiceMicVolume',dialog);
+ voiceInput(volume);
+ $('#voiceMicReset',dialog).onclick=()=>{volume.value=100;voiceInput(volume);};
  try{
   const list=await voiceActions.devices();
   if(voiceOptions!==options||S.dialog!=='voiceSettings')return;

@@ -196,6 +196,9 @@ window.createVoiceUI=function(actions){
       <label class="voice-device">${icon('mic',17)}Микрофон<select id="voiceInput"></select></label>
       <label class="voice-device">${icon('ears',17)}Вывод звука<select id="voiceOutput"></select></label>
       <p id="voiceDeviceHint" hidden></p>
+      <div class="voice-level"><label for="voiceMicVolume">Громкость микрофона</label><output id="voiceMicLevel" for="voiceMicVolume"></output></div>
+      <input type="range" id="voiceMicVolume" min="0" max="200">
+      <div class="voice-mic-scale"><span>0%</span><button type="button" id="voiceMicReset" aria-label="Вернуть громкость микрофона на 100%">100%</button><span>200%</span></div>
       <div class="voice-switches">
         ${Object.entries(toggles).map(([k,title])=>`<label><span>${title}${k==='ptt'?'<small>Ctrl + Пробел</small>':''}</span><input type="checkbox" role="switch" id="${toggleId(k)}"><span class="toggle" aria-hidden="true"><i></i></span></label>`).join('')}
       </div>
@@ -222,9 +225,9 @@ window.createVoiceUI=function(actions){
   $('voiceClearError').onclick=()=>{localError='';actions.clearError();showError();};
   function range(slider,n){
     if(slider.value!==String(n))slider.value=String(n);
-    const fill=n+'%';
+    const fill=100*n/Number(slider.max||100)+'%';
     if(slider.style.getPropertyValue('--fraction')!==fill)slider.style.setProperty('--fraction',fill);
-    attr(slider,'aria-valuetext',fill);
+    attr(slider,'aria-valuetext',n+'%');
   }
   function tile(person,own){
     const el=document.createElement('div');
@@ -489,6 +492,13 @@ window.createVoiceUI=function(actions){
     if(ok&&picker.open)picker.close();
   };
   const input=$('voiceInput'),output=$('voiceOutput'),threshold=$('voiceThreshold'),save=$('voiceSave');
+  const micVolume=$('voiceMicVolume');
+  micVolume.oninput=()=>{
+    range(micVolume,+micVolume.value);
+    text($('voiceMicLevel'),micVolume.value+'%');
+    if(micVolume.value==='0')attr(micVolume,'aria-valuetext','0%, без звука');
+  };
+  $('voiceMicReset').onclick=()=>{micVolume.value=100;micVolume.oninput();};
   function deviceList(select,devices,chosen){
     const first=new Option('По умолчанию','');
     select.replaceChildren(first);
@@ -504,7 +514,7 @@ window.createVoiceUI=function(actions){
   threshold.oninput=()=>{
     range(threshold,+threshold.value);
     const level=+threshold.value?threshold.value+'%':'Авто';
-    text(by(options,'output'),level);attr(threshold,'aria-valuetext',level);
+    text(by(options,'output[for="voiceThreshold"]'),level);attr(threshold,'aria-valuetext',level);
   };
   async function settings(){
     if(signal.aborted||options.open)return;
@@ -512,6 +522,7 @@ window.createVoiceUI=function(actions){
     localError='';saving=false;
     for(const key in toggles)$(toggleId(key)).checked=current[key];
     threshold.value=current.threshold;threshold.oninput();
+    micVolume.value=current.micVolume??100;micVolume.oninput();
     deviceList(input,[],current.input);deviceList(output,[],current.output);
     input.disabled=output.disabled=true;
     const note=$('voiceDeviceHint');
@@ -533,7 +544,7 @@ window.createVoiceUI=function(actions){
   $('voiceCancel').onclick=()=>options.close();
   save.onclick=async()=>{
     if(saving||save.disabled)return;
-    const id=deviceRequest,next={input:input.value,output:output.value,threshold:Number(threshold.value)};
+    const id=deviceRequest,next={input:input.value,output:output.value,threshold:Number(threshold.value),micVolume:Number(micVolume.value)};
     for(const key in toggles)next[key]=$(toggleId(key)).checked;
     saving=true;save.disabled=true;
     let ok=false;
