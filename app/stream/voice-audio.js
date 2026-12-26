@@ -55,9 +55,48 @@ function settings(values,current=defaults){
 function load(){
   try{return settings(JSON.parse(localStorage.getItem(storage)));}catch{return settings();}
 }
-function constraints({input,echo,noise,agc}){
-  return {...(input?{deviceId:{exact:input}}:{}),channelCount:{ideal:1},
-    echoCancellation:echo,noiseSuppression:noise,autoGainControl:agc};
+const filters={noise:'noiseSuppression',echo:'echoCancellation',agc:'autoGainControl'};
+const filterKeys=Object.keys(filters);
+const filterNames={noise:'шумоподавление',echo:'эхоподавление',agc:'автоусиление'};
+function constraints(values,input=values.input){
+  const options={...(input?{deviceId:{exact:input}}:{}),channelCount:{ideal:1}};
+  const supported=navigator.mediaDevices.getSupportedConstraints?.();
+  for(const key of filterKeys){
+    const field=filters[key];
+    options[field]=supported?.[field]?{exact:values[key]}:values[key];
+  }
+  return options;
+}
+function read(raw){
+  try{return raw?.getSettings?.()||{};}catch{return {};}
+}
+function processing(info){
+  const result={};
+  for(const key of filterKeys){
+    const value=info[filters[key]];
+    // Engines may report a named echo-cancellation mode instead of true.
+    result[key]=typeof value==='boolean'?value:
+      key==='echo'&&(value==='all'||value==='remote-only')?true:null;
+  }
+  return result;
+}
+function mismatch(info,wanted,required=[]){
+  const actual=processing(info);
+  return filterKeys.filter(k=>actual[k]!==wanted[k]&&(actual[k]!==null||required.includes(k)));
+}
+function reported(info){
+  const actual=processing(info);
+  return filterKeys.filter(k=>actual[k]!==null);
+}
+const alias=input=>input==='default'||input==='communications';
+function filterError(keys,live=false){
+  const what=keys.map(k=>filterNames[k]).join(', ');
+  return 'Микрофон не применил настройки ('+what+'). '+(live?
+    'Попробуйте выключить микрофон в звонке, сохранить настройки и включить его снова.':
+    'Проверьте выбранное устройство и повторите попытку.');
+}
+function releaseRaw(raw){
+  if(raw)raw.onended=raw.onmute=raw.onunmute=null;
 }
 function stop(stream){for(const track of stream?.getTracks()||[])track.stop();}
 const noop=()=>{};
@@ -72,6 +111,8 @@ window.FrameVoiceAudio=class FrameVoiceAudio {
     window.addEventListener('blur',this.release);
   }
   get muted(){return !this.mic?.enabled;}
+  get processing(){return processing(read(this.local?.raw));}
+  get output(){return (this.config?.next||this.settings).output;}
   get needsResume(){
     if(this.context&&this.context.state!=='running')return true;
     for(const p of this.peers.values())if(p.blocked&&!this.deaf&&p.audio.volume>0)return true;
@@ -115,61 +156,192 @@ window.FrameVoiceAudio=class FrameVoiceAudio {
   }
   async configure(values){
     if(this.closed)return false;
-    const old=this.settings,next=this.settings=settings(values,old);
-    try{localStorage.setItem(storage,JSON.stringify(next));}catch{}
+    const old=this.settings,next=settings(values,old);
+    const request=this.config={next};
     if(old.ptt!==next.ptt)this.held=false;
-    const updates=[];
-    if(this.local&&old.input!==next.input){
-      // A new input is an explicit switch. Stop the old device first and
-      // never silently substitute the system default for a missing device.
+    const switching=this.local&&this.local.choice.input!==next.input;
+    if(switching){
+      // Only an explicit device change may replace the selected input.
       this.drop();
-      updates.push(this.enable(true));
-    }else{
-      this.gate();
-      const s=this.local;
-      const filters=['echo','noise','agc'];
-      if(s&&filters.some(k=>old[k]!==next[k])){
-        // Keep the same device and sender track. Serialize changes even
-        // while the original permission prompt is still outstanding.
-        const current=()=>this.local===s&&filters.every(k=>next[k]===this.settings[k]);
-        const apply=async()=>{
-          if(!await s.opening||!current())return false;
-          try{await s.raw.applyConstraints(constraints(next));return current();}
-          catch{
-            if(current())this.error('Не удалось изменить обработку микрофона. Выключите и снова включите его.');
-            return false;
-          }
-        };
-        updates.push(s.filters=s.filters?s.filters.then(apply):apply());
+      this.start(next);
+    }
+    const s=this.local,current=()=>!this.closed&&this.config===request&&this.local===s;
+    this.gate();this.changed();
+    let ok=false;
+    try{
+      const routes=[];
+      for(const p of this.peers.values())if(!p.ready||(p.audio.sinkId||'')!==next.output)routes.push(this.route(p));
+      if(routes.length&&!(await Promise.all(routes)).every(Boolean))return false;
+      if(!current())return false;
+      if(s){
+        // Older constraints can complete out of order. Serialize operations
+        // on this source, and re-check the latest request on both sides.
+        const apply=async()=>await s.opening&&current()&&this.applyFilters(s,next,current);
+        const task=s.filters?s.filters.then(apply):apply();
+        s.filters=task;
+        const applied=await task;
+        if(s.filters===task)s.filters=null;
+        if(!applied||!current())return false;
+      }
+      this.settings=next;
+      try{localStorage.setItem(storage,JSON.stringify(next));}catch{}
+      ok=true;return true;
+    }finally{
+      if(this.config===request){
+        this.config=null;
+        if(!ok&&s&&s===this.local&&s.choice.input!==old.input)this.drop();
+        if(!ok&&old.output!==next.output)for(const p of this.peers.values()){
+          if(p.ready&&(p.audio.sinkId||'')!==old.output)this.route(p);
+        }
+        if(!this.closed){this.gate();this.changed();}
       }
     }
-    for(const p of this.peers.values())if(old.output!==next.output||!p.ready)updates.push(this.route(p));
-    this.changed();
-    return (await Promise.all(updates)).every(Boolean)&&!this.closed;
+  }
+  async applyFilters(s,next,current){
+    const raw=s.raw,before=read(raw),old=s.choice;
+    const changed=filterKeys.filter(k=>old[k]!==next[k]);
+    if(!s.dirty&&!changed.length&&!mismatch(before,next).length)return true;
+    const known=reported(before);
+    let required=known;
+    let failed=changed;
+    s.dirty=true;
+    try{
+      try{
+        await raw.applyConstraints(constraints(next));
+      }catch(e){
+        // Chromium may reject a processing change on a live source even
+        // though a new source on this same device accepts the exact set.
+        if(e?.name!=='OverconstrainedError'||e.constraint&&!Object.values(filters).includes(e.constraint))throw e;
+        required=filterKeys.filter(k=>known.includes(k)||changed.includes(k)||filters[k]===e.constraint);
+      }
+      if(!current())return false;
+      failed=mismatch(read(raw),next,required);
+      if(!failed.length||await this.retryFilters(s,next,before,[...new Set([...required,...failed])],current)){
+        s.choice=next;s.dirty=false;return true;
+      }
+    }catch{} // Preserve the existing input on denial or a device error.
+    if(!current())return false;
+    // Some engines apply only part of a set despite resolving the promise.
+    if(mismatch(read(s.raw),old,known).length){
+      try{await s.raw.applyConstraints(constraints(old));}catch{}
+    }
+    if(!current())return false;
+    const unrestored=mismatch(read(s.raw),old,known);
+    s.dirty=!!unrestored.length;
+    this.error(filterError(failed.length?failed:filterKeys,true));
+    return false;
+  }
+  async retryFilters(s,next,before,known,current){
+    // A live Chromium source can ignore applyConstraints. Ask only for
+    // that same device, never for whatever happens to be the new default.
+    const device=before.deviceId||next.input;
+    const revision=s.revision;
+    const allowed=()=>current()&&this.mic&&(this.mic.enabled||this.settings.ptt||next.ptt)&&!this.deaf&&!s.raw.muted&&
+      s.raw.readyState==='live'&&revision===s.revision;
+    if(!device||alias(device)&&!before.groupId||!allowed())return false;
+    // Only reuse an existing microphone grant. Do not prompt from a settings
+    // change. The user can explicitly turn the microphone off and on again.
+    const grant=await navigator.permissions?.query({name:'microphone'});
+    if(grant?.state!=='granted'||!allowed())return false;
+    const consent=()=>this.local===s&&!this.closed&&!this.deaf&&grant.state==='granted';
+    const open=choice=>navigator.mediaDevices.getUserMedia({video:false,audio:constraints(choice,device)});
+    let candidate,released=false,denied=false;
+    try{
+      try{candidate=await open(next);}
+      catch(e){
+        // Chromium may forbid two processing configurations on one physical
+        // device. Never relax exact deviceId to get around this conflict.
+        if(e?.name!=='OverconstrainedError'||e.constraint!=='deviceId'||!allowed()||!consent())return false;
+        released=true;
+        this.releaseInput(s);this.gate();
+        if(!current()||!consent())return false;
+        candidate=await open(next);
+      }
+      if(!consent()||!(released?current():allowed()))return false;
+      if(!this.attachInput(s,candidate,device,before,next,known))return false;
+      candidate=null;this.gate();return true;
+    }catch(e){
+      denied=e?.name==='NotAllowedError'||e?.name==='SecurityError';
+      return false;
+    }finally{
+      stop(candidate);
+      // A superseding settings request waits on s.filters. Restore the last
+      // working source first, unless the user has closed or muted the mic.
+      if(released&&!s.raw&&this.local===s){
+        if(!denied&&consent()){
+          let restore;
+          try{
+            restore=await open(s.choice);
+            if(consent()&&this.attachInput(s,restore,device,before,s.choice,reported(before)))restore=null;
+          }catch{}finally{stop(restore);}
+        }
+        if(this.local===s){
+          if(s.raw)this.gate();
+          else this.lost(s);
+        }
+      }
+    }
+  }
+  releaseInput(s){
+    s.source?.disconnect();releaseRaw(s.raw);stop(s.input);
+    s.input=s.source=s.raw=null;
+  }
+  attachInput(s,stream,device,before,wanted,known){
+    const raw=stream.getAudioTracks()[0],info=read(raw);
+    if(raw?.readyState!=='live'||raw.muted||mismatch(info,wanted,known).length||
+      info.deviceId!==device||before.groupId&&info.groupId!==before.groupId)return false;
+    // Keep the worklet and its outgoing track. No sender renegotiation.
+    const source=this.context.createMediaStreamSource(stream);
+    source.connect(s.node);
+    this.releaseInput(s);
+    s.input=stream;s.source=source;
+    this.bindRaw(s,raw);return true;
+  }
+  bindRaw(s,raw){
+    s.raw=raw;
+    const current=()=>this.local===s&&s.raw===raw;
+    raw.onended=()=>{if(current())this.lost(s);};
+    raw.onmute=raw.onunmute=()=>{if(current()){this.gate();this.changed();}};
   }
   async enable(on){
     if(this.closed)return false;
     if(!on){this.drop();this.changed();return true;}
     if(this.local)return this.local.opening;
-    const s=this.local={id:'self'};
+    return this.start(this.settings);
+  }
+  start(choice){
+    const s=this.local={id:'self',choice,revision:0};
     s.opening=this.open(s);
     return s.opening;
   }
   async open(s){
+    let unsupported;
     try{
       const ctx=this.ensure();
       if(!ctx.audioWorklet||!navigator.mediaDevices?.getUserMedia)throw Error();
-      const stream=await navigator.mediaDevices.getUserMedia({video:false,audio:constraints(this.settings)});
+      const stream=await navigator.mediaDevices.getUserMedia({video:false,audio:constraints(s.choice)});
       // A permission prompt can outlive a call, a mute or a device change.
       if(this.local!==s){stop(stream);return false;}
       s.input=stream;
       const raw=s.raw=stream.getAudioTracks()[0];
       if(raw?.readyState!=='live')throw Error();
-      raw.onended=()=>this.lost(s);
-      raw.onmute=raw.onunmute=()=>{if(this.local===s){this.gate();this.changed();}};
+      this.bindRaw(s,raw);
+      const first=read(raw),mismatched=mismatch(first,s.choice);
+      if(first.deviceId&&s.choice.input&&!alias(s.choice.input)&&first.deviceId!==s.choice.input){
+        throw new DOMException('','NotFoundError');
+      }
+      if(mismatched.length){
+        unsupported=mismatched;
+        await raw.applyConstraints(constraints(s.choice));
+        if(this.local!==s)return false;
+        const failed=mismatch(read(raw),s.choice,reported(first));
+        if(failed.length){unsupported=failed;throw Error();}
+        unsupported=null;
+      }
       this.module??=ctx.audioWorklet.addModule('stream/voice-audio.js').catch(e=>{this.module=null;throw e;});
       await this.module;
       if(this.local!==s)return false;
+      if(raw.readyState!=='live')throw Error();
       s.source=ctx.createMediaStreamSource(stream);
       s.node=new AudioWorkletNode(ctx,processor,{channelCount:1,channelCountMode:'explicit',outputChannelCount:[1]});
       s.node.onprocessorerror=()=>this.lost(s);
@@ -182,8 +354,10 @@ window.FrameVoiceAudio=class FrameVoiceAudio {
     }catch(e){
       if(this.local!==s)return false;
       this.drop();this.changed();
-      this.error(e.name==='NotAllowedError'?'Нет разрешения на микрофон. Проверьте доступ в настройках Windows или браузера.':
-        e.name==='NotFoundError'||e.name==='OverconstrainedError'?'Микрофон не найден. Выберите другое устройство.':
+      const constraint=filterKeys.find(k=>filters[k]===e?.constraint);
+      this.error(unsupported?filterError(unsupported):constraint?filterError([constraint]):
+        e?.name==='NotAllowedError'?'Нет разрешения на микрофон. Проверьте доступ в настройках Windows или браузера.':
+        e?.name==='NotFoundError'||e?.name==='OverconstrainedError'?'Микрофон не найден. Выберите другое устройство.':
         'Не удалось включить микрофон. Проверьте подключение и настройки звука.');
       return false;
     }
@@ -196,20 +370,21 @@ window.FrameVoiceAudio=class FrameVoiceAudio {
     const s=this.local;
     this.local=null;this.held=false;
     if(!s)return;
-    if(s.raw)s.raw.onended=s.raw.onmute=s.raw.onunmute=null;
-    stop(s.input);
+    this.releaseInput(s);
     if(s.node){
       s.node.onprocessorerror=s.node.port.onmessage=null;
       s.node.port.postMessage('close');s.node.port.close();s.node.disconnect();
     }
-    s.source?.disconnect();stop(s.out?.stream);
+    stop(s.out?.stream);
     if(this.mic){this.mic=null;this.track(null);}
     this.indicate(s,false);
   }
   gate(){
     if(!this.mic)return;
-    const {threshold,ptt}=this.settings,s=this.local;
-    const active=!this.deaf&&!s.raw.muted&&(!ptt||this.held);
+    const {threshold}=this.settings,s=this.local;
+    const ptt=this.settings.ptt||!!this.config?.next.ptt;
+    const active=!!s.raw&&!this.deaf&&!s.raw.muted&&(!ptt||this.held);
+    if(!active&&this.mic.enabled)s.revision++;
     this.mic.enabled=active;
     s.node.port.postMessage({threshold,ptt,active});
     if(!active)this.indicate(s,false);
@@ -249,8 +424,8 @@ window.FrameVoiceAudio=class FrameVoiceAudio {
     this.route(p);return true;
   }
   async route(p){
-    const {audio,id}=p,output=this.settings.output;
-    const current=()=>this.peers.get(id)===p&&this.settings.output===output;
+    const {audio,id}=p,output=this.output;
+    const current=()=>this.peers.get(id)===p&&this.output===output;
     p.ready=false;this.listen(p);
     // Serialize device changes on the element. Keep it silent until the
     // most recent selection succeeds, including a return to default.

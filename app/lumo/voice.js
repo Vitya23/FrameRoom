@@ -396,7 +396,10 @@ function voiceUpdate(model,control,command=''){
  const previous=voiceModel;
  voiceModel=model;voiceActions=control;
  const {call,incoming}=model;
- if(model.error&&model.error!==previous?.error)toast(model.error);
+ if(model.error&&model.error!==previous?.error){
+  if(S.dialog==='voiceSettings')voiceSettingsError(model.error);
+  else toast(model.error);
+ }
  if(previous?.incoming&&previous.incoming.sid!==incoming?.sid){
   const ring=previous.incoming;
   if(call?.sid!==ring.sid){
@@ -529,9 +532,16 @@ function voiceInput(el){
  }
  if(el.id==='voiceThreshold'&&voiceOptions){
   voiceOptions.threshold=+el.value;el.style.setProperty('--fraction',el.value+'%');
-  $('#voiceLevel').textContent=el.value==='0'?'Авто':el.value+'%';return true;
+  $('#voiceLevel').textContent=el.value==='0'?'Авто':el.value+'%';
+  el.setAttribute('aria-valuetext',$('#voiceLevel').textContent);return true;
  }
  return false;
+}
+function voiceSettingsError(message){
+ const box=$('#voiceSettingsError',dialog);
+ if(!box||S.dialog!=='voiceSettings')return;
+ box.textContent=message;box.hidden=!message;
+ if(message)box.scrollIntoView({block:'nearest'});
 }
 async function voiceSettings(){
  if(!voiceActions||!voiceModel)return toast('Откройте профиль для настройки звука');
@@ -539,12 +549,20 @@ async function voiceSettings(){
  const device=(id,label)=>`<label class="camera-device">${label}<select id="${id}" disabled><option>По умолчанию</option></select></label>`;
  const switches=[['noise','AudioLines','Шумоподавление'],['echo','Volume2','Эхоподавление'],
   ['agc','Mic','Автогромкость микрофона'],['ptt','MicOff','Говорить по нажатию','Удерживайте Ctrl + Пробел']];
+ const actual=voiceActions.processing();
+ const level=options.threshold?options.threshold+'%':'Авто';
  present('voiceSettings','Голос и звук',`<div class="audio-prefs">
   ${device('voiceIn','Микрофон')}${device('voiceOut','Вывод звука')}
-  ${switches.map(([key,sym,name,note])=>compactRadio(sym,name,note,options[key],'voice-'+key)).join('')}
-  <div class="volume-line"><label for="voiceThreshold">Порог микрофона</label><output id="voiceLevel">${options.threshold?options.threshold+'%':'Авто'}</output></div>
-  <input id="voiceThreshold" min="0" max="100" type="range" value="${options.threshold}" style="--fraction:${options.threshold}%">
-  <small>При нуле порог определяется автоматически. Чем выше значение, тем громче нужно говорить.</small></div>`,
+  <div class="voice-switches">${switches.map(([key,sym,name,note])=>{
+   if(actual&&key!=='ptt'&&actual[key]!==options[key]){
+    note=actual[key]==null?'Устройство не сообщает состояние':actual[key]?'Сейчас включено':'Сейчас выключено';
+   }
+   return compactRadio(sym,name,note,options[key],'voice-'+key);
+  }).join('')}</div>
+  <div class="volume-line"><label for="voiceThreshold">Порог микрофона</label><output id="voiceLevel" for="voiceThreshold">${level}</output></div>
+  <input id="voiceThreshold" min="0" max="100" type="range" value="${options.threshold}" aria-valuetext="${level}" style="--fraction:${options.threshold}%">
+  <small>При нуле порог определяется автоматически. Чем выше значение, тем громче нужно говорить.</small>
+  <small id="voiceSettingsError" class="danger-text" role="alert" hidden></small></div>`,
   actions('voiceSave','Сохранить'),'form-sheet');
  try{
   const list=await voiceActions.devices();
@@ -552,23 +570,26 @@ async function voiceSettings(){
   for(const [selector,items,key] of [['#voiceIn',list.inputs,'input'],['#voiceOut',list.outputs,'output']]){
    const select=$(selector,dialog);
    select.replaceChildren(new Option('По умолчанию',''));
-   for(const item of items)if(item.deviceId)select.add(new Option(item.label||'Устройство',item.deviceId));
+   for(const item of items)if(item.deviceId)select.add(new Option(item.label||'Устройство '+select.options.length,item.deviceId));
    if(options[key]&&!items.some(o=>o.deviceId===options[key]))select.add(new Option('Ранее выбранное устройство',options[key]));
    select.value=options[key];select.disabled=select.options.length<2;
-   select.onchange=()=>{options[key]=select.value;};
+   select.title=select.selectedOptions[0].text;
+   select.onchange=()=>{options[key]=select.value;select.title=select.selectedOptions[0].text;};
   }
- }catch{if(voiceOptions===options)toast('Не удалось получить список устройств');}
+ }catch{if(voiceOptions===options)voiceSettingsError('Не удалось получить список устройств. Текущий выбор сохранён.');}
 }
 async function saveVoiceSettings(button){
  const options=voiceOptions;
  if(!options||button.disabled)return;
- button.disabled=true;
+ const form=$('.audio-prefs',dialog);
+ button.disabled=true;form.inert=true;voiceSettingsError('');
  try{
   const ok=await voiceActions.configure(options);
-  if(voiceOptions!==options)return;
-  if(ok)dismiss();else toast('Не удалось применить настройки звука');
- }catch{if(voiceOptions===options)toast('Не удалось применить настройки звука');}
- finally{button.disabled=false;}
+  if(voiceOptions!==options||S.dialog!=='voiceSettings')return;
+  if(ok){dismiss();toast('Настройки звука сохранены');}
+  else voiceSettingsError(voiceModel.error||'Не удалось применить настройки звука. Проверьте выбранные устройства.');
+ }catch{if(voiceOptions===options)voiceSettingsError('Не удалось применить настройки звука. Повторите попытку.');}
+ finally{button.disabled=false;form.inert=false;}
 }
 function voiceAction(a,v,button){
  switch(a){

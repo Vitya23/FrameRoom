@@ -814,7 +814,7 @@ window.createFrameVoice=function(api){
     stopShare:()=>{if(call&&api.screenMode()==='host')api.stopShare();},
     stopWatch:()=>{if(call&&api.screenMode()==='viewer')api.stopWatch();},
     watch:id=>{if(call?.peers.get(id)?.phase==='active'&&api.screen(id))api.watch(id);},
-    resume:()=>audio.resume(),devices:()=>audio.devices(),
+    resume:()=>audio.resume(),devices:()=>audio.devices(),processing:()=>audio.mic?audio.processing:null,
     configure:s=>{error='';return audio.configure(s);},
     clearError:()=>{error='';refresh();}
   };

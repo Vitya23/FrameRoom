@@ -1,0 +1,135 @@
+'use strict';
+// Local Lumo UI, synthetic devices with long Windows endpoint names.
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const {openClients}=require('./ClientHarness.cjs');
+async function run(){
+ const {browser,server,participant,errors}=await openClients();
+ const out=process.env.FR_LUMO_OUT;
+ try{
+  const p=await participant('Audio');
+  p.setDefaultTimeout(5500);
+  const root='#frameLumo ',modal=p.locator(root+'#dialog[open]');
+  const action=name=>p.locator(root+'[data-do="'+name+'"]:visible').first().click();
+  const open=async()=>{
+   await action('settings');await action('soundSettings');
+   await modal.locator('#voiceIn:enabled').waitFor();
+  };
+  const saved=()=>p.evaluate(()=>JSON.parse(localStorage.getItem('frameroom.voice.audio.v1')));
+  const setupDevices=()=>p.evaluate(()=>{
+   Object.defineProperty(navigator.mediaDevices,'enumerateDevices',{configurable:true,value:async()=>[
+    {kind:'audioinput',deviceId:'in',label:'Микрофон (USB Audio Device High Definition Audio Controller) '.repeat(6)},
+    {kind:'audiooutput',deviceId:'out',label:'Динамики (High Definition Audio Device) '.repeat(7)}
+   ]});
+  });
+  await action('setup');await p.fill('#nickname','Проверка');await action('saveIdentity');
+  await p.waitForFunction(()=>!!window.discovery?.name);
+  await setupDevices();
+  const keys=['noise','echo','agc','ptt'];
+  const row=k=>modal.locator('[data-do="voice-'+k+'"]');
+  const verify=async(k,on)=>{
+   assert.equal(await row(k).getAttribute('aria-checked'),String(on),k);
+   assert.equal(await row(k).locator('.toggle.on').count(),Number(on),k);
+  };
+  const layout=async(name,width,height)=>{
+   await p.setViewportSize({width,height});
+   if(out){
+    fs.mkdirSync(out,{recursive:true});
+    await modal.screenshot({path:out+'/'+name+'.png',animations:'disabled'});
+   }
+   const metrics=await modal.evaluate(d=>{
+    const content=d.querySelector('.sheet-content'),grid=d.querySelector('.audio-prefs');
+    const {left,right}=grid.getBoundingClientRect();
+    const nodes=[...grid.querySelectorAll('select,.toggle,#voiceThreshold,#voiceLevel,small:not([hidden])')];
+    const outside=nodes.filter(n=>{
+     const r=n.getBoundingClientRect();
+     return r.left<left-1||r.right>right+1||r.width<1||r.height<1;
+    }).map(n=>n.id||n.className||n.tagName);
+    return {width:content.clientWidth,scroll:content.scrollWidth,outside,count:nodes.length};
+   });
+   console.log(name,metrics);
+   assert.ok(metrics.count>=9);assert.deepEqual(metrics.outside,[]);
+   assert.ok(metrics.scroll<=metrics.width+1);
+  };
+  for(const name of ['night','day']){
+   if(await p.locator('#frameLumo').getAttribute('data-theme')!==name)await action('theme');
+   await open();await layout(name,1440,900);
+   await modal.locator('#voiceIn').selectOption('in');await modal.locator('#voiceOut').selectOption('out');
+   for(const w of [780,460,360])await layout(name+'-'+w,w,w===780?802:600);
+   for(const k of keys){
+    await verify(k,k!=='ptt');await row(k).locator('.toggle').click();await verify(k,k==='ptt');
+   }
+   await modal.locator('#voiceThreshold').press('End');
+   assert.equal(await modal.locator('#voiceLevel').textContent(),'100%');
+   await p.setViewportSize({width:1440,height:900});
+   if(name==='night'){
+    await p.keyboard.press('Escape');await modal.waitFor({state:'hidden'});assert.equal(await saved(),null);
+   }else{
+    await action('voiceSave');await modal.waitFor({state:'hidden'});
+    assert.deepEqual(await saved(),{input:'in',output:'out',noise:false,echo:false,agc:false,ptt:true,threshold:100});
+    await open();
+    for(const k of keys)await verify(k,k==='ptt');
+    assert.equal(await modal.locator('#voiceOut').inputValue(),'out');
+    assert.equal(await modal.locator('#voiceIn').inputValue(),'in');
+    assert.equal(await modal.locator('#voiceLevel').textContent(),'100%');
+   }
+  }
+  assert.equal(await p.evaluate(()=>fixture.noise.length),0);
+  console.log('Voice settings OK: long devices, four switches, threshold, cancel, save and reopen without capture');
+  // Reset to the system default and verify an error + retry through the
+  // in-call dialog. ClientHarness supplies artificial Web Audio tracks.
+  for(const k of keys)await row(k).click();
+  for(const id of ['voiceIn','voiceOut'])await modal.locator('#'+id).selectOption('');
+  await modal.locator('#voiceThreshold').press('Home');
+  await action('voiceSave');await modal.waitFor({state:'hidden'});
+  const q=await participant('Listener');
+  const click=(page,selector)=>page.locator(root+selector+':visible').first().click();
+  await click(q,'[data-do=setup]');await q.fill('#nickname','Слушатель');await click(q,'[data-do=saveIdentity]');
+  await q.waitForFunction(()=>!!window.discovery?.name);
+  await click(q,'.navlist [data-val=friends]');await click(q,'[data-do=addfriend]');
+  await q.fill('#newName',await p.textContent('#codeText'));await click(q,'[data-do=saveName]');
+  await click(p,'.navlist [data-val=friends]');await click(p,'[data-do=filter][data-val=sent]');
+  await action('approveFriend');await click(p,'[data-do=filter][data-val=all]');
+  await p.waitForSelector(root+'.friend-row .status.online');
+  await click(p,'.friend-row [data-do=dial]');await click(q,'#dialog[open] [data-do=accept]');
+  for(const tab of [p,q]){
+   await tab.evaluate(()=>{fixture.callPC=()=>fixture.pcs.find(pc=>pc.connectionState==='connected'&&
+    pc.getReceivers().some(r=>r.track.kind==='audio'));});
+   await tab.waitForFunction(()=>!!fixture.callPC());
+  }
+  await click(p,'.dock [data-do=mic]');
+  await p.waitForFunction(()=>fixture.callPC()?.getSenders().some(s=>s.track?.kind==='audio'&&s.track.enabled));
+  await q.waitForFunction(async()=>!!await fixture.report(fixture.callPC()));
+  await p.evaluate(()=>{
+   const raw=fixture.noise.at(-1).track;
+   fixture.sender=fixture.callPC().getSenders().find(s=>s.track?.kind==='audio').track;
+   const filters=fixture.filters={noiseSuppression:true,echoCancellation:true,autoGainControl:true};
+   raw.getSettings=()=>({...filters});
+   raw.applyConstraints=async values=>{
+    if(!fixture.retry)throw new DOMException('Synthetic failure','NotReadableError');
+    for(const k of Object.keys(filters))filters[k]=values[k].exact??values[k];
+   };
+  });
+  await action('voiceSettings');
+  for(const k of ['noise','echo'])await row(k).click();
+  await action('voiceSave');
+  await modal.locator('#voiceSettingsError:visible').waitFor();
+  assert.match(await modal.locator('#voiceSettingsError').textContent(),/шумоподавление/i);
+  assert.equal((await saved()).noise,true);assert.equal((await saved()).echo,true);
+  await p.evaluate(()=>{fixture.retry=true;});
+  await action('voiceSave');await modal.waitFor({state:'hidden'});
+  assert.deepEqual(await p.evaluate(()=>fixture.filters),{noiseSuppression:false,echoCancellation:false,autoGainControl:true});
+  await action('voiceSettings');await verify('noise',false);await verify('echo',false);
+  for(const k of ['noise','echo'])await row(k).click();
+  await action('voiceSave');await modal.waitFor({state:'hidden'});
+  assert.ok(await p.evaluate(()=>fixture.callPC().getSenders().some(s=>s.track===fixture.sender)&&
+    fixture.sender.enabled&&fixture.filters.noiseSuppression&&fixture.filters.echoCancellation));
+  const before=await q.evaluate(async()=>(await fixture.report(fixture.callPC())).totalAudioEnergy);
+  await q.waitForFunction(async n=>(await fixture.report(fixture.callPC()))?.totalAudioEnergy>n,before);
+  await click(p,'.dock [data-do=leave]');
+  await p.waitForFunction(()=>fixture.noise.every(n=>n.track.readyState==='ended'));
+  assert.deepEqual(errors,[]);
+  console.log('Call OK: in-dialog failure, retry, same outgoing audio track and continuing Opus');
+ }finally{await browser.close();server.close();}
+}
+run().catch(e=>{console.error(e);process.exitCode=1;});

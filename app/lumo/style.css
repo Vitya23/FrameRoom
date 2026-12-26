@@ -282,9 +282,23 @@ select{background:var(--ctrl);border:1px solid var(--outline);min-height:36px;bo
 .outgoing h2{margin:16px 0 0;font-size:22px;text-align:center;overflow-wrap:anywhere;max-width:100%}
 .outgoing .avatar,.outgoing .gmark{border-radius:50%;box-shadow:0 0 0 9px var(--accent-bg),0 0 0 20px #775bfa0c}
 .outgoing .btn{margin-top:14px}
-.audio-prefs{border-top:1px solid var(--outline);border-bottom:1px solid var(--outline);display:grid;gap:15px;padding:15px 0}
-.audio-prefs input{max-width:calc(100% - 8px)}.audio-prefs output{color:var(--accent)}
+/* A long, even unselected, Windows endpoint name must not size the whole dialog. */
+.audio-prefs{border-top:1px solid var(--outline);display:grid;grid-template-columns:minmax(0,1fr);gap:12px;padding-top:16px}
+.audio-prefs>*{min-width:0}
+.audio-prefs .camera-device{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr);margin:0}
+.audio-prefs .camera-device select{width:100%;max-width:100%;overflow:hidden;white-space:nowrap}
+.audio-prefs .voice-switches{border-block:1px solid var(--outline);padding:7px 0;display:grid;grid-template-columns:minmax(0,1fr);gap:2px}
+.audio-prefs .choice{width:100%;min-height:36px;padding:4px 0;gap:12px}
+.audio-prefs .friend-info{flex:1;overflow-wrap:anywhere}
+.audio-prefs .toggle{flex:none}
+.audio-prefs input[type=range]{width:calc(100% - 8px);background:linear-gradient(to right,var(--accent) var(--fraction),var(--soft) var(--fraction))}
+.audio-prefs output{color:var(--accent)}
 .audio-prefs .volume-line{display:flex;align-items:center;justify-content:space-between;font-size:13px}
+.audio-prefs small{overflow-wrap:anywhere}
+@media(max-width:460px){
+ .audio-prefs .camera-device{grid-template-columns:minmax(0,1fr);gap:5px}
+ .audio-prefs .choice{gap:8px}
+}
 .options .choice{width:100%}.options .choice .friend-info{flex:1}
 .settings-sheet .quality-choice{justify-content:space-between}
 
