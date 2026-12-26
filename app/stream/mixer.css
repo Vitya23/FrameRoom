@@ -77,7 +77,22 @@
  #mixRows{max-height:29vh}
  #mixBox .sheet-foot{padding-block:12px}
 }
-#qualityModeHint,#statsMode{margin:6px 0 10px;font-size:13px;line-height:1.4;color:var(--muted)}
+#qualityModeHint,#budgetHint,#statsMode,#relayHostHint,#relayCastState{margin:6px 0 10px;font-size:13px;line-height:1.4;color:var(--muted)}
+.video-budget{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-top:14px}
+.video-budget label{font-weight:550;font-size:14px}
+#videoBudget,#relayHostLimit,#relayUpload{height:38px;max-width:100%;font-size:13px}
+#relayHostLimit:disabled,#relayUpload:disabled{opacity:.6;cursor:default}
+#relayHelpBox{flex:none;border-radius:12px;background:var(--ctrl);margin-block:4px;padding-bottom:12px}
+#relayHelpBox .border-setting{margin:0}
+#relayHelpBox .video-budget{margin:0 14px 8px}
+#relayHelpBox .video-budget label{font-size:13px}
+#relayHelpBox>small{display:block;margin:5px 14px 0;font-size:12.5px;line-height:1.4}
+#relayNotice .sheet-content{display:grid;gap:12px;overflow-wrap:anywhere}
+#relayNotice .sheet-content p{font-size:13px}
+#relayNotice #relayJoinPrivacy,#relayNotice #relayWatchOnly{color:var(--body)}
+#relayNotice #relayJoinChoice{margin-block:0}
+#relayNotice .sheet-foot{flex-wrap:wrap}
+#relayStats{color:var(--body);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 #statsMode{color:var(--accent);font-weight:600}
 #details #captureStats{font-size:14px;margin:0 0 10px;font-weight:600;color:inherit;font-variant-numeric:tabular-nums}
 #discordRule{display:flex;align-items:center;gap:11px;margin:14px 0 10px;padding:11px 13px;color:var(--body);border-radius:13px;background:var(--ctrl)}

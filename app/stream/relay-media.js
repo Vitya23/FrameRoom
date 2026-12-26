@@ -1,0 +1,392 @@
+// Distributed rooms. The original authenticated host connection retains
+// admission, control and direct audio. Only signed compressed video can branch.
+(()=>{
+'use strict';
+const W=FrameRelayWire,codec=FrameRelayCodec,plan=FrameRelayPlan;
+const token=()=>crypto.randomUUID();
+const budgetOf=n=>Number.isFinite(n)&&n>0&&n<=500?n:0;
+const keyFor=(a,b)=>JSON.stringify([a,b]);
+function mediaSignal(data){
+  // Only relay a description for a single SCTP association or its ICE.
+  const d=data?.description,c=data?.candidate;
+  if(d&&['offer','answer'].includes(d.type)&&typeof d.sdp==='string'&&d.sdp.length<48000&&
+      /^m=application /m.test(d.sdp)&&d.sdp.match(/^m=/gm)?.length===1){
+    return {description:{type:d.type,sdp:d.sdp}};
+  }
+  if(c&&typeof c.candidate==='string'&&c.candidate.length<2048){
+    return {candidate:{candidate:c.candidate,sdpMid:String(c.sdpMid??'0').slice(0,32),sdpMLineIndex:0}};
+  }
+  return null;
+}
+function wireControl(entry,handle){
+  const original=entry.signal;
+  entry.signal=m=>{
+    if(entry.closed||!m)return;
+    if(!m.mesh)return original(m);
+    if(typeof m.mesh.op==='string')handle(m.mesh);
+  };
+}
+function open(dc,receive,end){
+  dc.binaryType='arraybuffer';
+  dc.onmessage=e=>receive(e.data);
+  dc.onclose=end;
+  dc.onerror=()=>{}; // a closed reliable transport is handled by onclose
+}
+class Publisher extends FrameMedia.Publisher {
+  constructor({profile,limit=Infinity}){
+    super();
+    this.distributed=true;this.profile={...profile};this.limit=limit;this.budget=new W.Budget(limit);
+    this.parents=new Map();this.edges=new Map();this.blocked=new Set();
+    this.generation=0;this.sentBytes=0;this.encodedFrames=0;this.queue=Promise.resolve();this.queued=0;
+    this.running=false;this.allowed=true;this.bytes=0;this.prev=null;
+    this.addEventListener('peerPauseChanged',()=>this.route());
+  }
+  async publish(stream,options){
+    if(!codec.supported()||this.limit<plan.required(this.profile.kbits/1000))throw Error('Unsupported profile');
+    this.identity=await W.identity();
+    if(this.closed)return;
+    this.capture=stream;
+    this.source=new codec.Source({profile:this.profile,output:(bytes,meta)=>this.encode(bytes,meta),
+      error:()=>this.fatal()});
+    await super.publish(new MediaStream(stream.getAudioTracks()),options);
+  }
+  fatal(){
+    if(this.closed||this.failed)return;
+    this.failed=true;this.gate(false);this.emit('relayError',{});
+  }
+  gate(allow){
+    this.allowed=!!allow;
+    const track=this.capture?.getVideoTracks()[0];
+    const run=!this.closed&&!this.failed&&!!this.allowed&&this.parents.size>0&&track?.enabled;
+    if(!!run===this.running)return;
+    this.generation++;this.running=!!run;this.queued=0;this.queue=Promise.resolve();
+    if(!run)this.source?.stop();
+    else try{this.source.start(track);}catch{this.fatal();}
+  }
+  async replaceTrack(old,next){
+    if(old.kind!=='video')return super.replaceTrack(old,next);
+    const prior=this.allowed;
+    this.gate(false);this.capture.removeTrack(old);this.capture.addTrack(next);
+    this.gate(prior);
+  }
+  encode(data,meta){
+    if(!this.running)return;
+    const seq=++this.encodedFrames,version=this.generation;
+    this.lastMeta=meta;this.bytes+=data.length;
+    if(this.queued>=3){this.source.keyframe();return;}
+    this.queued++;
+    const current=()=>!this.closed&&version===this.generation&&this.running;
+    this.queue=this.queue.then(async()=>{
+      if(!current())return;
+      const packets=await W.pack(this.identity.privateKey,seq,data,meta);
+      if(!current()||!this.capture.getVideoTracks()[0]?.enabled)return;
+      for(const [id,parent] of this.parents){
+        if(parent!==null)continue;
+        const entry=this.member(id);
+        if(!entry||entry.paused||entry.closed)continue;
+        for(const packet of packets){
+          const sent=W.send(entry,packet,this.budget,this.profile.kbits,()=>this.source.keyframe());
+          if(!sent)break;
+          this.sentBytes+=sent;entry.sentBytes+=sent;
+        }
+      }
+    }).catch(()=>{if(current())this.fatal();}).finally(()=>{if(current())this.queued--;});
+  }
+  member(id){return this.connections.get(id)?.publisher;}
+  message(id,mesh){this.member(id)?.send({mesh});}
+  async admit(id,transport,upload=0){
+    await super.admit(id,{...transport,upload:budgetOf(upload)});
+  }
+  create(id,role,transport){
+    const e=super.create(id,role,transport);
+    e.upload=transport.upload;e.sentBytes=0;e.waitKey=true;
+    const dc=e.dc=W.channel(e.pc);
+    const ready=()=>{
+      if(e.ready||!e.receiving||dc.readyState!=='open'||e.closed)return;
+      e.ready=true;clearTimeout(e.readyTimer);this.route();
+    };
+    dc.onopen=ready;
+    open(dc,()=>{},()=>{if(!e.closed)this.drop(id,'lost');});
+    e.readyTimer=setTimeout(()=>{if(!e.closed&&!e.ready)this.drop(id,'lost');},24000);
+    wireControl(e,m=>{
+      if(m.op==='ready'){e.receiving=true;ready();return;}
+      if(e.ready)this.control(id,e,m);
+    });
+    this.message(id,{op:'init',key:this.identity.publicKey,kbits:this.profile.kbits});
+    return e;
+  }
+  control(id,e,m){
+    if(m.op==='key'){if(!e.paused)this.source.keyframe();return;}
+    if(m.op==='decline'){
+      if(e.upload){e.upload=0;this.route();}
+      return;
+    }
+    if(m.op==='report'){
+      if(!Number.isFinite(m.mbps)||m.mbps<0||m.mbps>200||!Number.isFinite(m.fps)||m.fps<0||m.fps>240)return;
+      const prev=e.report,now=performance.now();
+      if(prev&&now-prev.at<500)return;
+      e.report={mbps:m.mbps,fps:m.fps,at:now,frames:this.encodedFrames};
+      const parent=this.parents.get(id);
+      // The SCTP association can stay open after its video has stalled.
+      // Do not interpret a static source or the host's pause as a loss.
+      if(!m.fps&&this.running&&parent&&prev&&this.encodedFrames-prev.frames>=3){
+        if(++e.stalls>=3){
+          this.blocked.add(keyFor(parent,id));this.route();
+        }else this.source.keyframe();
+      }else e.stalls=0;
+      return;
+    }
+    const edge=this.edges.get(m.token);
+    if(!edge||(edge.from!==id&&edge.to!==id))return;
+    if(m.op==='failed'){
+      this.blocked.add(keyFor(edge.from,edge.to));this.route();
+    }else if(m.op==='ice'&&edge.count++<256){
+      const data=mediaSignal(m.data);
+      if(data)this.message(edge.from===id?edge.to:edge.from,{op:'ice',token:m.token,data});
+    }
+  }
+  route(){
+    if(this.closed||this.scheduled)return;
+    this.scheduled=true;
+    queueMicrotask(()=>{
+      this.scheduled=false;
+      if(!this.closed)this.replan();
+    });
+  }
+  replan(){
+    const members=[];
+    for(const [id,{publisher:e}] of this.connections){
+      if(e.ready&&!e.paused)members.push({id,upload:e.upload});
+    }
+    const {parents,deferred}=plan.plan(members,this.profile.kbits/1000,this.limit,this.parents,this.blocked);
+    const old=this.parents;this.parents=parents;
+    for(const [edgeId,{from,to}] of this.edges){
+      if(parents.get(to)===from)continue;
+      this.edges.delete(edgeId);
+      for(const id of [from,to])this.message(id,{op:'cut',token:edgeId});
+    }
+    for(const [id,parent] of old){
+      if(parent===null&&parents.get(id)!==null)this.message(id,{op:'stop'});
+    }
+    // Configure direct recipients before asking them to help someone else.
+    for(const [id,parent] of parents){
+      if(parent!==null||old.get(id)===null)continue;
+      const member=this.member(id);if(!member)continue;
+      member.waitKey=true;member.stalls=0;this.message(id,{op:'direct'});
+    }
+    for(const [id,parent] of parents){
+      if(parent===null||old.get(id)===parent)continue;
+      const member=this.member(id);if(!member)continue;
+      member.stalls=0;
+      const edgeId=token();
+      this.edges.set(edgeId,{from:parent,to:id,count:0});
+      this.message(id,{op:'edge',token:edgeId,out:false});
+      this.message(parent,{op:'edge',token:edgeId,out:true});
+    }
+    // A simultaneous join or short pause by a volunteer should not eject
+    // others. Give them a bounded time to get a free slot, with audio gated.
+    const pending=new Set(deferred);
+    for(const [id,{publisher:e}] of this.connections){
+      if(!e.ready)continue;
+      const waiting=pending.has(id);
+      if(waiting===!!e.waiting)continue;
+      this.setWaiting(id,waiting);this.message(id,{op:'capacity',waiting});
+      clearTimeout(e.capacityTimer);
+      if(waiting)e.capacityTimer=setTimeout(()=>{
+        if(!e.closed&&e.waiting)this.drop(id,'capacity');
+      },18000);
+    }
+    this.gate(this.allowed);
+    if(this.running)this.source.keyframe();
+    this.emit('routesChanged',{});
+  }
+  drop(id,reason){
+    const e=this.member(id);
+    if(!e)return;
+    clearTimeout(e.readyTimer);clearTimeout(e.capacityTimer);
+    for(const key of this.blocked)if(JSON.parse(key).includes(id))this.blocked.delete(key);
+    super.drop(id,reason);
+    this.route();
+  }
+  async disconnect(){
+    this.gate(false);this.edges.clear();this.parents.clear();this.identity=null;
+    await super.disconnect();
+  }
+  stats(){
+    const now=performance.now(),last=this.prev;
+    this.prev={now,frames:this.encodedFrames,bytes:this.sentBytes};
+    const elapsed=last?(now-last.now)/1000:0;
+    const fps=elapsed>0?Math.round((this.encodedFrames-last.frames)/elapsed):0;
+    const rate=elapsed>0?(this.sentBytes-last.bytes)*8/elapsed/1e6:0;
+    const roots=[...this.parents.values()].filter(p=>p===null).length;
+    return {roots,via:this.parents.size-roots,rate,fps,meta:this.lastMeta};
+  }
+}
+
+class Viewer extends FrameMedia.Viewer {
+  constructor(id,transport,upload=0){
+    super(id,transport);
+    this.distributed=true;this.transport=transport;this.host=id;
+    this.upload=budgetOf(upload);this.budget=new W.Budget(this.upload);
+    this.edges=new Map();this.input=null;this.forwardedBytes=0;
+    this.frames=0;this.bytes=0;this.last=performance.now();this.keyTime=-Infinity;
+    this.sink=new codec.Sink({error:()=>this.drop(id,'lost'),needKey:()=>this.keyframe()});
+    const entry=this.entry=this.connections.get(id).viewer;
+    entry.pc.ontrack=e=>{if(e.track.kind==='audio')this.emit('track',{track:e.track});};
+    entry.pc.ondatachannel=({channel:dc})=>{
+      if(this.dc||dc.label!=='fr-video-v1'){dc.close();return;}
+      this.dc=dc;
+      open(dc,p=>{if(this.input==='host'&&!entry.closed)this.reader?.push(p);},()=>this.drop(id,'lost'));
+      dc.onopen=()=>this.ready();
+      this.ready();
+    };
+    wireControl(entry,m=>this.control(m));
+    this.signal=entry.signal;
+    const pause=this.setPaused;
+    this.setPaused=paused=>{
+      if(paused===entry.paused||typeof paused!=='boolean')return;
+      pause(paused);this.reset();this.armStartup();this.info();
+      if(!paused)this.keyframe();
+    };
+    this.reportTimer=setInterval(()=>this.report(),1600);
+    queueMicrotask(()=>{if(!entry.closed)this.emit('track',{track:this.sink.track});});
+  }
+  send(mesh){if(!this.entry.closed)this.entry.send({mesh});}
+  ready(){
+    if(this.readySent||!this.reader||this.dc?.readyState!=='open')return;
+    this.readySent=true;this.send({op:'ready'});
+  }
+  report(){
+    if(!this.readySent||this.entry.paused)return;
+    const now=performance.now(),dt=(now-this.last)/1000;
+    if(dt>0)this.send({op:'report',mbps:this.bytes*8/dt/1e6,fps:this.frames/dt});
+    this.last=now;this.frames=this.bytes=0;
+  }
+  keyframe(){
+    if(this.entry.paused||performance.now()-this.keyTime<360)return;
+    this.keyTime=performance.now();this.send({op:'key'});
+  }
+  reset(){this.reader?.reset();this.sink.reset();}
+  change(input){
+    clearTimeout(this.startup);this.input=input;this.reset();this.info();
+    if(input==='host'){this.keyframe();this.armStartup();}
+  }
+  set held(value){
+    if(!!value===!!this.holding)return;
+    this.holding=!!value;this.reset();
+    if(!this.holding)this.keyframe();
+    this.armStartup();
+  }
+  armStartup(){
+    clearTimeout(this.startup);
+    if(!this.input||this.entry.paused||this.holding||this.entry.closed)return;
+    this.startup=setTimeout(()=>{
+      if(this.input==='host')this.drop(this.host,'lost');
+      else if(this.input)this.failed(this.input);
+    },14000);
+  }
+  info(){
+    const n=[...this.edges.values()].filter(e=>e.out&&e.dc?.readyState==='open').length;
+    this.emit('route',{direct:this.input==='host',receiving:!!this.input,children:n,help:this.upload});
+  }
+  stopHelping(){
+    if(!this.upload)return;
+    this.upload=0;
+    for(const [id,edge] of this.edges)if(edge.out)this.cut(id);
+    this.send({op:'decline'});this.info();
+  }
+  forward(packet){
+    if(!this.upload||this.input!=='host'||this.entry.paused)return;
+    for(const link of this.edges.values()){
+      if(!link.out)continue;
+      this.forwardedBytes+=W.send(link,packet,this.budget,this.kbits,()=>this.keyframe());
+    }
+  }
+  async init(m){
+    if(this.initialized||![2700,4300,6800,14000,22000].includes(m.kbits))throw Error('Invalid stream');
+    this.initialized=true;this.kbits=m.kbits;
+    const key=await W.importKey(m.key);
+    if(this.entry.closed)return;
+    this.reader=new W.Reader(key,(data,meta)=>{
+      if(this.entry.closed||this.entry.paused||this.holding||!this.input)return false;
+      if(!this.sink.push(data,meta))return false;
+      this.frames++;this.bytes+=data.length;
+      clearTimeout(this.startup);
+      return true;
+    },()=>this.keyframe(),packet=>this.forward(packet));
+    this.ready();
+  }
+  control(m){
+    if(m.op==='init'){this.init(m).catch(()=>this.drop(this.host,'lost'));return;}
+    if(!this.readySent)return;
+    if(m.op==='capacity'){this.waiting=!!m.waiting;this.emit('waiting',{waiting:this.waiting});return;}
+    if(m.op==='direct'){this.change('host');return;}
+    if(m.op==='stop'){if(this.input==='host')this.change(null);return;}
+    const id=m.token;
+    if(typeof id!=='string'||!/^[0-9a-f-]{36}$/.test(id))return;
+    if(m.op==='cut'){this.cut(id);return;}
+    if(m.op==='ice'){
+      const data=mediaSignal(m.data);
+      if(data)this.edges.get(id)?.entry.signal(data);
+      return;
+    }
+    if(m.op!=='edge'||this.edges.has(id)||typeof m.out!=='boolean')return;
+    const slots=Math.floor(this.upload/plan.required(this.kbits/1000)+1e-9);
+    if(m.out?(!slots||this.edges.size>=slots||this.input!=='host'||this.entry.paused):!!this.input){
+      this.send({op:'failed',token:id});return;
+    }
+    this.attach(id,m.out).catch(()=>this.failed(id));
+  }
+  async attach(id,out){
+    const link={out,endpoint:new FrameMedia.Endpoint(),waitKey:true};
+    this.edges.set(id,link);
+    if(!out)this.change(id);
+    const transport={configuration:this.transport.configuration,relay:this.transport.relay,
+      send:data=>{
+        if(this.edges.get(id)!==link)return false;
+        this.send({op:'ice',token:id,data});return true;
+      }};
+    link.endpoint.addEventListener('peerDisconnected',()=>this.failed(id));
+    const entry=link.entry=link.endpoint.create(id,out?'publisher':'viewer',transport);
+    const attachDC=dc=>{
+      if(dc.label!=='fr-video-v1'||link.dc||this.edges.get(id)!==link){dc.close();return;}
+      link.dc=dc;
+      open(dc,packet=>{
+        if(!link.out&&this.input===id&&!this.entry.closed)this.reader?.push(packet);
+      },()=>this.failed(id));
+      const start=()=>{
+        if(this.edges.get(id)!==link)return;
+        clearTimeout(link.timer);if(!out)this.armStartup();this.keyframe();this.info();
+      };
+      dc.onopen=start;
+      if(dc.readyState==='open')start();
+    };
+    link.timer=setTimeout(()=>this.failed(id),8500);
+    if(out){
+      attachDC(W.channel(entry.pc));
+      await entry.pc.setLocalDescription(await entry.pc.createOffer());
+      if(!entry.closed)entry.describe();
+    }else{
+      entry.pc.ondatachannel=({channel})=>attachDC(channel);
+    }
+  }
+  failed(id){
+    if(!this.edges.has(id))return;
+    this.cut(id);this.send({op:'failed',token:id});
+  }
+  cut(id){
+    const link=this.edges.get(id);if(!link)return;
+    this.edges.delete(id);clearTimeout(link.timer);
+    link.endpoint.disconnect();
+    if(this.input===id)this.change(null);else this.info();
+  }
+  drop(id,reason){
+    if(!this.connections.has(id))return;
+    clearInterval(this.reportTimer);clearTimeout(this.startup);
+    for(const key of this.edges.keys())this.cut(key);
+    this.reader?.reset();this.sink?.close();
+    super.drop(id,reason);
+  }
+}
+window.FrameRelay={Publisher,Viewer,supported:()=>codec.supported()&&!!crypto.subtle&&typeof crypto.randomUUID==='function'};
+})();

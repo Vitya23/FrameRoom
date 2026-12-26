@@ -12,10 +12,15 @@
   <link rel="stylesheet" href="stream/panel.css">
   <link rel="stylesheet" href="stream/security.css">
   <script defer src="stream/room-media.js"></script>
+  <script defer src="stream/relay-codec.js"></script>
+  <script defer src="stream/relay-plan.js"></script>
+  <script defer src="stream/relay-wire.js"></script>
+  <script defer src="stream/relay-media.js"></script>
+  <script defer src="stream/relay-settings.js"></script>
   <script defer src="stream/security.js"></script>
   <script defer src="stream/desk.js"></script>
   <script defer src="stream/circle.js"></script>
-  <script defer src="stream/watch.js?v=5"></script>
+  <script defer src="stream/watch.js?v=8"></script>
   <link rel="stylesheet" href="stream/updates.css">
   <script defer src="stream/updates.js"></script>
   <script defer src="stream/tabs.js"></script>
@@ -23,7 +28,7 @@
   <script defer src="stream/gallery.js"></script>
   <script defer src="stream/qrcode.js"></script>
   <script defer src="stream/phone.js"></script>
-  <script defer src="stream/panel.js?v=5"></script>
+  <script defer src="stream/panel.js?v=8"></script>
   <link rel="stylesheet" href="stream/desk.css">
   <link rel="stylesheet" href="stream/mixer.css">
   <link rel="stylesheet" href="stream/gallery.css">
@@ -331,6 +336,33 @@
     <button data-go="meBtn"><svg class="icon" aria-hidden="true" width="20" height="20" viewBox="0 0 24 24"><use href="#luUserRound"/></svg>Мой профиль</button>
     <button data-go="safeBtn"><svg class="icon" aria-hidden="true" width="20" height="20" viewBox="0 0 24 24"><use href="#luShieldCheck"/></svg>Безопасность и PIN</button>
     <button data-go="qualityBtn"><svg class="icon" aria-hidden="true" width="20" height="20" viewBox="0 0 24 24"><use href="#luSettings2"/></svg>Качество трансляции</button>
+    <section id="relayHelpBox" aria-label="Раздача при просмотре">
+      <label class="border-setting">
+        <svg aria-hidden="true"><use href="#luRadioTower"/></svg>
+        <span><b>Помогать с раздачей</b><small id="relayHelpHint">Во время просмотра этот ПК сможет пересылать видео допущенным зрителям, даже если их нет у вас в друзьях. Звук передаёт ведущий.</small></span>
+        <input id="relayHelp" type="checkbox" role="switch" aria-label="Помогать с раздачей" aria-describedby="relayHelpHint relayHelpWarning" disabled>
+      </label>
+      <div class="video-budget">
+        <label for="relayUpload">Лимит моей отдачи</label>
+        <select id="relayUpload" aria-describedby="relayHelpWarning" disabled>
+          <option value="5">5 Мбит/с</option>
+          <option value="10">10 Мбит/с</option>
+          <option value="15">15 Мбит/с</option>
+          <option value="20" selected>20 Мбит/с</option>
+          <option value="30">30 Мбит/с</option>
+          <option value="40">40 Мбит/с</option>
+          <option value="60">60 Мбит/с</option>
+          <option value="80">80 Мбит/с</option>
+          <option value="100">100 Мбит/с</option>
+          <option value="150">150 Мбит/с</option>
+          <option value="200">200 Мбит/с</option>
+          <option value="300">300 Мбит/с</option>
+          <option value="500">500 Мбит/с</option>
+        </select>
+      </div>
+      <small id="relayHelpWarning">Без скрытия IP другие участники могут узнать ваш адрес. При слабом интернете оставьте помощь выключенной.</small>
+      <small id="relayHelpState" role="status" hidden></small>
+    </section>
     <label class="border-setting">
         <svg aria-hidden="true"><use href="#luMonitor"/></svg>
         <span><b>Жёлтая рамка захвата</b><small id="showCaptureBorderNote" aria-live="polite">Для окон и экранов на этом ПК</small></span>
@@ -718,6 +750,29 @@
   <div class="sheet-content"><p id="finishDetail"></p></div>
   <div class="sheet-foot"><button class="btn cancelbtn" id="keepLive" autofocus>Продолжить</button><button class="btn" id="finishLive">Завершить показ</button></div>
 </dialog>
+<dialog id="relayNotice" class="sheet" aria-labelledby="relayNoticeTitle" aria-describedby="relayNoticeDetail relayJoinPrivacy relayJoinSlots">
+  <div class="sheet-heading">
+    <h2 id="relayNoticeTitle">Распределённый показ</h2>
+    <div class="grow"></div>
+    <button type="button" class="ib" data-close aria-label="Закрыть">×</button>
+  </div>
+  <div class="sheet-content scroll">
+    <b id="relayNoticeDetail"></b>
+    <p>Видео может прийти от другого зрителя, даже если его нет у вас в друзьях. Звук передаёт ведущий.</p>
+    <p id="relayJoinPrivacy"></p>
+    <label class="border-setting" id="relayJoinChoice" hidden>
+      <svg aria-hidden="true"><use href="#luRadioTower"/></svg>
+      <span><b>Помочь в этой комнате</b><small id="relayJoinHint"></small></span>
+      <input type="checkbox" id="relayJoinHelp" role="switch" aria-label="Помочь в этой комнате" aria-describedby="relayJoinHint">
+    </label>
+    <p id="relayWatchOnly">Вы только смотрите. Этот ПК не пересылает видео другим зрителям.</p>
+    <small id="relayJoinSlots">Число мест зависит от доступной отдачи. Для раздачи нужен запас 15% сверх битрейта видео.</small>
+  </div>
+  <div class="sheet-foot">
+    <button type="button" class="btn cancelbtn" data-close autofocus>Отмена</button>
+    <button type="button" class="btn primary" id="relayJoinAccept">Войти</button>
+  </div>
+</dialog>
 <dialog id="qualityBox" class="sheet">
   <div class="sheet-heading"><h2>Настроить показ</h2><div class="grow"></div><button data-close class="ib" aria-label="Закрыть">×</button></div>
   <div class="sheet-content scroll">
@@ -736,6 +791,49 @@
         </div>
         <label class="low" title="Уменьшать нагрузку при потерях и восстанавливать качество после стабилизации"><svg><use href="#adaptiveIcon"/></svg><span id="autoLabel">Автокачество</span><input type="checkbox" id="adaptive" checked role="switch"></label>
         <p id="qualityModeHint"></p>
+        <div class="video-budget" id="standardVideoBudget">
+          <label for="videoBudget">Общая отдача видео</label>
+          <select id="videoBudget" aria-describedby="budgetHint">
+            <option value="auto" id="budgetAuto">Авто</option>
+            <option value="off">Без общего лимита</option>
+            <option value="5">5 Мбит/с</option>
+            <option value="10">10 Мбит/с</option>
+            <option value="15">15 Мбит/с</option>
+            <option value="20">20 Мбит/с</option>
+            <option value="30">30 Мбит/с</option>
+            <option value="40">40 Мбит/с</option>
+            <option value="60">60 Мбит/с</option>
+            <option value="80">80 Мбит/с</option>
+            <option value="100">100 Мбит/с</option>
+          </select>
+        </div>
+        <p id="budgetHint" aria-live="polite"></p>
+        <label class="border-setting">
+          <svg aria-hidden="true"><use href="#luUsersRound"/></svg>
+          <span><b>Распределённый показ</b><small id="relayCastHint">Только в комнатах. Видео кодируется один раз. Зрители могут помочь с раздачей, а звук отправляет ведущий.</small></span>
+          <input type="checkbox" id="relayCast" role="switch" aria-label="Распределённый показ" aria-describedby="relayCastHint relayCastState" disabled>
+        </label>
+        <div id="relayHostBox" hidden>
+          <div class="video-budget">
+            <label for="relayHostLimit">Отдача видео с моего ПК</label>
+            <select id="relayHostLimit" aria-describedby="relayHostHint" disabled>
+              <option value="off">Без лимита</option>
+              <option value="10">10 Мбит/с</option>
+              <option value="20">20 Мбит/с</option>
+              <option value="30">30 Мбит/с</option>
+              <option value="40">40 Мбит/с</option>
+              <option value="60">60 Мбит/с</option>
+              <option value="80">80 Мбит/с</option>
+              <option value="100">100 Мбит/с</option>
+              <option value="150">150 Мбит/с</option>
+              <option value="200">200 Мбит/с</option>
+              <option value="300">300 Мбит/с</option>
+              <option value="500">500 Мбит/с</option>
+            </select>
+          </div>
+          <p id="relayHostHint">Автокачество для отдельных зрителей отключено. На каждое прямое соединение нужен полный битрейт с запасом 15%. Число мест зависит от отдачи. При скрытом IP соединение только через TURN.</p>
+        </div>
+        <p id="relayCastState" role="status" hidden></p>
         <label class="low" title="Работает со следующего запуска показа"><svg><use href="#bolt"/></svg>Минимальная задержка<input type="checkbox" id="fast" checked role="switch"></label>
       </fieldset>
     <label class="border-setting">
@@ -797,7 +895,9 @@
     <h2>Подключения зрителей</h2>
     <p id="statsMode"></p>
     <p id="captureStats" hidden></p>
-    <p>Ниже показана отправка первому зрителю и общая скорость передачи. Подробности по каждому зрителю — в отдельной строке.</p>
+    <p id="budgetStats"></p>
+    <p id="relayStats" role="status" hidden></p>
+    <p id="ordinaryStats">Разрешение, пинг и частота — у первого активного зрителя. Скорость видео — сумма по всем зрителям без звука и служебного трафика.</p>
     <div class="metrics" id="metrics">        <div><svg><use href="#qualityIcon"/></svg><span>Разрешение</span><b id="outSize">—</b></div>
         <div><svg><use href="#pulseIcon"/></svg><span>Пинг</span><b id="ping">—</b></div>
         <div><svg><use href="#fpsIcon"/></svg><span>Кадр/с</span><b id="outFps">—</b></div>

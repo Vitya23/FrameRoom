@@ -1,12 +1,12 @@
 #Requires -Version 7.2
 [CmdletBinding()]
-param([switch]$TestHost, [string]$TestVersion, [string]$TestPublicKey)
+param([switch]$TestHost, [string]$TestVersion, [string]$TestPublicKey, [switch]$Preview)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot
 Push-Location $root
 try {
     $version = (Get-Content -Raw VERSION).Trim()
-    $output = 'dist'
+    $output = if ($Preview) { 'dist/preview' } else { 'dist' }
     $key = 'src/public.xml'
     if ($TestHost) {
         $output = "test-output/$TestVersion"
@@ -38,7 +38,8 @@ using System.Reflection;
         "/out:$exe","/resource:$key,public.xml",'/resource:app/index.html,index.html',
         '/resource:app/player.html,player.html','/resource:app/help.txt,help.txt')
     foreach ($file in 'icon.svg','panel.css','gallery.css','gallery.js','tabs.js','frames.js','mixer.css','mixer.js','pcm.js','lumo.css','desk.css','desk.js','panel.js','watch.js','watch.css','circle.js',
-        'security.js','security.css','room-media.js','updates.js','updates.css','vdoninja-sdk.js','LICENSE-vdoninja.txt') {
+        'security.js','security.css','room-media.js','relay-codec.js','relay-plan.js','relay-wire.js','relay-media.js','relay-settings.js',
+        'updates.js','updates.css','vdoninja-sdk.js','LICENSE-vdoninja.txt') {
         $opts += "/resource:app/stream/$file,stream/$file"
     }
     $assets = @('race.webp','film.webp','form.webp','night.webp','Onest-cyrillic.woff2',
