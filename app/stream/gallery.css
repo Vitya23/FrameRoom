@@ -66,42 +66,12 @@ button.source-card:is(:hover,:focus-visible){border-color:var(--accent);backgrou
 }
 
 #previewSlot:has(#video:not([hidden])){margin-top:14px}
-.tab-intro{border-radius:16px;padding:20px;background:linear-gradient(115deg,#242831,#24262a);border:1px solid #393b44;display:flex;align-items:center;gap:14px}
-.tab-icon{flex:none;width:43px;height:43px;background:var(--accent-bg);color:var(--accent);display:grid;place-items:center;border-radius:13px}
-.tab-icon svg{width:24px;height:24px}
-.tab-intro b,#offeredTabs b{font-size:15px}
-.tab-intro p,#tabGuide p{font-size:13px;line-height:1.5;color:var(--muted);margin-top:4px}
-#addonSetup{padding:0 12px;height:38px;border:1px solid #494e57;flex-shrink:0}
-#tabGuide ol{padding-left:22px;margin:18px 0;line-height:1.6}
-#tabGuide li{padding:0 0 10px 4px}
-#tabGuide li::marker{color:var(--accent)}
-#tabGuide small{color:var(--muted);font-size:12.5px}
-#tabGuide a{display:inline-flex;align-items:center;text-decoration:none}
-#tabsMixer{margin-top:15px}
-#tabsMixer .tab-intro{flex-wrap:wrap}
-#tabsMixer .tab-intro div{flex:1;min-width:180px}
-#offeredTabs{max-height:200px}
-.offered-tab{width:100%;gap:12px;margin-top:9px;border-radius:13px;border:1px solid var(--outline);padding:11px 15px;background:var(--ctrl)}
-.offered-tab:hover{border-color:var(--accent);background:var(--accent-bg)}
-.offered-tab svg{width:20px;height:20px;color:var(--accent)}
-.offered-tab span{min-width:0;text-align:left;flex:1}
-.offered-tab :is(b,small){display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.offered-tab small{color:var(--muted)}
-@media(max-width:570px){.tab-intro{flex-wrap:wrap;padding:13px}.tab-icon{display:none}}
-
-#tabOffers:has(.offered-tab) .tab-intro{padding:12px 15px}
 #swapSystem:disabled{opacity:.6}
 #sourcesSwap:empty{display:none}
 #systemPick[hidden]{display:none!important}
 #gallery .gallery-tools .ib{flex-shrink:0}
 @media(max-width:540px){#systemPick{font-size:11.5px}#shareSheet .sheet-foot .private{display:none}}
 
-#shareSheet:has(#offeredTabs .offered-tab) #primary,#switchSheet:has(#offeredTabs .offered-tab) #swapSystem,
-#mixBox:has(#offeredTabs .offered-tab) #mixApply{color:var(--muted);background:var(--ctrl);font-size:13px}
-#shareSheet:has(#offeredTabs .offered-tab) #primary svg{display:none}
-.offered-tab{background:#293424;border-color:#47593d}
-#tabOffers .offered-tab:hover{background:#324329}
-#tabGuide .sheet-content{min-height:0}
 
 .border-setting{display:flex;align-items:center;justify-content:flex-start;gap:14px;cursor:pointer;border-radius:12px;background:var(--ctrl);padding:13px 14px;margin-block:4px}
 .border-setting:hover{background:var(--hover)}

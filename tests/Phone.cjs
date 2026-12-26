@@ -4,8 +4,8 @@ const {spawn}=require('node:child_process');
 const path=require('node:path');
 const assert=require('node:assert/strict');
 const root=path.resolve(__dirname,'../test-output');
-const host=spawn(path.join(root,'1.0.0/FrameRoom.exe'),[],{
-  windowsHide:true,env:{...process.env,FR_AIR_TEST:'',FR_TEST_FEED:path.join(root,'1.0.1')},stdio:['ignore','pipe','ignore']
+const host=spawn(path.join(root,'2.1.0/FrameRoom.exe'),[],{
+  windowsHide:true,env:{...process.env,FR_AIR_TEST:'',FR_TEST_FEED:path.join(root,'2.2.0')},stdio:['ignore','pipe','ignore']
 });
 async function run(){
   const url=await new Promise((resolve,reject)=>{
@@ -36,8 +36,10 @@ const mockFetch=async()=>new Response(new ReadableStream({start(controller){
     buf.set(bytes,5);
     controller.enqueue(buf.slice(0,3));controller.enqueue(buf.slice(3));
   }
-  emit('R');emit('C','0381');
+  emit('R');
   ch.onmessage=async({data})=>{
+    if(data==='select'){emit('C','0381');return;}
+    if(data==='paired'){emit('C');return;}
     if(data==='bye'){emit('E');return;}
     if(data==='glitch'){
       recover('codec');
@@ -47,7 +49,7 @@ const mockFetch=async()=>new Response(new ReadableStream({start(controller){
       return;
     }
     if(data!=='play')return;
-    emit('C');emit('S');
+    emit('S');
     const canvas=new OffscreenCanvas(1080,1920);
     const ctx=canvas.getContext('2d');
     ctx.scale(3,3);ctx.fillStyle='#23273e';ctx.fillRect(0,0,360,640);
@@ -84,8 +86,15 @@ self.fetch=mockFetch;`;
     assert.equal(await p.getAttribute('[data-air-height="1080"]','aria-pressed'),'true');
     assert.equal(await p.getAttribute('[data-air-fps="30"]','aria-pressed'),'true');
     await click('phoneAction');
+    await p.waitForSelector('[data-phase=ready]');
+    assert.equal(await p.textContent('#phoneCode'),'');
+    assert((await p.textContent('#phoneHint')).includes('FrameRoom F012'));
+    await emit('select');
     await p.waitForSelector('[data-phase=pair]');
     assert.equal(await p.textContent('#phoneCode'),'0381');
+    await emit('paired');await p.waitForSelector('[data-phase=paired]');
+    assert.equal(await p.textContent('#phoneCode'),'');
+    assert((await p.textContent('#phoneBanner')).includes('Код принят'));
     await emit('play');
     await p.waitForSelector('[data-phase=play]');
     await p.waitForFunction(()=>document.querySelector('#phoneVideo').videoWidth===1080);
@@ -119,6 +128,9 @@ self.fetch=mockFetch;`;
     await p.waitForSelector('#primary:enabled');
     await click('qualityBtn');
     if(await p.isChecked('#adaptive'))await p.locator('#adaptive').uncheck({force:true});
+    // This fixture connects a plain FrameMedia viewer. With steady rate on,
+    // only audio goes to that peer and the video uses a separate relay track.
+    if(await p.isChecked('#steadyRate'))await p.locator('#steadyRate').uncheck({force:true});
     assert.equal(await p.isChecked('#phoneSpeaker'),false);
     await click('phoneSpeaker');await p.keyboard.press('Escape');
     await p.evaluate(()=>{
@@ -126,6 +138,7 @@ self.fetch=mockFetch;`;
       FrameMedia.Publisher.prototype.publish=function(...args){window.publisher=this;return original.apply(this,args);};
     });
     await click('primary');await p.waitForSelector('body[data-state=live]');
+    assert.equal(await p.evaluate(()=>publisher.stream.getVideoTracks().length),1);
     const wait=fn=>p.waitForFunction(fn,null,{timeout:15000});
     await p.evaluate(async()=>{
       const configuration={iceServers:[]};
@@ -163,7 +176,8 @@ self.fetch=mockFetch;`;
     await p.waitForSelector('body[data-state=idle]');
     assert(await p.evaluate(()=>publisher.stream.getTracks().every(t=>t.readyState==='ended')));
     await click('showDisplay');await click('whoNext');await click('usePhone');
-    await click('phoneAction');await p.waitForSelector('[data-phase=pair]');await emit('play');
+    await click('phoneAction');await p.waitForSelector('[data-phase=ready]');await emit('select');
+    await p.waitForSelector('[data-phase=pair]');await emit('paired');await emit('play');
     await p.waitForSelector('[data-phase=play]');await click('phoneAction');
     await p.waitForSelector('body[data-state=ready] #primary:enabled');
     await click('end');await p.waitForSelector('body[data-state=idle]');

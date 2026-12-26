@@ -1,16 +1,13 @@
 #Requires -Version 7.2
 [CmdletBinding()]
-param([switch]$TestHost, [string]$TestVersion, [string]$TestPublicKey, [switch]$Preview, [switch]$Desktop)
+param([switch]$TestHost, [string]$TestVersion, [string]$TestPublicKey, [switch]$Desktop, [switch]$Installer, [string]$Iscc = 'ISCC.exe')
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot
 Push-Location $root
 try {
     $version = (Get-Content -Raw VERSION).Trim()
-    $output = if ($Preview) { 'dist/preview' } else { 'dist' }
-    if ($Desktop) {
-        if ($TestHost -or $Preview) { throw 'Select the desktop build only' }
-        $output = 'dist/desktop'
-    }
+    if ($TestHost -and ($Desktop -or $Installer)) { throw 'Select a test host or the desktop build' }
+    $output = 'dist/desktop'
     $key = 'src/public.xml'
     if ($TestHost) {
         $output = "test-output/$TestVersion"
@@ -30,19 +27,20 @@ try {
 using System.Reflection;
 [assembly: AssemblyTitle("FrameRoom")]
 [assembly: AssemblyProduct("FrameRoom")]
+[assembly: AssemblyCompany("FrameRoom")]
+[assembly: AssemblyDescription("FrameRoom — показ экрана и комнаты для друзей")]
+[assembly: AssemblyInformationalVersion("$version")]
 [assembly: AssemblyVersion("$version.0")]
 [assembly: AssemblyFileVersion("$version.0")]
 "@ | Set-Content $meta -Encoding utf8BOM
     . ./scripts/Capture.ps1
     & ./receiver/Build.ps1
-    $addon = Join-Path $folder 'FrameRoom-tabs.zip'
-    Compress-Archive -LiteralPath 'extension/manifest.json','extension/tabs.js' -DestinationPath $addon -Force
-    $opts = @("/resource:$addon,stream/FrameRoom-tabs.zip","/resource:$native\Capture.dll,Capture.dll",'/r:System.Drawing.dll','/nologo','/codepage:65001','/optimize+','/platform:anycpu','/warnaserror+','/win32icon:src\FrameRoom.ico',
+    $opts = @("/resource:$native\Capture.dll,Capture.dll",'/r:System.Drawing.dll','/nologo','/codepage:65001','/optimize+','/platform:anycpu','/warnaserror+','/win32icon:src\FrameRoom.ico',
         '/r:System.Web.Extensions.dll','/r:System.Windows.Forms.dll',
         "/out:$exe","/resource:$key,public.xml",'/resource:app/index.html,index.html',
         '/resource:app/player.html,player.html','/resource:app/help.txt,help.txt')
-    foreach ($file in 'icon.svg','panel.css','gallery.css','gallery.js','tabs.js','frames.js','mixer.css','mixer.js','pcm.js','lumo.css','desk.css','desk.js','panel.js','watch.js','watch.css','circle.js',
-        'security.js','security.css','room-media.js','hevc.js','relay-codec.js','relay-plan.js','relay-wire.js','relay-timing.js','relay-rtp.js','relay-media.js','relay-settings.js',
+    foreach ($file in 'icon.svg','panel.css','gallery.css','gallery.js','frames.js','mixer.css','mixer.js','pcm.js','lumo.css','desk.css','desk.js','panel.js','watch.js','watch.css','circle.js',
+        'security.js','security.css','room-media.js','hevc.js','native-player.js','native-preview.js','relay-codec.js','relay-plan.js','relay-wire.js','relay-timing.js','relay-rtp.js','relay-media.js','relay-settings.js',
         'updates.js','updates.css','vdoninja-sdk.js','LICENSE-vdoninja.txt') {
         $opts += "/resource:app/stream/$file,stream/$file"
     }
@@ -61,9 +59,14 @@ using System.Reflection;
         $opts += '/target:winexe','/define:TEST','tests\TestFeed.cs'
     }
     else { $opts += '/target:winexe' }
-    if ($Desktop) { . ./scripts/Desktop.ps1 }
+    if (!$TestHost) { . ./scripts/Desktop.ps1 }
     . ./scripts/Scrcpy.ps1
     & $compiler @opts $meta /r:System.Security.dll 'src\PanelHost.cs' 'src\CaptureHost.cs' 'src\PhoneHost.cs' 'src\AndroidHost.cs' 'src\ScrcpyHost.cs' 'src\WirelessDiscovery.cs' 'src\AndroidDns.cs' 'src\ProcessAudio.cs' 'src\ScreenAudio.cs' 'src\Updates.cs'
     if ($LASTEXITCODE) { throw 'Compilation failed' }
     Write-Host "FrameRoom $version  $exe"
+    if ($Installer) {
+        & $Iscc -q scripts/FrameRoom.iss
+        if ($LASTEXITCODE) { throw 'Inno Setup compilation failed' }
+        Write-Host "FrameRoom $version  $folder\FrameRoomSetup.exe"
+    }
 } finally { Pop-Location }

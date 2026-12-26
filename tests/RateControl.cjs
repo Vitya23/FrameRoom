@@ -94,8 +94,8 @@ async function pacing(){
     }
     // A 60 Hz native source can arrive in pairs only 4.67 ms apart.
     // Include fast monitors and films to check that no frames are invented.
-    for(const [hz,offset] of [[60,10],[60,-10],[60,12],[60,-12],[100,0],[120,0],[200,0],[240,0],[24,0]]){
-      const {source,push,frames,errors}=start({fps:60,constant:true,priority60:true});
+    for(const priority60 of [false,true])for(const [hz,offset] of [[60,10],[60,-10],[60,12],[60,-12],[100,0],[120,0],[200,0],[240,0],[24,0]]){
+      const {source,push,frames,errors}=start({fps:60,constant:true,priority60});
       const input=new Set();
       try{
         for(let i=0;i<hz*6;i++){
@@ -103,7 +103,7 @@ async function pacing(){
           const ts=Math.round(now*1000);input.add(ts);
           await push(2560,1440,ts);
         }
-        const expected=Math.min(60,hz),label=hz+' Hz, offset '+offset;
+        const expected=Math.min(60,hz),label=hz+' Hz, offset '+offset+', priority '+priority60;
         assert(Math.abs(frames.length-expected*6)<=(hz>60?1:0),label);
         assert.equal(frames.filter(f=>f.ts>=1000000).length,expected*5,label);
         assert(frames.every(({ts},i)=>input.has(ts)&&(!i||ts>frames[i-1].ts)));
@@ -207,7 +207,7 @@ async function run(){
     assert.equal(source.fallbackReason,'viewer');
     assert.deepEqual(errors,[]);source.stop();
   }
-  for(const videoCodec of ['av1','hevc','vp9']){
+  for(const videoCodec of ['av1','hevc','vp9','h264-high']){
     const {source,push,frames,errors}=start({fps:60,constant:true,videoCodec},'configure','async');
     await push();
     assert.equal(source.fallbackReason,'encoder');

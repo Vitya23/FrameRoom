@@ -7,6 +7,24 @@ using System.Runtime.InteropServices;
 using System.Threading;
 using System.Windows.Forms;
 using Microsoft.Web.WebView2.Core;
+using Microsoft.Win32.SafeHandles;
+
+// Per-worker one-shot timer. No process-wide timer resolution changes.
+internal sealed class FrameTimer : IDisposable {
+    [DllImport("kernel32.dll",ExactSpelling=true)]
+    static extern SafeWaitHandle CreateWaitableTimerExW(IntPtr attributes,IntPtr name,uint flags,uint access);
+    [DllImport("kernel32.dll",ExactSpelling=true)]
+    static extern bool SetWaitableTimer(SafeWaitHandle timer,ref long due,int period,IntPtr callback,IntPtr state,bool resume);
+    [DllImport("kernel32.dll",ExactSpelling=true)]
+    static extern uint WaitForSingleObject(SafeWaitHandle timer,uint timeout);
+    const uint HighResolution=2,Synchronize=0x100000,ModifyState=2;
+    readonly SafeWaitHandle timer=CreateWaitableTimerExW(IntPtr.Zero,IntPtr.Zero,HighResolution,Synchronize|ModifyState);
+    internal bool Wait(int microseconds){
+        long due=-10L*microseconds;
+        return !timer.IsInvalid&&SetWaitableTimer(timer,ref due,0,IntPtr.Zero,IntPtr.Zero,false)&&WaitForSingleObject(timer,50)==0;
+    }
+    public void Dispose(){timer.Dispose();}
+}
 
 internal sealed class HevcBridge : IDisposable {
     const int Slots=3,MaxFrame=4*1024*1024;
@@ -231,6 +249,7 @@ internal sealed class HevcBridge : IDisposable {
         var codec=Native.Value;
         IntPtr ctx=IntPtr.Zero,temp=IntPtr.Zero;
         int length=checked(s.Width*s.Height*3/2);
+        var timer=new FrameTimer();
         try{
             ctx=codec.Open(s.Width,s.Height,s.Fps,s.Kbits);
             if(ctx==IntPtr.Zero)throw new InvalidOperationException();
@@ -274,9 +293,13 @@ internal sealed class HevcBridge : IDisposable {
                     Chunk(s,slot,stamp,key,n);progress=true;
                     if(pending>0)pending--;
                 }
-                if(!progress)lock(gate){if(current==s)Monitor.Wait(gate,1);}
+                // While the MFT is processing real frames, a coarse 1 ms
+                // monitor timeout can consume almost a whole 60 Hz slot.
+                // Do not hold the gate here. Idle sessions block above.
+                if(!progress&&!timer.Wait(1000))lock(gate){if(current==s)Monitor.Wait(gate,1);}
             }
         }finally{
+            timer.Dispose();
             try{if(ctx!=IntPtr.Zero)codec.Close(ctx);}
             finally{
                 if(temp!=IntPtr.Zero)Marshal.FreeHGlobal(temp);

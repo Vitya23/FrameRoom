@@ -5,7 +5,7 @@
 const W=FrameRelayWire,codec=FrameRelayCodec,plan=FrameRelayPlan;
 const R=window.FrameRelayRtp;
 const token=()=>crypto.randomUUID();
-const optionalCodec=name=>['hevc','av1','vp9'].includes(name);
+const optionalCodec=codec.extra;
 async function acceptCodec({videoCodec,width,height,fps}){
   // Only probe the host's one requested format after admission. A missing
   // capability or an unresponsive decoder takes the normal H.264 path.
@@ -56,7 +56,11 @@ class Publisher extends FrameMedia.Publisher {
     this.directOnly=directOnly;
     this.distributed=true;this.profile={...profile};this.limit=limit;
     this.budget=new W.Budget(limit,!!R?.supported());
-    this.requestedCodec=optionalCodec(profile.videoCodec)?profile.videoCodec:null;
+    // Some Windows decoders silently use the CPU for Baseline. Negotiate
+    // a real High bitstream, and keep IDs 0/1 for older peers and fallback.
+    if(window.FrameNativePlayer&&['h264','auto'].includes(profile.videoCodec))
+      this.profile.videoCodec='h264-high';
+    this.requestedCodec=optionalCodec(this.profile.videoCodec)?this.profile.videoCodec:null;
     this.codecFallback='';this.compatibleAfter=0;
     this.parents=new Map();this.edges=new Map();this.blocked=new Set();
     this.generation=0;this.sentBytes=0;this.encodedFrames=0;this.queue=Promise.resolve();this.queued=0;
@@ -108,7 +112,7 @@ class Publisher extends FrameMedia.Publisher {
   }
   encode(data,meta){
     if(!this.running)return;
-    const format=codec.family(meta.codec),extended=optionalCodec(format);
+    const format=codec.format(meta.codec),extended=optionalCodec(format);
     if(extended&&(this.codecFallback||format!==this.requestedCodec))return;
     const seq=++this.encodedFrames,version=this.generation;
     this.lastMeta=meta;this.bytes+=data.length;
@@ -160,13 +164,19 @@ class Publisher extends FrameMedia.Publisher {
       e.ready=true;clearTimeout(e.readyTimer);this.route();
     };
     dc.onopen=ready;
-    open(dc,()=>{},()=>{if(!e.closed)this.drop(id,'lost');});
+    open(dc,packet=>{
+      const link=e.video;
+      if(!link?.repair||!link.ready||link.closed||link.waitKey||e.waiting||!link.active())return;
+      const sent=link.repair.resend(dc,packet,this.budget);
+      this.sentBytes+=sent;e.sentBytes+=sent;
+    },()=>{if(!e.closed)this.drop(id,'lost');});
     e.readyTimer=setTimeout(()=>{if(!e.closed&&!e.ready)this.drop(id,'lost');},24000);
     const request=this.codecFallback?null:this.requestedCodec;
     wireControl(e,m=>{
       if(m.op==='ready'){
         if(e.receiving)return;
         e.canRtp=e.canRtp&&m.rtp===1;
+        e.canRepair=e.canRtp&&m.repair===1;
         e.videoCodec=request&&m.videoCodec===request?request:null;
         e.receiving=true;ready();return;
       }
@@ -180,7 +190,7 @@ class Publisher extends FrameMedia.Publisher {
   }
   startVideo(id,e){
     const tag=e.tag=token();
-    this.message(id,{op:'direct',rtp:1,token:tag});
+    this.message(id,{op:'direct',rtp:1,token:tag,...(e.canRepair?{repair:1}:{})});
     const current=()=>!this.closed&&!e.closed&&e.tag===tag&&this.parents.get(id)===null;
     try{
       e.video=new R.Link({out:true,kbits:this.profile.kbits,transport:e.transport,
@@ -190,6 +200,7 @@ class Publisher extends FrameMedia.Publisher {
           this.gate(this.allowed);this.source.keyframe();
         }},
         onFail:()=>{if(current())this.fallback(id,e);}});
+      if(e.canRepair)e.video.repair=new W.RepairCache();
     }catch{this.fallback(id,e);}
   }
   fallback(id,e){
@@ -366,7 +377,9 @@ class Viewer extends FrameMedia.Viewer {
       if(this.dc||dc.label!=='fr-video-v1'){dc.close();return;}
       this.dc=dc;
       open(dc,p=>{
-        if(this.input==='host'&&!this.video&&!entry.closed&&!entry.paused&&!this.holding)this.reader?.push(p);
+        if(this.input!=='host'||entry.closed||entry.paused||this.holding)return;
+        if(!this.video)this.reader?.push(p);
+        else if(this.reader?.repair===dc)this.reader.reply(p);
       },()=>this.drop(id,'lost'));
       dc.onopen=()=>this.ready();
       this.ready();
@@ -385,7 +398,7 @@ class Viewer extends FrameMedia.Viewer {
   send(mesh){if(!this.entry.closed)this.entry.send({mesh});}
   ready(){
     if(this.readySent||!this.reader||this.dc?.readyState!=='open')return;
-    this.readySent=true;this.send({op:'ready',...(this.canRtp?{rtp:1}:{}),...(this.videoCodec?{videoCodec:this.videoCodec}:{})});
+    this.readySent=true;this.send({op:'ready',...(this.canRtp?{rtp:1,repair:1}:{}),...(this.videoCodec?{videoCodec:this.videoCodec}:{})});
   }
   report(){
     if(!this.readySent||this.entry.paused)return;
@@ -416,12 +429,15 @@ class Viewer extends FrameMedia.Viewer {
   }
   videoCounters(){
     return {generation:this.reader?.generation,frames:this.rxFrames,bytes:this.rxBytes,
+      attempts:this.reader?.attempts??0,recovered:this.reader?.recovered??0,
+      transport:(this.input==='host'?this.video:this.edges.get(this.input)?.video)?'RTP':'SCTP',
       payloadBytes:this.reader?.payloadBytes??0,expired:this.reader?.expired??0,
       discarded:this.reader?.discarded??0,...this.reader?.drops,decoded:this.sink.decoded,overloads:this.sink.overloads,
       requests:this.keyRequests};
   }
   change(input,request=true){
     this.video?.close();this.video=null;this.tag=null;
+    if(this.reader)this.reader.repair=null;
     clearTimeout(this.startup);this.input=input;this.reset();this.info();
     if(input==='host'){if(request)this.keyframe();this.armStartup();}
   }
@@ -506,6 +522,7 @@ class Viewer extends FrameMedia.Viewer {
             send:data=>{if(!live())return false;this.send({op:'video',token:tag,data});return true;},
             onFail:fallback,onReady:()=>{if(live())this.armStartup();},
             receive:frame=>{if(live()&&!this.entry.paused&&!this.holding)this.reader?.whole(frame);}});
+          if(m.repair===1)this.reader.repair=this.dc;
         }catch{fallback();}
       }
       return;

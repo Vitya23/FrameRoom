@@ -5,8 +5,8 @@ const path=require('node:path');
 const assert=require('node:assert/strict');
 const root=path.resolve(__dirname,'../test-output');
 const probe=spawn(path.join(root,'SourceProbe.exe'),[],{windowsHide:true});
-const host=spawn(path.join(root,'1.0.0/FrameRoom.exe'),[],{
-  windowsHide:true,env:{...process.env,FR_GALLERY_TEST_PID:String(probe.pid),FR_TEST_FEED:path.join(root,'1.0.1')},stdio:['ignore','pipe','ignore']
+const host=spawn(path.join(root,'2.1.0/FrameRoom.exe'),[],{
+  windowsHide:true,env:{...process.env,FR_GALLERY_TEST_PID:String(probe.pid),FR_TEST_FEED:path.join(root,'2.2.0')},stdio:['ignore','pipe','ignore']
 });
 async function run(){
   const url=await new Promise((resolve,reject)=>{

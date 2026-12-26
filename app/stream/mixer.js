@@ -4,7 +4,7 @@ window.createFrameMixer=function(api){
   'use strict';
   const $=id=>document.getElementById(id);
   const box=$('mixBox');
-  const tracks=stream=>stream?.getTracks().forEach(t=>{FrameTabs.end(t);t.stop();});
+  const tracks=stream=>stream?.getTracks().forEach(t=>{t.stop();});
   const browser=name=>/^(chrome|msedge|firefox|brave|opera|vivaldi|browser|yandex|chromium|zen|librewolf|arc|waterfox|msedgewebview2)$/i.test(name);
   const chat=name=>/discord|vesktop|armcord|legcord|webcord|teamspeak|telegram|whatsapp|^teams$|^ms-teams$|^zoom$/i.test(name);
   const risky=app=>browser(app.name)||chat(app.name);
@@ -146,15 +146,15 @@ window.createFrameMixer=function(api){
       });
     });
   }
-  async function connectTab(input,context,offer){
-    const stream=offer?await FrameTabs.get(offer,true,null):await navigator.mediaDevices.getDisplayMedia({
+  async function connectTab(input,context){
+    const stream=await navigator.mediaDevices.getDisplayMedia({
       video:{displaySurface:'browser',frameRate:{max:2},width:{max:480}},
       audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false,suppressLocalAudioPlayback:false},
       systemAudio:'exclude',windowAudio:'exclude',monitorTypeSurfaces:'exclude',
       selfBrowserSurface:'exclude',surfaceSwitching:'exclude'
     });
     const screen=stream.getVideoTracks()[0],track=stream.getAudioTracks()[0];
-    if(input.closed||(!offer&&screen?.getSettings().displaySurface!=='browser')||!track||track.readyState!=='live'){
+    if(input.closed||screen?.getSettings().displaySurface!=='browser'||!track||track.readyState!=='live'){
       tracks(stream);throw new Error('tab');
     }
     // Only the chosen tab's audio is retained. The browser's auxiliary video
@@ -233,7 +233,7 @@ window.createFrameMixer=function(api){
     input.preview=false;input.rows[0].gain.connect(api.context().gain);
     feed=input;
   }
-  async function selectBrowser(track,pending,choice,offer){
+  async function selectBrowser(track,pending,choice){
     const plan=planned.get(track);
     if(!plan?.suggested||manual()||plan.loading)return;
     const next=choice==='off'?null:newInput(choice==='tab'?'windowTab':'window');
@@ -241,7 +241,7 @@ window.createFrameMixer=function(api){
     try{
       if(next){
         const context=api.context();
-        if(choice==='tab')await connectTab(next,context,offer);
+        if(choice==='tab')await connectTab(next,context);
         else await connectApplications(next,context,[{...plan.suggested,volume:100}]);
         if(next.closed||next.rows[0].ended||track.readyState!=='live'||planned.get(track)!==plan)
           throw Error('closed');
@@ -376,7 +376,6 @@ window.createFrameMixer=function(api){
   function sync(){
     const apps=mode==='apps',exclude=mode==='exclude';
     $('mixWindows').hidden=!apps;$('mixTabHelp').hidden=mode!=='tab';$('mixExcept').hidden=!exclude;
-    if(box.open)FrameTabs.show(mode==='tab'?'tabsMixer':null,offer=>apply(offer));
     $('mixExcludeTab').hidden=api.surface()!=='monitor';
     $('excludeCount').textContent='Исключено · '+(rules.size+1);
     $('excludeReset').disabled=!rules.size;
@@ -397,7 +396,7 @@ window.createFrameMixer=function(api){
     $('mixApply').disabled=!!connecting||exclude&&(loading||api.surface()!=='monitor')||
       apps&&(loading||!draft.size||draft.size>maximum||confirm&&!$('mixConsent').checked);
     $('mixRefresh').disabled=loading||!!connecting;
-    $('tabsMixer').inert=$('mixWindows').inert=!!connecting;
+    $('mixWindows').inert=!!connecting;
     $('mixClear').disabled=!!connecting;
   }
   function displayList(){
@@ -468,7 +467,6 @@ window.createFrameMixer=function(api){
     }
   }
   function cancel(){
-    FrameTabs.hide();
     request++;attempt++;dispose(connecting);connecting=null;loading=false;
     draft.clear();savedBefore.clear();choices=[];$('mixRows').replaceChildren();
     $('excludeRows').replaceChildren();rules.clear();
@@ -496,7 +494,7 @@ window.createFrameMixer=function(api){
     box.showModal();refresh();
     if(screen&&preferenceError)message('Не удалось загрузить сохранённый список. Проверьте настройки звука.',true);
   }
-  async function apply(offer){
+  async function apply(){
     if($('mixApply').disabled||connecting)return;
     const filtered=mode==='exclude';
     if(filtered&&api.surface()!=='monitor')return;
@@ -515,7 +513,7 @@ window.createFrameMixer=function(api){
     sync();message();
     try{
       const context=api.context();
-      if(mode==='tab')await connectTab(next,context,offer);
+      if(mode==='tab')await connectTab(next,context);
       else await connectApplications(next,context,rows);
       if(number!==attempt||!box.open){dispose(next);return;}
       if(next.closed||next.rows.some(row=>row.ended))throw new Error('source closed');

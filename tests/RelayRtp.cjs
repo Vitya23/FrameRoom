@@ -189,6 +189,62 @@ function checkPublisher(){
     assert.deepEqual(messages,[{op:'direct'}]);
   }
 }
+async function checkRepair(host){
+  const key=await W.importKey(host.publicKey);
+  const [first,missing,delta,more,refresh]=await Promise.all([sign(host,1),sign(host,2,false),
+    sign(host,3,false),sign(host,4,false),sign(host,5)]);
+  for(const action of ['recover','invalid','timeout','unavailable','late','reset','refresh','largeGap','legacy']){
+    now+=1000;
+    const frames=[],forwarded=[],requests=[],keys=[],cache=new W.RepairCache();
+    const reader=new W.Reader(key,(_d,_m,n,t)=>{frames.push([n,t]);return true;},()=>keys.push(now),
+      ()=>assert.fail(),(_f,n)=>forwarded.push(n));
+    const budget=new W.Budget(20);
+    cache.remember(missing,action==='unavailable'?now-221:now);
+    let response;
+    const sender={readyState:'open',bufferedAmount:0,send:packet=>{response=packet;}};
+    if(action!=='legacy')reader.repair={readyState:'open',send:request=>{
+      requests.push(new DataView(request).getUint32(0));
+      const sent=cache.resend(sender,request,budget);
+      assert.equal(sent,action==='unavailable'?8:missing.length+4);
+      assert.equal(cache.resend(sender,request,budget),0);
+      queueMicrotask(()=>{
+        now+=24;
+        if(action==='reset'){reader.reset();reader.reply(response);return;}
+        if(action==='refresh'){reader.whole(refresh);return;}
+        if(action==='late'){reader.whole(missing);return;}
+        if(action==='invalid')new Uint8Array(response)[100]^=1;
+        if(action!=='timeout')reader.reply(response);
+      });
+    }};
+    reader.whole(first);await reader.queue;
+    now+=33;
+    if(action!=='largeGap')reader.whole(delta);
+    reader.whole(more);await reader.queue;await reader.queue;
+    if(response)reader.reply(response); // stale or duplicated answer
+    const repaired=action==='recover'||action==='late';
+    const expected=repaired?[1,2,3,4]:action==='refresh'?[1,5]:[1];
+    assert.deepEqual(frames.map(f=>f[0]),expected,action);
+    assert.deepEqual(forwarded,expected,action);
+    assert.deepEqual(requests,['largeGap','legacy'].includes(action)?[]:[2],action);
+    assert.equal(reader.recovered,repaired?1:0);
+    assert(!reader.retry);
+    if(repaired){
+      assert.equal(keys.length,0);
+      assert(frames.slice(1).every(f=>f[1]===now));
+    }else if(!['reset','refresh'].includes(action))assert(keys.length>0);
+    if(action==='invalid')assert.equal(reader.drops.invalid,1);
+  }
+  const cache=new W.RepairCache();
+  cache.remember(first,now);cache.remember(new Uint8Array(48*1024+1),now);
+  assert.equal(cache.recent.size,0);
+  for(let i=0;i<20;i++)cache.remember(await sign(host,i+1,false),now);
+  assert.equal(cache.recent.size,10);assert(!cache.recent.has(10));
+  const noSend={readyState:'open',bufferedAmount:1,send:()=>assert.fail()};
+  const request=new ArrayBuffer(4);new DataView(request).setUint32(0,19);
+  assert.equal(cache.resend(noSend,request,new W.Budget(20)),0);
+  noSend.bufferedAmount=0;
+  assert.equal(cache.resend(noSend,request,new W.Budget(0)),0);
+}
 async function checkViewer(host){
   const frames=await sign(host,1),messages=[];
   const transport={configuration,relay:true,send:m=>{messages.push(m.mesh);return true;}};
@@ -198,8 +254,10 @@ async function checkViewer(host){
     viewer.entry.pc.ondatachannel({channel:dc});
     await viewer.init({key:host.publicKey,rtp:1,kbits:22000});
     assert.equal(messages[0].rtp,1);
+    assert.equal(messages[0].repair,1);
     const token=crypto.randomUUID();
     viewer.control({op:'direct',rtp:1,token});
+    assert(!viewer.reader.repair);
     const legacy=()=>{for(const packet of W.split(frames))dc.onmessage({data:packet});return viewer.reader.queue;};
     await legacy();assert.equal(viewer.rxFrames,0);
     viewer.video.fail();assert.deepEqual(messages.at(-1),{op:'fallback',token});
@@ -218,6 +276,6 @@ async function checkViewer(host){
 (async()=>{
   checkSignal();checkPublisher();
   const host=await W.identity();
-  await checkReader(host);await checkLink(host);await checkViewer(host);
+  await checkReader(host);await checkLink(host);await checkViewer(host);await checkRepair(host);
   console.log('Relay RTP framing, signatures, sequence, pause, TURN, congestion, fallback and opt-out OK');
 })().catch(e=>{console.error(e);process.exitCode=1;});

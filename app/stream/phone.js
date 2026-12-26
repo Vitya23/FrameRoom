@@ -6,11 +6,12 @@ window.createPhone=function(api){
   const text=(id,value)=>{$(id).textContent=value;};
   const reasons={
     pairing:'iPhone не подтвердил код. Остановите повтор экрана и подключитесь заново.',
+    noVideo:'Код принят, но iPhone не начал передавать экран. Остановите повтор на iPhone и попробуйте снова в 1080p при 30 FPS.',
     network:'Не удалось включить приём в этой сети. Проверьте домашнее подключение и повторите попытку.',
     usb:'Устройство не подтвердило подключение. Проверьте USB-кабель, драйвер, отладку и разрешение на экране телефона. Подключите только один телефон.',
     wireless:'Не удалось подключиться. Проверьте беспроводную отладку на телефоне. Если ПК удалён из списка связанных устройств, повторите сопряжение.',
     bridge:'Телефон подключён, но видео не запустилось. Разблокируйте экран и попробуйте 720p или подключение через QR.',
-    codec:'Не удалось декодировать видео. Обновите Chrome или Edge и повторите подключение.',
+    codec:'Не удалось декодировать видео. Попробуйте 1080p при 30 FPS или отключите ускорение GPU в настройках приёма.',
     stopped:'Телефон остановил показ экрана.',
     slow:'Не успеваем обработать видео. Закройте лишние приложения и подключитесь заново.',
     timeout:'Время подключения истекло. Снова включите приём.',
@@ -373,7 +374,7 @@ window.createPhone=function(api){
     const s=session,playing=state==='play',name=s?.name||'FrameRoom',code=state==='pair'?s.code:'';
     $('phoneHero').hidden=playing||!s&&android&&method!=='qr';
     screen.hidden=!playing;
-    const guide=!playing&&state!=='connected';
+    const guide=!playing&&state!=='connected'&&state!=='paired';
     $('phoneSteps').hidden=android||!guide;
     $('androidSteps').hidden=!android||method!=='qr'||!guide;
     $('androidMethods').hidden=!android||!!s;
@@ -396,11 +397,11 @@ window.createPhone=function(api){
     $('phonePreferences').hidden=!!s||cast();
     action.disabled=false;
     help.hidden=playing||cast();
-    text('phoneBanner',({off:android?'По домашней сети Wi-Fi':'Повтор экрана по AirPlay',opening:'Запускаем приёмник…',ready:'Ожидаем iPhone',pair:'Введите код на iPhone',qr:'Одноразовое подключение',connected:'Получаем видео…',error:'Приём выключен'})[state]||'');
+    text('phoneBanner',({off:android?'По домашней сети Wi-Fi':'Повтор экрана по AirPlay',opening:'Запускаем приёмник…',ready:'Ожидаем iPhone',pair:'Введите код на iPhone',paired:'Код принят. Ожидаем видео…',qr:'Одноразовое подключение',connected:'Получаем видео…',error:'Приём выключен'})[state]||'');
     text('phoneName',state==='qr'?'Сканируйте в FrameRoom':bridge()?(wired()?'Android по USB':'Android по Wi-Fi'):s?name:platform()+' → этот ПК');
     qr.hidden=state!=='qr';
     if(qr.hidden)qr.width=qr.height=0;
-    $('phoneTTL').hidden=!s||s.started||state==='opening';
+    $('phoneTTL').hidden=!s||s.started||state==='opening'||state==='paired';
     $('phoneCode').hidden=!code;
     $('phoneCode').replaceChildren(...[...code].map(n=>{const b=document.createElement('b');b.textContent=n;return b;}));
     text('phoneStep','Выберите «'+name+'» и введите на iPhone код с экрана ПК.');
@@ -410,6 +411,7 @@ window.createPhone=function(api){
       bridge()?(s?(s.started?'Получаем первый кадр…':wired()?'Разблокируйте телефон и разрешите отладку по USB. На подтверждение есть 45 секунд.':'Оставьте телефон разблокированным.'):'Выберите домашнюю сеть или подключите кабель USB.'):
       state==='qr'?'Не пересылайте QR-код. Он подходит только для одного подключения.':
       android?'Для связи по Wi-Fi не требуется режим разработчика или USB.':
+      state==='ready'?'Код появится здесь, когда вы выберете «'+name+'» на iPhone.':
       code?'Код действует для одного подключения. Не сообщайте его другим.':s?
       'Чтобы остановить приём, закройте это окно.':'Включайте приём в доверенной домашней сети. Ничего устанавливать на iPhone не нужно.'));
     text('phoneCancel',s?'Отключить':'Закрыть');
@@ -500,9 +502,13 @@ window.createPhone=function(api){
           }else if(type==='ready'){
             s.name='FrameRoom '+data;
             if(!s.started&&!s.code)render('ready');
-          }else if(type==='code'&&!s.started){
-            s.code=/^[0-9]{4}$/.test(data)?data:'';
-            render(s.code?'pair':'ready');
+          }else if(type==='code'&&!s.started&&!s.paired){
+            if(data===''){
+              s.paired=true;s.code='';clearInterval(s.clock);clearTimeout(s.timer);
+              s.timer=setTimeout(()=>ended(s,'noVideo'),20000);render('paired');
+            }else if(/^[0-9]{4}$/.test(data)){
+              s.code=data;render('pair');
+            }else return ended(s,'pairing');
           }else if(type==='connected'){
             s.started=true;s.code='';clearInterval(s.clock);clearTimeout(s.timer);
             s.timer=setTimeout(()=>ended(s,'codec'),15000);render('connected');

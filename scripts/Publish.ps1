@@ -1,6 +1,6 @@
 #Requires -Version 7.2
 [CmdletBinding()]
-param([string]$PublishHash, [string]$Gh='gh.exe', [string]$CompanionFolder)
+param([string]$PublishHash, [string]$Gh='gh.exe', [string]$CompanionFolder, [string]$Iscc='ISCC.exe')
 $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot
 Push-Location $root
@@ -16,9 +16,11 @@ try {
     $version=(Get-Content VERSION -Raw).Trim()
     $tag="v$version"
     $binary='dist/FrameRoom.exe'
+    $installer='dist/FrameRoomSetup.exe'
     if (!$PublishHash) {
-        & ./scripts/Build.ps1 -Desktop
+        & ./scripts/Build.ps1 -Desktop -Installer -Iscc $Iscc
         Copy-Item -LiteralPath 'dist/desktop/FrameRoom.exe' -Destination $binary -Force
+        Copy-Item -LiteralPath 'dist/desktop/FrameRoomSetup.exe' -Destination $installer -Force
         if ((Get-Item $binary).Length -gt 32MB) { throw 'Executable exceeds the update size limit' }
         . ./scripts/Sign.ps1
         Write-FrameRoomReleaseSignature
@@ -30,7 +32,7 @@ try {
                 $extras+="dist/$file"
             }
         }
-        $assets=@($binary,"$binary.sig")+$extras
+        $assets=@($binary,"$binary.sig",$installer)+$extras
         $sums=foreach ($path in $assets) {
             (Get-FileHash -LiteralPath $path).Hash.ToLowerInvariant()+'  '+(Split-Path $path -Leaf)
         }
@@ -38,14 +40,14 @@ try {
         [PSCustomObject]@{hash=$hash;commit=$sha;signature=(Get-FileHash "$binary.sig").Hash;
             sums=(Get-FileHash dist/SHA256SUMS.txt).Hash;companions=[bool]$CompanionFolder} |
             ConvertTo-Json | Set-Content dist/prepared.json
-        Write-Host "Inspect dist/FrameRoom.exe, then run ./scripts/Publish.ps1 -PublishHash $hash"
+        Write-Host "Inspect dist/FrameRoom.exe and dist/FrameRoomSetup.exe, then run ./scripts/Publish.ps1 -PublishHash $hash"
         return
     }
     $prepared=Get-Content dist/prepared.json -Raw|ConvertFrom-Json
     if ($prepared.commit -cne $sha -or $prepared.hash -ne $PublishHash -or
         (Get-FileHash $binary).Hash -ne $PublishHash -or
         (Get-FileHash "$binary.sig").Hash -ne $prepared.signature) { throw 'Rebuild and review this release' }
-    $assets=@($binary,"$binary.sig")
+    $assets=@($binary,"$binary.sig",$installer)
     if ($prepared.companions) { $assets+='dist/FrameRoom.apk','dist/FrameRoom-Air-source.zip' }
     if ((Get-FileHash dist/SHA256SUMS.txt).Hash -cne $prepared.sums) { throw 'Checksum list changed' }
     $sums=Get-Content dist/SHA256SUMS.txt

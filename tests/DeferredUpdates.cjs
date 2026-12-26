@@ -13,8 +13,8 @@ async function run(){
   const dir=fs.mkdtempSync(path.join(root,'deferred-')),feed=path.join(dir,'feed');
   fs.mkdirSync(feed);
   for(const name of ['latest.json','FrameRoom.exe','FrameRoom.exe.sig'])
-    fs.copyFileSync(path.join(root,'1.0.1',name),path.join(feed,name));
-  const original=fs.readFileSync(path.join(root,'1.0.0/FrameRoom.exe'));
+    fs.copyFileSync(path.join(root,'2.2.0',name),path.join(feed,name));
+  const original=fs.readFileSync(path.join(root,'2.1.0/FrameRoom.exe'));
   const exe=path.join(dir,'FrameRoom.exe'),release=path.join(feed,'FrameRoom.exe');
   const expected=fs.readFileSync(release),signature=fs.readFileSync(release+'.sig');
   fs.writeFileSync(exe,original);
@@ -109,7 +109,7 @@ async function run(){
     },live);
     await page.goto(url);
     const click=id=>page.click('#'+id),wait=sel=>page.waitForSelector(sel);
-    const post=(action,version='1.0.1')=>page.evaluate(async({action,version})=>{
+    const post=(action,version='2.2.0')=>page.evaluate(async({action,version})=>{
       const response=await fetch('./'+action,{method:'POST',cache:'no-store',credentials:'omit',
         headers:{'X-Update':'1','X-Version':version},signal:AbortSignal.timeout(20000)});
       if(!response.ok)throw Error(action+' failed with HTTP '+response.status);
@@ -156,7 +156,7 @@ async function run(){
     };
     await moving();
     await wait('#updatesButton.hasUpdate');
-    assert.equal((await post('version')).current,'1.0.0');
+    assert.equal((await post('version')).current,'2.1.0');
     if(live){
       const before=await page.evaluate(()=>updateTest.snapshot());
       assert(before?.role==='host'&&before.media?.continuity==='a'.repeat(64));
@@ -199,22 +199,22 @@ async function run(){
       }
       const actions=requests.map(req=>req.url().slice(url.length));
       assert.match(actions.join(','),/^prepare,(apply,)+recover$/);
-      assert(requests.every(r=>r.method()==='POST'&&r.headers()['x-version']==='1.0.1'));
+      assert(requests.every(r=>r.method()==='POST'&&r.headers()['x-version']==='2.2.0'));
       assert.equal((await post('recover')).error,'stale','one-time handoff must not replay');
-      assert.equal((await post('version')).current,'1.0.1');
+      assert.equal((await post('version')).current,'2.2.0');
       assert(fs.readFileSync(exe).equals(expected));
       assert.deepEqual(errors,[]);
       console.log('One-click live update and one-use recovery OK.',
         missing?'Replacement monitor refused.':'Original session and profile, fresh monitor ticket.');
       return;
     }
-    assert.equal((await post('prepare','1.0.2')).error,'stale');
+    assert.equal((await post('prepare','2.2.1')).error,'stale');
     fs.writeFileSync(release+'.sig',Buffer.alloc(signature.length));
     assert.equal((await post('prepare')).error,'verification');
     await moving();
     fs.writeFileSync(release+'.sig',signature);
     assert.equal((await post('prepare')).prepared,true);
-    assert.equal((await post('discard','1.0.2')).error,'stale');
+    assert.equal((await post('discard','2.2.1')).error,'stale');
     assert.equal((await post('discard')).discarded,true);
     assert.equal((await post('discard')).error,'stale');
     await moving();
@@ -245,13 +245,13 @@ async function run(){
     await page.waitForFunction(async()=>{
       try{
         const r=await fetch('./version',{method:'POST',headers:{'X-Update':'1'},cache:'no-store'});
-        return r.ok&&(await r.json()).current==='1.0.1';
+        return r.ok&&(await r.json()).current==='2.2.0';
       }catch{return false;}
     },null,{polling:350,timeout:20000});
     await page.reload();
     assert.equal(page.url(),url);
     await wait('#meName:has-text("LiveUpdate")');
-    assert.equal((await post('version')).current,'1.0.1');
+    assert.equal((await post('version')).current,'2.2.0');
     assert(fs.readFileSync(exe).equals(expected),'installed bytes differ from the verified download');
     assert.deepEqual(errors,[]);
     console.log('Native handoff after stream shutdown, authenticated TEST package, no re-download, profile retained OK');

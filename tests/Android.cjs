@@ -10,8 +10,8 @@ const bin=path.join(sdk,'corretto/jdk17.0.21_1/bin');
 const root=path.resolve(__dirname,'../test-output');
 const lib=path.join(sdk,'core-3.5.3.jar');
 execFileSync(path.join(bin,'javac.exe'),['-d',root,'-cp',lib,'android/src/Pair.java','tests/PhoneSender.java'],{windowsHide:true});
-const host=spawn(path.join(root,'1.0.0/FrameRoom.exe'),[],{
-  windowsHide:true,env:{...process.env,FR_AIR_TEST:'1',FR_TEST_FEED:path.join(root,'1.0.1')},stdio:['ignore','pipe','inherit']
+const host=spawn(path.join(root,'2.1.0/FrameRoom.exe'),[],{
+  windowsHide:true,env:{...process.env,FR_AIR_TEST:'1',FR_TEST_FEED:path.join(root,'2.2.0')},stdio:['ignore','pipe','inherit']
 });
 let client,browser;
 async function run(){

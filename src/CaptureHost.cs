@@ -56,6 +56,11 @@ internal static class CaptureHost {
     delegate int Projection(int launch);
     static readonly Lazy<IntPtr> Module=new Lazy<IntPtr>(Load);
     static readonly Lazy<Capture> Native=new Lazy<Capture>(()=>(Capture)Marshal.GetDelegateForFunctionPointer(GetProcAddress(Module.Value,"Capture"),typeof(Capture)));
+#if DESKTOP
+    delegate int Preview(IntPtr hwnd);
+    static readonly Lazy<Preview> Target=new Lazy<Preview>(()=>Marshal.GetDelegateForFunctionPointer<Preview>(GetProcAddress(Module.Value,"PreviewTarget")));
+    internal static int PreviewTarget(IntPtr hwnd){return Target.Value(hwnd);}
+#endif
     internal static int WirelessDisplay(bool launch){
         var projection=(Projection)Marshal.GetDelegateForFunctionPointer(GetProcAddress(Module.Value,"WirelessDisplay"),typeof(Projection));
         return projection(launch?1:0);
@@ -273,6 +278,9 @@ internal static class CaptureHost {
             byte[] buffer=null;
             bool first=true,border=true;
             bool win10=Compatibility(),compat=false,switching=false;
+#if DESKTOP
+            using(var preview=shared==null?null:PreviewBridge.Attach(item.key)){
+#endif
             Consume write=delegate(IntPtr pixels,int w,int h,ref int width,ref int height,ref int fps){
                 try {
                     if(!alive()||socket.Poll(0,SelectMode.SelectRead))return 0;
@@ -293,7 +301,13 @@ internal static class CaptureHost {
                     }
                     // In the desktop shell the authenticated request remains the
                     // lifetime/consent check. Only the pixels take a shorter path.
-                    if(shared!=null)return shared(pixels,w,h,border)?1:0;
+                    if(shared!=null){
+                        if(!shared(pixels,w,h,border))return 0;
+#if DESKTOP
+                        if(preview!=null)preview.Offer();
+#endif
+                        return 1;
+                    }
                     int count=w*h*3/2;
                     if(buffer==null||buffer.Length!=count+4)buffer=new byte[count+4];
                     buffer[0]=(byte)w;buffer[1]=(byte)(w>>8);
@@ -318,6 +332,9 @@ internal static class CaptureHost {
                 }
             }while(switching);
             GC.KeepAlive(write);
+#if DESKTOP
+            }
+#endif
         }finally{lock(offers)live.Remove(item.key);}
     }
     internal static byte[] Request(Socket socket,NetworkStream stream,string path,string key,Func<bool> alive){

@@ -159,6 +159,7 @@ class Link {
     if(!this.closed&&clean&&this.count++<256)this.entry.signal(clean);
   }
   reset(){
+    this.repair?.recent.clear();
     this.queue.length=0;this.bytes=0;this.waitKey=true;
     if(!this.warming){clearTimeout(this.retry);this.retry=0;}
     clearTimeout(this.recovery);this.recovery=0;
@@ -198,7 +199,9 @@ class Link {
       this.recover();return 0;
     }
     this.waitKey=false;
-    this.queue.push({frame,at:performance.now()});this.bytes+=frame.length;
+    const at=performance.now();
+    this.queue.push({frame,at});this.bytes+=frame.length;
+    this.repair?.remember(frame,at);
     try{this.tick();}catch{this.fail();return 0;}
     return frame.length;
   }

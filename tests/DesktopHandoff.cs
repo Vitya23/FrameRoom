@@ -5,7 +5,6 @@ using System.Diagnostics;
 using System.IO;
 using System.Net;
 using System.Net.Sockets;
-using System.Text;
 using System.Threading;
 
 internal class DesktopHandoff {
@@ -26,7 +25,7 @@ internal class DesktopHandoff {
     static void Check(bool ok,string message){
         if(!ok)throw new Exception(message);
     }
-    static void Trial(string path,bool desktop){
+    static void Trial(string path,bool valid){
         string prefix="/"+Guid.NewGuid().ToString("N")+"/";
         string home="http://127.0.0.1:57861"+prefix;
         var start=new ProcessStartInfo(path,"--resume");
@@ -41,27 +40,32 @@ internal class DesktopHandoff {
             listener.Listen(16);
             using(var child=Process.Start(start)){
                 try{
-                    child.StandardInput.WriteLine(prefix+" "+Guid.NewGuid().ToString("N")+" 57861"+(desktop?" desktop":""));
+                    child.StandardInput.WriteLine(prefix+" "+Guid.NewGuid().ToString("N")+" 57861"+(valid?" desktop":""));
+                    if(!valid){
+                        child.StandardInput.Close();
+                        Check(child.WaitForExit(5000)&&child.StandardOutput.ReadToEnd()=="","Unmarked handoff accepted");
+                        Check(!Directory.Exists(start.EnvironmentVariables["WEBVIEW2_USER_DATA_FOLDER"]),"Unexpected profile");
+                        Console.WriteLine("Unmarked handoff refused before startup OK");
+                        return;
+                    }
                     var ready=child.StandardOutput.ReadLineAsync();
                     string v=System.Reflection.AssemblyName.GetAssemblyName(path).Version.ToString(3);
                     Check(ready.Wait(12000)&&ready.Result=="v"+v,"Runtime check failed");
                     var socket=listener.DuplicateAndClose(child.Id);
                     child.StandardInput.WriteLine(((int)socket.Options)+" "+Convert.ToBase64String(socket.ProtocolInformation));
-                    if(!desktop)child.StandardInput.WriteLine(Convert.ToBase64String(Encoding.UTF8.GetBytes("old browser session")));
                     child.StandardInput.Close();
                     Check(Request(home+"version",true).Contains("\"current\":\""+v+"\""),"Version handoff failed");
                     string page=Request(home,false);
-                    Check(desktop?page.Contains("stream/panel.js"):page.Contains("Прежний профиль остался")&&!page.Contains("<script"),"Wrong landing document");
-                    if(!desktop){
-                        bool rejected=false;
-                        try{Request(home+"stream/panel.js",false);}catch(WebException){rejected=true;}
-                        Check(rejected,"Obsolete address still grants panel access");
-                    }
+                    Check(page.Contains("stream/panel.js"),"Wrong landing document");
+                    bool rejected=false;
+                    try{Request("http://127.0.0.1:57861/"+Guid.NewGuid().ToString("N")+"/stream/panel.js",false);}
+                    catch(WebException){rejected=true;}
+                    Check(rejected,"Another session path grants panel access");
                     Thread.Sleep(4100);
                     child.Refresh();
                     Check(!child.HasExited&&child.Responding,"Desktop closed or stalled");
                     Check(Directory.Exists(start.EnvironmentVariables["WEBVIEW2_USER_DATA_FOLDER"]),"Missing isolated WebView2 storage");
-                    Console.WriteLine((desktop?"Desktop":"Browser")+" to "+v+" socket, version, window and path isolation OK");
+                    Console.WriteLine("Desktop to "+v+" socket, version, window and path isolation OK");
                 }finally{
                     if(!child.HasExited){
                         child.CloseMainWindow();

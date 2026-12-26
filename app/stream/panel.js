@@ -14,13 +14,13 @@
     show('desktopTray',true);
     show('webviewNotices',true);
     $('desktopTray').onclick=()=>window.chrome.webview.postMessage('frameroom:tray');
-    say('profileStorage','В FrameRoom 2.0 нужен новый профиль. После создания обменяйтесь новыми кодами с друзьями. Старые данные останутся в браузере. При прямом соединении собеседнику может быть виден ваш IP-адрес.');
+    say('profileStorage','Профиль хранится на этом ПК. После создания обменяйтесь кодами с друзьями. При прямом соединении собеседнику может быть виден ваш IP-адрес.');
     say('profileLocation','Профиль, друзья и комнаты хранятся на этом ПК. Обновления настольного приложения их сохраняют.');
     for(const el of document.querySelectorAll('[data-start="browser"]')){
       delete el.dataset.start;el.dataset.go='qualityBtn';
       el.innerHTML='<svg class="icon" aria-hidden="true" width="19" height="19"><use href="#luSettings2"/></svg><span>Качество</span>';
     }
-    // A Chrome tab capture grant is valid only in the browser that issued it.
+    // WebView2 cannot capture a tab from an external browser.
     for(const el of document.querySelectorAll('[data-kind="browser"],[data-swap="browser"],[data-browser-audio="tab"],[data-mix="tab"]'))el.hidden=true;
     document.querySelector('#mixWindows .mix-help').textContent='Слышны все окна выбранного приложения, включая вкладки со звонками.';
     document.querySelector('#mixExcept .mix-help').textContent='Исключения сохраняются на этом ПК. Если звонок идёт в браузере, исключите весь браузер.';
@@ -29,7 +29,7 @@
     say('alert',text);show('alert',!!text);
     if(text&&(!$('shareSheet').open||$('qualityBox').open))social?.flash(text);
   };
-  const stopTracks = s => s?.getTracks().forEach(t=>{FrameSources.info(t)?.close();FrameTabs.end(t);t.stop();});
+  const stopTracks = s => s?.getTracks().forEach(t=>{FrameSources.info(t)?.close();t.stop();});
   const disconnect = sdk => { if(sdk) sdk.disconnect().catch(()=>{}); };
   const newID = n => Array.from(crypto.getRandomValues(new Uint8Array(n)),x=>x.toString(16).padStart(2,'0')).join('');
   const fmt = (w,h) => w && h ? w+'×'+h : '—';
@@ -306,19 +306,19 @@
     updateMini();
   }
   let browserChange=null;
-  async function chooseBrowserSound(choice,offer){
+  async function chooseBrowserSound(choice){
     const stream=current(),track=vt(stream),review=!!pending;
     const info=mixer.browserChoice(track,review);
     if(!info||busy()||(!review&&stage!=='ready')||(choice===info.state&&choice!=='tab'))return;
     const id=epoch;
     browserChange=track;notice('');render();
     try{
-      await mixer.selectBrowser(track,review,choice,offer);
+      await mixer.selectBrowser(track,review,choice);
       if(id===epoch&&current()===stream&&!review)routeAudio(stream);
     }catch(error){
       if(current()===stream&&id===epoch&&!['AbortError','NotAllowedError'].includes(error.name)){
         notice(choice==='tab'?'Выберите вкладку с видео и включите передачу её звука.':
-          'Не удалось подключить браузер. Попробуйте «Одна вкладка» или выберите программу в микшере.');
+          'Не удалось подключить браузер. Выберите программу в микшере.');
       }
     }finally{
       if(browserChange===track){browserChange=null;render();}
@@ -329,10 +329,7 @@
   function browserControls(cur,review){
     const info=(stage==='ready'||review)&&mixer.browserChoice(vt(cur),review);
     show('browserSound',!!info);
-    if(!info){
-      if($('tabsWindow').contains($('tabOffers')))FrameTabs.hide();
-      return;
-    }
+    if(!info)return;
     const {name,state}=info;
     show('mixSetup',false);
     show('browserMixer',!review);
@@ -340,13 +337,12 @@
     say('browserTitle','Звук · '+name);
     say('browserStatus',browserChange?'Подключаем…':state==='off'?'Выберите звук':
       review?'После подтверждения':state==='tab'?'Только вкладка':'Весь браузер');
-    say('browserNote',desktop?'Звук браузера включает все вкладки и голосовые звонки. Отдельная вкладка доступна в браузерной версии.':
+    say('browserNote',desktop?'Звук браузера включает все вкладки и голосовые звонки. Для разговора в браузере выберите «Без звука».':
       state==='tab'?'Передаётся звук выбранной вкладки. Другие вкладки в эфир не попадут.':
       'В режиме «Все вкладки» слышны и звонки в браузере. Если Discord открыт в браузере, выберите «Одна вкладка».');
     for(const b of document.querySelectorAll('[data-browser-audio]')){
       b.disabled=busy();b.setAttribute('aria-pressed',String(state===b.dataset.browserAudio));
     }
-    if(!$('mixBox').open&&!$('switchSheet').open)FrameTabs.show('tabsWindow',offer=>chooseBrowserSound('tab',offer));
   }
   function layoutCapture(){
     const live=active(),review=!!pending,cur=current(),inStage=live&&!review;
@@ -518,20 +514,26 @@
     gallery?.sync(mode,!cur&&!live&&mode!=='phone');
     browserControls(cur,review);
     const capture=FrameSources.info(vt(cur));
+    // The local GPU surface must never bypass a crop or reveal a covered
+    // monitor. A replacement stays in the normal private preview until accepted.
+    const nativeAllowed=cur&&pictureOK&&!blocked&&!review&&!cover&&!held()&&
+      (stage==='ready'||stage==='live')&&!areas.has(cur)&&$('video').srcObject===cur&&vt(cur)?.enabled;
+    window.FrameNativePreview?.sync(nativeAllowed?capture:null,cover&&capture?.shared&&!areas.has(cur));
     if(cur&&preview&&capture?.border&&!capture.requested)
       say('captureHint',$('captureHint').textContent+' Захват без рамки недоступен для этого источника.');
-    $('tabOffers').inert=$('gallery').inert=blocked;
+    $('gallery').inert=blocked;
     $('systemPick').disabled=$('swapSystem').disabled=blocked;
     for(const el of document.querySelectorAll('[data-swap]'))el.disabled=blocked;
   }
 
   function stop(message='') {
+    window.FrameNativePreview?.clear();
     restoringPause=false;
     phone?.close();if(mode==='phone')mode='window';
     browserChange=null;opening?.abort();opening=null;clearTimeout(privacyTimer);privacyGuard=miniConfirm=false;
     gallery?.clear();$('finishBox').close();
     clearTimeout(guardTimer);mixGuard=false;mixer.reset();
-    for(const id of ['shareSheet','switchSheet','qualityBox','who','tabGuide'])$(id).close();
+    for(const id of ['shareSheet','switchSheet','qualityBox','who'])$(id).close();
     if(document.fullscreenElement===$('preview'))document.exitFullscreen().catch(()=>{});
     $('webURL').value='';$('sourceAudio').checked=false;
     $('autoWindow').checked=true;
@@ -569,6 +571,7 @@
     else updateSource();
   }
   function preview(s) {
+    window.FrameNativePreview?.clear();
     pictureOK=false;
     $('video').srcObject=display(s);
     $('video').play().then(checkPreview).catch(()=>{});
@@ -619,7 +622,7 @@
       const screenSound=(switching?$('switchScreen'):$('screenAudio')).checked;
       opening=new AbortController();
       if(mobile)mixer.reset();
-      fresh=mobile?phone.take(prefs()):item?.entry?await FrameTabs.get(item,tabSound,bounds()):
+      fresh=mobile?phone.take(prefs()):
         item?await FrameSources.open(item,requested,bounds(),opening.signal):await navigator.mediaDevices.getDisplayMedia({
         video:{displaySurface:requested,...bounds()},
         audio:tabSound?
@@ -631,7 +634,7 @@
       if(vt(fresh)?.readyState!=='live'||!Object.hasOwn(kinds,kind(fresh))) throw new Error('unavailable');
       if(kind(fresh)!==requested)throw new Error('surfaceMismatch');
       // Even if a picker unexpectedly returns system audio, a window or screen is video-only.
-      if(!tabSound&&!mobile)for(const track of fresh.getAudioTracks()){FrameTabs.end(track);track.stop();fresh.removeTrack(track);}
+      if(!tabSound&&!mobile)for(const track of fresh.getAudioTracks()){track.stop();fresh.removeTrack(track);}
       if(tabSound&&!at(fresh))notice('Вкладка без звука. Выберите звук в микшере или повторите захват со звуком вкладки.');
       if(requested==='monitor'&&!mixer.manual())mixer.prepareScreen(vt(fresh),screenSound);
       if(appSound){
@@ -656,11 +659,10 @@
       if(mobile){phone.close();mode='window';notice('Связь с телефоном прервана. Подключите его заново.');}
       if(fresh&&fresh!==source&&fresh!==pending) stopTracks(fresh);
       if(id!==epoch) return;
-      if(fresh===source||fresh===pending) {stop('Не удалось подготовить источник. Повторите выбор в Chrome.');return;}
-      if(item?.entry)notice('Вкладка недоступна. Добавьте её ещё раз с помощью расширения или выберите через браузер.');
-      else if(item)notice('Не удалось получить кадры. Обновите список или нажмите «Через браузер».');
+      if(fresh===source||fresh===pending) {stop('Не удалось подготовить источник. Повторите выбор.');return;}
+      if(item)notice('Не удалось получить кадры. Обновите список или нажмите «Через браузер».');
       else if(err.message==='surfaceMismatch')notice('Выберите «'+kinds[requested][1]+'» в окне браузера. Другой источник не передаётся.');
-      else if(!['AbortError','NotAllowedError'].includes(err.name)) notice('Не удалось открыть источник. Проверьте, что окно доступно, и повторите выбор в Chrome.');
+      else if(!['AbortError','NotAllowedError'].includes(err.name)) notice('Не удалось открыть источник. Проверьте, что окно доступно, и повторите выбор.');
       else if(!source) notice('Выбор отменён или захват запрещён. Можно выбрать источник ещё раз.');
     } finally {
       if(id===epoch) {opening=null;picking=false;applyGate();render();}
@@ -1490,7 +1492,7 @@
     hasSource:()=>!!source,redraw:render,
     embedded:()=>!!at(source)||(!source&&mode==='browser'&&$('sourceAudio').checked),
     dropEmbedded:()=>{
-      if(source)for(const t of source.getAudioTracks()){FrameTabs.end(t);t.stop();source.removeTrack(t);}
+      if(source)for(const t of source.getAudioTracks()){t.stop();source.removeTrack(t);}
       audio?.input?.disconnect();
     },
     blocked:()=>busy()||!!pending||!!social?.viewing(),

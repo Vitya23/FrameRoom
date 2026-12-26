@@ -25,7 +25,11 @@ try {
 } finally { $zip.Dispose() }
 $opts = @($opts | Where-Object { $_ -ne '/platform:anycpu' })
 $opts += '/platform:x64','/define:DESKTOP','/unsafe+','src\DesktopWindow.cs','src\HevcBridge.cs','src\CaptureBridge.cs','src\DesktopRuntime.cs'
+$opts += 'src\WindowsIntegration.cs','/resource:src\FrameRoom.ico,FrameRoom.ico','/win32manifest:src\FrameRoom.manifest'
 # Windows chooses a hardware encoder from the local Media Foundation catalog.
 & "$($vc.FullName)\bin\Hostx64\x64\cl.exe" /nologo /std:c++17 /EHsc /O2 /MT /LD /guard:cf /DUNICODE /D_UNICODE /permissive- @inc "/Fo$native\" src\Hevc.cpp src\HevcConvert.cpp /link @libs /DYNAMICBASE /NXCOMPAT /guard:cf "/IMPLIB:$native\Hevc.lib" "/OUT:$native\Hevc.dll" mfplat.lib mfuuid.lib ole32.lib oleaut32.lib strmiids.lib uuid.lib wmcodecdspuuid.lib d3d11.lib dxgi.lib
 if ($LASTEXITCODE) { throw 'HEVC component compilation failed' }
 $opts += "/resource:$native\Hevc.dll,Hevc.dll"
+& "$($vc.FullName)\bin\Hostx64\x64\cl.exe" /nologo /std:c++17 /EHsc /O2 /MT /LD /guard:cf /DUNICODE /D_UNICODE /permissive- @inc "/Fo$native\Player.obj" src\Player.cpp /link @libs /DYNAMICBASE /NXCOMPAT /guard:cf "/IMPLIB:$native\Player.lib" "/OUT:$native\Player.dll" mfplat.lib mfuuid.lib ole32.lib oleaut32.lib strmiids.lib uuid.lib d3d11.lib dxgi.lib user32.lib
+if ($LASTEXITCODE) { throw 'D3D11 player compilation failed' }
+$opts += 'src\PlayerBridge.cs','src\PreviewBridge.cs',"/resource:$native\Player.dll,Player.dll"

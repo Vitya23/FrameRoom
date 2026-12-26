@@ -15,29 +15,75 @@ static class CaptureHost {
     public const string Id="0123456789abcdef0123456789abcdef";
     internal static bool Offered(string id){return id==Id;}
 }
+static class DesktopRuntime {
+    [DllImport("kernel32.dll",CharSet=CharSet.Unicode)]
+    static extern IntPtr LoadLibraryEx(string file,IntPtr reserved,uint flags);
+    internal static IntPtr LoadEncoder(){
+        return LoadLibraryEx(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"Hevc.dll"),IntPtr.Zero,0x800);
+    }
+    internal static IntPtr LoadPlayer(){
+        return LoadLibraryEx(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"Player.dll"),IntPtr.Zero,0x800);
+    }
+}
 sealed class SharedCapture : Form {
-    const string Home="http://127.0.0.1:57864/test/";
+    // The virtual page is intercepted inside this isolated WebView. No server.
+    const string Home="http://127.0.0.1:57861/test/";
     readonly WebView2 web=new WebView2{Dock=DockStyle.Fill};
     readonly System.Windows.Forms.Timer timeout=new System.Windows.Forms.Timer{Interval=15000};
     CaptureBridge bridge;
+    PlayerBridge player;
+    static readonly bool native=Array.IndexOf(Environment.GetCommandLineArgs(),"--player")>=0;
+    static readonly bool extended=native&&Array.IndexOf(Environment.GetCommandLineArgs(),"--long")>=0;
+    bool visiblePlayer;
+    readonly Dictionary<int,double> cpu=new Dictionary<int,double>();
+    readonly Stopwatch interval=new Stopwatch();
+    // Include the isolated browser, renderer and GPU process. Count the
+    // same live PIDs on both samples, never any production app instances.
+    void Benchmark(CoreWebView2Environment env,string label){
+        bool start=label=="start";
+        if(start){cpu.Clear();interval.Restart();}
+        var ids=new HashSet<int>();
+        using(var self=Process.GetCurrentProcess())ids.Add(self.Id);
+        foreach(var child in env.GetProcessInfos())ids.Add(child.ProcessId);
+        double elapsed=0,ram=0;
+        int count=0;
+        foreach(int id in ids){
+            try{
+                using(var p=Process.GetProcessById(id)){
+                    double total=p.TotalProcessorTime.TotalMilliseconds,prev;
+                    if(start)cpu[id]=total;
+                    else if(cpu.TryGetValue(id,out prev)){
+                        elapsed+=total-prev;ram+=p.PrivateMemorySize64/1048576.0;++count;
+                    }
+                }
+            }catch(ArgumentException){}catch(InvalidOperationException){}catch(System.ComponentModel.Win32Exception){}
+        }
+        if(!start)Console.WriteLine("{0} ({1} processes including source): {2:0.0} CPU ms/sec, private commit {3:0.0} MiB",
+            label,count,elapsed/interval.Elapsed.TotalSeconds,ram);
+    }
+    HevcBridge encoder;
+    static readonly bool hevc=Array.IndexOf(Environment.GetCommandLineArgs(),"--hevc")>=0;
+    static readonly bool jitter=Array.IndexOf(Environment.GetCommandLineArgs(),"--jitter")>=0;
     static readonly bool video=Array.IndexOf(Environment.GetCommandLineArgs(),"--video")>=0;
-    readonly long[] sent=new long[video?1021:271];
+    static readonly bool direct=Array.IndexOf(Environment.GetCommandLineArgs(),"--direct")>=0;
+    readonly long[] sent=new long[extended?5401:native?1801:video?1021:271];
     readonly List<double> samples=new List<double>();
     bool started;
     volatile bool stopped;
     protected override bool ShowWithoutActivation {get{return true;}}
     SharedCapture(){
         ShowInTaskbar=false;Opacity=0;FormBorderStyle=FormBorderStyle.None;
-        if(video)timeout.Interval=24000;
-        ClientSize=new System.Drawing.Size(32,32);
+        if(video)timeout.Interval=extended?90000:native?32000:24000;
+        ClientSize=native?new System.Drawing.Size(960,540):new System.Drawing.Size(32,32);
         Controls.Add(web);
         timeout.Tick+=delegate{Console.WriteLine("timeout");Close();};
         Shown+=Initialize;
-        FormClosing+=delegate{stopped=true;if(bridge!=null)bridge.Dispose();};
+        FormClosing+=delegate{stopped=true;if(player!=null)player.Dispose();if(bridge!=null)bridge.Dispose();if(encoder!=null)encoder.Dispose();};
     }
     // 60 fps generator. Sequence number at the beginning of the Y plane.
     void Produce(){
-        const int W=2560,H=1440;
+        int W=hevc?1920:2560,H=hevc?1080:1440;
+        var timer=new FrameTimer();
         IntPtr pixels=Marshal.AllocHGlobal(W*H*3/2);
         try{
             byte[] grey=new byte[W*H*3/2];
@@ -57,8 +103,11 @@ sealed class SharedCapture : Form {
             var clock=Stopwatch.StartNew();
             int n=0;
             while(!stopped&&n<sent.Length-1){
-                double delay=n*1000.0/60-clock.Elapsed.TotalMilliseconds;
-                if(delay>1.5){Thread.Sleep(1);continue;}
+                // One slow delivery followed by an early one. The manual 60 fps
+                // limiter must not discard every other real capture.
+                double shift=jitter&&n%2==1?11:0;
+                double delay=n*1000.0/60+shift-clock.Elapsed.TotalMilliseconds;
+                if(delay>.5){if(!timer.Wait((int)(delay*1000)-250))Thread.Sleep(1);continue;}
                 if(delay>0){Thread.SpinWait(40);continue;}
                 sent[++n]=Stopwatch.GetTimestamp();
                 if(video){
@@ -74,7 +123,7 @@ sealed class SharedCapture : Form {
                 }
                 if(!send(pixels,W,H,false))break;
             }
-        }finally{Marshal.FreeHGlobal(pixels);}
+        }finally{Marshal.FreeHGlobal(pixels);timer.Dispose();}
     }
     async void Initialize(object sender,EventArgs args){
         try{
@@ -84,13 +133,29 @@ sealed class SharedCapture : Form {
             var env=await CoreWebView2Environment.CreateAsync(null,profile,opt);
             await web.EnsureCoreWebView2Async(env);
             var core=web.CoreWebView2;
+            core.ProcessFailed+=(s,e)=>{Console.WriteLine("Runtime failure: "+e.ProcessFailedKind);Close();};
             core.Settings.AreHostObjectsAllowed=false;
             bridge=new CaptureBridge(core,this,Home);
+            if(hevc)encoder=new HevcBridge(core,this,Home);
+            if(native)player=new PlayerBridge(core,this,web,Home);
             core.WebMessageReceived+=(s,e)=>{
                 string msg=e.TryGetWebMessageAsString();
                 if(msg=="start"&&!started){
                     started=true;
                     new Thread(Produce){IsBackground=true}.Start();
+                }else if(msg.StartsWith("bench ")&&native){
+                    Benchmark(env,msg.Substring(6));
+                }else if(msg=="hide-test"&&native){
+                    BeginInvoke(new Action(delegate{
+                        Hide();
+                        var show=new System.Windows.Forms.Timer{Interval=500};
+                        show.Tick+=delegate{show.Dispose();Show();};
+                        show.Start();
+                    }));
+                }else if(msg=="resize"&&native){
+                    foreach(Control c in Controls)if(c is Panel&&c.Visible&&c.Width>200&&c.Height>100)visiblePlayer=true;
+                    Console.WriteLine("Visible player surface: "+visiblePlayer);
+                    ClientSize=new System.Drawing.Size(800,500);
                 }else if(msg.StartsWith("received ")){
                     int n;
                     if(Int32.TryParse(msg.Substring(9),out n)&&n>=60&&n<sent.Length)
@@ -102,7 +167,7 @@ sealed class SharedCapture : Form {
                         Console.WriteLine((video?"Generated NV12 to rendered player":"NV12 write to track readback")+" + notification: median {0:0.0} ms, p95 {1:0.0} ms",
                             samples[samples.Count/2],samples[(int)(samples.Count*.95)]);
                     }
-                    if(msg.StartsWith("ok ")&&samples.Count>=(video?48:120)&&CaptureBridge.Writer(CaptureHost.Id)==null)Environment.ExitCode=0;
+                    if(msg.StartsWith("ok ")&&(native?visiblePlayer:samples.Count>=(video?48:120))&&CaptureBridge.Writer(CaptureHost.Id)==null)Environment.ExitCode=0;
                     BeginInvoke(new Action(Close));
                 }
             };
@@ -160,9 +225,22 @@ fetch=async(url,options)=>{
                 if(video){
                     html=html.Substring(0,html.IndexOf("  const reader=new",StringComparison.Ordinal));
                     var code=new StringBuilder();
-                    foreach(string name in new[]{"room-media","relay-codec","relay-plan","relay-wire","relay-rtp","relay-media"})
+                    if(hevc){
+                        html=html.Replace("144060.off.shared","108060.off.shared").Replace("height:{max:1440}","height:{max:1080}");
+                        code.AppendLine("window.frameRoomHevc=true;").AppendLine(File.ReadAllText("app/stream/hevc.js"));
+                    }
+                    foreach(string name in new[]{"room-media","relay-codec","relay-plan","relay-wire","relay-timing","relay-rtp","relay-media"})
                         code.AppendLine(File.ReadAllText("app/stream/"+name+".js"));
-                    html+=code.ToString()+File.ReadAllText("tests/SharedVideo.js")+"\nawait measureVideo(stream,meta,web);})().catch(e=>web.postMessage('error '+e.message));</script>";
+                    if(native){
+                        html=html.Replace("<!doctype html>","<!doctype html><style>body{margin:0}input{display:none}</style><div id=watchMedia></div>");
+                        code.AppendLine(extended?"window.longMeasurement=true;":"")
+                            .AppendLine("window.frameRoomD3D=true;").AppendLine(File.ReadAllText("app/stream/native-player.js"))
+                            .AppendLine(File.ReadAllText("app/stream/watch.js").Replace("<link rel=\"stylesheet\" href=\"stream/watch.css?v=7\">",
+                                "<style>"+File.ReadAllText("app/stream/watch.css")+"</style>"))
+                            .AppendLine(File.ReadAllText("tests/NativePlayer.js"));
+                    }
+                    html+=code.ToString()+File.ReadAllText("tests/SharedVideo.js")+"\nawait measureVideo(stream,meta,web,"+
+                        (direct?"true":"false")+","+(hevc?"true":"false")+");})().catch(e=>web.postMessage('error '+e.message));</script>";
                 }
                 e.Response=env.CreateWebResourceResponse(new MemoryStream(Encoding.UTF8.GetBytes(html)),200,"OK","Content-Type: text/html; charset=utf-8");
             };

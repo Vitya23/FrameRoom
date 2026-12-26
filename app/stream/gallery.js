@@ -129,7 +129,7 @@ window.FrameSources=(()=>{
           !(width>=4&&width<=2560&&width%4===0&&height>=2&&height<=1440&&height%2===0))return end();
       try{
         waiting=true;
-        if(border!==b){border=b;receive({border:b==='1'});}
+        if(border!==b){border=b;receive({border:b==='1',shared:true});}
         const bytes=new Uint8Array(buffer,slot*stride,width*height*1.5);
         // VideoFrame copies NV12 synchronously. Never transfer or write the
         // shared mapping. Keep only a clone for still-image refreshes.
@@ -203,7 +203,7 @@ window.FrameSources=(()=>{
       async function receive(frame){
         if(typeof frame?.border==='boolean'){
           if(!closed){
-            const meta=info.get(track);meta.border=frame.border;
+            const meta=info.get(track);meta.border=frame.border;meta.shared=frame.shared===true;
             captures.add(meta);paintBorder();
           }
           return;
@@ -229,7 +229,6 @@ window.FrameSources=(()=>{
     let ctx=null,swapMode=null,enabled=!!local;
     const urls=new Set();
     function clear(){
-      if(!$('mixBox').open)FrameTabs.hide();
       ctx?.controller.abort();ctx?.observer?.disconnect();ctx=null;
       urls.forEach(url=>URL.revokeObjectURL(url));urls.clear();
       cards.replaceChildren();input.value='';root.hidden=true;$('systemPick').hidden=true;
@@ -305,7 +304,6 @@ window.FrameSources=(()=>{
       const foot=$(swap?'switchSheet':'shareSheet').querySelector('.sheet-foot');
       if($('systemPick').parentNode!==foot)foot.insertBefore($('systemPick'),foot.querySelector('.cancelbtn'));
       $('shareSheet').classList.toggle('picking-source',visible&&!swap);
-      if(!$('mixBox').open)FrameTabs.show(mode==='browser'?(swap?'tabsSwap':'tabsStart'):null,pick);
       if(!swap){
         $('previewSlot').hidden=visible||mode==='browser';
         $('primary').hidden=visible;
@@ -365,5 +363,5 @@ window.FrameSources=(()=>{
     };
     return {sync,clear,swap(mode){swapMode=mode;show(mode,true);}};
   }
-  return {setup,open,restore,info:t=>info.get(t),kind:t=>FrameTabs.has(t)?'browser':info.get(t)?.mode||t?.getSettings().displaySurface};
+  return {setup,open,restore,info:t=>info.get(t),kind:t=>info.get(t)?.mode||t?.getSettings().displaySurface};
 })();

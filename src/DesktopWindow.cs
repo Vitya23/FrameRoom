@@ -1,5 +1,5 @@
-// Optional Windows desktop shell. The web UI has no native objects and can
-// request only the tray action. Public links never carry our private path.
+// Optional Windows desktop shell. The UI uses scoped message bridges with
+// no host objects. Public links never carry our private path.
 using System;
 using System.Diagnostics;
 using System.Drawing;
@@ -12,14 +12,12 @@ using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
 
 internal static class DesktopWindow {
-    const string AppId="FrameRoom.Desktop";
+    const string AppId=WindowsIntegration.AppId;
     const int RestoreMessage=0x8000+471;
     static readonly Color Page=Color.FromArgb(17,18,22);
     static readonly Color Surface=Color.FromArgb(31,32,38);
     static readonly Color Accent=Color.FromArgb(189,248,106);
 
-    [DllImport("shell32.dll",CharSet=CharSet.Unicode)] static extern int SetCurrentProcessExplicitAppUserModelID(string id);
-    [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
     [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern bool SetProp(IntPtr h,string key,IntPtr value);
     [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern IntPtr GetProp(IntPtr h,string key);
     [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern IntPtr RemoveProp(IntPtr h,string key);
@@ -33,20 +31,28 @@ internal static class DesktopWindow {
         if(DwmSetWindowAttribute(f.Handle,20,ref dark,4)!=0)DwmSetWindowAttribute(f.Handle,19,ref dark,4);
         DwmSetWindowAttribute(f.Handle,35,ref caption,4);
     }
-    internal static void Run(string url,Func<bool> restarting){
-        SetCurrentProcessExplicitAppUserModelID(AppId);
-        SetProcessDPIAware();
+    internal static void Run(string url,Func<bool> restarting,bool tray,bool lazy){
         Application.EnableVisualStyles();
-        using(var icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath))
-        using(var window=new Shell(url,icon))
+        using(var data=new MemoryStream(Updates.Resource("FrameRoom.ico")))
+        using(var original=new Icon(data))
+        using(var icon=new Icon(original,SystemInformation.IconSize))
+        using(var small=new Icon(original,SystemInformation.SmallIconSize))
+        using(var window=new Shell(url,icon,small))
         using(var timer=new Timer{Interval=150}){
             timer.Tick+=delegate{
                 if(!restarting())return;
                 timer.Stop();
                 window.Restart();
             };
-            timer.Start();
-            Application.Run(window);
+            if(!lazy)timer.Start();
+            else window.Shown+=delegate{timer.Start();};
+            if(!tray)Application.Run(window);
+            else using(var context=new ApplicationContext()){
+                // Application.Run(form) would show and activate it on logon.
+                window.FormClosed+=delegate{context.ExitThread();};
+                window.StartHidden(lazy);
+                Application.Run(context);
+            }
         }
     }
     internal static bool ActivateExisting(){
@@ -73,28 +79,28 @@ internal static class DesktopWindow {
     [ComImport,Guid("56FDF344-FD6D-11D0-958A-006097C9A090")] class TaskbarList {}
 
     sealed class Shell : Form {
-        readonly WebView2 view;
+        WebView2 view;
         readonly NotifyIcon tray;
         readonly ContextMenuStrip menu;
         readonly string home;
         CoreWebView2 core;
         HevcBridge hevc;
+        PlayerBridge player;
+        PreviewBridge preview;
         CaptureBridge capture;
         bool fullscreen,prompting,exiting;
         Rectangle normalBounds;
         FormWindowState normalState;
 
-        internal Shell(string url,Icon icon){
+        internal Shell(string url,Icon icon,Icon small){
             home=url;
-            Text="FrameRoom";Icon=icon;BackColor=Page;
+            Text="FrameRoom";Icon=icon;ShowIcon=true;ShowInTaskbar=true;BackColor=Page;
             StartPosition=FormStartPosition.CenterScreen;
             var work=Screen.PrimaryScreen.WorkingArea;
             float scale;
             using(var g=Graphics.FromHwnd(IntPtr.Zero))scale=g.DpiX/96f;
             MinimumSize=new Size(Math.Min(work.Width,(int)(780*scale)),Math.Min(work.Height,(int)(560*scale)));
             Size=new Size(Math.Min(work.Width,1440),Math.Min(work.Height,936));
-            view=new WebView2 {Dock=DockStyle.Fill,DefaultBackgroundColor=Page};
-            Controls.Add(view);
             menu=new ContextMenuStrip {ShowImageMargin=false,BackColor=Surface,ForeColor=Color.White};
             menu.Renderer=new ToolStripProfessionalRenderer(new MenuColors()){RoundedEdges=false};
             menu.Items.Add("Открыть FrameRoom",null,delegate{Restore();});
@@ -102,9 +108,15 @@ internal static class DesktopWindow {
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add("Выйти",null,delegate{Request(true);});
             menu.Opening+=delegate{menu.Items[1].Enabled=Visible&&!prompting;};
-            tray=new NotifyIcon {Icon=icon,Text=Text,ContextMenuStrip=menu,Visible=true};
+            tray=new NotifyIcon {Icon=small,Text=Text,ContextMenuStrip=menu,Visible=true};
             tray.MouseClick+=(s,e)=>{if(e.Button==MouseButtons.Left)Restore();};
-            Shown+=Initialize;
+            Shown+=delegate{Initialize();};
+        }
+        internal void StartHidden(bool lazy){
+            // Keep an HWND for a second normal launch, even before first Show.
+            CreateHandle();
+            if(lazy)tray.Text="FrameRoom · Откройте окно для подключения";
+            else BeginInvoke(new Action(Initialize));
         }
         sealed class MenuColors : ProfessionalColorTable {
             public override Color ToolStripDropDownBackground {get{return Surface;}}
@@ -114,11 +126,13 @@ internal static class DesktopWindow {
         }
         protected override void OnHandleCreated(EventArgs e){
             base.OnHandleCreated(e);
+            WindowsIntegration.IdentifyWindow(Handle,true);
             DarkCaption(this);
             SetProp(Handle,AppId,new IntPtr(1));
         }
         protected override void OnHandleDestroyed(EventArgs e){
             RemoveProp(Handle,AppId);
+            WindowsIntegration.IdentifyWindow(Handle,false);
             base.OnHandleDestroyed(e);
         }
         protected override void WndProc(ref Message m){
@@ -129,7 +143,8 @@ internal static class DesktopWindow {
             if(IsDisposed||exiting)return;
             if(!Visible)Show();
             if(WindowState==FormWindowState.Minimized)WindowState=FormWindowState.Normal;
-            Activate();view.Focus();
+            Activate();
+            if(view!=null)view.Focus();
         }
         void Fullscreen(bool on){
             if(fullscreen==on||IsDisposed)return;
@@ -154,8 +169,12 @@ internal static class DesktopWindow {
             }catch(COMException){} // Borderless bounds still work without Explorer.
             finally{if(taskbar!=null)Marshal.ReleaseComObject(taskbar);}
         }
-        async void Initialize(object sender,EventArgs e){
+        async void Initialize(){
+            if(view!=null||exiting||IsDisposed)return;
             try{
+                tray.Text=Text;
+                view=new WebView2 {Dock=DockStyle.Fill,DefaultBackgroundColor=Page};
+                Controls.Add(view);
                 var profile=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
                     "FrameRoom","WebView2");
                 var environment=await CoreWebView2Environment.CreateAsync(null,profile);
@@ -177,6 +196,8 @@ internal static class DesktopWindow {
                 settings.IsPasswordAutosaveEnabled=false;
                 core.NavigationStarting+=(s,a)=>{a.Cancel=a.Uri!=home;};
                 capture=new CaptureBridge(core,this,home);
+                player=new PlayerBridge(core,this,view,home);
+                preview=new PreviewBridge(core,this,view,home);
                 core.FrameNavigationStarting+=(s,a)=>{a.Cancel=true;};
                 core.NewWindowRequested+=(s,a)=>{
                     a.Handled=true;
@@ -191,7 +212,7 @@ internal static class DesktopWindow {
                 };
                 core.DownloadStarting+=(s,a)=>{
                     string uri=a.DownloadOperation.Uri;
-                    a.Cancel=core.Source!=home||(uri!=home+"player.html"&&uri!=home+"stream/FrameRoom-tabs.zip");
+                    a.Cancel=core.Source!=home||uri!=home+"player.html";
                 };
                 core.WebMessageReceived+=(s,a)=>{
                     if(a.Source==home&&core.Source==home&&a.WebMessageAsJson=="\"frameroom:tray\"")
@@ -199,7 +220,7 @@ internal static class DesktopWindow {
                 };
                 core.ContainsFullScreenElementChanged+=(s,a)=>Fullscreen(core.ContainsFullScreenElement);
                 // Phone playback handles F11 at the dialog before the event bubbles here.
-                await core.AddScriptToExecuteOnDocumentCreatedAsync(@"window.frameRoomHevc=true;window.frameRoomCapture=true;
+                await core.AddScriptToExecuteOnDocumentCreatedAsync(@"window.frameRoomHevc=true;window.frameRoomCapture=true;window.frameRoomD3D=true;window.frameRoomPreview=true;
                 window.addEventListener('keydown',event=>{
                     if(event.key!=='F11'||!event.isTrusted||event.defaultPrevented||event.repeat||
                         event.ctrlKey||event.altKey||event.shiftKey||event.metaKey)return;
@@ -209,7 +230,8 @@ internal static class DesktopWindow {
                     (document.fullscreenElement?document.exitFullscreen():target.requestFullscreen()).catch(()=>{});
                 });");
                 if(IsDisposed)return;
-                view.Focus();core.Navigate(home);
+                if(Visible)view.Focus();
+                core.Navigate(home);
             }catch(Exception){
                 if(IsDisposed||exiting)return;
                 MessageBox.Show(this,"Не удалось открыть окно FrameRoom. Проверьте установку Microsoft Edge WebView2 Runtime.",
@@ -298,6 +320,8 @@ internal static class DesktopWindow {
             if(disposing){
                 exiting=true;
                 if(capture!=null){capture.Dispose();capture=null;}
+                if(preview!=null){preview.Dispose();preview=null;}
+                if(player!=null){player.Dispose();player=null;}
                 if(hevc!=null){hevc.Dispose();hevc=null;}
                 if(tray!=null)tray.Dispose();
                 if(menu!=null)menu.Dispose();

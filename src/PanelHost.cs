@@ -1,5 +1,5 @@
 // FrameRoom - local UI, desktop launcher and Windows hotkeys.
-// Only explicit shortcuts registered via RegisterHotKey. No keyboard hooks or startup tasks.
+// Only explicit shortcuts registered via RegisterHotKey. No keyboard hooks.
 using System;
 using System.IO;
 using System.Net;
@@ -19,19 +19,6 @@ internal class PanelHost {
     [DllImport("user32.dll")] static extern bool PeekMessage(out Msg msg,IntPtr hwnd,uint lo,uint hi,uint remove);
 
     static string Prefix="/"+Guid.NewGuid().ToString("N")+"/";
-#if DESKTOP
-    // A 1.x updater polls its existing URL once and reloads it. That URL must
-    // never expose the new desktop session or any of its capture capabilities.
-    static string previousBrowser;
-    static void BrowserNotice(NetworkStream s){
-        Respond(s,"text/html; charset=utf-8",Encoding.UTF8.GetBytes(
-            "<!doctype html><html lang=ru><meta charset=utf-8><meta name=referrer content=no-referrer>"+
-            "<title>FrameRoom · Обновлено</title><body style='background:#111216;color:#eee;font:18px/1.5 Segoe UI,sans-serif;max-width:560px;margin:14vh auto;padding:32px'>"+
-            "<h1 style='color:#bdf86a'>FrameRoom "+Updates.Current+"</h1>"+
-            "<p>Обновление установлено. Продолжайте в отдельном окне FrameRoom. Это окно можно закрыть.</p>"+
-            "<p>Откройте «Друзья», создайте новый профиль и обменяйтесь новыми кодами. Прежний профиль остался в браузере.</p></body></html>"));
-    }
-#endif
     static int sessions;
     static volatile bool restarting;
     static int port;
@@ -106,12 +93,7 @@ internal class PanelHost {
                     string[] lines=b.ToString().Split(new string[]{"\r\n"},StringSplitOptions.None);
                     string[] req=lines[0].Split(' ');
                     if(req.Length!=3||(req[0]!="GET"&&req[0]!="POST"))return;
-                    bool current=req[1].StartsWith(Prefix,StringComparison.Ordinal);
-#if DESKTOP
-                    if(!current&&(previousBrowser==null||!req[1].StartsWith(previousBrowser,StringComparison.Ordinal)))return;
-#else
-                    if(!current)return;
-#endif
+                    if(!req[1].StartsWith(Prefix,StringComparison.Ordinal))return;
                     bool validHost=false, validOrigin=false, intent=false;
                     string target=null,audioKeys=null,windowHandle=null,videoKey=null;
                     int contentLength=-1;
@@ -137,14 +119,6 @@ internal class PanelHost {
                         if(line.StartsWith("X-Frame-Window:",StringComparison.OrdinalIgnoreCase))windowHandle=line.Substring(15).Trim();
                     }
                     if(!validHost)return;
-#if DESKTOP
-                    if(!current){
-                        if(req[0]=="GET"&&req[1]==previousBrowser)BrowserNotice(s);
-                        else if(req[0]=="POST"&&req[1]==previousBrowser+"version"&&validOrigin&&intent)
-                            Respond(s,"application/json",Encoding.UTF8.GetBytes("{\"current\":\""+Updates.Current+"\"}"));
-                        return;
-                    }
-#endif
                     string path=req[1].Substring(Prefix.Length).Split('?')[0];
                     if(path.StartsWith("video-",StringComparison.Ordinal)){
                         if(req[0]!="POST"||!validOrigin||String.IsNullOrEmpty(videoKey)||restarting||Thread.VolatileRead(ref sessions)<1)return;
@@ -204,7 +178,7 @@ internal class PanelHost {
                     if(path=="session"||path=="hotkeys"){Events(client,s,path=="hotkeys");return;}
                     string file=path==""?"index.html":path;
                     if(file!="index.html"&&file!="player.html"&&file!="help.txt"&&!file.StartsWith("stream/",StringComparison.Ordinal))return;
-                    string type=file.EndsWith(".zip")?"application/zip":file.EndsWith(".js")?"text/javascript":file.EndsWith(".css")?"text/css":file.EndsWith(".svg")?"image/svg+xml":
+                    string type=file.EndsWith(".js")?"text/javascript":file.EndsWith(".css")?"text/css":file.EndsWith(".svg")?"image/svg+xml":
                         file.EndsWith(".woff2")?"font/woff2":file.EndsWith(".webp")?"image/webp":file.EndsWith(".txt")?"text/plain":"text/html";
                     Respond(s,type.StartsWith("text/")?type+"; charset=utf-8":type,Updates.Resource(file));
                 }
@@ -212,9 +186,6 @@ internal class PanelHost {
         } catch(IOException){} catch(SocketException){} catch(ObjectDisposedException){} catch(UnauthorizedAccessException){}
         finally {Interlocked.Decrement(ref clients);}
     }
-    [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr h,int mode);
-    [DllImport("user32.dll")] static extern bool IsIconic(IntPtr h);
-    [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
 #if !TEST
     // Launcher errors can occur before the web panel is available.
     static void LauncherNotice(string message){
@@ -240,13 +211,29 @@ internal class PanelHost {
     }
 #endif
     static void AcceptOne(Socket server){
+#if DESKTOP
+        // Readiness still wakes Poll immediately. Only the shutdown check
+        // needs a timeout when the desktop (or the tray) is idle.
+        if(!server.Poll(250000,SelectMode.SelectRead))return;
+#else
         if(!server.Poll(40000,SelectMode.SelectRead))return;
+#endif
         Socket c=server.Accept();
         if(Interlocked.Increment(ref clients)>64){Interlocked.Decrement(ref clients);c.Close();}
         else ThreadPool.QueueUserWorkItem(Serve,c);
     }
     [STAThread]
     static void Main(string[] args){
+#if DESKTOP
+        WindowsIntegration.IdentifyProcess();
+        // Existence, not ownership. Both processes can overlap during a signed
+        // update. Setup and Uninstall must not stop either of them.
+        using(new Mutex(false,WindowsIntegration.Running))Run(args);
+#else
+        Run(args);
+#endif
+    }
+    static void Run(string[] args){
         Socket server=null;
         try {
             int threads,io;ThreadPool.GetMinThreads(out threads,out io);
@@ -260,18 +247,17 @@ internal class PanelHost {
             port=57861;
 #endif
 #if DESKTOP
-            DesktopRuntime.Initialize();
+            bool lazy=args.Length==1&&args[0]=="--tray-idle";
+            bool tray=lazy||(args.Length==1&&args[0]=="--tray");
+            bool automatic=tray||(args.Length==1&&args[0]=="--startup");
 #endif
             try {
                 if(resume) {
+#if DESKTOP
+                    DesktopRuntime.Initialize(); // Must succeed before the update handshake.
+#endif
                     server=Updates.Resume(ref Prefix,ref port);
                     if(server==null)return;
-#if DESKTOP
-                    if(Updates.FromBrowser){
-                        previousBrowser=Prefix;
-                        Prefix="/"+Guid.NewGuid().ToString("N")+"/";
-                    }
-#endif
                 } else {
                     server=new Socket(AddressFamily.InterNetwork,SocketType.Stream,ProtocolType.Tcp);
                     server.ExclusiveAddressUse=true;
@@ -282,17 +268,10 @@ internal class PanelHost {
             catch(SocketException){
 #if TEST
                 throw;
-#elif DESKTOP
+#else
+                if(automatic)return; // A delayed startup shortcut must not steal focus.
                 if(!DesktopWindow.ActivateExisting())
                     LauncherNotice("Закройте прежнее окно FrameRoom и повторите запуск через несколько секунд. Локальный порт приложения занят.");
-                return;
-#else
-                IntPtr handle=IntPtr.Zero;
-                foreach(var proc in Process.GetProcessesByName("chrome")){
-                    if(proc.MainWindowTitle.StartsWith("FrameRoom · Комнаты")){handle=proc.MainWindowHandle;break;}
-                }
-                if(handle!=IntPtr.Zero){if(IsIconic(handle))ShowWindow(handle,9);SetForegroundWindow(handle);}
-                else LauncherNotice("Панель уже открыта или её локальный порт занят. Если только что закрыли панель, подождите несколько секунд и повторите запуск.");
                 return;
 #endif
             }
@@ -300,6 +279,8 @@ internal class PanelHost {
             host="127.0.0.1:"+port;
             if(resume)Updates.Cleanup();
 #if DESKTOP
+            if(!resume)DesktopRuntime.Initialize();
+            WindowsIntegration.RefreshInstalledVersion();
             // The native window owns the lifetime, including tray mode.
             using(var closing=new ManualResetEvent(false)){
                 var listener=new Thread(delegate(){
@@ -307,31 +288,11 @@ internal class PanelHost {
                     catch(SocketException){}catch(ObjectDisposedException){}
                 }) {IsBackground=true};
                 listener.Start();
-                try{DesktopWindow.Run("http://"+host+Prefix,()=>restarting);}
+                try{DesktopWindow.Run("http://"+host+Prefix,()=>restarting,tray,lazy);}
                 finally{closing.Set();listener.Join();}
             }
 #else
-            if(!resume){
-            string url="http://"+host+Prefix;
-#if TEST
-            Console.WriteLine(url);
-#else
-            string[] paths={Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
-                Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),
-                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData)};
-            string exe=null;
-            foreach(string browser in new string[]{@"Google\Chrome\Application\chrome.exe",@"Microsoft\Edge\Application\msedge.exe"}){
-                foreach(string baseDir in paths){
-                    string candidate=Path.Combine(baseDir,browser);
-                    if(File.Exists(candidate)){exe=candidate;break;}
-                }
-                if(exe!=null)break;
-            }
-            if(exe==null)throw new FileNotFoundException();
-            var psi=new ProcessStartInfo(exe,"--app="+url+" --window-size="+Math.Min(1440,Screen.PrimaryScreen.WorkingArea.Width)+","+Math.Min(936,Screen.PrimaryScreen.WorkingArea.Height));
-            psi.UseShellExecute=false;psi.WorkingDirectory=AppDomain.CurrentDomain.BaseDirectory;Process.Start(psi);
-#endif
-            }
+            if(!resume)Console.WriteLine("http://"+host+Prefix);
             while(!restarting&&Clock.ElapsedMilliseconds-Interlocked.Read(ref lastContact)<(Thread.VolatileRead(ref opened)==1?3500:45000)){
                 AcceptOne(server);
             }
@@ -343,11 +304,7 @@ internal class PanelHost {
             Environment.ExitCode=2;
 #else
         catch(Exception){
-#if DESKTOP
-            if(args.Length==0)LauncherNotice("Не удалось открыть FrameRoom. Проверьте установку Microsoft Edge WebView2 Runtime и доступ к локальной папке приложения.");
-#else
-            LauncherNotice("Проверьте наличие Chrome или Edge и запустите приложение ещё раз.");
-#endif
+            if(args.Length!=1||args[0]!="--resume")LauncherNotice("Не удалось открыть FrameRoom. Проверьте установку Microsoft Edge WebView2 Runtime и доступ к локальной папке приложения.");
 #endif
         } finally {
             if(restarting){

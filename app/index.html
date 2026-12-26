@@ -13,6 +13,7 @@
   <link rel="stylesheet" href="stream/security.css">
   <script defer src="stream/room-media.js"></script>
   <script defer src="stream/hevc.js"></script>
+  <script defer src="stream/native-player.js"></script>
   <script defer src="stream/relay-codec.js"></script>
   <script defer src="stream/relay-plan.js"></script>
   <script defer src="stream/relay-wire.js"></script>
@@ -26,9 +27,9 @@
   <script defer src="stream/watch.js?v=8"></script>
   <link rel="stylesheet" href="stream/updates.css">
   <script defer src="stream/updates.js"></script>
-  <script defer src="stream/tabs.js"></script>
   <script defer src="stream/mixer.js"></script>
   <script defer src="stream/gallery.js"></script>
+  <script defer src="stream/native-preview.js"></script>
   <script defer src="stream/qrcode.js"></script>
   <script defer src="stream/phone.js"></script>
   <script defer src="stream/panel.js?v=8"></script>
@@ -560,20 +561,6 @@
       <button id="usePhone" hidden><svg width="18" height="18"><use href="#phone"/></svg>Телефон</button>
     </div>
     <form id="webForm" hidden><label class="field"><svg class="icon" aria-hidden="true" width="17" height="17" viewBox="0 0 24 24"><use href="#luLink"/></svg><input id="webURL" type="text" autocomplete="off" placeholder="Адрес сайта или выберите открытую вкладку"></label><button class="btn quiet" title="Открыть в браузере">Открыть <svg class="icon" aria-hidden="true" width="15" height="15" viewBox="0 0 24 24"><use href="#luSquareArrowOutUpRight"/></svg></button></form>
-    <div id="tabsStart">
-      <section id="tabOffers" hidden>
-        <div id="addonHelp" class="tab-intro">
-          <span class="tab-icon"><svg><use href="#luGlobe"/></svg></span>
-          <div><b>Вкладки в FrameRoom</b><p>Добавляйте нужные вкладки значком расширения или выберите одну через браузер.</p></div>
-          <button class="btn quiet" id="addonSetup">Подключить</button>
-        </div>
-        <div id="addonReady" class="tab-intro" hidden>
-          <span class="tab-icon"><svg><use href="#luGlobe"/></svg></span>
-          <div><b>Добавьте вкладку</b><p>На нужной странице нажмите значок FrameRoom или Alt + Shift + Y. Вернитесь сюда и выберите вкладку.</p></div>
-        </div>
-        <div id="offeredTabs" class="scroll"></div>
-      </section>
-    </div>
     <div id="sourcesStart">
       <section id="gallery" aria-label="Источники показа" hidden>
         <div class="gallery-tools">
@@ -628,7 +615,6 @@
         <button data-browser-audio="off"><svg><use href="#luVolumeX"/></svg>Без звука</button>
       </div>
       <p id="browserNote"></p>
-      <div id="tabsWindow"></div>
     </section>
     <div id="audioslot">
       <div class="source">
@@ -715,7 +701,6 @@
     </div>
     <div id="mixTabHelp" hidden>
       <div class="mix-example"><svg><use href="#luGlobe"/></svg><div><b>Только звук фильма</b><p>Выберите вкладку с видео и разрешите передачу её звука. Остальные вкладки останутся у вас.</p></div></div>
-      <div id="tabsMixer"></div>
       <p class="mix-note">Картинка останется прежней. В эфир пойдёт только звук выбранной вкладки.</p>
     </div>
     <p id="mixError" role="status" hidden></p>
@@ -735,7 +720,6 @@
       <button data-swap="monitor"><svg><use href="#luMonitor"/></svg>Весь экран</button>
       <button data-swap="browser"><svg><use href="#luGlobe"/></svg>Вкладка</button>
     </div>
-    <div id="tabsSwap"></div>
     <div id="sourcesSwap"></div>
     <label class="low" id="switchWindowLabel">Звук нового окна<input type="checkbox" id="switchWindow" role="switch" checked></label>
     <label class="low" id="switchScreenLabel">Экран · звук без Discord<input type="checkbox" id="switchScreen" role="switch" checked></label>
@@ -746,18 +730,6 @@
   <div class="sheet-foot"><small class="private"><svg><use href="#luShieldCheck"/></svg><span id="swapStatus">Только у вас</span></small><div class="grow"></div>
     <button class="btn cancelbtn" data-close>Отмена</button><button class="btn primary" id="swapSystem">Выбрать вкладку</button>
   </div>
-</dialog>
-<dialog class="sheet" id="tabGuide" aria-labelledby="guideTitle">
-  <div class="sheet-heading"><h2 id="guideTitle">Вкладки в FrameRoom</h2><div class="grow"></div><button data-close class="ib" aria-label="Закрыть">×</button></div>
-  <div class="sheet-content scroll">
-    <p>Необязательное расширение для Chrome и Edge. Устанавливается только у ведущего.</p>
-    <ol><li>Скачайте архив и распакуйте в постоянную папку.</li>
-    <li>В том же профиле браузера откройте <b>chrome://extensions</b> или <b>edge://extensions</b>.</li>
-    <li>Включите режим разработчика. Нажмите «Загрузить распакованное расширение» и укажите папку с manifest.json.</li>
-    <li>Откройте FrameRoom заново. В разделе «Вкладка» добавьте нужную страницу значком расширения. Вы также можете нажать Alt + Shift + Y на этой странице.</li></ol>
-    <small>Список доступен две минуты. Расширение получает доступ к отмеченной вкладке. Переход по ссылке во время показа будет виден зрителям.</small>
-  </div>
-  <div class="sheet-foot"><button class="btn cancelbtn" data-close>Закрыть</button><a class="btn primary" href="stream/FrameRoom-tabs.zip" download="FrameRoom-tabs.zip">Скачать ZIP</a></div>
 </dialog>
 <dialog class="sheet" id="finishBox" aria-labelledby="finishTitle" aria-describedby="finishDetail">
   <div class="sheet-heading"><span class="finish-mark"><svg><use href="#luScreenShareOff"/></svg></span><h2 id="finishTitle">Завершить показ?</h2></div>
@@ -846,7 +818,7 @@
         <p id="qualityModeHint"></p>
         <label class="border-setting" id="steadyBox" hidden>
           <svg aria-hidden="true"><use href="#adaptiveIcon"/></svg>
-          <span><b>Стабильный битрейт</b><small id="steadyHint">В комнатах и личных показах. Видео идёт от ведущего без помощи зрителей. Нужна версия 1.4.7 или новее.</small></span>
+          <span><b>Стабильный битрейт</b><small id="steadyHint">В комнатах и личных показах. Видео идёт от ведущего без помощи зрителей.</small></span>
           <input type="checkbox" id="steadyRate" role="switch" aria-label="Стабильный битрейт" aria-describedby="steadyHint" checked>
         </label>
         <div class="video-budget" id="rateBox" hidden>

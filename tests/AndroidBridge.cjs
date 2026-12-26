@@ -10,8 +10,8 @@ const media=fs.mkdtempSync(path.join(root,'bridge-'));
 const save=(name,b)=>fs.writeFileSync(path.join(media,name),b);
 const known=(...ids)=>save('adb_known_hosts.pb',Buffer.concat(ids.map(id=>
   Buffer.concat([Buffer.from([10,id.length+2,10,id.length]),Buffer.from(id)]))));
-const host=spawn(path.join(root,'1.0.0/FrameRoom.exe'),[],{
-  windowsHide:true,env:{...process.env,FR_ADB_TEST:'1',FR_AIR_TEST:'1',FR_TEST_MEDIA:media,FR_TEST_FEED:path.join(root,'1.0.1')},stdio:['ignore','pipe','inherit']
+const host=spawn(path.join(root,'2.1.0/FrameRoom.exe'),[],{
+  windowsHide:true,env:{...process.env,FR_ADB_TEST:'1',FR_AIR_TEST:'1',FR_TEST_MEDIA:media,FR_TEST_FEED:path.join(root,'2.2.0')},stdio:['ignore','pipe','inherit']
 });
 let browser;
 async function run(){

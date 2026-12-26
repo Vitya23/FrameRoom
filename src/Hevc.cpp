@@ -113,6 +113,10 @@ struct Encoder {
         setting(CODECAPI_AVEncCommonLowLatency,1,true);
         setting(CODECAPI_AVEncCommonRealTime,1,true);
         setting(CODECAPI_AVEncCommonRateControlMode,eAVEncCommonRateControlMode_CBR);
+        // Ask for three average pictures in the HEVC CBR buffer (bytes).
+        // Large refreshes can otherwise stall RTP for hundreds of ms.
+        // Like the other CodecAPI hints, this can be ignored by the driver.
+        setting(CODECAPI_AVEncCommonBufferSize,UINT32(kbits)*1000*3/(8*fps));
         setting(CODECAPI_AVEncMPVDefaultBPictureCount,0);
         setting(CODECAPI_AVEncMPVGOPSize,2*fps);
         auto out=mediaType(MFVideoFormat_HEVC,w,h,fps);

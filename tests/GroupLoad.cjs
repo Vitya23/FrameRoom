@@ -5,8 +5,8 @@ const {spawn}=require('node:child_process');
 const path=require('node:path');
 const assert=require('node:assert/strict');
 const root=path.resolve(__dirname,'../test-output');
-const host=spawn(path.join(root,'1.0.0/FrameRoom.exe'),[],{
-  windowsHide:true,env:{...process.env,FR_TEST_FEED:path.join(root,'1.0.1'),FR_GALLERY_TEST_PID:''},
+const host=spawn(path.join(root,'2.1.0/FrameRoom.exe'),[],{
+  windowsHide:true,env:{...process.env,FR_TEST_FEED:path.join(root,'2.2.0'),FR_GALLERY_TEST_PID:''},
   stdio:['ignore','pipe','inherit']
 });
 

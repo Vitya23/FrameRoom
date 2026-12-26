@@ -9,7 +9,6 @@ const EC={name:'ECDSA',namedCurve:'P-256'},signature={name:'ECDSA',hash:'SHA-256
 const digest=async data=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',data)).slice(0,16),x=>x.toString(16).padStart(2,'0')).join('');
 const clean=(value,n=25)=>typeof value==='string'?value.replace(/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g,'').trim().slice(0,n):'';
 const valid=x=>typeof x==='string'&&/^[0-9a-f]{32}$/.test(x);
-const keyOf=id=>'circle-v4-'+id;
 const streamCode=id=>'pf4'+id;
 const tag='screen-friends-v4';
 function database(){
@@ -34,7 +33,6 @@ async function seal(identity,json){
   const data=await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:encoder.encode(identity.id)},
     identity.storageKey,encoder.encode(json));
   // A PIN-derived key exists in memory only.
-  // A non-key marker also prevents v1.0 from treating a locked record as a legacy profile.
   return {...identity,storageKey:identity.pinSalt?'locked':identity.storageKey,iv,data};
 }
 async function unseal(record){
@@ -65,23 +63,17 @@ async function profile(newName){
       book=await unseal(old);
       identity={id:old.id,pub:old.pub,key:old.key,storageKey:old.storageKey};
     }else{
-      if(old)identity={id:old.id,pub:old.pub,key:old.key};
-      else{
-        const keys=await crypto.subtle.generateKey(EC,false,['sign','verify']);
-        const raw=await crypto.subtle.exportKey('raw',keys.publicKey);
-        identity={id:await digest(raw),pub:to64(raw),key:keys.privateKey};
-      }
+      // Never replace an existing record if the key is missing or unreadable.
+      if(old)throw new Error('Invalid profile');
+      const keys=await crypto.subtle.generateKey(EC,false,['sign','verify']);
+      const raw=await crypto.subtle.exportKey('raw',keys.publicKey);
+      identity={id:await digest(raw),pub:to64(raw),key:keys.privateKey};
       identity.storageKey=await crypto.subtle.generateKey({name:'AES-GCM',length:256},false,['encrypt','decrypt']);
-      const legacy=old?localStorage.getItem(keyOf(old.id)):null;
-      book=legacy?JSON.parse(legacy):{name:old?.name||newName,contacts:{},alerts:false,
-        rooms:[{name:'Кинозал',id:random(10),open:false}]};
-      if(!book?.contacts||!Array.isArray(book.rooms))throw new Error('Invalid profile');
+      book={name:newName,contacts:{},alerts:false,rooms:[{name:'Кинозал',id:random(10),open:false}]};
       const json=JSON.stringify(book);
-      await storeProfile(db,await seal(identity,json),!old);
-      if(JSON.stringify(await unseal(await read()))!==json)throw new Error('Could not confirm migration');
+      await storeProfile(db,await seal(identity,json),true);
+      if(JSON.stringify(await unseal(await read()))!==json)throw new Error('Could not confirm profile');
     }
-    // Remove only this identity's legacy record, after successful decryption.
-    localStorage.removeItem(keyOf(identity.id));
     return {identity,book};
   }finally{db.close();}
 }
@@ -398,7 +390,7 @@ window.setupCircle=function(opts){
     const distributed=!!room?.publisher.distributed;
     if(m.protocol!==(distributed?3:2)){
       send(id,{op:'result',session:m.session,token:m.token});
-      flash('Другу нужно обновить FrameRoom',distributed?'Для этого режима нужна версия 1.4.7 или новее.':'Для входа в комнату нужна версия 1.1 или новее.');return;
+      flash('Другу нужно обновить FrameRoom','Обновите приложение у обоих участников и повторите вход.');return;
     }
     const slot=returns.get(id);
     const returning=!!slot&&slot.session===m.session&&slot.expires>Date.now()&&
@@ -676,7 +668,7 @@ window.setupCircle=function(opts){
     if(!offer||!anyone(id)||!online(id)){flash('Эфир больше не доступен');return;}
     if(phase!=='idle'){flash('Завершите свой показ или предпросмотр','Так изображение плеера не попадёт в ваш эфир.');return;}
     if(watching||grant||prepared||opts.busy()||$('pinBox').open||changingKey||document.body.hasAttribute('data-updating'))return;
-    if(!offer.secure){flash('Ведущему нужно обновить FrameRoom','Для входа нужна версия 1.1 или новее.');return;}
+    if(!offer.secure){flash('Ведущему нужно обновить FrameRoom','Обновите приложение у обоих участников и повторите вход.');return;}
     if(offer.distributed){
       if(!FrameRelay.supported()){flash('Режим показа недоступен','Обновите Chrome или Edge.');return;}
       if(confirmedSession!==offer.session){
@@ -909,7 +901,7 @@ window.setupCircle=function(opts){
       navigate(screen);opts.render();
       if(name)desk.notifyCreated();
     }catch{
-      put('signupError','Не удалось открыть локальный профиль. Запустите «FrameRoom.exe» и разрешите хранение данных в браузере.');
+      put('signupError','Не удалось открыть локальный профиль. Проверьте доступ к папке данных FrameRoom и перезапустите приложение.');
       show('signupError',true);
     }finally{loading=false;$('createUser').disabled=false;opts.render();safety.refresh();}
   }

@@ -4,11 +4,13 @@
 'use strict';
 // Signed wire IDs are append-only. A pre-negotiation client knows IDs 0–2.
 const codecs=Object.freeze(['avc1.42002a','avc1.420033','vp8','hvc1.1.6.L123.B0',
-  'hvc1.1.6.L153.B0','av01.0.09M.08','av01.0.13M.08','vp09.00.41.08','vp09.00.51.08']);
-const formats=['h264','h264','vp8','hevc','hevc','av1','av1','vp9','vp9'];
-const extra=name=>['hevc','av1','vp9'].includes(name);
-const family=id=>formats[codecs.indexOf(id)];
-const label=id=>({h264:'H.264',hevc:'H.265 / HEVC',av1:'AV1',vp9:'VP9',vp8:'VP8'})[family(id)]||'—';
+  'hvc1.1.6.L153.B0','av01.0.09M.08','av01.0.13M.08','vp09.00.41.08','vp09.00.51.08',
+  'avc1.64002a','avc1.640033']);
+const formats=['h264','h264','vp8','hevc','hevc','av1','av1','vp9','vp9','h264-high','h264-high'];
+const extra=name=>['hevc','av1','vp9','h264-high'].includes(name);
+const format=id=>formats[codecs.indexOf(id)];
+const family=id=>format(id)==='h264-high'?'h264':format(id);
+const label=id=>({h264:'H.264','h264-high':'H.264 High',hevc:'H.265 / HEVC',av1:'AV1',vp9:'VP9',vp8:'VP8'})[format(id)]||'—';
 function identifier(name,width,height){
   const high=Math.max(width,height)>1920||Math.min(width,height)>1080;
   const first=extra(name)?formats.indexOf(name):0;
@@ -56,8 +58,11 @@ const shape=(w,h)=>Number.isInteger(w)&&Number.isInteger(h)&&w>=2&&h>=2&&!(w%2)&
 // This is the earliest eligible time, not a delay. A late frame followed
 // by an early one should use two slots rather than start a new clock.
 // Always advance by a full slot. Never carry credit through a long stall.
-function nextSlot(previous,time,step,priority){
-  if(!priority)return time>=previous+step?time+.6*step:previous+step;
+function nextSlot(previous,time,fps){
+  const step=1000/fps;
+  if(fps===30)return time>=previous+step?time+.6*step:previous+step;
+  // Native captures already run on a 60 Hz timer. Scheduling two deliveries
+  // close together must not halve the rate in manual or adaptive mode.
   if(previous===-Infinity)return time+.2*step;
   return time>=previous+2.2*step?time+.6*step:previous+step;
 }
@@ -97,7 +102,7 @@ class Source {
       ![30,60].includes(fps)||!(kbits>0&&kbits<=22000))throw Error('Invalid relay source');
     const reader=new MediaStreamTrackProcessor({track,maxBufferSize:1}).readable.getReader();
     const s=this.session={track,reader,width,height,fps,kbits,last:-Infinity,keyAt:-Infinity,
-      nextAt:-Infinity,nextStamp:-Infinity,priority:this.profile.priority60===true&&fps===60,
+      nextAt:-Infinity,nextStamp:-Infinity,
       force:true,constant:this.profile.constant===true,attempt:0,codec:null,cached:null,timer:0,watchdog:0};
     s.mute=()=>this.clear(s);
     track.addEventListener('mute',s.mute);
@@ -243,9 +248,8 @@ class Source {
       s.last=ts;
       // Retrying a rejected encoding must not consume a second input slot.
       if(!replay||s.nextStamp===-Infinity){
-        const step=1000/s.fps,stamp=frame.timestamp/1000;
-        s.nextAt=nextSlot(s.nextAt,now,step,s.priority);
-        s.nextStamp=nextSlot(s.nextStamp,stamp,step,s.priority);
+        s.nextAt=nextSlot(s.nextAt,now,s.fps);
+        s.nextStamp=nextSlot(s.nextStamp,frame.timestamp/1000,s.fps);
       }
       if(keyFrame){
         s.force=false;s.keyAt=now;clearTimeout(s.timer);s.timer=0;
@@ -269,6 +273,7 @@ class Sink {
     return this.preferHardware?'prefer-hardware':'no-preference';
   }
   clear(){
+    this.nativeOutput?.clear();
     const old=this.decoder;this.decoder=null;this.pressureAt=null;closeCodec(old);
     this.pending?.close();this.pending=null;
   }
@@ -283,10 +288,10 @@ class Sink {
   recover(err){
     if(this.closed)return;
     this.clear();
-    const format=family(this.codec);
-    if(err&&extra(format)&&this.incompatible&&this.failedCodec!==format){
-      this.failedCodec=format;
-      this.incompatible(format);
+    const name=format(this.codec);
+    if(err&&extra(name)&&this.incompatible&&this.failedCodec!==name){
+      this.failedCodec=name;
+      this.incompatible(name);
       return;
     }
     // A failed hardware request falls back once for the rest of this viewer
@@ -303,7 +308,14 @@ class Sink {
       !shape(width,height)||typeof key!=='boolean'||!Number.isSafeInteger(ts)||ts<0){
       this.recover();return false;
     }
-    if(this.failedCodec&&family(codec)===this.failedCodec)return false;
+    if(this.failedCodec&&format(codec)===this.failedCodec)return false;
+    if(this.nativeOutput){
+      const accepted=this.nativeOutput.offer(data,meta);
+      if(accepted!==null){
+        if(!accepted)this.needKey();
+        return accepted;
+      }
+    }
     try{
       // Even a keyframe can fail during configure(). Allow a fresh request.
       if(key)this.requested=false;
@@ -360,5 +372,5 @@ class Sink {
     finally{this.writing=false;}
   }
 }
-window.FrameRelayCodec={supported,Source,Sink,canSend,canReceive,codecs,family,label};
+window.FrameRelayCodec={supported,Source,Sink,canSend,canReceive,codecs,family,format,extra,label};
 })();

@@ -10,11 +10,11 @@ try {
     $key = [Security.Cryptography.RSA]::Create(3072)
     try {
         [IO.File]::WriteAllText($pub,$key.ToXmlString($false))
-        foreach ($version in '1.0.0','1.0.1') {
+        foreach ($version in '2.1.0','2.2.0') {
             & ./scripts/Build.ps1 -TestHost -TestVersion $version -TestPublicKey $pub
         }
-        $file = Join-Path $folder '1.0.1/FrameRoom.exe'
-        Write-FrameRoomSignature $key $file '1.0.1'
+        $file = Join-Path $folder '2.2.0/FrameRoom.exe'
+        Write-FrameRoomSignature $key $file '2.2.0'
     } finally { $key.Dispose() }
     # Guard the lower boundary separately from audio device availability on the host.
     $asm = [Reflection.Assembly]::Load([IO.File]::ReadAllBytes($file))
@@ -41,7 +41,7 @@ try {
     if (!$roots.SetEquals([int[]](4,6))) {throw 'Unexpected process audio selection'}
     Write-Host 'Discord clients, saved names, child and parent isolation OK'
     $release = @{
-        tag_name = 'v1.0.1'
+        tag_name = 'v2.2.0'
         draft = $false
         prerelease = $false
         body = 'Тестовое обновление. Профиль сохранится после перезапуска.'
@@ -50,5 +50,5 @@ try {
                digest='sha256:'+(Get-FileHash $item).Hash.ToLowerInvariant(); state='uploaded' }
         })
     }
-    $release | ConvertTo-Json -Depth 5 | Set-Content "$folder/1.0.1/latest.json" -Encoding utf8NoBOM
+    $release | ConvertTo-Json -Depth 5 | Set-Content "$folder/2.2.0/latest.json" -Encoding utf8NoBOM
 } finally { Pop-Location }

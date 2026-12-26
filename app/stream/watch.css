@@ -13,6 +13,7 @@ video,#center{position:absolute;inset:0;display:block;width:100%;height:100%;obj
 #notice{font-size:16px;text-align:center;border:1px solid #ffffff21;background:#18191eea;border-radius:13px;padding:14px 22px;max-width:85vw}
 #unlock{pointer-events:auto;padding:12px 20px;background:#bcfa6b;color:#152009}
 #unlock:hover{background:#cbff85}
+#top #unlock{height:31px;font-size:12px;padding:0 9px;white-space:nowrap}
 #hud,#top{position:absolute;display:flex;align-items:center;gap:10px;transition:opacity .18s}
 #top{inset:0 0 auto;padding:21px 21px 58px;background:linear-gradient(#05050766,transparent);pointer-events:none;font-variant-numeric:tabular-nums}
 #showTitle{display:none;overflow:hidden;white-space:nowrap;max-width:45%;text-overflow:ellipsis}
@@ -29,6 +30,9 @@ video,#center{position:absolute;inset:0;display:block;width:100%;height:100%;obj
 #visitors svg{width:16px;height:16px}
 #hud{inset:auto 0 0;padding:68px 16px 12px;gap:4px;background:linear-gradient(transparent,#050507ad)}
 #hud button{width:38px;height:38px;filter:drop-shadow(0 1px 4px #0003)}
+#hud #engine{width:auto;padding:0 9px;height:30px;font-size:12px;color:#fff;background:#ffffff19}
+#hud #engine[aria-pressed=true]{color:#bcfa6b;background:#bcfa6b1f}
+#hud #engine:hover{background:#ffffff36}
 #localPause svg{stroke-width:3.4}
 #volume{width:clamp(74px,9vw,118px);height:4px;margin:0 6px}
 #vol{width:39px;font-size:12px;margin-left:3px;color:#fffe}
@@ -48,3 +52,6 @@ video,#center{position:absolute;inset:0;display:block;width:100%;height:100%;obj
 @container(max-width:460px){#watchSize,#watchFps:not(:empty):before{display:none}#hud{gap:2px;padding-inline:6px}#hud button{width:34px}#volume{margin:0 4px;min-width:0;flex-shrink:1}}
 @container(max-width:325px){#volume{width:42px}#hud button{width:31px}}
 @container(max-width:285px){#volume{display:none}}
+@container(max-width:485px){#top:has(#unlock:not([hidden])) #elapsed,#top:has(#unlock:not([hidden])) #showTitle{display:none}}
+@container(max-width:530px){#watchSize,#watchFps:not(:empty):before{display:none}#hud #engine{padding:0 5px}}
+@container(max-width:358px){#volume{display:none}#resolution{margin-inline:0 auto}}

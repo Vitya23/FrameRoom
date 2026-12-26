@@ -23,6 +23,7 @@
 #include <chrono>
 #include <memory>
 #include "Scale.h"
+#include "Preview.h"
 using namespace winrt;
 using namespace winrt::Windows::Graphics;
 using namespace winrt::Windows::Graphics::Capture;
@@ -41,13 +42,14 @@ struct Graphics {
     UINT srcW=0,srcH=0,w=0,h=0;
     DXGI_FORMAT srcFormat=DXGI_FORMAT_UNKNOWN;
     Direct3D11::IDirect3DDevice graphics{nullptr};
+    com_ptr<ID3D11ComputeShader> cs;
+    Preview preview;
 
     explicit Graphics(IDXGIAdapter* adapter=nullptr) {
         check_hresult(D3D11CreateDevice(adapter,adapter?D3D_DRIVER_TYPE_UNKNOWN:D3D_DRIVER_TYPE_HARDWARE,nullptr,
             D3D11_CREATE_DEVICE_BGRA_SUPPORT,nullptr,0,D3D11_SDK_VERSION,device.put(),nullptr,ctx.put()));
         check_hresult(CreateDirect3D11DeviceFromDXGIDevice(device.as<IDXGIDevice>().get(),
             reinterpret_cast<IInspectable**>(put_abi(graphics))));
-        com_ptr<ID3D11ComputeShader> cs;
         check_hresult(device->CreateComputeShader(shader,sizeof(shader),nullptr,cs.put()));
         ctx->CSSetShader(cs.get(),nullptr,0);
         D3D11_SAMPLER_DESC sd{};
@@ -122,8 +124,16 @@ struct Graphics {
         ctx->CopyResource(readback.get(),output.get());
         D3D11_MAPPED_SUBRESOURCE map{};
         check_hresult(ctx->Map(readback.get(),0,D3D11_MAP_READ,0,&map));
-        int ok=consume(map.pData,w,h,&width,&height,&fps);
+        HWND window=nullptr;
+        int ok;
+        {
+            auto request=preview.begin();
+            ok=consume(map.pData,w,h,&width,&height,&fps);
+            window=request.requested;
+        }
         ctx->Unmap(readback.get(),0);
+        if(ok)preview.send(window,device.get(),ctx.get(),direct?direct.get():view.get(),
+            sizes.get(),cs.get(),target.get(),w,h,data.x*w,data.y*h,UINT(rotation));
         return ok!=0;
     }
     static com_ptr<ID3D11Texture2D> getTexture(Direct3D11CaptureFrame const& frame) {
@@ -296,6 +306,26 @@ void run(void* handle,int window,Consumer consume) {
     auto events=pool.FrameArrived(auto_revoke,[arrived](auto&&,auto&&){SetEvent(arrived->get());});
     winrt::handle tick{CreateWaitableTimerExW(nullptr,nullptr,CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,TIMER_ALL_ACCESS)};
     auto session=pool.CreateCaptureSession(item);
+    // WGC rounds its update floor to a whole number of display refreshes.
+    // A 16 ms floor on a 200 Hz display produces one frame every 20 ms.
+    // For 60 fps let the existing timer and two-slot pool sample the latest
+    // picture. Conversion, readback and encoding remain capped at the preset.
+#ifdef NTDDI_WIN11_GE
+    auto pacing=session.try_as<IGraphicsCaptureSession5>();
+    winrt::Windows::Foundation::TimeSpan original{};
+    int configured=0;
+    auto setRate=[&]{
+        if(!pacing||configured==fps)return;
+        try{
+            if(!configured)original=pacing.MinUpdateInterval();
+            if(fps==60||configured==60)
+                pacing.MinUpdateInterval(fps==60?decltype(original)::zero():original);
+            configured=fps;
+        }catch(winrt::hresult_error const&){pacing=nullptr;}
+    };
+#else
+    auto setRate=[]{};
+#endif
     // Let Windows enforce its capture indicator policy. Session3 isn't
     // available on Windows 10 22H2, and consent may be denied on newer PCs.
     auto setBorder=[&](int request){
@@ -317,6 +347,7 @@ void run(void* handle,int window,Consumer consume) {
     if(!setBorder(policy)){
         events.revoke();session.Close();pool.Close();return;
     }
+    setRate();
     session.StartCapture();
     auto next=steady_clock::now(),check=next;
     while(!closed->load()) {
@@ -324,6 +355,7 @@ void run(void* handle,int window,Consumer consume) {
         if(now>=check) {
             int requested=consume(nullptr,0,0,&width,&height,&fps);
             if(!requested)break;
+            setRate();
             if(requested!=policy){
                 policy=requested;
                 if(!setBorder(policy))break;

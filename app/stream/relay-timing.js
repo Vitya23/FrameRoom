@@ -8,6 +8,7 @@ window.FrameRelayTiming=class FrameRelayTiming {
   reset(){
     this.first=this.last=null;
     this.intervals=0;this.fresh=false;
+    this.maxSourceMs=this.maxArrivalMs=null;
   }
   frame(seq,ts,assembledAt,codec,width,height){
     if(!Number.isInteger(seq)||seq<1||seq>0xffffffff||!Number.isSafeInteger(ts)||ts<0||
@@ -22,8 +23,13 @@ window.FrameRelayTiming=class FrameRelayTiming {
     if(!this.first||seq<=prev.seq||ts-prev.ts<=1||ts-prev.ts>2000000||
        assembledAt<prev.at||assembledAt-prev.at>2000||prev.codec!==codec||
        prev.width!==width||prev.height!==height){
-      this.first=point;this.intervals=0;
-    }else this.intervals++;
+      this.first=point;this.intervals=0;this.maxSourceMs=this.maxArrivalMs=null;
+    }else{
+      this.intervals++;
+      // A missing picture is not a long capture interval.
+      if(seq===prev.seq+1)this.maxSourceMs=Math.max(this.maxSourceMs,(ts-prev.ts)/1000);
+      this.maxArrivalMs=Math.max(this.maxArrivalMs,assembledAt-prev.at);
+    }
     this.last=point;this.fresh=true;
   }
   sample(now){
@@ -36,7 +42,10 @@ window.FrameRelayTiming=class FrameRelayTiming {
     // retain only the age reference, so recovery starts a new measurement.
     this.first=this.fresh&&result.ageMs<2000?b:null;
     this.intervals=0;this.fresh=false;
+    const {maxSourceMs,maxArrivalMs}=this;
+    this.maxSourceMs=this.maxArrivalMs=null;
     if(!n||result.ageMs>=2000)return result;
+    result.maxSourceMs=maxSourceMs;result.maxArrivalMs=maxArrivalMs;
     result.skipped=b.seq-a.seq-n;
     const mediaMs=(b.ts-a.ts)/1000,arrivalMs=b.at-a.at;
     if(n<3||arrivalMs>2500)return result;

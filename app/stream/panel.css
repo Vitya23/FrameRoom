@@ -1,3 +1,6 @@
+#preview.native-preview{background:#050506}
+#preview.native-preview #video{visibility:hidden}
+#preview.native-preview #previewTag:after{content:"D3D11";margin-left:8px;color:var(--mint);font-size:11px}
 body.bar{display:flex;flex-direction:column;justify-content:center;align-items:stretch;gap:9px;padding:9px 12px;font:14px "Segoe UI",sans-serif}
 .bar>div{display:flex;align-items:center;justify-content:space-between;gap:7px}.bar b{color:var(--mint)}.bar button{flex:1;padding:6px;font-size:13px;min-height:34px}.bar output{font-variant-numeric:tabular-nums;color:var(--light)}
 #region{width:max-content;max-width:95vw;max-height:96vh;padding:18px 21px}

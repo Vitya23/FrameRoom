@@ -128,7 +128,11 @@ internal static class PhoneHost {
     static Process Launch(string name,string address,string size,string rate) {
         var binary=Updates.Resource("FrameRoom-Air.exe");
         string hash=Digest(binary);
+#if TEST
+        string root=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"AirPlay","bin",hash);
+#else
         string root=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"FrameRoom","AirPlay","bin",hash);
+#endif
         Directory.CreateDirectory(root);
         string exe=Path.Combine(root,"FrameRoom-Air.exe");
         if(!File.Exists(exe)){

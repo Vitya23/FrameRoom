@@ -13,5 +13,7 @@ $libs = @("/libpath:$($vc.FullName)\lib\x64","/libpath:$kits\Lib\$($sdk.Name)\um
 $native = [IO.Directory]::CreateDirectory((Join-Path $root "$output/native")).FullName
 & "$kits\bin\$($sdk.Name)\x64\fxc.exe" /nologo /T cs_5_0 /E convert /O3 /Vn shader /Fh "$native\Scale.h" src\Scale.hlsl
 if ($LASTEXITCODE) { throw 'Shader compilation failed' }
+& "$kits\bin\$($sdk.Name)\x64\fxc.exe" /nologo /T cs_5_0 /E draw /O3 /Vn previewShader /Fh "$native\PreviewShader.h" src\Preview.hlsl
+if ($LASTEXITCODE) { throw 'Preview shader compilation failed' }
 & "$($vc.FullName)\bin\Hostx64\x64\cl.exe" /nologo /std:c++17 /EHsc /O2 /MT /LD /guard:cf /DUNICODE /D_UNICODE /permissive- @inc "/I$native" "/Fo$native\Capture.obj" src\Capture.cpp /link @libs /DYNAMICBASE /NXCOMPAT /guard:cf "/IMPLIB:$native\Capture.lib" "/OUT:$native\Capture.dll" d3d11.lib dxgi.lib user32.lib gdi32.lib dwmapi.lib windowsapp.lib
 if ($LASTEXITCODE) { throw 'Capture component compilation failed' }

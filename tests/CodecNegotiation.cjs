@@ -43,10 +43,10 @@ async function receiver(m,support){
   return {v,messages};
 }
 const key=(host,name)=>host.encode(new Uint8Array(198),{...profile,
-  key:true,ts:1000,codec:C.codecs.find(code=>C.family(code)===name)});
+  key:true,ts:1000,codec:C.codecs.find(code=>C.format(code)===name)});
 
 async function run(){
-  for(const name of ['hevc','vp9','av1']){
+  for(const name of ['hevc','vp9','av1','h264-high']){
     const host=await room(name),first=member(host,'first');
     const {v,messages}=await receiver(first.messages[0],(...args)=>{
       assert.deepEqual(args,[name,1920,1080,60]);return true;
@@ -96,6 +96,22 @@ async function run(){
     assert.equal(host.codecFallback,'viewer');
     key(host,'h264');await host.queue;
     assert.equal(first.e.dc.sent.length,1);
+    await host.disconnect();
+  }
+  for(const name of ['auto','h264']){
+    global.FrameNativePlayer=class{};
+    const host=await room(name),a=member(host,'modern');
+    delete global.FrameNativePlayer;
+    assert.equal(a.messages[0].videoCodec,'h264-high');
+    a.ready('h264-high');await Promise.resolve();
+    key(host,'h264-high');await host.queue;
+    assert.equal(new Uint8Array(a.e.dc.sent[0])[17],9);
+    const legacy=member(host,'legacy');
+    legacy.ready();await Promise.resolve();
+    assert.equal(host.source.switches,1);
+    key(host,'h264-high');key(host,'h264');await host.queue;
+    assert.equal(legacy.e.dc.sent.length,1);
+    assert.equal(new Uint8Array(legacy.e.dc.sent[0])[17],0);
     await host.disconnect();
   }
   for(const name of ['auto','h264','hevc']){

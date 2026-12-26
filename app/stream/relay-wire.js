@@ -97,6 +97,32 @@ function send(link,packet,budget,kbits,needKey){
   try{dc.send(packet);return packet.byteLength;}
   catch{link.accept=0;link.waitKey=true;link.requested=performance.now();needKey();return 0;}
 }
+// Direct RTP only. The existing ordered video channel is idle on this route.
+// A four-byte request names one missing picture. Reply with a zero prefix
+// (never a valid SCTP fragment) and the same signed bytes, or just the number
+// on a cache miss. Never keep raw pixels, keyframes or another peer's frames.
+const retrySize=48*1024,retrySpacing=250;
+class RepairCache {
+  constructor(){this.recent=new Map();this.last=-Infinity;}
+  remember(frame,at){
+    if(frame[4]||frame.length>retrySize)return;
+    const seq=new DataView(frame.buffer,frame.byteOffset).getUint32(0);
+    this.recent.set(seq,{frame,at});
+    if(this.recent.size>10)this.recent.delete(this.recent.keys().next().value);
+  }
+  resend(dc,request,budget){
+    if(!(request instanceof ArrayBuffer)||request.byteLength!==4||dc.readyState!=='open'||dc.bufferedAmount>0)return 0;
+    const seq=new DataView(request).getUint32(0),now=performance.now();
+    if(!seq||now-this.last<retrySpacing)return 0;
+    this.last=now;
+    const hit=this.recent.get(seq);
+    const bytes=hit&&now-hit.at<=220?hit.frame:new Uint8Array(request);
+    if(!budget.take(bytes.length+4))return 0;
+    const reply=new Uint8Array(4+bytes.length);
+    reply.set(bytes,4);
+    try{dc.send(reply.buffer);return reply.length;}catch{return 0;}
+  }
+}
 class Reader {
   constructor(publicKey,deliver,needKey,forward,forwardFrame){
     this.publicKey=publicKey;this.deliver=deliver;this.needKey=needKey;this.forward=forward;
@@ -104,6 +130,8 @@ class Reader {
     this.seq=0;this.generation=0;this.reset();
   }
   reset(){
+    this.retry?.finish(null);
+    this.lastRetry=-Infinity;this.recovered=0;this.attempts=0;this.keyPending=0;this.releasedAt=0;
     this.generation++;this.partial=null;this.ready=false;
     this.pending=0;this.pendingBytes=0;this.queue=Promise.resolve();
     this.payloadBytes=0;this.expired=0;
@@ -162,13 +190,45 @@ class Reader {
     const seq=new DataView(frame.buffer,frame.byteOffset).getUint32(0);
     if(seq<=this.seq)return;
     this.payloadBytes+=frame.length;
+    if(seq===this.retry?.seq){this.retry.finish(frame);return;}
     this.complete(frame,seq,performance.now(),true);
   }
+  reply(packet){
+    if(!this.retry||!(packet instanceof ArrayBuffer)||packet.byteLength<8||packet.byteLength>retrySize+4)return;
+    const view=new DataView(packet);
+    if(view.getUint32(0)!==0||view.getUint32(4)!==this.retry.seq)return;
+    if(packet.byteLength===8){this.retry.finish(null);return;}
+    if(packet.byteLength<=4+header+sigSize||view.getUint8(8)!==0)return;
+    this.payloadBytes+=packet.byteLength-4;
+    this.retry.finish(new Uint8Array(packet,4));
+  }
+  request(dc,seq){
+    this.lastRetry=performance.now();this.attempts++;
+    return new Promise(resolve=>{
+      const finish=frame=>{clearTimeout(timer);this.retry=null;resolve(frame);};
+      const timer=setTimeout(()=>finish(null),65);
+      this.retry={seq,finish};
+      const packet=new ArrayBuffer(4);
+      new DataView(packet).setUint32(0,seq);
+      try{dc.send(packet);}catch{finish(null);}
+    });
+  }
+  verify(frame){
+    return crypto.subtle.verify(signature,this.publicKey,frame.subarray(-sigSize),frame.subarray(0,-sigSize)).catch(()=>false);
+  }
+  accept(frame,seq,assembledAt,rtp){
+    const view=new DataView(frame.buffer,frame.byteOffset,frame.byteLength);
+    this.seq=seq;
+    this.forwardFrame?.(frame,seq,rtp);
+    this.ready=this.deliver(frame.subarray(header,-sigSize),{
+      key:frame[4]===1,codec:codecs[view.getUint8(5)],width:view.getUint16(6),height:view.getUint16(8),ts:view.getFloat64(12)
+    },seq,Math.max(assembledAt,this.releasedAt));
+  }
   complete(frame,seq,assembledAt,rtp=false){
-    const part={frame},size=frame.byteLength;
+    const size=frame.byteLength;
     // After losing a reference, don't spend verification slots on deltas
     // that cannot be decoded. A pending IDR may still restore the chain.
-    const key=part.frame[4]===1;
+    const key=frame[4]===1;
     if(!key&&!this.ready&&!this.pending){this.discard('waiting');return;}
     // Allow a short batch of small frames within the original byte ceiling.
     // Reserve one additional slot and one frame's worth of bytes for an IDR.
@@ -177,24 +237,37 @@ class Reader {
       this.discard('full');return;
     }
     const version=this.generation;
-    const checked=crypto.subtle.verify(signature,this.publicKey,part.frame.subarray(-sigSize),part.frame.subarray(0,-sigSize)).catch(()=>false);
+    if(key){this.keyPending=seq;this.retry?.finish(null);}
+    const checked=this.verify(frame);
     this.pending++;this.pendingBytes+=size;
     this.queue=this.queue.then(async()=>{
       if(this.generation!==version||seq<=this.seq)return;
-      const view=new DataView(frame.buffer,frame.byteOffset,frame.byteLength);
-      if(!key&&(!this.ready||seq!==this.seq+1)){this.miss(this.ready?'gap':'waiting');return;}
+      if(!key&&!this.ready){this.miss('waiting');return;}
       const valid=await checked;
       if(this.generation!==version)return;
       if(!valid){this.miss('invalid');return;}
-      this.seq=seq;
-      this.forwardFrame?.(frame,seq,rtp);
-      this.ready=this.deliver(part.frame.subarray(header,-sigSize),{
-        key,codec:codecs[view.getUint8(5)],width:view.getUint16(6),height:view.getUint16(8),ts:view.getFloat64(12)
-      },seq,assembledAt);
+      // Wait only for a single gap on a negotiated direct connection. Later
+      // frames stay on the same bounded queue. A new IDR cancels the wait.
+      if(!key&&rtp&&seq===this.seq+2&&this.keyPending<seq&&this.repair?.readyState==='open'&&
+          !this.repair.bufferedAmount&&performance.now()-this.lastRetry>=retrySpacing){
+        const missing=await this.request(this.repair,seq-1);
+        if(this.generation!==version)return;
+        if(missing){
+          const ok=await this.verify(missing);
+          if(this.generation!==version)return;
+          if(!ok){this.miss('invalid');return;}
+          this.releasedAt=performance.now();
+          this.accept(missing,seq-1,this.releasedAt,true);
+          if(!this.ready){this.miss('waiting');return;}
+          this.recovered++;
+        }
+      }
+      if(!key&&seq!==this.seq+1){this.miss('gap');return;}
+      this.accept(frame,seq,assembledAt,rtp);
     }).catch(()=>{if(this.generation===version)this.miss('invalid');}).finally(()=>{
       if(this.generation===version){this.pending--;this.pendingBytes-=size;}
     });
   }
 }
-window.FrameRelayWire={identity,importKey,sign,split,pack,Budget,channel,send,Reader};
+window.FrameRelayWire={identity,importKey,sign,split,pack,Budget,channel,send,Reader,RepairCache};
 })();

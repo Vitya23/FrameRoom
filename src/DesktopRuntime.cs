@@ -1,5 +1,5 @@
 // Portable x64 desktop runtime. No browser SDK or codec files need to sit
-// beside the executable. Only the two native modules require a disk path.
+// beside the executable. Native modules are extracted and verified on demand.
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -68,6 +68,7 @@ internal static class DesktopRuntime {
             throw new InvalidOperationException();
     }
     internal static IntPtr LoadEncoder(){return LoadNative("Hevc.dll",null);}
+    internal static IntPtr LoadPlayer(){return LoadNative("Player.dll",null);}
     static IntPtr LoadNative(string name,Action<string> configure){
         byte[] data=Updates.Resource(name);
         string hash=Digest(new MemoryStream(data));

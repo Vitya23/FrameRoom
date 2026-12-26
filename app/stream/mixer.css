@@ -128,7 +128,6 @@
 #browserOptions button[aria-pressed=true]{background:#35432b;color:var(--accent)}
 #browserOptions button[data-browser-audio=off][aria-pressed=true]{background:#34363d;color:var(--text)}
 #browserNote{font-size:12.5px;line-height:1.45}
-#tabsWindow .tab-intro{display:none}
 #shareSheet:has(#browserSound:not([hidden])) #audioslot:has(#sound:disabled){display:none}
 #shareSheet:has(#browserSound:not([hidden])) #captureHint{margin-top:9px}
 @media(max-width:550px){#browserOptions button{font-size:12px;padding:0 5px}#browserOptions button svg{display:none}

@@ -17,7 +17,9 @@ assert.deepEqual(clock.sample(0),blank);
 frame(1,8000000000,0);
 assert.deepEqual(clock.sample(6),{...blank,ageMs:6});
 for(let i=1;i<=23;i++)frame(i+1,Math.round(8000000000+i*1e6/23),1000*i/23);
-assert.deepEqual(clock.sample(1008),{sourceFps:23,arrivalFps:23,driftMs:0,ageMs:8,skipped:0});
+const {maxSourceMs,maxArrivalMs,...firstRow}=clock.sample(1008);
+assert.deepEqual(firstRow,{sourceFps:23,arrivalFps:23,driftMs:0,ageMs:8,skipped:0});
+close(maxSourceMs,1000/23);close(maxArrivalMs,1000/23);
 for(let i=1;i<=23;i++)frame(24+i,Math.round(8001000000+i*1e6/60),1000+1000*i/23);
 let row=clock.sample(2010);
 close(row.sourceFps,60);close(row.arrivalFps,23);close(row.driftMs,1000-23000/60);
@@ -26,18 +28,20 @@ assert.equal(row.skipped,0);
 // A burst is observed at one local instant. Never report infinity or turn a
 // compressed arrival interval into a bogus increase in sender FPS.
 clock.reset();series(60,Infinity,30,0,501);
-assert.deepEqual(clock.sample(523),{sourceFps:60,arrivalFps:null,driftMs:-500,ageMs:22,skipped:0});
+assert.deepEqual(clock.sample(523),{sourceFps:60,arrivalFps:null,driftMs:-500,ageMs:22,skipped:0,maxSourceMs:16.667,maxArrivalMs:0});
 assert.deepEqual(clock.sample(1523),{...blank,ageMs:1022});
 assert.deepEqual(clock.sample(2523),{...blank,ageMs:2022});
 series(30,30,30,90,2600);
-assert.deepEqual(clock.sample(3600),{sourceFps:30,arrivalFps:30,driftMs:0,ageMs:0,skipped:0});
+const {maxSourceMs:ms,maxArrivalMs:ma,...afterIdle}=clock.sample(3600);
+assert.deepEqual(afterIdle,{sourceFps:30,arrivalFps:30,driftMs:0,ageMs:0,skipped:0});
+close(ms,1000/30);close(ma,1000/30);
 
 // A new keyframe is allowed to jump directly over missing signed sequences.
 clock.reset();
 for(const i of [0,1,4,5,9,10])frame(1+i,50000*i,50*i);
-assert.deepEqual(clock.sample(501),{...blank,arrivalFps:10,ageMs:1,skipped:5});
+assert.deepEqual(clock.sample(501),{...blank,arrivalFps:10,ageMs:1,skipped:5,maxSourceMs:50,maxArrivalMs:200});
 for(let i=11;i<=20;i++)frame(1+i,50000*i,50*i);
-assert.deepEqual(clock.sample(1001),{sourceFps:20,arrivalFps:20,driftMs:0,ageMs:1,skipped:0});
+assert.deepEqual(clock.sample(1001),{sourceFps:20,arrivalFps:20,driftMs:0,ageMs:1,skipped:0,maxSourceMs:50,maxArrivalMs:50});
 
 // Invalid or truncated times, a changed clock/codec/shape and pause must
 // never combine two separate timelines into a single reading.
@@ -54,7 +58,7 @@ for(const args of [[1,8001033333,1020],[32,0,1020],[32,8001000001,1020],[32,8010
 clock.reset();series(60,60,60);clock.reset();
 assert.deepEqual(clock.sample(1200),blank);
 frame(45,5000,1300);frame(46,10000,1350);
-assert.deepEqual(clock.sample(1360),{...blank,ageMs:10,skipped:0});
+assert.deepEqual(clock.sample(1360),{...blank,ageMs:10,skipped:0,maxSourceMs:5,maxArrivalMs:50});
 clock.reset();series(60,60,60);
 assert.deepEqual(clock.sample(5000),{...blank,ageMs:4000});
 console.log('Relay timing OK: matched clocks, delayed delivery, bursts, gaps, idle, pause and source changes');
