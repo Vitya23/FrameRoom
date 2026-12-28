@@ -286,7 +286,8 @@ async function openClients(lumo=true,internet=false){
     await p.exposeFunction('dialProfile',async(id,from,offer)=>{
       const other=profiles.get(id);
       assert(other&&other!==p);
-      if(friends&&/^pf4[0-9a-f]{32}$/.test(id))assert(profiles.get(from)===p);
+      if(androidWeb&&/^frd[0-9a-f]{32}$/.test(id))assert(!from,'Only a device channel can dial its private rendezvous');
+      else if(friends&&/^pf[4a][0-9a-f]{32}$/.test(id))assert(profiles.get(from)===p);
       else if(hybrid)assert(!from&&/^frm[0-9a-f]{40}$/.test(id),'Unexpected rendezvous');
       else if(mobileWeb)assert(!from&&/^frd[0-9a-f]{32}$/.test(id),'Phone may only view a device stream');
       else assert(profiles.get(from)===p);

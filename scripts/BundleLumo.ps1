@@ -4,7 +4,7 @@
 $ErrorActionPreference='Stop'
 $base=Join-Path $PSScriptRoot '../app'
 $js=@("window.createFrameLumo=async function(api){","'use strict';")
-foreach ($module in 'mount','resources','data','app','conversations','messages','push','archive','mentions','voice','calls','channels','rooms','avatar','dialogs','call-guide','access','backup','devices','companion','controls','layout','messenger','share','sound-editor','sounds','participant','channel-alerts','events','session') {
+foreach ($module in 'mount','resources','data','app','conversations','messages','attachments','push','archive','mentions','voice','calls','channels','rooms','avatar','dialogs','call-guide','access','backup','devices','companion','controls','layout','messenger','share','sound-editor','sounds','participant','channel-alerts','events','session') {
     $source=Get-Content -Raw -Encoding utf8 -LiteralPath (Join-Path $base "lumo/$module.js")
     $js+="// $module.js"
     $js+=$source.Replace(' style="',' data-lumo-style="')

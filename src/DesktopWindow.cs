@@ -444,6 +444,16 @@ internal static class DesktopWindow {
                     exiting=true;
                     if(core!=null){
                         try{
+#if FRAMEROOM_PUSH
+                            // A normal exit may precede the phone's notification
+                            // grace period. Only wait when there is an actual batch.
+                            var deadline=Task.Delay(2500);
+                            while(!deadline.IsCompleted){
+                                var drained=core.ExecuteScriptAsync("window.FrameLumoPrepareExit?.() !== false");
+                                if(await Task.WhenAny(drained,deadline)!=drained||await drained!="false")break;
+                                await Task.Delay(80);
+                            }
+#endif
                             var stop=core.ExecuteScriptAsync("window.dispatchEvent(new PageTransitionEvent('pagehide'))");
                             await Task.WhenAny(stop,Task.Delay(400));
                         }catch(Exception){}

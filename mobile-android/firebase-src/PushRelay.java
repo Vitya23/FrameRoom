@@ -59,7 +59,8 @@ final class PushRelay {
         return post(request,2300,3100);
     }
     private JSONObject post(JSONObject request,int connect,int read) throws IOException,JSONException {
-        int limit="pull".equals(request.optString("op"))?900000:45000;
+        String op=request.optString("op");
+        int limit="pull".equals(op)?900000:"mediaGet".equals(op)?704*1024:45000;
         HttpsURLConnection h=(HttpsURLConnection)new URL(endpoint+"/v1").openConnection();
         try{
             h.setConnectTimeout(connect);h.setReadTimeout(read);
@@ -94,12 +95,97 @@ final class PushRelay {
         if("send".equals(op)){
             String kind=request.getString("kind"),body=request.getString("body");
             long until=request.getLong("until");
-            if(!PushCodec.valid(kind,id,grant,until,System.currentTimeMillis())||body.length()>24576||
+            if(!PushCodec.validForSend(kind,id,grant,until,System.currentTimeMillis())||body.length()>24576||
                 !body.matches("[a-zA-Z0-9_-]{39,}"))throw new IllegalArgumentException();
             clean.put("kind",kind).put("until",until).put("body",body);
         }
         String state=post(clean).optString("state","");
         return state.matches("pending|ack|missing")?state:"";
+    }
+    // The attachment channel accepts only ciphertext and the capabilities for
+    // this object. Never pass arbitrary JS fields or a peer-supplied URL along.
+    private static String string(Object value){
+        if(!(value instanceof String))throw new IllegalArgumentException();
+        return (String)value;
+    }
+    private static long integer(Object value,long min,long max){
+        if(!(value instanceof Integer||value instanceof Long))throw new IllegalArgumentException();
+        long n=((Number)value).longValue();
+        if(n<min||n>max)throw new IllegalArgumentException();
+        return n;
+    }
+    private static String chunk(Object value){
+        String body=string(value);
+        // 1 byte to 512 KiB plus a 12-byte nonce and a 16-byte tag.
+        int n=body.length();
+        if(n<39||n>699088||n%4==1||!body.matches("[A-Za-z0-9_-]+"))throw new IllegalArgumentException();
+        char last=body.charAt(n-1);
+        if(n%4==2&&"AQgw".indexOf(last)<0||n%4==3&&"AEIMQUYcgkosw048".indexOf(last)<0)
+            throw new IllegalArgumentException();
+        return body;
+    }
+    static JSONObject mediaRequest(JSONObject request,long now){
+        String op=string(request.opt("op")),id=string(request.opt("id")),secret=string(request.opt("secret"));
+        if(!PushCodec.id(id)||!PushCodec.identity(secret))throw new IllegalArgumentException();
+        switch(op){
+            case "mediaStart":{
+                String target=string(request.opt("target")),grant=string(request.opt("grant")),kind=string(request.opt("kind"));
+                long size=integer(request.opt("size"),1,8*1024*1024),until=integer(request.opt("until"),now+1,now+3L*86400000+5000);
+                JSONArray readers=request.optJSONArray("readers");
+                if(request.length()!=9||!PushCodec.identity(target)||!PushCodec.identity(grant)||
+                    !kind.matches("photo|voice|file")||readers==null||readers.length()<1||readers.length()>3)
+                    throw new IllegalArgumentException();
+                for(int i=0;i<readers.length();i++){
+                    String reader=string(readers.opt(i));
+                    if(!PushCodec.identity(reader))throw new IllegalArgumentException();
+                    for(int j=0;j<i;j++)if(reader.equals(readers.opt(j)))throw new IllegalArgumentException();
+                }
+                return obj("op",op,"id",id,"secret",secret,"target",target,"grant",grant,
+                    "size",size,"until",until,"kind",kind,"readers",readers);
+            }
+            case "mediaGet":
+            case "mediaPut":{
+                boolean put="mediaPut".equals(op);
+                if(request.length()!=(put?5:4))throw new IllegalArgumentException();
+                long index=integer(request.opt("index"),0,15);
+                return put?obj("op",op,"id",id,"secret",secret,"index",index,"body",chunk(request.opt("body"))):
+                    obj("op",op,"id",id,"secret",secret,"index",index);
+            }
+            case "mediaAck":
+                if(request.length()==3)return obj("op",op,"id",id,"secret",secret);
+                break;
+        }
+        throw new IllegalArgumentException();
+    }
+    static JSONObject mediaResponse(String op,JSONObject response) throws IOException {
+        try{
+            if(!Boolean.TRUE.equals(response.opt("ok")))throw new IllegalArgumentException();
+            int fields=response.length();
+            if("mediaGet".equals(op)&&fields==2&&response.has("body")){
+                return obj("body",chunk(response.opt("body")));
+            }
+            String state=string(response.opt("state"));
+            switch(op){
+                case "mediaStart":
+                case "mediaPut":
+                    if(!state.matches("pending|ready|ack|limited"))throw new IllegalArgumentException();
+                    if("mediaPut".equals(op)&&!"limited".equals(state)){
+                        if(fields==2)return obj("state",state);
+                    }else if(fields==3)return obj("state",state,"level",integer(response.opt("level"),0,4));
+                    break;
+                case "mediaGet":
+                    if(fields==3&&"limited".equals(state))return obj("state",state,"level",integer(response.opt("level"),4,4));
+                    break;
+                case "mediaAck":
+                    if(fields==2&&"ack".equals(state))return obj("state",state);
+                    break;
+            }
+        }catch(IllegalArgumentException invalid){/* Reject invalid fields without exposing the relay reply. */}
+        throw new Failure("relay");
+    }
+    JSONObject media(JSONObject request) throws IOException,JSONException {
+        JSONObject clean=mediaRequest(request,System.currentTimeMillis());
+        return mediaResponse(clean.optString("op"),post(clean,6000,33000));
     }
     // One read-only retry within the initial FCM wake. Never retry a
     // revocation, an invalid payload, a permanent HTTP failure or a POST
@@ -128,7 +214,22 @@ final class PushRelay {
         if(item==null||!id.equals(item.get("id"))||!kind.equals(item.get("kind"))||
             !hash.equals(item.get("grantHash"))||until!=item.getLong("until"))throw new Failure("relay");
         JSONObject decoded=new JSONObject(PushCodec.open(peer.getString("key"),kind,id,hash,until,item.getString("body")));
-        if("call".equals(kind)){
+        if(peer.optBoolean("history",false)){
+            if(!"message".equals(kind)||!"history-v1".equals(decoded.optString("op")))throw new IllegalArgumentException();
+            JSONArray rows=decoded.getJSONArray("rows");
+            if(rows.length()<1||rows.length()>64)throw new IllegalArgumentException();
+            String alert=decoded.optString("alert","");
+            boolean found=alert.isEmpty();
+            for(int i=0;i<rows.length();i++){
+                JSONObject row=rows.getJSONObject(i);
+                if(!PushCodec.id(row.getString("peer"))||!PushCodec.id(row.getString("id"))||
+                    !row.isNull("file")||!row.isNull("a")||row.getString("text").length()>3000)
+                    throw new IllegalArgumentException();
+                if(id.equals(alert)&&id.equals(row.getString("id"))&&!row.getBoolean("mine")&&row.getBoolean("unread"))
+                    found=true;
+            }
+            if(!found)throw new IllegalArgumentException();
+        }else if("call".equals(kind)){
             if(!Boolean.TRUE.equals(decoded.opt("call")))throw new IllegalArgumentException();
         }else{
             JSONObject packet=decoded.getJSONObject("packet"),body=packet.getJSONObject("body");

@@ -1,9 +1,12 @@
 // Optional WebView2 adapter. No peer or page can select a destination or
-// attach HTTP headers. The only accepted payload is a private outgoing event.
+// attach HTTP headers. A paired desktop may also pull and acknowledge
+// encrypted history for its own grant. The Android owner stays on Android.
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Net;
 using System.Net.Http;
+using System.Security.Cryptography;
 using System.Threading;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -13,15 +16,22 @@ using Microsoft.Web.WebView2.Core;
 
 internal sealed class PushBridge : IDisposable {
     const string Prefix="fr-push ";
-    const int Max=26*1024;
+    const int Max=26*1024,MaxPage=400*1024,PageSize=16,MaxMedia=704*1024;
+    // 512 KiB of ciphertext plus a 12-byte nonce and 16-byte tag, base64url.
+    const int MaxChunk=699088,MaxFile=8*1024*1024,TransferMs=35000;
+    const long MessageLife=3L*86400000,ClockSkew=5000L;
     // A cold send can require OAuth, a Firestore transaction and an FCM
     // dispatch. Calls must leave time to retry inside the 32 s invitation.
-    const int CallMs=12000,MessageMs=20000,StatusMs=7000,CancelMs=10000;
+    const int CallMs=12000,MessageMs=20000,StatusMs=7000,CancelMs=10000,PullMs=15000,AckMs=10000;
     readonly CoreWebView2 web;
     readonly string home;
-    readonly HttpClient http=new HttpClient(new HttpClientHandler {
-        AllowAutoRedirect=false,UseCookies=false,UseDefaultCredentials=false,MaxConnectionsPerServer=8
-    }) {Timeout=Timeout.InfiniteTimeSpan,MaxResponseContentBufferSize=4096};
+    // Keep larger buffers confined to the operations that need them.
+    static HttpClient Client(int limit){
+        return new HttpClient(new HttpClientHandler {
+            AllowAutoRedirect=false,UseCookies=false,UseDefaultCredentials=false,MaxConnectionsPerServer=8
+        }) {Timeout=Timeout.InfiniteTimeSpan,MaxResponseContentBufferSize=limit};
+    }
+    readonly HttpClient http=Client(4096),reader=Client(MaxPage),files=Client(MaxMedia);
     int generation,active;
     bool closed;
 
@@ -33,11 +43,40 @@ internal sealed class PushBridge : IDisposable {
     }
     internal static string Startup(string home){
         var json=new JavaScriptSerializer();
-        var budgets=json.Serialize(new {call=CallMs,message=MessageMs,status=StatusMs,cancel=CancelMs});
+        var budgets=json.Serialize(new {call=CallMs,message=MessageMs,status=StatusMs,cancel=CancelMs,
+            desktopPull=PullMs,desktopAck=AckMs,mediaStart=MessageMs,mediaPut=TransferMs,mediaGet=TransferMs,mediaAck=AckMs});
         return @"(()=>{
             if(window.top!==window||location.href!=="+json.Serialize(home)+@")return;
             const endpoint="+json.Serialize(PushConfig.Endpoint)+@",pending=new Map(),port=window.chrome.webview;
             const ms="+budgets+@";
+            const maxPage="+MaxPage+@",pageSize="+PageSize+@";
+            const maxMedia="+MaxMedia+@",maxChunk="+MaxChunk+@",maxFile="+MaxFile+@",maxLife="+(MessageLife+ClockSkew)+@";
+            const id32=v=>typeof v==='string'&&/^[0-9a-f]{32}$/.test(v);
+            const id64=v=>typeof v==='string'&&/^[0-9a-f]{64}$/.test(v);
+            const mediaOp=op=>['mediaStart','mediaPut','mediaGet','mediaAck'].includes(op);
+            const chunk=v=>{
+                if(typeof v!=='string'||v.length<39||v.length>maxChunk||/[^A-Za-z0-9_-]/.test(v))return false;
+                const rem=v.length%4,last=v[v.length-1];
+                return !rem||rem===2&&'AQgw'.includes(last)||rem===3&&'AEIMQUYcgkosw048'.includes(last);
+            };
+            const mediaRequest=v=>{
+                const {op,id,secret,index,body,target,grant,kind,size,until,readers}=v,n=Object.keys(v).length;
+                if(!id32(id)||!id64(secret))return false;
+                if(op==='mediaAck')return n===3;
+                if(op==='mediaStart')return n===9&&id64(target)&&id64(grant)&&['photo','voice','file'].includes(kind)&&
+                    Number.isInteger(size)&&size>=1&&size<=maxFile&&Number.isSafeInteger(until)&&until<=Date.now()+maxLife&&
+                    Array.isArray(readers)&&readers.length>=1&&readers.length<=3&&readers.every(id64)&&new Set(readers).size===readers.length;
+                return Number.isInteger(index)&&index>=0&&index<=15&&(op==='mediaGet'?n===4:n===5&&chunk(body));
+            };
+            const mediaResponse=(op,v)=>{
+                if(v.ok!==true)return false;
+                const {state,level}=v,n=Object.keys(v).length;
+                if(op==='mediaAck')return n===2&&state==='ack';
+                if(op==='mediaGet')return n===2&&chunk(v.body)||n===3&&state==='limited'&&level===4;
+                const success=['pending','ready','ack'].includes(state);
+                if(op==='mediaPut'&&success)return n===2;
+                return n===3&&(success||state==='limited')&&Number.isInteger(level)&&level>=0&&level<=4;
+            };
             const failure=code=>{
                 const http=/^http[345][0-9]{2}$/.test(code);
                 const error=http||['timeout','network','dns','tls','busy','invalid','cancelled','expired'].includes(code)?code:'relay';
@@ -47,6 +86,26 @@ internal sealed class PushBridge : IDisposable {
             const finish=(id,state)=>{
                 const entry=pending.get(id);if(!entry)return;
                 clearTimeout(entry.timer);pending.delete(id);
+                if(mediaOp(entry.type)){
+                    if(state[0]==='{'&&state.length<=maxMedia){
+                        try{
+                            const result=JSON.parse(state);
+                            if(mediaResponse(entry.type,result))return entry.resolve(result);
+                        }catch{}
+                    }
+                    return entry.resolve(failure(state));
+                }
+                if(entry.type==='desktopPull'){
+                    if(state[0]==='{'&&state.length<=maxPage){
+                        try{
+                            const result=JSON.parse(state);
+                            if(result.ok===true&&Object.keys(result).length===2&&Array.isArray(result.items)&&
+                               result.items.length<=pageSize)return entry.resolve(result);
+                        }catch{}
+                    }
+                    return entry.resolve(failure(state));
+                }
+                if(entry.type==='desktopAck'&&state!=='ack')return entry.resolve(failure(state));
                 entry.resolve(['pending','missing','ack'].includes(state)?{ok:true,state}:failure(state));
             };
             port.addEventListener('message',({data})=>{
@@ -58,19 +117,30 @@ internal sealed class PushBridge : IDisposable {
                 if(location.href!=="+json.Serialize(home)+@")return failure('cancelled');
                 try{
                     const raw=JSON.stringify(event);
-                    if(!raw||raw.length>26624)return failure('invalid');
-                    const {op,kind,until}=JSON.parse(raw);
+                    if(!raw||raw.length>maxMedia)return failure('invalid');
+                    const value=JSON.parse(raw),{op,kind,until,target,grant,ids}=value;
                     const send=op==='send',type=send?kind:op;
-                    if(!(send?['message','call']:['cancel','status']).includes(type))return failure('invalid');
-                    // Reserve two slots for call control during a burst of queued messages.
-                    if(pending.size>=(type==='message'?6:8))return failure('busy');
+                    const history=op==='desktopPull'||op==='desktopAck';
+                    const media=mediaOp(op);
+                    if(!media&&raw.length>"+Max+@")return failure('invalid');
+                    if(media){
+                        if(!mediaRequest(value))return failure('invalid');
+                    }else if(history){
+                        const ack=op==='desktopAck';
+                        if(!id64(target)||!id64(grant)||Object.keys(value).length!==(ack?4:3))return failure('invalid');
+                        if(ack&&(!Array.isArray(ids)||!ids.length||ids.length>pageSize||
+                           !ids.every(id32)||new Set(ids).size!==ids.length))return failure('invalid');
+                        if([...pending.values()].some(entry=>entry.type===type))return failure('busy');
+                    }else if(!(send?['message','call']:['cancel','status']).includes(type))return failure('invalid');
+                    // Leave two slots available for call control even during catch-up.
+                    if(pending.size>=(type==='message'||history||media?6:8))return failure('busy');
                     if(send&&!Number.isSafeInteger(until))return failure('invalid');
-                    const budget=send?Math.min(ms[type],until-Date.now()):ms[type];
+                    const budget=send||op==='mediaStart'?Math.min(ms[type],until-Date.now()):ms[type];
                     if(budget<=0)return failure('expired');
                     const id=crypto.randomUUID().replaceAll('-','');
                     return new Promise(resolve=>{
                         const timer=setTimeout(()=>finish(id,'timeout'),budget+2000);
-                        pending.set(id,{resolve,timer});
+                        pending.set(id,{resolve,timer,type});
                         try{port.postMessage('fr-push '+id+' '+raw);}catch{finish(id,'network');}
                     });
                 }catch{return failure('invalid');}
@@ -86,35 +156,128 @@ internal sealed class PushBridge : IDisposable {
     static bool Hex(string s,int count){
         return s!=null&&s.Length==count&&Regex.IsMatch(s,@"\A[0-9a-f]+\z");
     }
-    static string Payload(string raw,long now,out int budget){
+    static bool Sealed(string body){
+        return body!=null&&body.Length>=39&&body.Length<=24576&&body.Length%4!=1&&
+            Regex.IsMatch(body,@"\A[A-Za-z0-9_-]+\z");
+    }
+    static bool IsMedia(string op){
+        return op=="mediaStart"||op=="mediaPut"||op=="mediaGet"||op=="mediaAck";
+    }
+    static bool Chunk(string body){
+        if(body==null||body.Length<39||body.Length>MaxChunk)return false;
+        foreach(char c in body){
+            if(!(c>='A'&&c<='Z'||c>='a'&&c<='z'||c>='0'&&c<='9'||c=='_'||c=='-'))return false;
+        }
+        // Unused bits in an unpadded final sextet must be zero.
+        int rem=body.Length%4;
+        char last=body[body.Length-1];
+        return rem==0||rem==2&&"AQgw".IndexOf(last)>=0||rem==3&&"AEIMQUYcgkosw048".IndexOf(last)>=0;
+    }
+    static bool InRange(Dictionary<string,object> m,string key,int min,int max){
+        object v;
+        return m.TryGetValue(key,out v)&&v is int&&(int)v>=min&&(int)v<=max;
+    }
+    static bool MediaRequest(Dictionary<string,object> m,string op,long now,out int budget){
         budget=0;
-        var json=new JavaScriptSerializer{MaxJsonLength=Max,RecursionLimit=3};
+        if(!Hex(Field(m,"id"),32)||!Hex(Field(m,"secret"),64))return false;
+        if(op=="mediaAck"){budget=AckMs;return m.Count==3;}
+        if(op=="mediaPut"||op=="mediaGet"){
+            budget=TransferMs;
+            return InRange(m,"index",0,15)&&(op=="mediaGet"?m.Count==4:m.Count==5&&Chunk(Field(m,"body")));
+        }
+        string kind=Field(m,"kind");
+        object value;
+        if(m.Count!=9||!Hex(Field(m,"target"),64)||!Hex(Field(m,"grant"),64)||
+           !InRange(m,"size",1,MaxFile)||(kind!="photo"&&kind!="voice"&&kind!="file"))return false;
+        var readers=m.TryGetValue("readers",out value)?value as IList:null;
+        if(readers==null||readers.Count<1||readers.Count>3)return false;
+        var seen=new HashSet<string>();
+        foreach(var reader in readers)if(!Hex(reader as string,64)||!seen.Add((string)reader))return false;
+        if(!m.TryGetValue("until",out value)||!(value is long))return false;
+        long until=(long)value;
+        if(until<=now){budget=-1;return false;}
+        if(until>now+MessageLife+ClockSkew)return false;
+        budget=(int)Math.Min(until-now,MessageMs);
+        return true;
+    }
+    static bool MediaResponse(Dictionary<string,object> m,string op){
+        string state=Field(m,"state");
+        if(op=="mediaAck")return m.Count==2&&state=="ack";
+        if(op=="mediaGet")return m.Count==2&&Chunk(Field(m,"body"))||
+            m.Count==3&&state=="limited"&&InRange(m,"level",4,4);
+        bool success=state=="pending"||state=="ready"||state=="ack";
+        if(op=="mediaPut"&&success)return m.Count==2;
+        return m.Count==3&&(success||state=="limited")&&InRange(m,"level",0,4);
+    }
+    static string Payload(string raw,long now,out int budget,out string op,out string grant){
+        budget=0;op=grant=null;
+        if(raw.Length>MaxMedia)return null;
+        var json=new JavaScriptSerializer{MaxJsonLength=MaxMedia,RecursionLimit=3};
         var m=json.Deserialize<Dictionary<string,object>>(raw);
         if(m==null)return null;
-        string op=Field(m,"op"),id=Field(m,"id"),target=Field(m,"target"),grant=Field(m,"grant");
-        if(!Hex(id,32)||!Hex(target,64)||!Hex(grant,64))return null;
+        op=Field(m,"op");grant=Field(m,"grant");
+        bool media=IsMedia(op);
+        if(Encoding.UTF8.GetByteCount(raw)>(media?MaxMedia:Max))return null;
+        if(media)return MediaRequest(m,op,now,out budget)?json.Serialize(m):null;
+        string id=Field(m,"id"),target=Field(m,"target");
+        if(!Hex(target,64)||!Hex(grant,64))return null;
+        if(op=="desktopPull"&&m.Count==3){
+            budget=PullMs;
+            return json.Serialize(new {op,target,grant});
+        }
+        if(op=="desktopAck"&&m.Count==4){
+            object v;
+            var ids=m.TryGetValue("ids",out v)?v as IList:null;
+            if(ids==null||ids.Count<1||ids.Count>PageSize)return null;
+            var seen=new HashSet<string>();
+            foreach(var item in ids)if(!Hex(item as string,32)||!seen.Add((string)item))return null;
+            budget=AckMs;
+            return json.Serialize(new {op,target,grant,ids});
+        }
+        if(!Hex(id,32))return null;
         if((op=="cancel"||op=="status")&&m.Count==4){
             budget=op=="status"?StatusMs:CancelMs;
             return json.Serialize(new {op,id,target,grant});
         }
         if(op!="send"||m.Count!=7)return null;
         string kind=Field(m,"kind"),body=Field(m,"body");
-        if(kind!="message"&&kind!="call"||body==null||body.Length<39||body.Length>24576||
-           body.Length%4==1||!Regex.IsMatch(body,@"\A[A-Za-z0-9_-]+\z"))return null;
+        if(kind!="message"&&kind!="call"||!Sealed(body))return null;
         object deadline;
         if(!m.TryGetValue("until",out deadline)||!(deadline is long))return null;
         long until=(long)deadline;
         if(until<=now){budget=-1;return null;}
-        if(until>now+5000L+(kind=="call"?32000L:604800000L))return null;
+        if(until>now+ClockSkew+(kind=="call"?32000L:MessageLife))return null;
         budget=(int)Math.Min(until-now,kind=="call"?CallMs:MessageMs);
         return json.Serialize(new {op,id,target,grant,kind,until,body});
     }
-    static string State(string raw){
-        var json=new JavaScriptSerializer{MaxJsonLength=4096,RecursionLimit=3};
+    static string State(string raw,string op,string grant){
+        bool pull=op=="desktopPull";
+        var json=new JavaScriptSerializer{MaxJsonLength=pull?MaxPage:IsMedia(op)?MaxMedia:4096,RecursionLimit=pull?5:3};
         var m=json.Deserialize<Dictionary<string,object>>(raw);
         object ok;
         if(m==null||!m.TryGetValue("ok",out ok)||!true.Equals(ok))return null;
+        if(IsMedia(op))return MediaResponse(m,op)?json.Serialize(m):null;
+        if(pull){
+            object v;
+            var items=m.TryGetValue("items",out v)?v as IList:null;
+            if(m.Count!=2||items==null||items.Count>PageSize)return null;
+            string expected;
+            using(var sha=SHA256.Create()){
+                expected=BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(grant))).Replace("-","").ToLowerInvariant();
+            }
+            var seen=new HashSet<string>();
+            long now=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            foreach(var item in items){
+                var row=item as Dictionary<string,object>;
+                if(row==null||row.Count!=5||Field(row,"kind")!="message"||Field(row,"grantHash")!=expected||
+                   !Sealed(Field(row,"body"))||!row.TryGetValue("until",out v)||!(v is long))return null;
+                string id=Field(row,"id");
+                if(!Hex(id,32)||!seen.Add(id)||(long)v<=now||(long)v>now+MessageLife+ClockSkew)return null;
+            }
+            return json.Serialize(new {ok=true,items});
+        }
         string state=Field(m,"state");
+        if(op=="desktopAck")return m.Count==2&&state=="ack"?"ack":null;
         return state=="pending"||state=="ack"||state=="missing"?state:null;
     }
     static string TransportError(Exception error){
@@ -135,12 +298,17 @@ internal sealed class PushBridge : IDisposable {
     }
     // JS owns all retries. An ambiguous response must never produce another
     // POST here, especially after the caller has already cancelled.
-    internal static async Task<string> Dispatch(HttpClient client,string raw){
+    internal static async Task<string> Dispatch(HttpClient client,string raw,HttpClient reader=null,HttpClient files=null,bool allowMedia=true){
         int budget;
-        string payload;
-        try{payload=Payload(raw,DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),out budget);}
+        string payload,op,grant;
+        try{payload=Payload(raw,DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),out budget,out op,out grant);}
         catch(Exception){return "invalid";}
         if(payload==null)return budget<0?"expired":"invalid";
+        if(op=="desktopPull"&&reader!=null)client=reader;
+        if(IsMedia(op)){
+            if(!allowMedia)return "busy";
+            if(files!=null)client=files;
+        }
         try{
             using(var deadline=new CancellationTokenSource(budget))
             using(var request=new HttpRequestMessage(HttpMethod.Post,PushConfig.Endpoint+"/v1")){
@@ -151,7 +319,7 @@ internal sealed class PushBridge : IDisposable {
                     if(code!=200)return code>=300&&code<=599?"http"+code:"relay";
                     var type=response.Content.Headers.ContentType;
                     if(type==null||!String.Equals(type.MediaType,"application/json",StringComparison.OrdinalIgnoreCase))return "relay";
-                    try{return State(await response.Content.ReadAsStringAsync().ConfigureAwait(false))??"relay";}
+                    try{return State(await response.Content.ReadAsStringAsync().ConfigureAwait(false),op,grant)??"relay";}
                     catch(Exception){return "relay";}
                 }
             }
@@ -164,26 +332,29 @@ internal sealed class PushBridge : IDisposable {
             if(closed||e.Source!=home||web.Source!=home)return;
             string raw=e.TryGetWebMessageAsString();
             if(raw==null||!raw.StartsWith(Prefix,StringComparison.Ordinal)||raw.Length<43||
-               raw.Length>Max+41||raw[40]!=' '||!Hex(raw.Substring(8,32),32))return;
+               raw.Length>MaxMedia+41||raw[40]!=' '||!Hex(raw.Substring(8,32),32))return;
             rid=raw.Substring(8,32);
             if(active<8){
                 active++;
-                try{state=await Dispatch(http,raw.Substring(41));}
+                try{state=await Dispatch(http,raw.Substring(41),reader,files,active<=6);}
                 finally{active--;}
             }
-        }catch(Exception){} // No error strings, grants or response bodies cross into the page.
+        }catch(Exception){} // Only fixed status codes and validated encrypted payloads cross into the page.
         try{
             if(!closed&&rid!=null&&page==generation&&web.Source==home)
                 web.PostWebMessageAsString(Prefix+rid+" "+state);
         }catch(Exception){}
     }
+    void CancelPending(){
+        generation++;http.CancelPendingRequests();reader.CancelPendingRequests();files.CancelPendingRequests();
+    }
     void Navigation(object sender,CoreWebView2NavigationStartingEventArgs e){
-        if(!e.Cancel){generation++;http.CancelPendingRequests();}
+        if(!e.Cancel)CancelPending();
     }
     void Failed(object sender,CoreWebView2ProcessFailedEventArgs e){
         if(e.ProcessFailedKind==CoreWebView2ProcessFailedKind.RenderProcessExited||
            e.ProcessFailedKind==CoreWebView2ProcessFailedKind.BrowserProcessExited){
-            generation++;http.CancelPendingRequests();
+            CancelPending();
         }
     }
     public void Dispose(){
@@ -192,6 +363,6 @@ internal sealed class PushBridge : IDisposable {
         web.WebMessageReceived-=Message;
         web.NavigationStarting-=Navigation;
         web.ProcessFailed-=Failed;
-        http.Dispose();
+        http.Dispose();reader.Dispose();files.Dispose();
     }
 }

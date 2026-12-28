@@ -3,7 +3,7 @@
 // The fake clock advances all due callbacks in order, including nested timers.
 const assert=require('node:assert/strict');
 const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
-const source=fs.readFileSync(path.join(__dirname,'../app/lumo/push.js'),'utf8');
+const source=['attachments','push'].map(s=>fs.readFileSync(path.join(__dirname,'../app/lumo/'+s+'.js'),'utf8')).join('\n');
 const profile='a'.repeat(32),uid='b'.repeat(32),id='c'.repeat(32),grantHash='d'.repeat(64);
 const start=1_800_000_000_000,ttl=15_000;
 const settle=()=>new Promise(resolve=>setImmediate(resolve));

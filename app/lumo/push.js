@@ -2,6 +2,7 @@
 // They are exchanged only over the existing authenticated friendship link.
 const backgroundDelivery=(()=>{
  const android=window.FrameAndroid,desktop=window.FramePush;
+ const messageLife=3*86400000;
  const enabled=()=>android?.pushCapabilities||desktop;
  const endpoint=()=>enabled()?.endpoint;
  const own=()=>people[SELF]?.uid;
@@ -19,9 +20,360 @@ const backgroundDelivery=(()=>{
  const out=request=>android?native('pushOut',{request}):desktop.request(request).catch(fail);
  const jobs=new Map(),announced=new Set(),queues=new Map();
  let inbound={},routes={},target='',ready=false,pending=false,bound='',written=Promise.resolve(),activePull=false,again=false;
+ let pullRetry=0,pullFailures=0;
  let waiting=null,handoff=null,answer=null,openThread='',reload=false,needsSync=false,syncing=false,retry=0;
+ const media=createMediaDelivery({request:q=>android?native('pushMedia',{request:q}):out(q),
+  save,short,long,secret,hash,key,toHex,enc,life:messageLife,routeFor:(peer,role)=>role==='history'?history.access():route(peer),
+  queued:(peer,id,role)=>role==='history'?history.has(peer,id):
+   !!route(peer)&&friend(peer)&&chatStore.accountHistory.queuedFile(peer,id)});
+ // A phone allocates a separate delivery grant to its own PC. This is never
+ // advertised as a friend route and never included in a profile backup.
+ const history=(()=>{
+  const wait=15000,reverse='desktop-history-v1';
+  let batch=null,unsupported=false,reading=false,readTimer,lastRead=0,failures=0;
+  let uploaded='',reread=false,capability='';
+  const sending=new WeakSet(),fileRetry=new WeakMap(),forwarded=new Map();
+  const has=(peer,id)=>current(route)&&queue.some(x=>x.file&&x.peer===peer&&x.id===id);
+  const ref=q=>q.peer+q.id;
+  let route=null,queue=[],timer,busy=false,attempt=0,openId='';
+  const link=()=>api.account?.binding();
+  const valid=r=>r&&short(link())&&r.binding===link()&&typeof r.endpoint==='string'&&
+    (r.endpoint===endpoint()||android&&!android.pushCapabilities)&&
+    long(r.target)&&long(r.grant)&&long(r.key)&&long(r.grantHash);
+  const current=r=>r===route&&valid(r)&&!signal.aborted;
+  function reset(){
+   forwarded.clear();route=null;queue=[];batch=null;openId=uploaded='';attempt=failures=lastRead=0;unsupported=exiting=reread=false;
+   clearTimeout(timer);timer=null;clearTimeout(readTimer);readTimer=null;
+  }
+  function load(value){
+   if(!valid(value?.route))return;
+   route=value.route;
+   if(Array.isArray(value.forwarded))for(const [id,until] of value.forwarded)
+    if(short(id)&&Number.isSafeInteger(until)&&until>Date.now())forwarded.set(id,until);
+   if(short(value.uploaded))uploaded=value.uploaded;
+   if(Array.isArray(value.queue))queue=value.queue.filter(item=>short(item?.id)&&short(item.peer)&&
+    Number.isSafeInteger(item.time)&&item.time>Date.now()-messageLife&&friend(item.peer));
+   const b=value.batch;
+   if(b&&short(b.id)&&Number.isSafeInteger(b.until)&&b.until>Date.now()&&typeof b.body==='string'&&
+      b.body.length<=24576&&Array.isArray(b.refs)&&b.refs.length>0&&b.refs.length<=64&&
+      // A frozen envelope from a previous version can have a longer signed
+      // deadline. Rebuild it from the saved rows rather than rewriting its AAD.
+      b.refs.every(id=>queue.some(q=>ref(q)===id&&b.until<=q.time+messageLife)))batch=b;
+  }
+  function data(){
+   if(!valid(route))return;
+   for(const [id,until] of forwarded)if(until<=Date.now())forwarded.delete(id);
+   return {route,queue,batch,uploaded,forwarded:[...forwarded]};
+  }
+  async function enroll(peers){
+   if(!link()||!android||!target||peers.length>=256)return false;
+   let changed=false;
+   if(!valid(route)||route.target!==target){
+    const grant=secret(),grantHash=await hash(grant);
+    reset();
+    route={binding:link(),endpoint:endpoint(),target,grant,grantHash,key:secret(),media:capability===link()?1:0};
+    changed=true;
+   }
+   peers.push({grantHash:route.grantHash,key:route.key,history:true});
+   return changed;
+  }
+  function peerMedia(enabled){
+   capability=enabled?link():'';
+   if(!android||!valid(route)||route.media===(enabled?1:0))return;
+   route.media=enabled?1:0;save().catch(()=>{});
+   announced.clear();for(const i of friends)hello(people[i].uid);
+  }
+  function offered(){
+   if(!android||!ready||!android.pushCapabilities)return;
+   if(!target)return {off:true};
+   return bound&&valid(route)&&route.target===target?{...route,uploaded,media:1}:undefined;
+  }
+  async function setRoute(r){
+   if(android||!desktop||!ready)return;
+   if(r.off===true){
+    if(!route)return;
+    reset();
+   }else{
+    if(!valid(r)||await hash(r.grant)!==r.grantHash||signal.aborted||!valid(r))return;
+    if(!valid(route)||r.grant!==route.grant){
+     reset();
+     const {binding,endpoint,target,grant,grantHash,key}=r;
+     route={binding,endpoint,target,grant,grantHash,key,media:r.media===1?1:0};
+    }else if(route.media!==(r.media===1?1:0))route.media=r.media===1?1:0;
+    else if(!short(r.uploaded)||uploaded===r.uploaded)return;
+    // The phone may finish posting after the PC already opened an empty
+    // mailbox. Reconcile once on peer contact, without polling while online.
+    if(short(r.uploaded)){
+     uploaded=r.uploaded;
+     if(reading)reread=true;else later(250);
+    }
+   }
+   await save();
+  }
+  function changed(peer,id,file,mirror){
+   if(!ready||!current(route)||!friend(peer)||!short(id)||file&&route.media!==1){
+    if(mirror)media.release(mirror);
+    return;
+   }
+   // A mailbox retry may follow a successful catalog commit but a failed
+   // queue write. Keep its reader until the forwarding record is durable.
+   if(mirror&&forwarded.has(mirror.id))return save();
+   const existing=queue.find(x=>x.id===id&&x.peer===peer);
+   if(existing){
+    if(!mirror)return;
+    if(existing.media){
+     if(existing.media?.id!==mirror.id)media.release(mirror);
+    }else existing.media=mirror;
+   }else{
+    if(queue.length>=4096){queue.shift();toast('Часть истории будет доступна при прямой синхронизации.');}
+    queue.push({peer,id,time:Date.now(),file:file||undefined,media:mirror});
+   }
+   if(mirror)forwarded.set(mirror.id,mirror.until);
+   if(file&&!api.account.online()&&!busy){clearTimeout(timer);timer=null;}
+   api.account.changed();schedule();
+   return save().catch(e=>{
+    toast('Не удалось сохранить очередь синхронизации.');
+    if(mirror)throw e;
+   });
+  }
+  function receipt(){
+   if(!queue.length||!valid(route))return;
+   const items=new Set(queue);
+   return ()=>{
+    for(const item of items)if(item.file&&queue.includes(item)){
+     if(item.media)media.release(item.media);
+     else media.direct(item.peer,item.id,'history');
+    }
+    return clear(items);
+   };
+  }
+  function clear(items){
+   const size=queue.length;
+   queue=queue.filter(item=>!items.has(item));
+   if(queue.length===size)return;
+   if(batch&&!batch.refs.every(id=>queue.some(q=>ref(q)===id)))batch=null;
+   if(!queue.length){clearTimeout(timer);timer=null;attempt=0;}
+   return save();
+  }
+  const canSend=()=>ready&&current(route)&&!unsupported&&queue.length&&
+    (android?bound&&target===route.target:desktop);
+  function due(item){
+   if(!item.file)return exiting?0:item.time+(android?(api.account.online()?6000:1200):wait);
+   const retry=fileRetry.get(item);
+   if(retry&&(!exiting||retry.tries))return retry.at;
+   if(exiting||android&&!android.visible&&!api.account.online())return 0;
+   return item.time+(api.account.online()?wait:1200);
+  }
+  function schedule(delay){
+   if(timer||busy||!canSend())return;
+   const pending=queue.filter(item=>!sending.has(item));
+   if(!pending.length&&!batch)return;
+   const next=Math.min(...pending.map(due));
+   timer=setTimeout(flush,delay??(batch?0:Math.max(40,next-Date.now())));
+  }
+  function background(){
+   if(android.visible||!canSend()||attempt)return;
+   clearTimeout(timer);timer=null;
+   if(api.account.online())schedule(400);else flush();
+  }
+  let exiting=false;
+  function prepareExit(){
+   if(!valid(route)||!desktop||signal.aborted)return true;
+   if(busy)return false;
+   if(!queue.length)return true;
+   if(!exiting){
+    exiting=true;clearTimeout(timer);timer=null;
+    // Give an in-flight direct receipt a chance to win before using the mailbox.
+    if(!busy)schedule(api.account.online()?400:0);
+   }
+   return false;
+  }
+  // Do not hold up text while a multi-part upload is running.
+  async function upload(item,dest){
+   sending.add(item);
+   try{
+    const ref=await media.upload(item.peer,item.id,'history',dest,item.time+messageLife);
+    if(!current(dest)||!queue.includes(item)||item.media){media.release(ref);return;}
+    item.media=ref;
+    await save();
+   }catch(e){
+    if(!current(dest)||!queue.includes(item)||item.media)return;
+    const tries=(fileRetry.get(item)?.tries||0)+1;
+    if(e.directOnly||tries>5){
+     if(!e.directOnly)toast('Вложение сохранено локально. Передадим при прямом подключении.');
+     await clear(new Set([item])).catch(()=>{});
+    }else fileRetry.set(item,{tries,at:Date.now()+Math.min(60000,1500*2**tries)});
+   }finally{
+    sending.delete(item);
+    clearTimeout(timer);timer=null;schedule();
+   }
+  }
+  // Freeze the envelope before posting. A retry must never consume newer
+  // messages under a previously accepted ID, even after an app restart.
+  async function prepare(dest){
+   const now=Date.now(),items=[],rows=[],skipped=new Set();
+   let bytes=0,alert='';
+   for(const item of queue){
+    if(rows.length>=64)break;
+    if(!friend(item.peer)||item.time<=now-messageLife){skipped.add(item);continue;}
+    if(item.file){
+     if(sending.has(item)||due(item)>now)continue;
+     if(!item.media){upload(item,dest);continue;}
+     if(item.media.until<=now){skipped.add(item);continue;}
+     if(rows.length)break;
+    }
+    const row=chatStore.accountHistory.row(item.peer,item.id,item.media);
+    if(!row){skipped.add(item);continue;}
+    if(!android&&!exiting&&row.notify&&item.time+wait>now){
+     if(item.file)fileRetry.set(item,{tries:0,at:item.time+wait});
+     continue;
+    }
+    const length=enc.encode(JSON.stringify(row)).length+1;
+    if(bytes+length>18000){
+     if(!rows.length){skipped.add(item);toast('Большое описание вложения передадим при прямом подключении.');}
+     break;
+    }
+    if(!android&&row.notify&&item.time+90000>now)alert=row.id;
+    bytes+=length;items.push(item);rows.push(row);if(item.file)break;
+   }
+   if(skipped.size)await clear(skipped);
+   if(!rows.length||!current(dest))return;
+   const value=android?{op:reverse,binding:dest.binding,rows}:{op:'history-v1',rows,alert};
+   const deadline=Math.min(Math.min(now,...items.map(item=>item.time))+messageLife,rows[0].media?.until??Infinity);
+   const {id,until,body}=await seal(dest,android?reverse:'message',alert||chatStore.nonce(),deadline,value);
+   if(!current(dest)||!items.every(item=>queue.includes(item)))return;
+   batch={id,until,body,refs:items.map(ref)};
+  }
+  async function flush(){
+   timer=null;
+   if(busy||!canSend())return;
+   const dest=route;
+   let pause;
+   busy=true;
+   try{
+    if(batch&&(batch.until<=Date.now()||!batch.refs.every(id=>queue.some(q=>ref(q)===id&&friend(q.peer)))))batch=null;
+    if(!batch)await prepare(dest);
+    if(!batch||!current(dest))return;
+    const packet=batch,{id,until,body,refs}=packet,items=new Set(queue.filter(q=>refs.includes(ref(q))));
+    await save();
+    if(batch!==packet||!current(dest)||!canSend())return;
+    const result=android?await native('pushDesktopPut',{id,until,body,grantHash:dest.grantHash}):
+     await out({op:'send',kind:'message',id,until,body,target:dest.target,grant:dest.grant});
+    if(!current(dest))return;
+    if(android&&result.ok&&result.state==='pending'){
+     uploaded=id;api.account.changed();
+     if(batch!==packet)await save();
+    }
+    if(batch!==packet)return;
+    if(!result.ok||!['pending','ack'].includes(result.state)){
+     if(!android&&result.error==='http403'){reset();await save();return;}
+     if(android&&['http400','http404'].includes(result.error)){unsupported=true;return;}
+     throw Error('Delivery pending');
+    }
+    await clear(items);
+    attempt=0;
+   }catch{
+    if(current(dest))pause=Math.min(300000,4000*2**Math.min(attempt++,7));
+   }finally{busy=false;schedule(pause);}
+  }
+  const owns=hash=>!!android&&valid(route)&&route.target===target&&hash===route.grantHash;
+  function open(id){
+   const peer=chatStore.accountHistory.locate(id);
+   if(peer&&friend(peer)){openThread=peer;openId='';}else openId=id;
+  }
+  async function decode(source,item,direction){
+   const {id,grantHash,body,until,kind}=item,now=Date.now();
+   if(!current(source)||grantHash!==source.grantHash||!short(id)||!Number.isSafeInteger(until)||
+      until<=now||until>now+messageLife+5000||kind!=='message'||typeof body!=='string'||body.length>24576)return;
+   const bytes=Uint8Array.from(atob(body.replaceAll('-','+').replaceAll('_','/')),v=>v.charCodeAt(0));
+   const raw=await crypto.subtle.decrypt({name:'AES-GCM',iv:bytes.slice(0,12),additionalData:aad(direction,id,grantHash,until)},
+    await key(source.key),bytes.slice(12));
+   const value=JSON.parse(dec.decode(raw));
+   if(!current(source)||!Array.isArray(value?.rows)||!value.rows.length||value.rows.length>64)return;
+   if(direction===reverse?value.op!==reverse||value.binding!==source.binding:value.op!=='history-v1')return;
+   return value.rows;
+  }
+  async function restore(source,rows){
+   if(!rows||!current(source))return false;
+   const v=rows[0],attachment=v?.media;
+   let bytes;
+   if(rows.some(r=>r?.media!==undefined)){
+    if(rows.length!==1||!short(v.peer)||!short(v.id)||v.peer===own()||
+       api.relationship(v.peer)==='blocked'||!media.valid(attachment,v.id))return false;
+    bytes=await media.download(v.peer,v.id,attachment,()=>current(source));
+   }
+   if(!current(source)||!await chatStore.accountHistory.restore(rows,bytes)||!current(source))return false;
+   return !attachment||await media.ack(attachment)&&current(source);
+  }
+  async function accept(item){
+   const source=route,rows=await decode(source,item,'message');
+   if(!rows||!owns(item.grantHash)||!await restore(source,rows)||!current(source))return false;
+   if(openId===item.id){open(item.id);opened();}
+   return (await native('pushAck',{id:item.id,grantHash:item.grantHash})).ok;
+  }
+  // No continuous polling. Fetch on startup, reconnect and resuming a
+  // dormant window. A single follow-up covers a concurrent phone shutdown.
+  function later(delay){
+   clearTimeout(readTimer);readTimer=setTimeout(()=>read(false),delay);
+  }
+  async function read(first){
+   if(android||!desktop||!ready||reading||!current(route)||unsupported)return;
+   const source=route,{target,grant}=source;
+   reading=true;lastRead=Date.now();clearTimeout(readTimer);
+   try{
+    for(let page=0;page<16&&current(source);page++){
+     const response=await out({op:'desktopPull',target,grant});
+     if(!current(source))return;
+     if(!response.ok){
+      if(['http400','http404'].includes(response.error))return;
+      if(response.retryable)throw Error('Retry pull');
+      return;
+     }
+     const {items}=response;
+     if(!Array.isArray(items)||items.length>16)return;
+     if(!items.length){
+      if(first&&!page&&!api.account.online())later(8000);
+      break;
+     }
+     const ids=[];
+     for(const item of items){
+      const rows=await decode(source,item,reverse).catch(()=>null);
+      if(!current(source))return;
+      if(rows&&await restore(source,rows).catch(()=>false))ids.push(item.id);
+     }
+     if(!current(source))return;
+     if(ids.length){
+      const ack=await out({op:'desktopAck',target,grant,ids});
+      if(!ack.ok||ack.state!=='ack')throw Error('Retry ACK');
+     }
+     if(ids.length<items.length)throw Error('Incomplete page');
+     if(items.length<16)break;
+    }
+    failures=0;
+   }catch{
+    if(current(source)&&failures<4)later(5000*2**failures++);
+   }finally{
+    reading=false;
+    if(reread){reread=false;later(250);}
+   }
+  }
+  function start(){
+   schedule();
+   if(android){
+    listen(window,'frameroomactivity',background);
+    listen(document,'visibilitychange',background);
+   }else{
+    read(true);
+    listen(window,'online',()=>read(true));
+    listen(document,'visibilitychange',()=>{
+     if(!document.hidden&&Date.now()-lastRead>60000&&!api.account?.online())read(false);
+    });
+   }
+  }
+  return {access:()=>current(route)?route:null,data,load,enroll,offered,setRoute,peerMedia,has,receipt,changed,owns,accept,open,prepareExit,start,schedule,clear:reset};
+ })();
  function save(){
-  const bytes=enc.encode(JSON.stringify({inbound,routes}));
+  const bytes=enc.encode(JSON.stringify({inbound,routes,history:history.data(),media:media.data()}));
   written=written.catch(()=>{}).then(()=>chatStore.pushData(bytes));
   return written;
  }
@@ -33,7 +385,7 @@ const backgroundDelivery=(()=>{
   if(answer?.from===id&&force)announceAnswer();
   if(!force&&announced.has(id))return;
   if(p&&!bound)return;
-  if(api.pushRoute(id,p?{endpoint:endpoint(),target,grant:p.grant,key:p.key,checkVoice:true}:{off:true}))announced.add(id);
+  if(api.pushRoute(id,p?{endpoint:endpoint(),target,grant:p.grant,key:p.key,checkVoice:true,media:1,mirror:history.access()?.media===1}:{off:true}))announced.add(id);
  }
  function received(id,m){
   if(signal.aborted||!friend(id)||!api.pushPeer(id))return;
@@ -64,8 +416,9 @@ const backgroundDelivery=(()=>{
   else{
    if(m.endpoint!==endpoint()||!long(m.target)||!long(m.grant)||!long(m.key))return;
    if(routes[id]?.target===m.target&&routes[id].key===m.key&&routes[id].grant===m.grant&&routes[id].endpoint===m.endpoint&&
-      !!routes[id].checkVoice===(m.checkVoice===true))return;
-   routes[id]={endpoint:m.endpoint,target:m.target,grant:m.grant,key:m.key,checkVoice:m.checkVoice===true};
+      !!routes[id].checkVoice===(m.checkVoice===true)&&routes[id].media===(m.media===1?1:0)&&
+      routes[id].mirror===(m.mirror===true))return;
+   routes[id]={endpoint:m.endpoint,target:m.target,grant:m.grant,key:m.key,checkVoice:m.checkVoice===true,media:m.media===1?1:0,mirror:m.mirror===true};
   }
   save().catch(()=>toast('Не удалось сохранить доступ к фоновым сообщениям.'));
   chatOnline();render();
@@ -120,6 +473,7 @@ const backgroundDelivery=(()=>{
    const {grantHash,key}=inbound[id];
    peers.push({grantHash,key,name:pin?'':p.display||p.name});
   }
+  if(await history.enroll(peers))dirty=true;
   const payload={peers,mode:pin?'hidden':s.phoneLock,preview:!pin&&s.phonePreview,caller:!pin&&s.phoneCaller,
    silent:['dnd','invisible'].includes(s.me?.presence)};
   const fingerprint=JSON.stringify([target,payload]);
@@ -134,16 +488,19 @@ const backgroundDelivery=(()=>{
     registrationError='Телефон зарегистрирован. Список друзей пока не синхронизирован. Повторим при восстановлении связи.';
     updateSwitch();throw Error('sync');
    }
-   bound=fingerprint;announced.clear();clearTimeout(retry);
+   bound=fingerprint;announced.clear();clearTimeout(retry);api.account?.changed();
   }
   registrationError='';updateSwitch();
   for(const i of friends)hello(people[i].uid);
+  history.schedule();
   if(!reload){reload=true;pull();}
   opened();
  }
  async function disable(){
   const profile=android?.pushCapabilities?.profile||own();
   target='';bound='';inbound={};announced.clear();clearAnswer();claim=null;reload=false;
+  clearTimeout(pullRetry);pullFailures=0;
+  history.clear();media.clear();api.account?.changed();
   const req=native('pushDisable',{profile});
   for(const i of friends)hello(people[i].uid,true);
   await save();return (await req).ok;
@@ -220,7 +577,7 @@ const backgroundDelivery=(()=>{
  function settingsRow(){
   if(!android?.pushCapabilities||!ready)return '';
   const button=compactRadio('BellRing','Уведомления через Firebase',
-   'Личные сообщения и звонки при закрытом приложении. Очередь сообщений зашифрована.',!!target,'pushToggle');
+   'Личные сообщения, вложения и звонки при закрытом приложении. '+media.status(),!!target,'pushToggle');
   const view=enrollmentView();
   return (view.busy?button.replace('<button ','<button disabled aria-busy="true" '):button)+
    `<p id="pushStatus" role="status" aria-live="polite" class="hint${registrationError?' danger-text':''}">${esc(view.text)}</p>`;
@@ -229,10 +586,14 @@ const backgroundDelivery=(()=>{
   if(!short(own())||meshOnly||(!android&&!desktop))return;
   try{
    const bytes=await chatStore.pushData();
-   if(bytes)({inbound,routes}=JSON.parse(dec.decode(bytes)));
+   if(bytes){
+    const state=JSON.parse(dec.decode(bytes));
+    ({inbound,routes}=state);history.load(state.history);media.load(state.media);
+   }
   }catch{return;}
   if(signal.aborted)return;
   ready=true;
+  history.start();
   if(android){
    listen(window,'frameroompush',refresh);
    listen(window,'frameroompull',()=>pull());
@@ -266,6 +627,7 @@ const backgroundDelivery=(()=>{
   return Object.keys(inbound).find(id=>inbound[id].grantHash===hash&&friend(id));
  }
  async function accept(item){
+  if(history.owns(item.grantHash))return history.accept(item);
   const {kind,id,grantHash,body,until}=item,from=peer(grantHash);
   if(!target||!from||!short(id)||kind!=='message'||typeof body!=='string'||body.length>24576||
      !Number.isSafeInteger(until)||until<=Date.now())return false;
@@ -282,24 +644,42 @@ const backgroundDelivery=(()=>{
   if(signal.aborted||!target||from!==peer(grantHash))return false;
   if(packet?.op!=='begin'||!short(packet.tag)||packet.body?.id!==id||!personal(packet.body,from,own())||!packet.body.text.trim())
    return (await native('pushDiscard',{id,grantHash})).ok;
-  // Never discard a direct file transfer or acknowledge an IndexedDB failure.
-  const saved=await chatStore.receiveQueued(from,packet.tag,packet.body);
-  return !!saved&&!signal.aborted&&(await native('pushAck',{id,grantHash})).ok;
+  const v=packet.body.media;
+  let message=packet.body,bytes,mirror;
+  const live=()=>!!target&&!signal.aborted&&from===peer(grantHash);
+  if(v!==undefined){
+   if(!media.valid(v,id)||v.until!==until||typeof packet.emptyCaption!=='boolean')return false;
+   bytes=await media.download(from,id,v,live);
+   const {file,voice,levels,transcript}=v;
+   message={...message,text:packet.emptyCaption?'':message.text,file,voice,levels,transcript};
+   delete message.media;
+   if(v.mirror)mirror={...v,reader:v.mirror,mirror:undefined};
+  }
+  if(!live()||!await chatStore.receiveQueued(from,packet.tag,message,bytes,mirror)||!live())return false;
+  if(v&&!await media.ack(v))return false;
+  return live()&&(await native('pushAck',{id,grantHash})).ok;
  }
  async function pull(){
   if(!ready||!target||signal.aborted)return;
   if(activePull){again=true;return;}
-  activePull=true;
+  clearTimeout(pullRetry);activePull=true;
+  const source=target;
+  let failed=false;
   try{
-   for(let n=0;n<8&&target&&!signal.aborted;n++){
+   for(let n=0;n<8&&target===source&&!signal.aborted;n++){
     const res=await native('pushPull');
-    if(!res.ok||!Array.isArray(res.items))break;
+    if(!res.ok||!Array.isArray(res.items)){failed=true;break;}
     let count=0;
     for(const item of res.items)if(await accept(item).catch(()=>false))count++;
-    if(res.items.length<32||!count)break;
+    if(count<res.items.length){failed=true;break;}
+    if(res.items.length<32)break;
    }
   }finally{
-   activePull=false;if(again){again=false;queueMicrotask(pull);}
+   activePull=false;
+   if(!failed)pullFailures=0;
+   if(again){again=false;queueMicrotask(pull);}
+   else if(failed&&source===target&&!signal.aborted&&pullFailures<2)
+    pullRetry=setTimeout(pull,5000*3**pullFailures++);
   }
  }
  function forget(tag){
@@ -308,8 +688,12 @@ const backgroundDelivery=(()=>{
  }
  function offer(q,connected){
   const {tag,body:b,to}=q,r=route(to);
-  if(!r||!personal(b,own(),to)||jobs.has(tag)||signal.aborted)return;
-  const until=b.at+7*86400000;
+  if(!r||jobs.has(tag)||signal.aborted)return;
+  const file=!!q.fileId;
+  if(file){
+   if(r.media!==1||!chatStore.asFile(b.file)||!personal({...b,file:undefined},own(),to))return;
+  }else if(!personal(b,own(),to))return;
+  const until=b.at+messageLife;
   if(!Number.isSafeInteger(until)||until<=Date.now())return;
   const j={attempt:0,q},current=()=>jobs.get(tag)===j&&chatStore.stillPending(q)&&!signal.aborted;
   jobs.set(tag,j);chatStore.pushSending(q,true);
@@ -319,10 +703,23 @@ const backgroundDelivery=(()=>{
    let pause=0;
    try{
     if(j.route!==r){
-     j.request=await seal(r,'message',b.id,until,{packet:{op:'begin',tag,body:b},preview:b.text.slice(0,160)});
+     let body=b;
+     if(file){
+      if(r.media!==1){forget(tag);return;}
+      const ref=await media.upload(to,b.id,'friend',r,until);
+      if(!current())return;
+      j.mediaId=ref.id;
+      const preview=b.voice?'Голосовое сообщение':chatStore.images.includes(b.file.type)?'Фото':'Файл';
+      body={kind:'message',id:b.id,a:'',author:b.author,targets:b.targets,text:b.text||preview,
+       at:b.at,reply:b.reply,media:ref};
+     }
+     j.request=await seal(r,'message',b.id,file?body.media.until:until,{packet:{op:'begin',tag,body,
+      emptyCaption:file?!b.text:undefined},preview:body.text.slice(0,160)});
+     if(file&&route(to)!==r){forget(tag);return;}
      j.route=r;
     }
     const request=j.request;
+    if(file&&current())await media.publishing(to,b.id,j.mediaId);
     if(!current())return;
     if(route(to)!==r){forget(tag);return;}
     const result=await out(request);
@@ -340,7 +737,9 @@ const backgroundDelivery=(()=>{
     }
     if(result.retryable===false){j.request=j.route=null;chatStore.pushSending(q,false);return;}
     if(result.error==='http429')pause=60000;
-   }catch{}
+   }catch(e){
+    if(e.directOnly){if(current())chatStore.pushSending(q,false);return;}
+   }
    if(current()&&j.attempt<5){
     const delay=Math.max(pause,[800,12300,45000,120000,300000][j.attempt++]);
     j.timer=setTimeout(enqueue,delay+Math.random()*400);
@@ -351,7 +750,8 @@ const backgroundDelivery=(()=>{
    queues.set(to,chain);
    chain.then(()=>{if(queues.get(to)===chain)queues.delete(to);});
   }
-  j.timer=setTimeout(enqueue,connected?5200:650);
+  const grace=file?Math.max(8000,3000+Math.ceil(b.file.size/8192)*25):5200;
+  j.timer=setTimeout(enqueue,connected?grace:650);
  }
  function seen(from,id){
   const p=inbound[from];
@@ -412,8 +812,9 @@ const backgroundDelivery=(()=>{
   const action=android.foreground&&android.takePushOpen();
   if(action&&short(action.id)&&action.until>Date.now()){
    const from=peer(action.grantHash);
-   if(!from||!friend(from)){stage('friend');return;}
-   if(action.kind==='message'){openThread=from;pull();}
+   if(action.kind==='message'&&history.owns(action.grantHash)){history.open(action.id);pull();}
+   else if(!from||!friend(from)){stage('friend');return;}
+   else if(action.kind==='message'){openThread=from;pull();}
    if(action.kind==='call'&&action.until<=Date.now()+37000){
     clearAnswer();
     answer={from,id:action.id,grantHash:action.grantHash,until:action.until,profile:own(),target,
@@ -598,8 +999,9 @@ const backgroundDelivery=(()=>{
  }
  function destroy(){
   cancel();voiceState(null);clearAnswer();claim=null;ready=false;clearTimeout(retry);clearTimeout(slowTimer);
+  clearTimeout(pullRetry);history.clear();media.clear();
   for(const tag of jobs.keys())forget(tag);
  }
- return {init,can,hello,received,refresh,settingsRow,toggle,offer,forget,seen,dial,cancel,onRing,approved,voiceState,destroy,
+ return {init,history,media,can,hello,received,refresh,settingsRow,toggle,offer,forget,seen,dial,cancel,onRing,approved,voiceState,destroy,
   canCheck:i=>!!route(people[i]?.uid)?.checkVoice&&api.pushPeer(people[i].uid)};
 })();

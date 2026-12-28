@@ -35,6 +35,9 @@ export function google(env,fetcher=fetch){
   const base='https://firestore.googleapis.com/v1/'+root;
   const collection='frAndroidV1';
   const path=target=>'/'+collection+'/'+target;
+  const media='frMediaV1';
+  const manifest=id=>'/'+media+'/'+id;
+  const part=key=>'/frMediaPartsV1/'+key;
   async function request(url,body,deadline){
     let session=sessions.get(env);
     if(!session||session.expires<=Date.now()){
@@ -57,37 +60,95 @@ export function google(env,fetcher=fetch){
   function parse(d){
     return {target:d.name.split('/').pop(),version:d.updateTime,value:JSON.parse(d.fields.mailbox.stringValue)};
   }
+  function parseMedia(d){
+    return {id:d.name.split('/').pop(),version:d.updateTime,value:JSON.parse(d.fields.data.stringValue)};
+  }
+  async function get(path){
+    const res=await request(base+path);
+    if(res.status===404){await res.body?.cancel();return null;}
+    if(!res.ok)throw upstream('read',res);
+    return res.json();
+  }
+  async function commit(writes){
+    const res=await request(base+':commit',{writes});
+    if(res.ok){await res.body?.cancel();return true;}
+    if([400,404,409,412].includes(res.status)){
+      const {error}=await res.json();
+      if(['ABORTED','ALREADY_EXISTS','FAILED_PRECONDITION','NOT_FOUND'].includes(error?.status))return false;
+    }
+    throw upstream('write',res);
+  }
+  function change(name,version,fields){
+    return {...(fields?{update:{name,fields}}:{delete:name}),
+      currentDocument:version?{updateTime:version}:{exists:false}};
+  }
+  async function due(collectionId,now,limit,decode){
+    const field={fieldPath:'gcAt'};
+    const res=await request(base+':runQuery',{structuredQuery:{
+      from:[{collectionId}],
+      where:{fieldFilter:{field,op:'LESS_THAN_OR_EQUAL',value:{integerValue:String(now)}}},
+      orderBy:[{field,direction:'ASCENDING'}],limit
+    }});
+    if(!res.ok)throw Error('query');
+    return (await res.json()).filter(row=>row.document).map(row=>decode(row.document));
+  }
+  // Each authorization read retrieves two booleans instead of up to
+  // 900 KiB of unrelated ciphertext. Only digests occur in this projection.
+  function access(grants){
+    const fields={active:{booleanValue:true}};
+    for(const hash of grants)fields['g'+hash]={booleanValue:true};
+    return {mapValue:{fields}};
+  }
   const store={
     async read(target){
-      const res=await request(base+path(target));
-      if(res.status===404){await res.body?.cancel();return {value:null,version:null};}
-      if(!res.ok)throw upstream('read',res);
-      return parse(await res.json());
+      const d=await get(path(target));
+      return d?parse(d):{value:null,version:null};
     },
     async write(target,version,value){
-      const name=root+path(target);
-      const change=value?{update:{name,fields:{
+      return commit([change(root+path(target),version,value&&{
         mailbox:{stringValue:JSON.stringify(value)},
+        access:access(value.grants),
         gcAt:{integerValue:String(nextExpiry(value))}
-      }}}:{delete:name};
-      change.currentDocument=version?{updateTime:version}:{exists:false};
-      const res=await request(base+':commit',{writes:[change]});
-      if(res.ok){await res.body?.cancel();return true;}
-      if([400,404,409,412].includes(res.status)){
-        const {error}=await res.json();
-        if(['ABORTED','ALREADY_EXISTS','FAILED_PRECONDITION','NOT_FOUND'].includes(error?.status))return false;
-      }
-      throw upstream('write',res);
+      })]);
     },
-    async due(now){
-      const field={fieldPath:'gcAt'};
-      const res=await request(base+':runQuery',{structuredQuery:{
-        from:[{collectionId:collection}],
-        where:{fieldFilter:{field,op:'LESS_THAN_OR_EQUAL',value:{integerValue:String(now)}}},
-        orderBy:[{field,direction:'ASCENDING'}],limit:3
-      }});
-      if(!res.ok)throw Error('query');
-      return (await res.json()).filter(row=>row.document).map(row=>parse(row.document));
+    due:now=>due(collection,now,3,parse),
+    async mediaAccess(target,grantHash){
+      const key='g'+grantHash;
+      const d=await get(path(target)+'?mask.fieldPaths=access.active&mask.fieldPaths=access.'+key);
+      if(!d)return false;
+      const fields=d.fields?.access?.mapValue?.fields;
+      if(fields?.active?.booleanValue)return fields[key]?.booleanValue===true;
+      // Old mailbox. Add only the access projection under a version check.
+      // A racing unbind/revocation must win, so retry via the regular path.
+      const {value,version}=await store.read(target);
+      if(!value?.grants.includes(grantHash))return false;
+      if(!await commit([{...change(root+path(target),version,{access:access(value.grants)}),
+        updateMask:{fieldPaths:['access']}}]))throw Error('retry');
+      return true;
+    },
+    async mediaRead(id){
+      const d=await get(manifest(id));
+      return d?parseMedia(d):{id,version:null,value:null};
+    },
+    async mediaBody(key){
+      const bytes=(await get(part(key)))?.fields?.ciphertext?.bytesValue;
+      return bytes?.replaceAll('+','-').replaceAll('/','_').replace(/=+$/,'');
+    },
+    async mediaCommit(changes,{put,remove=[]}={}){
+      const writes=changes.map(({id,version,value})=>{
+        const fields=value&&{data:{stringValue:JSON.stringify(value)}};
+        if(value?.expires)fields.gcAt={integerValue:String(value.expires)};
+        return change(root+manifest(id),version,fields);
+      });
+      if(put){
+        const bytesValue=put.body.replaceAll('-','+').replaceAll('_','/')+'='.repeat((4-put.body.length%4)%4);
+        writes.push(change(root+part(put.key),null,{ciphertext:{bytesValue}}));
+      }
+      for(const key of remove)writes.push({delete:root+part(key)});
+      return commit(writes);
+    },
+    mediaDue(now,limit){
+      return due(media,now,limit,parseMedia);
     }
   };
   async function notify(token,data,deadline){

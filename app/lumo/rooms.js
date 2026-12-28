@@ -43,8 +43,23 @@ function times(){
 function compactRadio(iconName,title,sub,on,action){
  return `<button class="choice" role="switch" aria-checked="${on}" ${act(action)}>${icon(iconName,20)}<span class="friend-info"><b>${title}</b>${sub?`<small>${sub}</small>`:''}</span><span class="toggle ${on?'on':''}"><i></i></span></button>`
 }
+function accountWelcome(){
+ const phone=window.frameRoomAndroid;
+ const choice=(action,symbol,title,detail)=>`<button class="account-option" ${act(action)}>
+  <span class="device-icon">${icon(symbol,22)}</span><span class="friend-info"><b>${title}</b><small>${detail}</small></span>${icon('ChevronRight',17)}</button>`;
+ return `<section class="welcome account-start"><div class="welcome-card">
+  <img class="account-logo" src="${ASSETS.lumo}" width="56" height="56" alt="">
+  <h1>Добро пожаловать в FrameRoom</h1>
+  <p>Уже есть профиль?</p>
+  ${choice('linkedDesktop','QrCode','Войти по QR-коду',phone?'Откройте свой аккаунт на ПК и отсканируйте код.':'Подтвердите вход на телефоне, где уже открыт ваш аккаунт.')}
+  ${choice('restoreBackup','FolderOpen','Восстановить профиль','Перенести профиль на это устройство. Нужны файл .frbackup и ключ.')}
+  <div class="account-divider">Впервые здесь?</div>
+  <button class="btn primary" ${act('setup')}>${icon('UserRoundPlus',18)}Создать профиль</button>
+ </div></section>`;
+}
 function welcome(){
  const profile=!!people[SELF].uid,have=friends.length>0;
+ if(!profile&&!meshOnly)return accountWelcome();
  const create=profile?have?'composeChat':'addfriend':'setup';
  return `<section class="welcome"><div class="welcome-card">
  <div class="welcome-icon">${icon(profile?'MessageCircleMore':'UsersRound',37)}</div>

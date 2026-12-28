@@ -34,6 +34,8 @@
 #deviceError,#deviceNotice{overflow-wrap:anywhere;color:var(--danger);font-size:14px}
 #deviceNotice{color:var(--accent)}
 #deviceError:empty,#deviceNotice:empty{display:none}
+.device-manual summary{cursor:pointer;color:var(--accent);font-weight:550}
+.device-manual .field{margin:12px 0}
 @media(max-height:680px){
  .device-sheet .sheet-heading,.device-sheet .sheet-foot{padding-block:13px;min-height:0}
  .device-sheet .sheet-content{padding-bottom:14px}
@@ -41,6 +43,11 @@
  .device-sheet .hint{line-height:1.45;font-size:13px}
 }
 @media(max-width:550px){
+ .device-sheet .sheet-foot .btn{min-height:43px;height:auto;white-space:normal;text-align:center;flex:1}
+ .device-sheet .sheet-foot .btn:only-child{flex:auto}
+ .device-sheet .sheet-foot .device-timer{margin-right:0}
+ .device-sheet .sheet-foot .grow{display:none}
+ .device-sheet .sheet-foot:has([data-do=scanLogin]){flex-direction:column-reverse;align-items:stretch}
  .device-scan{grid-template-columns:minmax(0,1fr);gap:16px}
  .device-qr{width:min(205px,100%);justify-self:center}
  .device-sheet .sheet-heading h2{font-size:19px}

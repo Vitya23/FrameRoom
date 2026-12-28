@@ -3,7 +3,7 @@
 const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
 const crypto=require('node:crypto').webcrypto;
 const read=file=>fs.readFileSync(path.join(__dirname,'../app/lumo',file+'.js'),'utf8');
-const source=['data','app','conversations','messages','push','mentions','messenger','channels','channel-alerts'].map(read).join('\n');
+const source=['data','app','conversations','messages','archive','attachments','push','mentions','messenger','channels','channel-alerts'].map(read).join('\n');
 // Only the simulated clients see this clock. The runner, queue and
 // IndexedDB mock retain their real timers.
 class ClientDate extends Date {static now(){return this.instant??Date.now();}}
@@ -573,6 +573,59 @@ async function main(){
  assert.equal(B.chatStore.muteGroup(B.rooms[retiredKey].g,-1),false);
  assert.equal(B.chatStore.pinChannel(retiredKey,true),false);
  assert.equal(B.chatStore.snooze(retiredKey,-1),false);
+ // A mailbox acknowledgement applies to the entire decrypted envelope.
+ // An invalid row cannot leave the rest in RAM for a later accidental ACK.
+ {
+  const store=restored.chatStore,thread=restored.rooms[newKey].messages;
+  const before=thread.length,fromPhone={id:store.nonce(),peer:b,mine:false,text:'Из истории телефона',
+   at:Date.now(),unread:true,sent:false,delivered:false,read:false};
+  const reply={...fromPhone,id:store.nonce(),mine:true,text:'Ответ из истории',unread:false,
+   reply:fromPhone.id,sent:true,delivered:true,read:true};
+  for(const bad of [{...reply,a:'channel'},{...reply,file:'not allowed'},{...reply,id:fromPhone.id},
+    {...reply,text:''},{...reply,peer:a},{...reply,at:-1}]){
+   assert.equal(await store.accountHistory.restore([fromPhone,bad]),false);
+   assert.equal(thread.length,before);
+  }
+  assert(await store.accountHistory.restore([fromPhone,reply]));
+  assert.equal(thread.length,before+2);
+  assert.equal(thread.at(-1).reply,before);
+  assert.equal(thread.at(-2).user,restored.uid.get(b));
+  assert.deepEqual(thread.at(-1).read,[b]);
+  assert.equal(await store.accountHistory.restore([{...fromPhone,text:'Конфликт'}]),false);
+  assert(await store.accountHistory.restore([{...fromPhone,unread:false}]));
+  assert(await store.accountHistory.restore([fromPhone,{...reply,read:false}]));
+  assert.equal(thread.length,before+2);
+  assert.equal(thread.at(-2).unread,false);
+  assert.deepEqual(thread.at(-1).read,[b]);
+  assert(!packets.some(p=>[reply.id,fromPhone.id].includes(p.data.body?.id)));
+  console.log('PASS atomic account history validation, reply indices, monotonic reads, no new outgoing messages');
+  const id=store.nonce(),file={type:'application/octet-stream',name:'file.bin',size:3};
+  const media={id:store.nonce(),reader:'1'.repeat(64),key:'2'.repeat(64),digest:'3'.repeat(64),
+   msg:id,file,size:3,until:Date.now()+60000};
+  const item={...fromPhone,id,media,text:'',at:fromPhone.at+5};
+  const quote={...reply,id:store.nonce(),reply:id,at:item.at+1};
+  assert(await store.accountHistory.restore([quote]));
+  restored.S.replies[newKey]=thread.length-1;
+  assert(await store.accountHistory.restore([item],new Uint8Array([1,2,3])));
+  assert.equal(thread.at(-2).id,id);
+  assert.equal(thread.at(-1).reply,thread.length-2);
+  assert.equal(restored.S.replies[newKey],thread.length-1);
+  const remote={...thread.at(-2),user:1,unread:false,fileId:store.nonce()};
+  async function delta(m){
+   const data={version:1,recent:['dm1'],active:'',pending:[],seen:[],groups:[],
+    people:[a,b].map(id=>({id,face:0,name:'test'})),
+    histories:[{k:'dm1',name:'test',kind:'direct',dm:1,people:[1],messages:[m]}]};
+   const head=Buffer.from(JSON.stringify({data,ids:[]}));
+   const size=Buffer.alloc(4);size.writeUInt32BE(head.length);
+   await store.accountHistory.merge(new Blob([size,head]),()=>true,async()=>{});
+  }
+  await assert.rejects(delta({...remote,id:store.nonce()}),/Incomplete attachment/);
+  await assert.rejects(delta({...remote,file:{...file,size:4}}),/Incomplete attachment/);
+  await delta(remote);
+  assert.equal(thread.at(-2).unread,false);
+  assert.notEqual(thread.at(-2).fileId,remote.fileId);
+  console.log('PASS text preceding attachment, draft and quote positions, authenticated status delta with another local file ID');
+ }
  await restored.chatStore.commit();await restored.destroyMessages();
  assert.deepEqual(problems,[]);
  const old=dbs.get(a).get(a+'/catalog');

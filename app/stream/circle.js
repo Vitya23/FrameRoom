@@ -22,7 +22,7 @@ const formatCode=id=>id.toUpperCase().match(/.{1,8}/g).join('-');
 const short=id=>formatCode(id).slice(-8);
 const pair=(id,r)=>({id,name:r.name||'Профиль '+short(id)});
 window.setupCircle=function(opts){
-  let devices=null,voice=null,callTarget=null,previousTarget='',surface=null,shareDestination=null;
+  let account=null,devices=null,voice=null,callTarget=null,previousTarget='',surface=null,shareDestination=null;
   const screenAudience=new Set();
   let me=null,book=null,net=null,room=null,screen='cast',editID='',timer,loading=false,enabled=false,discovery='',grant=null,watching=null;
   let phase='idle',count=0,isPaused=false,lastAd='';
@@ -74,7 +74,12 @@ window.setupCircle=function(opts){
       if(anyone(id)&&m.op==='chat'&&routes?.known(id)){
         const b=m.body?.body;
         const text=m.body?.op!=='begin'||b?.a===''&&!b.file&&['message','receipt'].includes(b.kind);
-        if(text&&routes.online(id))return routes.current(id).send(m);
+        if(text&&routes.online(id)){
+          // The message may have originated on the secondary installation
+          // while Mesh is connected to the primary. ACKs carry only a tag.
+          if(['ack','reject'].includes(m.body?.op))net?.standby.get(id)?.send(m);
+          return routes.current(id).send(m);
+        }
         if(direct(id)||text&&routes.mode!=='auto')return false;
       }
       if(m.op==='remove'&&routes?.online(id))routes.current(id).send(m);
@@ -153,9 +158,11 @@ window.setupCircle=function(opts){
   }
   let writes=Promise.resolve(),saving=0;
   function save(){
+    account?.stamp();
     const json=JSON.stringify(book);
     saving++;
     const result=writes.then(()=>saveProfile(me,json));
+    result.then(()=>account?.changed(),()=>{});
     writes=result.catch(()=>{
       flash('Не удалось сохранить изменения','Проверьте доступ к хранилищу браузера.');
     }).finally(()=>{saving--;});
@@ -207,7 +214,7 @@ window.setupCircle=function(opts){
     prefs=next;
     if(field==='relayOnly'){
       if(window.frameRoomHybrid)mesh?.close();
-      devices?.restart();
+      devices?.restart();account?.restart();
       if(me)connectFriends();
       record(on?'Только через TURN':'Прямое соединение разрешено');
     }
@@ -217,7 +224,7 @@ window.setupCircle=function(opts){
   async function lock(){
     if(!canEdit()||!me?.pinSalt)return;
     changingKey=true;
-    devices?.close();devices=null;
+    devices?.close();devices=null;account?.close();account=null;
     window.FrameAndroid?.privateNotice?.('clear');
     await surface?.destroy();surface=null;
     voice?.destroy();voice=null;
@@ -266,6 +273,7 @@ window.setupCircle=function(opts){
         const r=profile.contacts[id];
         if(profile!==book||r?.state!=='friend')throw Error('Revoked');
         const old=r.meshResume,was=r.handset;
+        if(net?.links.get(id)?.secondary)value.secondary=true;
         r.meshResume=value;r.handset=handset;
         try{await save();}catch(err){if(r.meshResume===value){r.meshResume=old;r.handset=was;}throw err;}
       },
@@ -283,13 +291,23 @@ window.setupCircle=function(opts){
       error:flash
     }):null;
     net=new Network(me,book,{
-      standalone,paths:routes,relay:prefs.relayOnly||routes?.mode==='turn',
+      standalone,paths:routes,secondary:!!window.frameRoomAndroid&&!!book.accountDevice,
+      busy:()=>voice?.busy()||busy()||!!watching||!!grant,relay:prefs.relayOnly||routes?.mode==='turn',
+      selected(id,secondary){
+        const r=profile.contacts[id];
+        if(profile!==book||r?.state!=='friend')return;
+        // An automatic media grant is scoped to the selected installation.
+        // Renegotiate it over the authenticated link after a handoff.
+        const moved=r.meshResume&&!!r.meshResume.secondary!==secondary;
+        if(moved){routes?.forget(id);delete r.meshResume;delete r.handset;}
+        if(moved||secondary&&!r.multiple){if(secondary)r.multiple=true;save();}
+      },
       // Discovery can reconnect without interrupting established friend
       // links. Their own gone event revokes access if the link closes.
       status:(on,stage)=>{enabled=on;discovery=stage;window.FrameAndroid?.connectionStatus?.(stage);draw();},
       alert:()=>warning('Профиль не прошёл проверку'),
       failed:()=>warning('Связь через TURN не установлена. Прямое соединение отключено.'),
-      receive,presence:sendPresence,ready:id=>{greet(id);voice?.linkReady(id);draw();},
+      receive,presence:sendPresence,shareRoute:id=>surface?.pushHello?.(id),ready:id=>{greet(id);voice?.linkReady(id);draw();},
       gone:id=>{
         if(!routes?.online(id)||voice?.legacyBusy())voice?.gone(id);revoke(id,'lost');forget(id);draw();
       }
@@ -956,7 +974,7 @@ window.setupCircle=function(opts){
       voice?.gone(id);send(id,{op:'remove'});
       routes?.forget(id);if(id===meshId)mesh?.close();
       book.contacts[id]={state:'blocked'};
-      forget(id);contacts();net.s?.stopViewing(streamCode(id));net.links.get(id)?.drop();
+      forget(id);contacts();net.s?.stopViewing(streamCode(id));net.forget(id);
     });
   }
 
@@ -1218,6 +1236,22 @@ window.setupCircle=function(opts){
       else if(action==='open')current?.openPhoneNotice?.(id,channelKey);
     },show&&kind==='message'?profile.phoneLock:undefined,kind==='channel'?undefined:sid);
   }
+  function notifyDirect(id,text,mid){
+    if(window.frameRoomAndroid)return phoneAlert(id,'message',text,mid);
+    if(!book?.alerts||myPresence()==='dnd'||!anyone(id)||!surface||
+       window.Notification?.permission!=='granted'||!document.hidden&&document.hasFocus())return;
+    try{
+      const current=surface;
+      const note=new Notification('FrameRoom',{body:'Новое личное сообщение',icon:'stream/icon.svg',
+        tag:'direct-'+mid,silent:true});
+      note.onclick=()=>{
+        note.close();
+        if(current!==surface||!anyone(id))return;
+        window.focus();current.openPhoneNotice(id);
+      };
+      setTimeout(()=>note.close(),12000);
+    }catch{}
+  }
   function notifyChannel(key){
     if(window.frameRoomAndroid)return;
     const current=surface;
@@ -1259,7 +1293,7 @@ window.setupCircle=function(opts){
       const records=history?await history():[];
       const copy=structuredClone(book);
       delete copy.signingTrail;
-      delete copy.companion;
+      delete copy.companion;delete copy.accountDevice;delete copy.accountVersions;
       // The message catalog owns history. Never embed or replay the old mobile queue.
       delete copy.directHistory;delete copy.mobileOutbox;delete copy.mobileImported;
       for(const contact of Object.values(copy.contacts))delete contact.meshResume;
@@ -1268,7 +1302,7 @@ window.setupCircle=function(opts){
       return await archives.pack(me,copy,prefs.relayOnly,records,code);
     }finally{changingKey=false;}
   }
-  async function inspectProfile(file,code,checkHistory){
+  async function inspectProfile(file,code,checkHistory,device=null){
     requireIdle();
     const {identity,book:copy,relayOnly,created,records,secret}=await archives.read(file,code);
     if(me&&identity.id!==me.id)archives.fail('Этот файл относится к другому профилю.');
@@ -1286,7 +1320,12 @@ window.setupCircle=function(opts){
         const storageKey=await FrameSafety.pinKey(pin,pinSalt);
         // Keep restored data together. Avoid enabling direct connections
         // on a device that had a stricter privacy setting.
-        delete copy.companion;
+        delete copy.companion;delete copy.accountDevice;delete copy.accountVersions;
+        if(device){
+          copy.accountDevice=device;
+          // Notification consent and the local PIN belong to this installation.
+          delete copy.phoneAlerts;delete copy.alerts;
+        }
         delete copy.directHistory;delete copy.mobileOutbox;delete copy.mobileImported;
         // A restored archive cannot authorize an automatic connection.
         for(const contact of Object.values(copy.contacts))delete contact.meshResume;
@@ -1301,18 +1340,58 @@ window.setupCircle=function(opts){
           if(e?.name==='ConstraintError')archives.fail('Здесь уже есть профиль. Данные не изменены.');
           throw e;
         }finally{db.close();}
+        if(device){
+          loading=false;
+          await open(null,null,null,{identity:{...identity,pinSalt,storageKey},book:copy});
+        }
       }finally{loading=false;}
     };
     return info;
   }
+  function startAccount(){
+    account?.close();
+    if(standalone||!book?.accountDevice||!surface)return;
+    account=FrameAccountLink.sync({book,uid:me.id,phone:!!window.frameRoomAndroid,relay:()=>prefs.relayOnly,
+      save,validAvatar,history:surface.accountHistory,
+      remove:id=>{routes?.forget(id);net?.forget(id);voice?.gone(id);forget(id);},
+      update:()=>{
+        avatarVersion++;draw();surface?.pushChanged?.();
+        for(const [id] of friends())greet(id);
+        net?.refresh();
+      }});
+  }
+  async function authorizeAccount(pin,history){
+    requireIdle();
+    if(!me||!book||standalone)throw Error('No profile');
+    const current=me;
+    await verifyProfilePin(pin);requireIdle();
+    return async live=>{
+      if(current!==me||!live())throw Error('Login closed');
+      const key=random(32).toUpperCase(),device=FrameAccountLink.credential();
+      const file=await exportProfile(pin,key,history);
+      if(current!==me||!live())throw Error('Login closed');
+      requireIdle();
+      const old=book.accountDevice;
+      book.accountDevice=device;
+      try{await save();}catch(e){book.accountDevice=old;throw e;}
+      startAccount();surface?.pushChanged?.();
+      if(window.frameRoomAndroid&&!old&&canEdit())connectFriends();
+      return {file,key,device};
+    };
+  }
   function surfaceApi(){
     return {
       snapshot:state,state,setPresence,devices,screenPoster,
+      account:{
+        authorize:authorizeAccount,paired:()=>!!book?.accountDevice,online:()=>!!account?.online(),
+        changed:()=>account?.changed(),binding:()=>book?.accountDevice?.address,
+        inspect:(file,key,device,check)=>inspectProfile(file,key,check,device)
+      },
       security:{snapshot,lock,editPin,relay:on=>toggle('relayOnly',on===true),
         clear:()=>{history().length=0;if(me)save();safety.refresh();}},
       openMesh:integrated?null:connectMesh,mesh:meshLink,meshSaved,
       transportSettings:integrated?transportSettings:null,transportMode,testLink:()=>{net?.wake(!enabled);routes?.test();},
-      notifyChannel,clearChannelNotice,notifyDirect:(id,text,mid)=>phoneAlert(id,'message',text,mid),voice:()=>voice,
+      notifyChannel,clearChannelNotice,notifyDirect,voice:()=>voice,
       notifyLiveChannel:(id,key,name,text)=>phoneAlert(id,'channel',text,'',key,name),
       enablePhoneAlerts,
       phoneLock(mode){
@@ -1423,11 +1502,11 @@ window.setupCircle=function(opts){
       flash('Не удалось загрузить чаты','Открыта панель трансляций. Перезапустите FrameRoom.');
     }
   }
-  async function open(name,face,avatar){
+  async function open(name,face,avatar,installed=null){
     if(loading||me)return;
     loading=true;$('createUser').disabled=true;show('signupError',false);
     try{
-      const p=await profile(name,Number.isInteger(face)&&face>=0&&face<16?face:name?desk.profileFace():undefined,
+      const p=installed||await profile(name,Number.isInteger(face)&&face>=0&&face<16?face:name?desk.profileFace():undefined,
         validAvatar(avatar)?avatar:undefined);
       if(!p){await mountSurface();return;}
       me=p.identity;book=p.book;
@@ -1449,6 +1528,7 @@ window.setupCircle=function(opts){
       voice=setupVoice();
       await mountSurface();
       if(surface)devices?.listen();
+      startAccount();
       connectFriends();
       destinations(busy()?'link':book.rooms.find(r=>!r.voice)?.id||'link');
       navigate(screen);opts.render();
@@ -1587,7 +1667,7 @@ window.setupCircle=function(opts){
   });
   destinations();draw();
 
-  window.addEventListener('pagehide',()=>{devices?.close();surface?.destroy();surface=null;voice?.destroy();voice=null;net?.close();window.hideRoomPlayer?.();});
+  window.addEventListener('pagehide',()=>{account?.close();devices?.close();surface?.destroy();surface=null;voice?.destroy();voice=null;net?.close();window.hideRoomPlayer?.();});
   const initialProfile=open();
   return {
     updateSnapshot,interruptUpdate,restoreUpdate,cancelRestore,

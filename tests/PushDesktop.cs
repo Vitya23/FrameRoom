@@ -4,6 +4,7 @@ using System;
 using System.IO;
 using System.Net;
 using System.Net.Http;
+using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -20,21 +21,28 @@ internal static class PushDesktop {
         return Json.Serialize(new {op="send",kind,target,grant,id,until,body=new string('_',40)});
     }
     static void Check(bool value,string step){if(!value)throw new Exception(step);}
+    static string Digest(string value){
+        using(var hash=SHA256.Create()){
+            return BitConverter.ToString(hash.ComputeHash(Encoding.UTF8.GetBytes(value))).Replace("-","").ToLowerInvariant();
+        }
+    }
 
     sealed class Relay : HttpMessageHandler {
         internal int calls,delay,code=200;
         internal string state="pending";
+        internal string responseBody,expected;
         internal Exception error;
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage m,CancellationToken token){
             Interlocked.Increment(ref calls);
             Check(m.Method==HttpMethod.Post&&m.RequestUri.AbsoluteUri==PushConfig.Endpoint+"/v1","HTTP request target");
             Check(!m.Headers.Contains("Cookie")&&!m.Headers.Contains("Origin")&&!m.Headers.Contains("Sec-Fetch-Site")
                 &&m.Headers.ExpectContinue==false&&m.Content.Headers.ContentType.MediaType=="application/json","HTTP headers");
-            Check((await m.Content.ReadAsStringAsync()).Contains(id),"request id");
+            var body=await m.Content.ReadAsStringAsync();
+            Check(expected!=null?body==expected:body.Contains(id),"request format");
             if(error!=null)throw error;
             if(delay>0)await Task.Delay(delay,token);
             var response=new HttpResponseMessage((HttpStatusCode)code);
-            response.Content=new StringContent(Json.Serialize(new {ok=true,state,ignored="private"}),Encoding.UTF8,"application/json");
+            response.Content=new StringContent(responseBody??Json.Serialize(new {ok=true,state,ignored="private"}),Encoding.UTF8,"application/json");
             return response;
         }
     }
@@ -44,13 +52,14 @@ internal static class PushDesktop {
             Func<string,Task<string>> post=body=>PushBridge.Dispatch(client,body);
             Check(await post(Request("channel",Now+10000))=="invalid","channel rejected");
             Check(await post(Request("call",Now+60000))=="invalid","call above TTL");
+            Check(await post(Request("message",Now+73L*3600000))=="invalid","message above 72 hours");
             Check(await post(Request("call",Now-1))=="expired","expired call");
             Check(await post(Json.Serialize(new {op="cancel",id,target,grant,extra=true}))=="invalid","extra fields");
             Check(await post("{")== "invalid"&&f.calls==0,"invalid body");
             // Delay beyond both former cutoffs, 6 s in HttpClient and 7.5 s in the shim.
             f.delay=8100;
             var call=post(Request("call",Now+32000));
-            var message=post(Request("message",Now+86400000));
+            var message=post(Request("message",Now+72L*3600000));
             var expiring=post(Request("call",Now+500));
             Check(await Task.WhenAny(expiring,Task.Delay(3000))==expiring&&await expiring=="timeout","cap HTTP work at until");
             Check(await call=="pending"&&await message=="pending"&&f.calls==3,"cold start and single attempts");
@@ -73,9 +82,151 @@ internal static class PushDesktop {
             Check(await post(status)=="network","transport classification");
         }
     }
+    static async Task History(){
+        var f=new Relay();
+        using(var client=new HttpClient(f){MaxResponseContentBufferSize=400*1024}){
+            Func<string,Task<string>> post=request=>PushBridge.Dispatch(client,request);
+            const string pull="desktopPull",ack="desktopAck";
+            var ids=new[]{id,new string('4',32)};
+            var fetch=Json.Serialize(new {op=pull,target,grant});
+            var commit=Json.Serialize(new {op=ack,target,grant,ids});
+            foreach(var bad in new object[]{
+                new {op=pull,target,grant,owner=grant},
+                new {op=pull,target,grant,id},new {op=pull,target,grant="bad"},
+                new {op=pull,target=new string('A',64),grant},
+                new {op=ack,target,grant},new {op=ack,target,grant,ids=new string[0]},
+                new {op=ack,target,grant,ids=new[]{id,id}},new {op=ack,target,grant,ids=new[]{id,"1"}},
+                new {op=ack,target,grant,ids=id},new {op=ack,target,grant,ids,extra=true}
+            })Check(await post(Json.Serialize(bad))=="invalid","reject invalid history payload");
+            Check(f.calls==0,"no request for invalid history payload");
+            f.expected=fetch;
+            f.responseBody=Json.Serialize(new {ok=true,items=new object[0]});
+            Check(await post(fetch)==f.responseBody,"empty history");
+            string grantHash=Digest(grant),kind="message",body=new string('A',24576);
+            long until=Now+72L*3600000;
+            var page=new object[17];
+            var allIds=new string[17];
+            for(int i=0;i<page.Length;i++){
+                allIds[i]=i.ToString("x32");page[i]=new {id=allIds[i],grantHash,kind,body,until};
+            }
+            page[16]=new {id=allIds[16],grantHash,kind,body=new string('A',40),until};
+            f.responseBody=Json.Serialize(new {ok=true,items=page});
+            Check(await post(fetch)=="relay","page size");
+            Check(await post(Json.Serialize(new {op=ack,target,grant,ids=allIds}))=="invalid","ack size");
+            Array.Resize(ref page,16);Array.Resize(ref allIds,16);
+            f.responseBody=Json.Serialize(new {ok=true,items=page});
+            Check(await post(fetch)==f.responseBody,"full encrypted page");
+            foreach(var bad in new object[]{
+                new {id,grantHash,kind,body,until,owner=grant},new {id,grantHash,kind="call",body,until},
+                new {id,grantHash=grant,kind,body,until},new {id,grantHash,kind,body,until=Now-1},
+                new {id,grantHash,kind,body,until=Now+73L*3600000},new {id,grantHash,kind,body=body+"A",until},
+                new {id,grantHash,kind,body=new string('!',40),until},new {id,grantHash,kind,body="short",until},
+                new {id="bad",grantHash,kind,body,until}
+            }){
+                f.responseBody=Json.Serialize(new {ok=true,items=new[]{bad}});
+                Check(await post(fetch)=="relay","invalid history record");
+            }
+            f.responseBody=Json.Serialize(new {ok=true,items=new[]{page[0],page[0]}});
+            Check(await post(fetch)=="relay","duplicate");
+            f.responseBody=Json.Serialize(new {ok=true,state="ack"});
+            Check(await post(fetch)=="relay","wrong pull response");
+            f.expected=commit;
+            Check(await post(commit)=="ack","batch ack");
+            f.expected=Json.Serialize(new {op=ack,target,grant,ids=allIds});
+            Check(await post(f.expected)=="ack","full batch ack");
+            f.expected=commit;f.responseBody=Json.Serialize(new {ok=true,state="pending"});
+            Check(await post(commit)=="relay","ack must be final");
+            f.code=403;Check(await post(commit)=="http403","revoked history");
+        }
+    }
+    static async Task Media(){
+        var f=new Relay();
+        using(var client=new HttpClient(new Relay()){MaxResponseContentBufferSize=4096})
+        using(var files=new HttpClient(f){MaxResponseContentBufferSize=704*1024}){
+            Func<string,Task<string>> post=request=>PushBridge.Dispatch(client,request,null,files);
+            string secret=new string('f',64),body=new string('A',699088);
+            long until=Now+72L*3600000;
+            var readers=new[]{Digest(grant),Digest(target),Digest(secret)};
+            const string start="mediaStart",put="mediaPut",get="mediaGet",ack="mediaAck";
+            var begin=Json.Serialize(new {op=start,target,grant,id,secret,readers,size=8388608,until,kind="file"});
+            var upload=Json.Serialize(new {op=put,id,secret,index=15,body});
+            var download=Json.Serialize(new {op=get,id,secret,index=0});
+            var commit=Json.Serialize(new {op=ack,id,secret});
+            foreach(var bad in new object[]{
+                new {op=start,target,grant,id,secret,readers,size=8388609,until,kind="file"},
+                new {op=start,target,grant,id,secret,readers,size=0,until,kind="photo"},
+                new {op=start,target,grant,id,secret,readers,size=1.5,until,kind="photo"},
+                new {op=start,target,grant,id,secret,readers,size=1,until,kind="stream"},
+                new {op=start,target,grant,id,secret,readers,size=1,until=Now+73L*3600000,kind="voice"},
+                new {op=start,target,grant,id,secret,readers=new string[0],size=1,until,kind="photo"},
+                new {op=start,target,grant,id,secret,readers=new[]{readers[0],readers[0]},size=1,until,kind="photo"},
+                new {op=start,target,grant,id,secret,readers=new[]{readers[0],readers[1],readers[2],grant},size=1,until,kind="file"},
+                new {op=start,target,grant,id,secret,readers=new[]{"invalid"},size=1,until,kind="voice"},
+                new {op=start,target,grant,id,secret,readers,size=1,until,kind="file",extra=true},
+                new {op=put,id,secret,index=-1,body},new {op=put,id,secret,index=16,body},
+                new {op=put,id,secret,index=0,body=new string('A',38)},
+                new {op=put,id,secret,index=0,body=new string('A',41)},
+                new {op=put,id,secret,index=0,body=new string('A',38)+"B"},
+                new {op=put,id,secret,index=0,body=new string('A',41)+"C"},
+                new {op=put,id,secret,index=0,body=new string('A',39)+"="},
+                new {op=put,id,secret,index=0,body=body+"AAAA"},
+                new {op=get,id,secret,index=1.25},new {op=get,id,secret,index=16},
+                new {op=get,id,secret="private",index=0},new {op=get,id,secret,index=0,target},
+                new {op=ack,id="bad",secret},new {op=ack,id,secret,owner=secret},
+                new {op="send",target,grant,id,kind="message",body,until}
+            })Check(await post(Json.Serialize(bad))=="invalid","malformed media request");
+            Check(await post(Json.Serialize(new {op=start,target,grant,id,secret,readers,size=1,until=Now-5,kind="photo"}))=="expired","expired media");
+            Check(await post(upload+new string(' ',22000))=="invalid","wire size");
+            Check(await post(Request("message",until)+new string(' ',26624))=="invalid","original message cap");
+            Check(await PushBridge.Dispatch(client,download,null,files,false)=="busy","reserved slots for calls");
+            Check(f.calls==0,"invalid media rejected before transport");
+            f.expected=begin;
+            foreach(var state in new[]{"pending","ready","ack","limited"}){
+                f.responseBody=Json.Serialize(new {ok=true,state,level=4});
+                Check(await post(begin)==f.responseBody,"media start");
+            }
+            foreach(var kind in new[]{"photo","voice"}){
+                f.expected=Json.Serialize(new {op=start,target,grant,id,secret,readers=new[]{readers[0]},size=1,until,kind});
+                f.responseBody=Json.Serialize(new {ok=true,state="pending",level=0});
+                Check(await post(f.expected)==f.responseBody,"single byte media");
+            }
+            f.expected=begin;
+            foreach(var bad in new object[]{new {ok=true,state="pending"},new {ok=true,state="ready",level=5},
+                new {ok=true,state="bad",level=1},new {ok=true,state="limited",level=-1},
+                new {ok=true,state="pending",level=0,extra=true}}){
+                f.responseBody=Json.Serialize(bad);Check(await post(begin)=="relay","invalid media start reply");
+            }
+            f.expected=upload;
+            foreach(var result in new object[]{new {ok=true,state="pending"},new {ok=true,state="ready"},
+                new {ok=true,state="ack"},new {ok=true,state="limited",level=4}}){
+                f.responseBody=Json.Serialize(result);Check(await post(upload)==f.responseBody,"encrypted chunk");
+            }
+            f.responseBody=Json.Serialize(new {ok=true,state="ready",level=3});
+            Check(await post(upload)=="relay","unexpected upload level");
+            f.expected=download;
+            foreach(var result in new object[]{new {ok=true,body},new {ok=true,body=new string('A',39)},new {ok=true,state="limited",level=4}}){
+                f.responseBody=Json.Serialize(result);Check(await post(download)==f.responseBody,"media download");
+            }
+            foreach(var bad in new object[]{new {ok=true,body=new string('A',38)},new {ok=true,body=body+"AAAA"},
+                new {ok=true,body=new string('!',40)},new {ok=true,state="ack"},
+                new {ok=true,state="limited",level=2},new {ok=true,body,secret},new {ok=false,body}}){
+                f.responseBody=Json.Serialize(bad);Check(await post(download)=="relay","invalid download response");
+            }
+            f.expected=commit;
+            f.responseBody=Json.Serialize(new {ok=true,state="ack"});
+            Check(await post(commit)==f.responseBody,"attachment ack");
+            f.responseBody=Json.Serialize(new {ok=true,state="pending"});
+            Check(await post(commit)=="relay","invalid ack state");
+            f.code=403;Check(await post(commit)=="http403","revoked attachment");
+        }
+    }
     public static void Main(string[] args){
+        Media().GetAwaiter().GetResult();
         Test().GetAwaiter().GetResult();
+        History().GetAwaiter().GetResult();
         File.WriteAllText(args[0],PushBridge.Startup("http://127.0.0.1:57861/test/"));
         Console.WriteLine("PASS Windows push transport, delayed reply, expiry, one request per attempt, error codes and privacy");
+        Console.WriteLine("PASS desktop history, bounded page, grant binding, strict response and batched acknowledgements");
+        Console.WriteLine("PASS media operations, 8 MiB attachment cap, 72 hour expiry, chunk limits and strict replies");
     }
 }

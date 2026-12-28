@@ -4,7 +4,7 @@
 const assert=require('node:assert/strict');
 const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
 const {createHash}=require('node:crypto');
-const source=fs.readFileSync(path.join(__dirname,'../app/lumo/push.js'),'utf8');
+const source=['attachments','push'].map(s=>fs.readFileSync(path.join(__dirname,'../app/lumo/'+s+'.js'),'utf8')).join('\n');
 const profile='a'.repeat(32),uid='b'.repeat(32),target='c'.repeat(64);
 const endpoint='https://frameroom.invalid';
 const settle=()=>new Promise(resolve=>setImmediate(resolve));

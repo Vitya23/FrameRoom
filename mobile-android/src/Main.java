@@ -78,7 +78,7 @@ public final class Main extends Activity {
     private WebMessagePort port;
     private WebView web;
     private int page, scanning=-1, scanResult;
-    private String scanTicket;
+    private String scanTicket, scanPrefix;
     private boolean loaded,external;
 
     // This marker is inserted by the Mesh build into the signed asset before
@@ -314,7 +314,7 @@ public final class Main extends Activity {
         clearMic();
         pendingListen=null;
         pendingMeet=pendingResume=null;scannedMeetUntil=0;
-        loaded=false;++page;scanning=-1;scanResult=0;scanTicket=null;
+        loaded=false;++page;scanning=-1;scanResult=0;scanTicket=null;scanPrefix=null;
         if(port!=null){port.close();port=null;}
         download.stop(null);
         usb.clear();
@@ -340,17 +340,28 @@ public final class Main extends Activity {
             "{window.FrameConnectEvent("+message.toString()+");}",consumed==null?null:result->consumed.run());
     }
     private void handle(String raw){
-        if(raw==null||raw.length()>131072)return;
+        if(raw==null||raw.length()>704*1024)return;
         JSONObject message;
         try{message=new JSONObject(raw);}catch(JSONException invalid){return;}
         String op=message.optString("op","");
-        if(raw.length()>40000&&!"pushSync".equals(op))return;
+        if(raw.length()>40000){
+            JSONObject request=message.optJSONObject("request");
+            boolean chunk=full&&!linkedView&&"pushMedia".equals(op)&&request!=null&&"mediaPut".equals(request.opt("op"));
+            if(!chunk&&(!"pushSync".equals(op)||raw.length()>131072))return;
+        }
         if(full){
             if("switchAccount".equals(op)){
                 gesture(ok->{if(ok)switchAccount(message.optBoolean("linked"));});
                 return;
             }
             if(linkedView)return;
+            if("scanAccount".equals(op)){
+                gesture(ok->{
+                    if(ok&&!media.busy()&&!web.getKeepScreenOn())scan(false,message.optBoolean("computer")?"FR4-":"FR3-");
+                    else signal(event("accountScan","ticket",""));
+                });
+                return;
+            }
             if("appUpdate".equals(op)){
                 String command=message.optString("command","");
                 if("cancel".equals(command)){pauseUpdate();return;}
@@ -534,17 +545,23 @@ public final class Main extends Activity {
         });
     }
 
-    private void scan(boolean room){
+    private void scanCancelled(boolean room){
+        if(room)signal(event("scan","ticket",""));
+        else if(full)signal(event("accountScan","ticket",""));
+    }
+    private void scan(boolean room){scan(room,"FR1-");}
+    private void scan(boolean room,String prefix){
         if(!interactive()||scanning>=0||scanResult!=0||micPending||micSession||prompt>=0){
-            if(room)signal(event("scan","ticket",""));
+            scanCancelled(room);
             return;
         }
-        scanning=page;
+        scanning=page;scanPrefix=prefix;
         try{
-            startActivityForResult(new Intent(this,Scan.class).putExtra("room",room),room?ROOM_SCAN:SCAN);
+            startActivityForResult(new Intent(this,Scan.class).putExtra("room",room)
+                .putExtra("prefix",prefix),room?ROOM_SCAN:SCAN);
         }catch(RuntimeException unavailable){
             scanning=-1;
-            if(room)signal(event("scan","ticket",""));
+            scanCancelled(room);
         }
     }
     @Override protected void onActivityResult(int code,int result,Intent data){
@@ -556,7 +573,7 @@ public final class Main extends Activity {
         if(source!=page||!trusted())return;
         String value=result==RESULT_OK&&data!=null?data.getStringExtra("ticket"):null;
         scanResult=code;
-        scanTicket=(code==ROOM_SCAN?RoomTransport.invitation(value):Scan.valid(value))?value:"";
+        scanTicket=(code==ROOM_SCAN?RoomTransport.invitation(value):Scan.valid(value,scanPrefix))?value:"";
         resumeResults();
     }
 
@@ -577,7 +594,9 @@ public final class Main extends Activity {
         if(code==ROOM_SCAN){
             scannedMeetUntil=RoomTransport.meetInvitation(value)?SystemClock.elapsedRealtime()+3000:0;
             signal(event("scan","ticket",value));
-        }else if(Scan.valid(value)){
+        }else if(full&&!linkedView){
+            signal(event("accountScan","ticket",value));
+        }else if(Scan.valid(value,"FR1-")){
             // This alphabet cannot contain quotes or escape sequences.
             web.evaluateJavascript("if(location.href==='"+HOME+"' && typeof window.FrameRoomScan==='function')"+
                 "{window.FrameRoomScan('"+value+"');}",null);

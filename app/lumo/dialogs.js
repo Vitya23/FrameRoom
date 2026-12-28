@@ -11,7 +11,7 @@ function present(key,title,content,foot='',cls='',back=''){
  if(inp)inp.focus({preventScroll:true});else {dialog.tabIndex=-1;dialog.focus({preventScroll:true})}
 }
 function dismiss(){
- if(backupFlow?.pending&&backupFlow.install)return;
+ if(backupFlow?.pending&&backupFlow.install||dialog.querySelector('[data-do=installLogin]:disabled'))return;
  if(avatarCrop){finishAvatarCrop(false);return;}
  clearSoundEdit();
  clearDevices();clearBackup();
@@ -96,7 +96,8 @@ function editIdentity(){
  present('identity',existing?'Изменить профиль':'Создать профиль',
  `${avatarEditor(p)}
  <label class="inputwrap">Ваше имя<span class="field">${icon('UserRound',18)}<input id="nickname" maxlength="24" autofocus value="${existing?esc(p.name):''}" placeholder="Имя в FrameRoom"></span></label>
- <p class="hint">Профиль и история хранятся на этом устройстве. При прямом соединении собеседники могут видеть ваш IP-адрес.</p>`,
+ <p class="hint">Профиль и история хранятся на этом устройстве. При прямом соединении собеседники могут видеть ваш IP-адрес.</p>
+ ${!existing&&!meshOnly?`<button class="backup-check" ${act('accountHome')}>${icon('ArrowLeft',17)}У меня уже есть профиль</button>`:''}`,
  actions('saveIdentity',existing?'Сохранить':'Создать профиль',!existing),'form-sheet')
 }
 async function saveIdentity(){
@@ -298,6 +299,8 @@ const mobileUpdates=(()=>{
 })();
 function settings(){
  present('settings','Настройки',`<div class="options">
+ ${!meshOnly&&people[SELF].uid?`<button class="choice" ${act('devices')}>${icon('Smartphone',20)}<span class="friend-info"><b>Аккаунт и устройства</b><small>Войти на ${window.frameRoomAndroid?'ПК':'телефоне'} по QR-коду</small></span>${icon('ChevronRight',16)}</button>`:''}
+ ${!meshOnly&&!people[SELF].uid?`<button class="choice" ${act('linkedDesktop')}>${icon('QrCode',20)}<b class="grow">Войти по QR-коду</b>${icon('ChevronRight',16)}</button>`:''}
  ${window.frameRoomAndroid?`<p class="hint">Показ экрана Android · до 720p, 15 кадров/с. В разговор можно добавить микрофон и камеру.</p>`:`<label class="quality-choice">Качество показа <select id="defaultQuality">${qualities.slice(1).map((q,i)=>`<option value="${i+1}" ${i+1===S.defaultQuality?'selected':''}>${q}</option>`).join('')}</select></label>
  ${compactRadio('VolumeX','Начинать показ без звука','Звук источника можно изменить перед показом',S.hideSound,'hideSound')}`}
  ${people[SELF].uid?`<button class="choice" ${act('soundSettings')}>${icon('Headphones',20)}<b class="grow">Голос и устройства</b>${icon('ChevronRight',16)}</button>`:''}
@@ -305,13 +308,11 @@ function settings(){
  <button class="choice" ${act('access')}>${icon('ShieldCheck',20)}<b class="grow">Безопасность и доступ</b>${icon('ChevronRight',16)}</button>
  ${api.transportSettings&&people[SELF].uid?`<button class="choice" ${act('developer')}>${icon('MonitorPlay',20)}<b class="grow">Для разработчика</b>${icon('ChevronRight',16)}</button>`:''}
  ${meshAvailable()?`<button class="choice" ${act("meshTalk")}>${icon("MessageCircleMore",20)}<b class="grow">${meshPeer()?'Состояние связи Mesh':'Добавить друга по QR'}</b>${icon("ChevronRight",16)}</button>`:''}
- ${window.frameRoomAndroid?`<button class="choice" ${act('linkedDesktop')}>${icon('MonitorPlay',20)}<b class="grow">Войти в профиль с ПК</b>${icon('ChevronRight',16)}</button>`:''}
- ${api.devices&&people[SELF].uid?`<button class="choice" ${act('devices')}>${icon('Smartphone',20)}<b class="grow">Аккаунт и устройства</b>${icon('ChevronRight',16)}</button>`:''}
  <button class="choice" ${act(people[SELF].uid?'backup':'restoreBackup')}>${icon(people[SELF].uid?'ArrowDownToLine':'FolderOpen',20)}<b class="grow">${people[SELF].uid?'Резервная копия профиля':'Восстановить профиль'}</b>${icon('ChevronRight',16)}</button>
  ${window.frameRoomAndroid?'':`<button class="choice" ${act('distribution')}>${icon('MonitorPlay',20)}<b class="grow">Раздача при просмотре</b>${icon('ChevronRight',16)}</button>`}
  ${mobileUpdates?`<button class="choice" ${act('mobileUpdates')}>${icon('RefreshCw',20)}<b class="grow">Обновления</b>${icon('ChevronRight',16)}</button>`:''}
  ${window.frameRoomAndroid?'':['updatesButton','showPhone','desktopTray'].map((id,i)=>document.getElementById(id).hidden?'':preferenceButton(id,['Обновления','Экран телефона','Свернуть в трей'][i],['RefreshCw','Monitor','Minimize'][i])).join('')}
- ${people[SELF].uid?compactRadio('Bell','Системные уведомления',window.frameRoomAndroid?'Личные сообщения и звонки при активной связи':'Заявки, звонки и сообщения каналов в сети',api.state().alerts,'alerts'):''}
+ ${people[SELF].uid?compactRadio('Bell','Системные уведомления',window.frameRoomAndroid?'Личные сообщения и звонки при активной связи':'Заявки, звонки и сообщения в сети',api.state().alerts,'alerts'):''}
  ${window.frameRoomAndroid&&people[SELF].uid&&api.state().alerts?compactRadio('BellRing','Каналы при прямой связи','Только новые сообщения от автора с учётом настроек канала',api.state().phoneChannels,'phoneChannels'):''}
  ${window.frameRoomAndroid&&people[SELF].uid&&api.state().alerts&&!api.backup.pin()?compactRadio('MessageSquare','Имя и текст сообщения','Предпросмотр на разблокированном телефоне',api.state().phonePreview,'phonePreview'):''}
  ${backgroundDelivery.settingsRow()}

@@ -79,7 +79,8 @@ async function run(){
   else await b.click('#friendRequests .approve');
   async function ready(){
    for(const p of pages){
-    await p.waitForFunction(()=>window.link?.()?.phase==='online');
+    // The desktop's SVG symbol named "link" exists before the profile opens.
+    await p.waitForFunction(()=>typeof window.link==='function'&&window.link()?.phase==='online');
     assert(await p.evaluate(live=>link().webRTC&&link().automatic&&(!live||link().route.includes('TURN'))&&
      !link().ticket&&!link().code&&!link().apkSupported&&!invalid&&Object.keys(book().contacts).length===1&&
      !document.getElementById('frame-connect'),live));

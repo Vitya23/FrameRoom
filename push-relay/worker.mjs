@@ -1,7 +1,7 @@
 import {cleanup,Failure,handle} from './relay.mjs';
 import {google} from './google.mjs';
 
-const LIMIT=26*1024;
+const LIMIT=26*1024,PART_LIMIT=704*1024;
 const headers={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'};
 const reply=(body,status=200)=>Response.json(body,{status,headers});
 const stop=(status,error)=>{throw new Failure(status,error);};
@@ -16,18 +16,26 @@ async function body(request){
   if(!/^application\/json(?:\s*;\s*charset=utf-8)?$/i.test(request.headers.get('Content-Type')||'')||
      request.headers.has('Content-Encoding'))stop(415,'content_type');
   if(!request.body)stop(400,'invalid');
-  if(Number(request.headers.get('Content-Length'))>LIMIT)stop(413,'too_large');
+  const declared=Number(request.headers.get('Content-Length'));
+  if(declared>PART_LIMIT)stop(413,'too_large');
   const reader=request.body.getReader();
-  const bytes=new Uint8Array(LIMIT);
+  let bytes=new Uint8Array(declared>LIMIT?PART_LIMIT:LIMIT);
   let size=0;
   for(;;){
     const {done,value}=await reader.read();
     if(done)break;
-    if(size+value.length>LIMIT){await reader.cancel();stop(413,'too_large');}
+    if(size+value.length>PART_LIMIT){await reader.cancel();stop(413,'too_large');}
+    if(size+value.length>bytes.length){
+      const large=new Uint8Array(PART_LIMIT);
+      large.set(bytes);bytes=large;
+    }
     bytes.set(value,size);size+=value.length;
   }
-  try{return JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes.subarray(0,size)));}
-  catch{stop(400,'invalid');}
+  let message;
+  try{message=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes.subarray(0,size)));}
+  catch{if(size>LIMIT)stop(413,'too_large');stop(400,'invalid');}
+  if(message?.op!=='mediaPut'&&(size>LIMIT||declared>LIMIT))stop(413,'too_large');
+  return message;
 }
 
 async function limit(binding,key){
@@ -46,15 +54,16 @@ export async function route(request,env,adapter=google,ctx){
     await limit(env.IP_LIMIT,ip);
     const m=await body(request);
     if(m?.op==='bind')await limit(env.BIND_LIMIT,ip);
-    if(m?.op==='send'&&typeof m.target==='string'&&/^[0-9a-f]{64}$/.test(m.target)){
-      await limit(env.PUSH_LIMIT,m.target);
+    if(['send','mediaStart'].includes(m?.op)&&typeof m.target==='string'&&/^[0-9a-f]{64}$/.test(m.target)){
+      // An upload burst must not consume a recipient's call/push allowance.
+      await limit(env.PUSH_LIMIT,m.op==='mediaStart'?'media:'+m.target:m.target);
     }
     const {store,notify}=adapter(env);
     const response=handle(m,store,notify,env.TARGET_ALLOWLIST||'',env.BIND_UNTIL)
       .then(result=>reply({ok:true,...result}),failure);
-    // Keep the existing FCM dispatch and final Firestore write alive if the
-    // client times out. Never schedule a second invocation of handle().
-    if(m?.op==='send'||m?.op==='cancel')ctx?.waitUntil(response);
+    // Complete writes even when a client exits after submitting its batch.
+    // Never schedule a second invocation of handle() or another FCM dispatch.
+    if(['send','cancel','desktopPut','desktopAck','mediaStart','mediaPut','mediaAck'].includes(m?.op))ctx?.waitUntil(response);
     return response;
   }catch(e){return failure(e);}
 }

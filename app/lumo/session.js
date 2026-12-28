@@ -122,6 +122,7 @@ function destroy(){
  if(signal.aborted)return;
  if(window.FrameRoomBack===androidBack)delete window.FrameRoomBack;
  if(window.FrameLumoCanRestart===canRestartLumo)delete window.FrameLumoCanRestart;
+ if(window.FrameLumoPrepareExit===backgroundDelivery.history.prepareExit)delete window.FrameLumoPrepareExit;
  meshSession?.close();meshSession=null;
  clearAvatarCrop();clearSoundEdit();clearDevices();api.clearChannelNotice?.();destroySounds();backgroundDelivery.destroy();
  abortController.abort();layoutChanges.disconnect();
@@ -151,6 +152,7 @@ try{
  render({bottom:true});
  document.fonts.ready.then(()=>{const h=$('.history');if(h&&!signal.aborted)h.scrollTop=h.scrollHeight});
  window.FrameLumoCanRestart=canRestartLumo;
+ if(!window.frameRoomAndroid)window.FrameLumoPrepareExit=backgroundDelivery.history.prepareExit;
  if(window.frameRoomAndroid){
   window.FrameRoomBack=androidBack;
   listen(window,'frameroompermissions',refreshCallGuide);
@@ -159,7 +161,7 @@ try{
  }
  wakeMesh();
  if(window.frameRoomAndroid)refreshCallGuide();
- return {update,openAccess,phoneCallAction,canUseMic:meshMic,companion,showOffer,openChannelAlert,mutedChannelInvite,
+ return {update,openAccess,phoneCallAction,canUseMic:meshMic,companion,accountHistory:chatStore.accountHistory,showOffer,openChannelAlert,mutedChannelInvite,
   pushHello:uid=>backgroundDelivery.hello(uid,true),pushRoute:backgroundDelivery.received,pushChanged:backgroundDelivery.refresh,
   screenPosterSource,screenPosterChanged,
   openPhoneNotice(uid,channelKey){

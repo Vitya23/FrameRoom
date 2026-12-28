@@ -13,6 +13,9 @@ const bind={op:'bind',owner,token,grants:[grantHash]};
 const send=(kind='message')=>({op:'send',target,grant,id,kind,body,until:Date.now()+(kind==='call'?30000:60000)});
 const cancel={op:'cancel',target,grant,id},status={...cancel,op:'status'};
 const ack={op:'ack',owner,grantHash,id},check={...ack,op:'check'},pull={op:'pull',owner};
+const desktopPut=()=>({op:'desktopPut',owner,grantHash,id,body,until:Date.now()+60000});
+const desktopPull={op:'desktopPull',target,grant};
+const desktopAck={op:'desktopAck',target,grant,ids:[id]};
 const item=m=>({id:m.id,grantHash,kind:m.kind,body:m.body,until:m.until});
 const memory=()=>{
   let current=null,version=0;
@@ -55,6 +58,246 @@ test('bind, send, check, pull, ack, duplicate, unbind',async()=>{
   await call({op:'unbind',owner});await call({op:'unbind',owner});
   assert.equal(snapshot(),null);
   await assert.rejects(call(m),/denied/);
+});
+
+test('only the owner can enqueue desktop history; a PC can read and commit only its grant',async()=>{
+  const {call,store,snapshot,pushes}=memory(),m=desktopPut(),other='2'.repeat(64),otherHash=hash(other);
+  const expected={id,grantHash,kind:'message',body,until:m.until};
+  await assert.rejects(call(m),/denied/);
+  await call({...bind,grants:[grantHash,otherHash]});
+  await assert.rejects(call({...m,owner:target}),/denied/);
+  await assert.rejects(call({...m,grantHash:hash('3'.repeat(64))}),/denied/);
+  await assert.rejects(call({...desktopPull,grant:grantHash}),/denied/);
+  await assert.rejects(call({...desktopAck,grant:grantHash}),/denied/);
+  for(const msg of [m,desktopPull,desktopAck])await assert.rejects(call(msg,undefined,'0'.repeat(64)),/denied/);
+  assert.deepEqual(await call(m),{state:'pending'});
+  const version=(await store.read(target)).version;
+  assert.deepEqual(await call({...m,body:'k'.repeat(128),until:m.until+800}),{state:'pending'});
+  assert.deepEqual(await call(desktopPull),{items:[expected]});
+  assert.deepEqual(await call({...desktopPull,grant:other}),{items:[]});
+  assert.deepEqual(await call({...desktopAck,grant:other}),{state:'ack'});
+  assert.deepEqual(await call(pull),{items:[]});
+  assert.deepEqual(await call(check),{item:null});
+  await call(ack);await call({...ack,op:'discard'});
+  assert.deepEqual(await call(status),{state:'missing'});
+  assert.equal((await store.read(target)).version,version);
+  assert.deepEqual(await call(desktopPull),{items:[expected]});
+  assert(!JSON.stringify(snapshot()).includes(owner));
+  assert(!JSON.stringify(snapshot()).includes(grant));
+  assert.deepEqual(await call(desktopAck),{state:'ack'});
+  assert(!JSON.stringify(snapshot()).includes(body));
+  assert.deepEqual(await call(desktopAck),{state:'ack'});
+  assert.deepEqual(await call(m),{state:'ack'});
+  assert.equal((await store.read(target)).version,version+1);
+  assert.deepEqual(await call(desktopPull),{items:[]});
+  assert.equal(pushes.length,0);
+});
+
+test('identical IDs in two grants and both directions stay independent, including cancellation',async()=>{
+  const {call,pushes}=memory(),m=desktopPut(),other='2'.repeat(64),otherHash=hash(other);
+  await call({...bind,grants:[grantHash,otherHash]});
+  const ring=send('call');
+  await call(ring);await call(m);await call({...m,grantHash:otherHash});
+  assert.deepEqual(await call(check),{item:item(ring)});
+  await call(cancel);
+  assert.equal((await call(desktopPull)).items.length,1);
+  await call(desktopAck);
+  assert.equal((await call(desktopPull)).items.length,0);
+  assert.equal((await call({...desktopPull,grant:other})).items.length,1);
+  assert.deepEqual(await call(status),{state:'missing'});
+  const ordinary={...send(),grant:other};
+  await call(ordinary);await call({...ack,grantHash:otherHash});
+  assert.equal((await call({...desktopPull,grant:other})).items.length,1);
+  assert.deepEqual(pushes.map(x=>x.data.kind),['call','cancel','message']);
+});
+
+test('desktop page boundaries, strict request validation, bounded capacity and batched removal',async()=>{
+  const {call,store,snapshot,pushes}=memory();
+  await call(bind);
+  for(const ids of [[],null,id,[id,id],['invalid'],[id,2],Array.from({length:17},(_,n)=>n.toString(16).padStart(32,'0'))])
+    await assert.rejects(call({...desktopAck,ids}),/invalid/);
+  const m=desktopPut();
+  for(const request of [{...m,kind:'message'},{...m,grant},{...desktopPull,owner},{...desktopAck,grantHash},
+    {...m,body:'x'.repeat(24577)},{...m,body:'plaintext'},{...m,until:Date.now()+8*86400000}])
+    await assert.rejects(call(request),/invalid/);
+  await assert.rejects(call({...m,until:Date.now()}),/expired/);
+  const large={...m,body:'z'.repeat(24576)};
+  await call({...send(),body:large.body});
+  for(let i=0;i<36;i++)await call({...large,id:i.toString(16).padStart(32,'0')});
+  const first=(await call(desktopPull)).items;
+  assert.equal(first.length,16);
+  const before=snapshot();
+  await assert.rejects(call(large),/full/);
+  assert.deepEqual(snapshot(),before);
+  const version=(await store.read(target)).version;
+  await call({...desktopAck,ids:first.map(e=>e.id)});
+  assert.equal((await store.read(target)).version,version+1);
+  const second=(await call(desktopPull)).items;
+  assert.equal(second.length,16);
+  await call({...desktopAck,ids:second.map(e=>e.id)});
+  assert.equal((await call(desktopPull)).items.length,4);
+  assert.equal((await call(pull)).items.length,1);
+  assert.equal(pushes.length,1);
+});
+
+test('desktop grant removal and atomic CAS races, with no resurrection after an ACK',async()=>{
+  const {call,store,snapshot}=memory(),m=desktopPut();
+  await call(bind);await call(m);
+  const write=store.write;
+  store.write=async(key,version,value)=>{
+    store.write=write;
+    await call({...m,id:'3'.repeat(32)});
+    return write(key,version,value);
+  };
+  await call(desktopAck);
+  assert.equal((await call(desktopPull)).items.length,1);
+  assert.equal((await call(m)).state,'ack');
+  store.write=async(key,version,value)=>{
+    store.write=write;
+    await call({...bind,grants:[]});
+    return write(key,version,value);
+  };
+  await assert.rejects(call({...m,id:'5'.repeat(32)}),/denied/);
+  assert(!JSON.stringify(snapshot()).includes(body));
+  await assert.rejects(call(desktopPull),/denied/);
+  await call(bind);
+  assert.deepEqual(await call(desktopPull),{items:[]});
+  assert.equal((await call(m)).state,'pending');
+  await call({op:'unbind',owner});
+  assert.equal(snapshot(),null);
+});
+
+test('failed desktop commits retain ciphertext and retries recheck the grant',async()=>{
+  const {call,store,snapshot}=memory(),m=desktopPut();
+  await call(bind);await call(m);
+  const write=store.write;
+  store.write=async()=>false;
+  await assert.rejects(call(desktopAck),/retry/);
+  assert.equal((await call(desktopPull)).items[0].body,m.body);
+  store.write=async(key,version,value)=>{
+    store.write=write;
+    await call({...bind,grants:[]});
+    return write(key,version,value);
+  };
+  await assert.rejects(call(desktopAck),/denied/);
+  assert.equal(snapshot().desktop,undefined);
+});
+
+test('shared pending and deduplication limits do not evict data in the other direction',async()=>{
+  const {call,store,snapshot}=memory();
+  await call(bind);
+  const m=desktopPut();
+  const numbered=i=>i.toString(16).padStart(32,'0');
+  // Seed a valid inbox near its limit to avoid hundreds of sequential writes.
+  const {value,version}=await store.read(target);
+  value.events=Array.from({length:255},(_,i)=>({
+    kind:'message',id:numbered(i),grantHash,body,until:m.until,expires:m.until,sent:true
+  }));
+  assert(await store.write(target,version,value));
+  await call(m);
+  await assert.rejects(call({...m,id:numbered(301)}),/full/);
+  await assert.rejects(call(send()),/full/);
+  await call(desktopAck);
+  await call(send());
+  assert.equal(snapshot().events.length,256);
+
+  const doc=await store.read(target);
+  doc.value.events=[];
+  doc.value.ack[grantHash]=Object.fromEntries(Array.from({length:4095},(_,i)=>[numbered(i),m.until]));
+  assert(await store.write(target,doc.version,doc.value));
+  await assert.rejects(call({...m,id:numbered(4100)}),/full/);
+  await assert.rejects(call(send()),/full/);
+  assert.equal((await call(m)).state,'ack');
+});
+
+test('personal copies in both directions expire at 72 hours, never later on retry or clock skew',async t=>{
+  const start=1893456000000,life=72*3600000;
+  t.mock.timers.enable({apis:['Date'],now:start});
+  const {call,store,pushes,snapshot}=memory();
+  await call(bind);
+  const mobile={...send(),until:start+life+5000},pc={...desktopPut(),until:start+life+5000};
+  await assert.rejects(call({...pc,until:start+life+5001}),/invalid/);
+  await call(mobile);await call(pc);
+  assert.equal(pushes.length,1);
+  assert.equal(pushes[0].expires,start+life);
+  assert.equal(nextExpiry(snapshot()),start+life);
+  t.mock.timers.tick(life-1);
+  assert.equal((await call(pull)).items.length,1);
+  assert.equal((await call(desktopPull)).items.length,1);
+  await call(mobile);await call(pc);
+  assert.equal(nextExpiry(snapshot()),start+life);
+  t.mock.timers.tick(1);
+  for(const request of [pull,desktopPull])assert.deepEqual(await call(request),{items:[]});
+  assert.equal((await call(check)).item,null);
+  await cleanup(store);
+  assert(!JSON.stringify(snapshot()).includes(body));
+  assert.equal(snapshot().token,token);
+});
+
+test('released clients keep authenticated until but cannot extend delivery or resurrect expired bodies',async t=>{
+  const day=86400000,start=1893456000000;
+  t.mock.timers.enable({apis:['Date'],now:start});
+  const {call,store,pushes,snapshot}=memory();
+  await call(bind);
+  const legacy={...send(),until:start+7*day};
+  const saved={...legacy,id:'8'.repeat(32)};
+  await call(legacy);await call(saved);
+  assert.equal(pushes[0].data.until,String(legacy.until));
+  assert.equal(pushes[0].expires,start+3*day);
+  assert.equal((await call(check)).item.until,legacy.until);
+  await call({...ack,id:saved.id});
+  t.mock.timers.tick(3*day);
+  await cleanup(store);
+  assert.deepEqual(await call(pull),{items:[]});
+  assert.equal((await call(check)).item,null);
+  assert.equal((await call(legacy)).state,'missing');
+  assert.equal((await call(saved)).state,'ack');
+  await call(ack);
+  assert.equal((await call(status)).state,'missing');
+  assert(!JSON.stringify(snapshot()).includes(body));
+  assert.equal(pushes.length,2);
+  t.mock.timers.tick(4*day);
+  await cleanup(store);
+  assert.equal(nextExpiry(snapshot()),Number.MAX_SAFE_INTEGER);
+});
+
+test('the first read caps outstanding legacy storage once and updates the cleanup index',async t=>{
+  const day=86400000,start=1893456000000;
+  t.mock.timers.enable({apis:['Date'],now:start});
+  const {call,store,snapshot}=memory();
+  await call(bind);
+  const {value,version}=await store.read(target);
+  const until=start+6*day;
+  value.events.push({kind:'message',id,grantHash,body,until,expires:until,sent:true});
+  assert(await store.write(target,version,value));
+  assert.equal((await call(pull)).items[0].until,until);
+  assert.equal(nextExpiry(snapshot()),start+3*day);
+  t.mock.timers.tick(day);
+  await call(pull);
+  assert.equal(nextExpiry(snapshot()),start+3*day);
+  t.mock.timers.tick(2*day);
+  assert.deepEqual(await call(pull),{items:[]});
+  assert(!JSON.stringify(snapshot()).includes(body));
+});
+
+test('desktop rows and ACKs share cleanup scheduling even without a working Android token',async t=>{
+  t.mock.timers.enable({apis:['Date'],now:1893456000000});
+  const {call,store,snapshot}=memory(),start=Date.now(),life=72*3600000;
+  await call(bind);
+  await assert.rejects(call({...send('call'),id:'3'.repeat(32)},async()=>'unregistered'),/retry/);
+  const m={...desktopPut(),until:start+life+5000};
+  await call(m);
+  await call({...m,id:'c'.repeat(32),until:start+40000});
+  await call({...desktopAck,ids:['c'.repeat(32)]});
+  t.mock.timers.tick(32000);await cleanup(store);
+  assert.equal(nextExpiry(snapshot()),start+40000);
+  assert.equal((await call(desktopPull)).items[0].until,m.until);
+  t.mock.timers.tick(8000);await cleanup(store);
+  assert.equal(nextExpiry(snapshot()),start+life);
+  t.mock.timers.tick(life-40000);
+  assert.deepEqual(await call(desktopPull),{items:[]});
+  await cleanup(store);
+  assert.equal(snapshot(),null);
 });
 
 test('only two friend operations, no plaintext, extra fields, sender forged by another grant or public owner digest',async()=>{
@@ -194,6 +437,28 @@ const request=(value,options={})=>new Request('https://relay.example/v1',{
   body:JSON.stringify(value)
 });
 
+test('desktop writes finish after client exit without push, extra writes or bypassing enrollment',async()=>{
+  const box=memory(),env={...envFor(),BIND_UNTIL:'0'},held=[];
+  const post=m=>route(request(m),env,()=>box,{waitUntil:p=>held.push(p)});
+  const m=desktopPut();
+  assert.equal((await post(bind)).status,403);
+  assert.equal((await post(m)).status,403);
+  assert.equal(box.snapshot(),null);
+  held.length=0;
+  await box.call(bind);
+  const before=(await box.store.read(target)).version;
+  const response=await post(m);
+  assert.equal(await held.shift(),response);
+  assert.deepEqual(await response.json(),{ok:true,state:'pending'});
+  assert.equal((await (await post(desktopPull)).json()).items.length,1);
+  assert.equal(held.length,0);
+  const committed=await post(desktopAck);
+  assert.equal(await held.shift(),committed);
+  assert.deepEqual(await committed.json(),{ok:true,state:'ack'});
+  assert.equal((await box.store.read(target)).version,before+2);
+  assert.equal(box.pushes.length,0);
+});
+
 test('HTTP contract, unsupported clients, request size, rate and upstream failure handling',async()=>{
   const env=envFor(),adapter=memory();
   const post=(m,h,opts=env)=>route(request(m,{headers:h}),opts,()=>adapter);
@@ -266,8 +531,8 @@ test('OAuth, Firestore CAS conflict, HIGH data-only FCM with TTL and bounded sch
     }
     if(url===firestore+root+':runQuery'){
       const q=packet.structuredQuery;
-      assert.equal(q.limit,3);
-      assert.equal(q.from[0].collectionId,'frAndroidV1');
+      assert.equal(q.limit,query?8:3);
+      assert.equal(q.from[0].collectionId,query?'frMediaV1':'frAndroidV1');
       assert.equal(q.where.fieldFilter.op,'LESS_THAN_OR_EQUAL');
       assert.equal(q.where.fieldFilter.field.fieldPath,'gcAt');
       query++;return Response.json([{readTime:'2025-01-01T00:01:00Z'}]);
@@ -286,6 +551,14 @@ test('OAuth, Firestore CAS conflict, HIGH data-only FCM with TTL and bounded sch
   };
   assert.deepEqual(await post(bind),{ok:true});
   assert.equal(conflict,false);
+  const batch=desktopPut();
+  assert.deepEqual(await post(batch),{ok:true,state:'pending'});
+  assert.equal(current.fields.gcAt.integerValue,String(batch.until));
+  assert.equal((await post(desktopPull)).items[0].id,id);
+  await post(desktopAck);
+  assert.equal(current.fields.gcAt.integerValue,String(batch.until));
+  assert(!current.fields.mailbox.stringValue.includes(batch.body));
+  assert.equal(fcm.length,0);
   const m=send('call');
   assert.deepEqual(await post(m),{ok:true,state:'pending'});
   assert.equal(failFinal,false);
@@ -305,7 +578,7 @@ test('OAuth, Firestore CAS conflict, HIGH data-only FCM with TTL and bounded sch
   assert.deepEqual(await post({op:'unbind',owner}),{ok:true});
   assert.equal(current,null);
   await cleanup(adapter(env).store);
-  assert.equal(query,1);assert.equal(oauth,1);
+  assert.equal(query,2);assert.equal(oauth,1);
 });
 test('explicit FCM UNREGISTERED removes a dead token, but not a rotated token',async()=>{
   const {call,snapshot}=memory(),m=send();

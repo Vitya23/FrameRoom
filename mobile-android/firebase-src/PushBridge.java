@@ -10,10 +10,13 @@ import com.google.android.gms.tasks.Tasks;
 import com.google.firebase.messaging.FirebaseMessaging;
 import java.lang.ref.WeakReference;
 import java.util.Map;
+import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.FutureTask;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import java.util.function.BiConsumer;
@@ -30,6 +33,9 @@ public final class PushBridge extends PushPort {
     final PushVault vault;
     final Handler ui=new Handler(Looper.getMainLooper());
     final ExecutorService transfers=Executors.newFixedThreadPool(3);
+    // Large chunks must neither block call/message RPCs nor queue without a bound.
+    private final ExecutorService attachments=new ThreadPoolExecutor(2,2,30,TimeUnit.SECONDS,new ArrayBlockingQueue<>(4));
+    private volatile int mediaGeneration;
     private final ExecutorService registration=Executors.newSingleThreadExecutor();
     // An incoming check must not queue behind attachment transfers / outgoing RPC.
     private final ExecutorService verification=Executors.newFixedThreadPool(2);
@@ -93,9 +99,10 @@ public final class PushBridge extends PushPort {
         }
     }
     @Override void detach(Main current){
-        if(host.get()==current)host.clear();
+        if(host.get()==current){host.clear();++mediaGeneration;}
     }
     @Override void pauseProfile(){
+        ++mediaGeneration;
         finishOpen("blocked","linked");notices.close();
         if(!enabling.isEmpty())disable();
     }
@@ -335,11 +342,16 @@ public final class PushBridge extends PushPort {
         JSONArray values=request.getJSONArray("peers");
         if(values.length()>256)throw new IllegalArgumentException();
         JSONObject peers=new JSONObject();
+        boolean hasHistory=false;
         for(int i=0;i<values.length();i++){
             JSONObject in=values.getJSONObject(i);
             String hash=in.getString("grantHash"),key=in.getString("key");
             if(!PushCodec.identity(hash)||!PushCodec.identity(key)||peers.has(hash))throw new IllegalArgumentException();
-            peers.put(hash,obj("key",key,"name",PrivateAlerts.clean(in.optString("name",""),48)));
+            if(in.optBoolean("history",false)){
+                if(hasHistory)throw new IllegalArgumentException();
+                hasHistory=true;
+                peers.put(hash,obj("key",key,"name","","history",true));
+            }else peers.put(hash,obj("key",key,"name",PrivateAlerts.clean(in.optString("name",""),48)));
         }
         String mode=request.optString("mode","hidden");
         if(!mode.matches("sender|text|hidden"))throw new IllegalArgumentException();
@@ -352,6 +364,36 @@ public final class PushBridge extends PushPort {
         if(!vault.write("subscription",next)){disable();done.accept("storage");return;}
         config=next;notices.review(next);
         bind(next,done);
+    }
+    private void media(JSONObject m,String rid,String profile,Consumer<JSONObject> reply){
+        Consumer<String> fail=code->reply.accept(event("pushResult","rid",rid,"ok",false,
+            "error",code,"retryable",PushRelay.retryable(code)||"busy".equals(code)));
+        JSONObject request=m.optJSONObject("request");
+        if(request==null||m.length()!=4){fail.accept("invalid");return;}
+        String op=request.optString("op");
+        // An unsubscribed sender can also release an unused reader after a
+        // direct transfer. Only an enrolled receiver may download chunks.
+        boolean outbound="mediaStart".equals(op)||"mediaPut".equals(op)||"mediaAck".equals(op);
+        JSONObject c=config;
+        String owner=c!=null?c.optString("profile"):enabling;
+        if(!(m.opt("profile") instanceof String)||!PushCodec.id(profile)||(!outbound&&c==null)||
+            ((c!=null||!owner.isEmpty())&&!profile.equals(owner))){
+            fail.accept("profile");return;
+        }
+        final int generation=mediaGeneration,issued=attempt;
+        final long deadline=SystemClock.elapsedRealtime()+40000;
+        try{
+            attachments.execute(()->{
+                if(generation!=mediaGeneration||issued!=attempt||linked(app)){fail.accept("disabled");return;}
+                if(SystemClock.elapsedRealtime()>=deadline){fail.accept("timeout");return;}
+                try{
+                    JSONObject value=relay.media(request);
+                    if(generation!=mediaGeneration||issued!=attempt||linked(app)){fail.accept("disabled");return;}
+                    reply.accept(value.put("type","pushResult").put("rid",rid).put("ok",true));
+                }catch(IllegalArgumentException invalid){fail.accept("invalid");}
+                catch(Exception failed){fail.accept(PushRelay.error(failed));}
+            });
+        }catch(RejectedExecutionException busy){fail.accept("busy");}
     }
     @Override void request(Main source,JSONObject m,Consumer<JSONObject> reply){
         final String rid=m.optString("rid"),op=m.optString("op"),profile=m.optString("profile","");
@@ -368,6 +410,7 @@ public final class PushBridge extends PushPort {
         };
         if(source!=host.get()||linked(app)){result.accept("disabled");return;}
         try{
+            if("pushMedia".equals(op)){media(m,rid,profile,reply);return;}
             if("pushClaim".equals(op)){
                 done.accept(claim(source,profile,m.optString("grantHash"),m.optString("id")));return;
             }
@@ -405,6 +448,28 @@ public final class PushBridge extends PushPort {
             switch(op){
                 case "pushDisable":disable();done.accept(true);break;
                 case "pushSync":sync(c,m,result);break;
+                case "pushDesktopPut":{
+                    // Only the local account's paired computer, never a friend,
+                    // may receive a copy. The owner secret stays in native code.
+                    String hash=m.getString("grantHash"),id=m.getString("id"),body=m.getString("body");
+                    long until=m.getLong("until");
+                    if(!PushCodec.validForSend("message",id,hash,until,System.currentTimeMillis())||
+                        !c.getJSONObject("peers").getJSONObject(hash).optBoolean("history",false)||
+                        body.length()>24576||body.length()%4==1||!body.matches("[a-zA-Z0-9_-]{39,}"))
+                        throw new IllegalArgumentException();
+                    JSONObject request=obj("op","desktopPut","owner",c.getString("owner"),
+                        "grantHash",hash,"id",id,"body",body,"until",until);
+                    transfers.execute(()->{
+                        if(config!=c||linked(app)){result.accept("disabled");return;}
+                        try{
+                            String state=relay.post(request).optString("state","");
+                            if(config==c&&("pending".equals(state)||"ack".equals(state)))
+                                reply.accept(event("pushResult","rid",rid,"ok",true,"state",state));
+                            else done.accept(false);
+                        }catch(Exception failed){result.accept(PushRelay.error(failed));}
+                    });
+                    break;
+                }
                 case "pushPull":
                     transfers.execute(()->{
                         try{
@@ -449,6 +514,9 @@ public final class PushBridge extends PushPort {
             boolean cancel="cancel".equals(kind);
             long until=cancel?0:Long.parseLong(data.get("until"));
             if(!cancel&&!PushCodec.valid(kind,id,hash,until,System.currentTimeMillis())){wake="invalid";return;}
+            // A separate grant from our own PC can only deliver history.
+            final boolean history=c.getJSONObject("peers").getJSONObject(hash).optBoolean("history",false);
+            if(history&&!"message".equals(kind))return;
             final JSONObject decoded;
             if(cancel)decoded=null;
             else{
@@ -472,6 +540,7 @@ public final class PushBridge extends PushPort {
                 Main current=host.get();
                 boolean message="message".equals(kind);
                 if(message&&current!=null)current.pushEvent(event("pushReady"));
+                if(history&&!id.equals(decoded.optString("alert",""))){wake="history";return null;}
                 if(message&&current!=null&&current.interactive()&&!locked()){wake="foreground";return null;}
                 notices.show(c,kind,id,hash,until,decoded);
                 wake="handled";return null;

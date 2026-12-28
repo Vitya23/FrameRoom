@@ -1,20 +1,23 @@
 // One mailbox belongs to one installation. It contains only opaque message
-// bodies and capabilities' digests. Presence, channels and media stay local.
+// bodies and capabilities' digests. Encrypted parts never enter a mailbox.
+import {allowed,denied,digest,Failure,invalid,retry} from './protocol.mjs';
+import {media,cleanMedia,mediaFields,validPart} from './media.mjs';
+export {Failure};
 const HEX=/^[0-9a-f]{64}$/, ID=/^[0-9a-f]{32}$/;
-const DAY=86400000, LIFE={message:7*DAY,call:32000}, DRIFT=5000;
-const MAX_ACTIVE=256, MAX_BODY=24576, MAX_MAILBOX=900*1024, MAX_ACK=4096;
+const DAY=86400000, LIFE={message:3*DAY,call:32000}, DRIFT=5000;
+// Existing released clients authenticate a longer "until" as part of the
+// ciphertext. Never rewrite it or use it to extend the storage or FCM TTL.
+const LEGACY_SEND_LIMIT=7*DAY;
+const MAX_ACTIVE=256, MAX_BODY=24576, MAX_MAILBOX=900*1024, MAX_ACK=4096, DESKTOP_PAGE=16;
 const fields={
+  ...mediaFields,
   bind:'owner token grants', unbind:'owner',
   check:'owner grantHash id', pull:'owner', ack:'owner grantHash id', discard:'owner grantHash id',
+  desktopPut:'owner grantHash id body until', desktopPull:'target grant', desktopAck:'target grant ids',
   send:'target grant kind id body until', cancel:'target grant id', status:'target grant id'
 };
 
-export class Failure extends Error {
-  constructor(status,reason){super(reason);this.status=status;}
-}
-const invalid=()=>{throw new Failure(400,'invalid');};
 const full=()=>{throw new Failure(409,'full');};
-const retry=()=>{throw new Failure(503,'retry');};
 function validate(m){
   if(!m||typeof m!=='object'||Array.isArray(m)||typeof m.op!=='string'||!Object.hasOwn(fields,m.op))invalid();
   const required=fields[m.op].split(' ');
@@ -23,57 +26,85 @@ function validate(m){
     if(!Object.hasOwn(m,key))invalid();
     const v=m[key];
     switch(key){
-      case 'owner':case 'grant':case 'grantHash':case 'target':
+      case 'owner':case 'grant':case 'grantHash':case 'target':case 'secret':
         if(typeof v!=='string'||!HEX.test(v))invalid();break;
+      case 'readers':
+        if(!Array.isArray(v)||v.length<1||v.length>3||new Set(v).size!==v.length||
+           v.some(h=>typeof h!=='string'||!HEX.test(h)))invalid();break;
+      case 'size':if(!Number.isInteger(v)||v<1||v>8388608)invalid();break;
+      case 'index':if(!Number.isInteger(v)||v<0||v>=16)invalid();break;
       case 'id':if(typeof v!=='string'||!ID.test(v))invalid();break;
+      case 'ids':
+        if(!Array.isArray(v)||!v.length||v.length>DESKTOP_PAGE||new Set(v).size!==v.length||
+           v.some(id=>typeof id!=='string'||!ID.test(id)))invalid();break;
       case 'token':
         if(typeof v!=='string'||!/^[A-Za-z0-9_:.\-]{16,4096}$/.test(v))invalid();break;
       case 'grants':
         if(!Array.isArray(v)||v.length>256||new Set(v).size!==v.length||
            v.some(h=>typeof h!=='string'||!HEX.test(h)))invalid();break;
       case 'body':
+        if(m.op==='mediaPut'){if(!validPart(v))invalid();break;}
         // Unpadded base64url, including an AES-GCM nonce and authentication tag.
         if(typeof v!=='string'||v.length<39||v.length>MAX_BODY||v.length%4===1||!/^[A-Za-z0-9_-]+$/.test(v))invalid();
         break;
       case 'until':if(!Number.isSafeInteger(v))invalid();break;
-      case 'kind':if(v!=='message'&&v!=='call')invalid();break;
+      case 'kind':
+        if(m.op==='mediaStart'?!['photo','voice','file'].includes(v):v!=='message'&&v!=='call')invalid();
+        break;
     }
   }
-}
-async function digest(value){
-  const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(value));
-  return Array.from(new Uint8Array(bytes),b=>b.toString(16).padStart(2,'0')).join('');
 }
 
-// Remove both undelivered and acknowledged records when a grant disappears.
-// Keep tombstones for a cancelled call so a late POST cannot resurrect it.
+// Same document, independent namespaces. Old mailboxes have only the Android
+// queue. Both directions share storage limits, grant revocation and expiry.
+const queues=box=>box.desktop?[box,box.desktop]:[box];
+const pendingCount=box=>box.events.length+(box.desktop?.events.length||0);
 function prune(box,now){
   const valid=new Set(box.grants);
-  const old=box.events.length;
-  box.events=box.events.filter(e=>e.expires>now&&valid.has(e.grantHash));
-  let changed=box.events.length!==old;
-  for(const [grant,delivered] of Object.entries(box.ack)){
-    for(const [id,until] of Object.entries(delivered)){
-      if(until>now&&valid.has(grant))continue;
-      delete delivered[id];changed=true;
+  let changed=false;
+  for(const queue of queues(box)){
+    const old=queue.events.length;
+    for(const e of queue.events){
+      if(e.kind!=='message')continue;
+      // Cap outstanding entries left by a previous worker on first access.
+      if(e.expires>now+LIFE.message){e.expires=now+LIFE.message;changed=true;}
+      if(queue===box&&e.expires<=now&&e.until>now&&e.until>e.expires+DRIFT){
+        // Reject an old sender's retry without retaining a body or reporting delivery.
+        e.kind='expired';e.expires=e.until;
+        delete e.body;delete e.lease;delete e.attempt;delete e.sent;changed=true;
+      }
     }
-    if(!Object.keys(delivered).length)delete box.ack[grant];
+    queue.events=queue.events.filter(e=>e.expires>now&&valid.has(e.grantHash));
+    if(queue.events.length!==old)changed=true;
+    for(const [grant,delivered] of Object.entries(queue.ack)){
+      for(const [id,until] of Object.entries(delivered)){
+        if(until>now&&valid.has(grant))continue;
+        delete delivered[id];changed=true;
+      }
+      if(!Object.keys(delivered).length)delete queue.ack[grant];
+    }
   }
+  if(box.desktop&&!box.desktop.events.length&&!Object.keys(box.desktop.ack).length)delete box.desktop;
   return changed;
 }
 function ackCount(box){
   let total=0;
-  for(const group of Object.values(box.ack))total+=Object.keys(group).length;
+  for(const queue of queues(box))for(const group of Object.values(queue.ack))total+=Object.keys(group).length;
   return total;
 }
+function requireSpace(box){
+  const count=pendingCount(box);
+  if(count>=MAX_ACTIVE||ackCount(box)+count>=MAX_ACK)full();
+}
+const remaining=box=>box.token||pendingCount(box)||ackCount(box)?box:null;
 // CAS runs over a single Firestore document. Every retry rechecks authorization
 // and deadlines. No irreversible work (in particular no FCM call) inside it.
 async function mutate(store,target,edit,attempts=5){
   for(let i=0;i<attempts;i++){
     const {value,version}=await store.read(target);
     const now=Date.now();
-    if(value)prune(value,now);
-    const {save,result}=edit(value,now);
+    const cleaned=value&&prune(value,now);
+    const {save=cleaned?remaining(value):undefined,result}=edit(value,now);
     if(save===undefined)return result;
     if(save&&JSON.stringify(save).length>MAX_MAILBOX)full();
     if(await store.write(target,version,save))return result;
@@ -87,7 +118,34 @@ function publicItem(e){
 const state=(value)=>({result:{state:value}});
 function sendAllowed(m,now){
   if(m.until<=now)throw new Failure(409,'expired');
-  if(m.until>now+LIFE[m.kind]+DRIFT)invalid();
+  const limit=m.op==='desktopPut'?LIFE.message:m.kind==='message'?LEGACY_SEND_LIMIT:LIFE.call;
+  if(m.until>now+limit+DRIFT)invalid();
+}
+// Only the Android owner can write. The paired computer presents its own
+// grant, never the owner's credential. No desktop operation dispatches FCM.
+function desktop(box,now,m,grantHash){
+  if(!box?.grants.includes(grantHash))throw new Failure(403,'denied');
+  const queue=box.desktop??{events:[],ack:{}};
+  if(m.op==='desktopPull'){
+    const items=queue.events.filter(e=>e.grantHash===grantHash).slice(0,DESKTOP_PAGE).map(publicItem);
+    return {result:{items}};
+  }
+  if(m.op==='desktopAck'){
+    const ids=new Set(m.ids),old=queue.events.length;
+    queue.events=queue.events.filter(e=>{
+      if(e.grantHash!==grantHash||!ids.has(e.id))return true;
+      (queue.ack[grantHash]??={})[e.id]=e.expires;
+      return false;
+    });
+    return {save:old===queue.events.length?undefined:box,result:{state:'ack'}};
+  }
+  sendAllowed(m,now);
+  if(queue.ack[grantHash]?.[m.id])return state('ack');
+  if(queue.events.some(e=>e.grantHash===grantHash&&e.id===m.id))return state('pending');
+  requireSpace(box);
+  box.desktop=queue;
+  queue.events.push({kind:'message',id:m.id,grantHash,until:m.until,body:m.body,expires:Math.min(m.until,now+LIFE.message)});
+  return {save:box,result:{state:'pending'}};
 }
 function process(box,now,m,grantHash,bindUntil){
   if(m.op==='unbind')return {save:box?null:undefined,result:{}};
@@ -105,8 +163,14 @@ function process(box,now,m,grantHash,bindUntil){
     return {save:box,result:{}};
   }
   if(m.op==='pull')return {result:{items:(box?.events||[]).filter(e=>e.kind==='message').slice(0,32).map(publicItem)}};
+  if(m.op==='desktopPut'||m.op==='desktopPull'||m.op==='desktopAck')return desktop(box,now,m,grantHash);
   const allowed=box?.grants.includes(grantHash);
   const e=allowed&&box.events.find(e=>e.grantHash===grantHash&&e.id===m.id);
+  if(e?.kind==='expired'){
+    if(m.op==='check')return {result:{item:null}};
+    if(m.op==='ack'||m.op==='discard')return {result:{}};
+    return state('missing');
+  }
   if(m.op==='check')return {result:{item:e&&e.kind!=='cancel'?publicItem(e):null}};
   if(m.op==='discard'){
     // Owner-only rejection of a corrupt record. Never signal successful
@@ -118,7 +182,7 @@ function process(box,now,m,grantHash,bindUntil){
   if(m.op==='ack'){
     if(!e||e.kind==='cancel')return {result:{}};
     box.events.splice(box.events.indexOf(e),1);
-    (box.ack[grantHash]??={})[e.id]=e.expires;
+    (box.ack[grantHash]??={})[e.id]=e.kind==='message'&&e.until>e.expires+DRIFT?e.until:e.expires;
     return {save:box,result:{}};
   }
   if(!allowed)throw new Failure(403,'denied');
@@ -132,14 +196,14 @@ function process(box,now,m,grantHash,bindUntil){
     if(!box.token)retry();
     if(!item){
       // Leave room for cancelling calls and acknowledging completed entries.
-      if(box.events.length>=MAX_ACTIVE||ackCount(box)+box.events.length>=MAX_ACK)full();
+      requireSpace(box);
       item={kind:m.kind,id:m.id,grantHash,until:m.until,body:m.body,expires:Math.min(m.until,now+LIFE[m.kind])};
       box.events.push(item);
     }
   }else if(m.op==='cancel'){
     if(e?.kind==='message')throw new Failure(409,'conflict');
     if(!item){
-      if(box.events.length>=MAX_ACTIVE+32)full();
+      if(pendingCount(box)>=MAX_ACTIVE+32)full();
       box.events.push({kind:'cancel',id:m.id,grantHash,expires:now+LIFE.call+DRIFT,sent:true});
       return {save:box,result:{state:'missing'}};
     }
@@ -167,12 +231,11 @@ function transientStoreError(error){
 
 export async function handle(m,store,notify,allowlist='*',bindUntil){
   validate(m);
+  if(Object.hasOwn(mediaFields,m.op))return media(m,store,allowlist);
   const target=m.owner?await digest(m.owner):m.target;
   // Never prevent the owner from deleting a registration.
-  if(m.op!=='unbind'&&allowlist!=='*'&&!allowlist.split(',').some(v=>v.trim()===target)){
-    throw new Failure(403,'denied');
-  }
-  if(m.op==='send')sendAllowed(m,Date.now());
+  if(m.op!=='unbind'&&!allowed(allowlist,target))denied();
+  if(m.op==='send'||m.op==='desktopPut')sendAllowed(m,Date.now());
   const grantHash=m.grant?await digest(m.grant):m.grantHash;
   const result=await mutate(store,target,(box,now)=>process(box,now,m,grantHash,bindUntil));
   if(!result.dispatch)return result;
@@ -186,7 +249,7 @@ export async function handle(m,store,notify,allowlist='*',bindUntil){
   const settle=(box,now,recovering=false)=>{
     if(box?.ack[grantHash]?.[id])return state('ack');
     const item=box?.events.find(e=>e.grantHash===grantHash&&e.id===id);
-    if(!item)return state('missing');
+    if(!item||item.kind==='expired')return state('missing');
     if(item.attempt!==attempt){
       if(item.kind==='cancel')return state('missing');
       // A write can commit even if its HTTP response never arrives.
@@ -213,20 +276,22 @@ export async function handle(m,store,notify,allowlist='*',bindUntil){
 
 export function nextExpiry(box){
   let min=Number.MAX_SAFE_INTEGER;
-  for(const event of box.events)min=Math.min(min,event.expires);
-  for(const group of Object.values(box.ack)){
-    for(const until of Object.values(group))min=Math.min(min,until);
+  for(const queue of queues(box)){
+    for(const event of queue.events)min=Math.min(min,event.expires);
+    for(const group of Object.values(queue.ack)){
+      for(const until of Object.values(group))min=Math.min(min,until);
+    }
   }
   return min;
 }
-// A single indexed query with a hard limit. Concurrent updates win over cleanup.
+// Each collection has one bounded query. Concurrent updates win over cleanup.
 export async function cleanup(store){
   const now=Date.now();
   const docs=await store.due(now);
   for(const {target,value,version} of docs){
     if(prune(value,now)){
-      const empty=!value.token&&!value.events.length&&!ackCount(value);
-      await store.write(target,version,empty?null:value);
+      await store.write(target,version,remaining(value));
     }
   }
+  if(store.mediaDue)await cleanMedia(store,now);
 }

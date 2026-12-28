@@ -118,7 +118,8 @@ const chatStore=(()=>{
  async function localData(id,bytes){
   if(!ready||damaged||dead)throw Error('Unavailable');
   if(bytes===undefined)return get(id);
-  if(bytes!==null&&(!(bytes instanceof Uint8Array)||bytes.length>960002))throw Error('Invalid clip');
+  const cap=id==='private-delivery-v1'?8*1024*1024:960002;
+  if(bytes!==null&&(!(bytes instanceof Uint8Array)||bytes.length>cap))throw Error('Invalid local record');
   const entry=bytes&&await seal(id,bytes);
   if(dead)throw Error('Closed');
   await new Promise((ok,no)=>{
@@ -194,7 +195,7 @@ const chatStore=(()=>{
      for(const [id] of parts)unsaved.delete(id);
      for(const tag of tags)if(pending.has(tag))saved.add(tag);
     }
-    damaged=false;wake();api.devices?.changed();return true;
+    damaged=false;wake();api.devices?.changed();api.account?.changed();return true;
    }catch{
     if(!dead&&!damaged)toast('История не сохранена. Проверьте свободное место и повторите попытку.');
     damaged=true;return false;
@@ -589,6 +590,7 @@ const chatStore=(()=>{
    const at=r.messages.indexOf(msg);if(at>=0)r.messages.splice(at,1);
    unsaved.delete(fileId);return false;
   }
+  await accountHistory.sent(k,msg);
   return true;
  }
  // One in-flight record per peer preserves ordering on reconnect and
@@ -604,7 +606,7 @@ const chatStore=(()=>{
   const busy=new Set();
   // A pending receipt or a group transfer cannot block personal delivery.
   for(const q of pending.values()){
-   if(saved.has(q.tag)&&friend(q.to)&&q.body.kind==='message'&&q.body.a===''&&!q.fileId)
+   if(saved.has(q.tag)&&friend(q.to)&&q.body.kind==='message'&&q.body.a==='')
     backgroundDelivery.offer(q,reachable(index(q.to)));
   }
   for(const q of pending.values()){
@@ -666,7 +668,7 @@ const chatStore=(()=>{
   const mention=mentions.mine(m),id=uid(m.user)+m.id;
   const room=rooms[k];
   if(room?.kind==='direct'){
-   if(window.frameRoomAndroid&&room.dm===m.user&&uid(m.user)===from&&m.unread&&friend(from)&&
+   if(room.dm===m.user&&uid(m.user)===from&&m.unread&&friend(from)&&
       m.targets?.length===1&&m.targets[0]===self()){
     api.notifyDirect?.(from,messagePreview(m),m.id);
    }
@@ -696,7 +698,7 @@ const chatStore=(()=>{
   if(mention)soundMention(id,k);else soundChannelMessage(id,k);
  }
  const pendingAcks=new Set();
- async function accept(from,tag,body,raw,peerLive=false){
+ async function accept(from,tag,body,raw,peerLive=false,mirror){
   const token=from+':'+tag;
   if(pendingAcks.has(token))return;
   pendingAcks.add(token);
@@ -716,12 +718,22 @@ const chatStore=(()=>{
     const tail=$('.history'),bottom=result===S.room&&(!tail||tail.scrollHeight-tail.scrollTop-tail.clientHeight<90);
     renderSoon(bottom);
     if(!await commit())return;
-    if(peerLive&&body?.kind==='message'&&body.a===''&&body.author===from)backgroundDelivery.seen(from,body.id);
+    if(body?.kind==='message'&&body.a===''&&body.author===from){
+     if(peerLive)backgroundDelivery.seen(from,body.id);
+     if(!mirror&&typeof result==='string')await accountHistory.sent(result,rooms[result].messages.find(m=>m.id===body.id));
+    }
     if(incoming&&!dead&&!signal.aborted){
      // Never let platform notifications or a missing audio device block the ACK.
      try{notify(result,incoming,from,peerLive,wasForeground);}catch{}
     }
    }else if(damaged&&!await commit())return;
+   if(mirror){
+    // Persist forwarding before either ACK, also after a crash between
+    // catalog and delivery writes. A duplicate must retain its PC reader.
+    const m=accountHistory.source(from,body.id);
+    if(!m?.file||uid(m.user)!==from)return;
+    await accountHistory.sent('dm'+index(from),m,mirror);
+   }
    emit(from,{op:'ack',tag});
    return !dead;
   }finally{pendingAcks.delete(token);}
@@ -732,6 +744,7 @@ const chatStore=(()=>{
   if(op==='ack'||op==='reject'){
    const q=pending.get(tag);
    if(q?.to!==from||jobs.get(from)?.tag!==tag&&!(op==='ack'&&q.pushAccepted))return;
+   if(op==='ack'&&q.fileId&&!q.pushAccepted&&q.body.a==='')backgroundDelivery.media.direct(from,q.body.id,'friend');
    remove(tag);
    if(op==='ack'&&q.body.kind==='group')renderSoon();
    const m=outgoing(q);
@@ -816,7 +829,7 @@ const chatStore=(()=>{
   m.failed=m.delayed=false;commit();render();
  }
  function pushMessage(q){
-  if(dead||pending.get(q.tag)!==q||!friend(q.to)||q.body.a!==''||q.fileId||q.body.file)return;
+  if(dead||pending.get(q.tag)!==q||!friend(q.to)||q.body.a!=='')return;
   return outgoing(q);
  }
  // A live send is transient. After a restart only actual acceptance
@@ -847,11 +860,298 @@ const chatStore=(()=>{
   delivered(m,q.to);
   remove(q.tag);schedule();renderSoon();wake();
  }
- return {init,receive,mark,readFromPhone,destroy,localCue,
+ // Only a verified second installation of this account can open this pipe.
+ // Merge stable IDs, never restore a live outbox or re-run a notification.
+ const accountHistory=(()=>{
+  const recentAlerts=new Map(),reminders=new Map();
+  function direct(peer){
+   const i=index(peer);
+   return friend(peer)&&rooms['dm'+i];
+  }
+  function source(peer,id){return rooms['dm'+index(peer)]?.messages.find(m=>m.id===id);}
+  function queuedFile(peer,id){
+   return [...pending.values()].some(q=>q.fileId&&q.to===peer&&q.body.id===id&&q.body.a===''&&!q.pushAccepted);
+  }
+  function row(peer,id,media){
+   const r=direct(peer),m=r&&source(peer,id);
+   if(!m||(!m.text&&!m.file)||!!m.file!==!!media)return;
+   const mine=m.user===SELF,unread=!!m.unread;
+   const {name,face}=profile(r.dm);
+   return {id,peer,name,face,mine,media,text:m.text,at:m.at,unread,reply:r.messages[m.reply]?.id,
+    notify:!mine&&unread&&!answered(r,m)&&people[SELF]?.presence!=='dnd',
+    sent:!!m.sent,delivered:m.delivered.includes(peer),read:m.read.includes(peer)};
+  }
+  function answered(r,m){
+   return r.messages.some(other=>other.user===SELF&&other.at>=m.at&&other!==m);
+  }
+  function locate(id){
+   for(const r of Object.values(rooms))if(r.kind==='direct'&&r.messages.some(m=>m.id===id))return uid(r.dm);
+  }
+  function sent(k,m,mirror){
+   if(!m||!api.account?.paired()||rooms[k]?.kind!=='direct'){
+    if(mirror)backgroundDelivery.media.release(mirror);
+    return;
+   }
+   const peer=uid(rooms[k].dm);
+   const saved=backgroundDelivery.history.changed(peer,m.id,!!m.file,mirror);
+   if(!window.frameRoomAndroid&&m.user!==SELF&&m.unread){
+    const now=Date.now();
+    for(const [id,info] of recentAlerts)if(now>=info.due||info.peer===peer)recentAlerts.delete(id);
+    recentAlerts.set(m.id,{peer,due:now+15000});
+    api.account.changed();
+   }
+   return saved;
+  }
+  function remind(alerts){
+   if(!window.frameRoomAndroid||!Array.isArray(alerts))return;
+   for(const item of alerts.slice(0,256)){
+    const {peer,id,delay}=item;
+    if(!friend(peer)||!valid(id)||!Number.isFinite(delay)||delay<=0||delay>15000||reminders.has(id))continue;
+    for(const [mid,job] of reminders)if(job.peer===peer){clearTimeout(job.timer);reminders.delete(mid);}
+    const timer=setTimeout(()=>{
+     reminders.delete(id);
+     if(dead||signal.aborted||people[SELF]?.presence==='dnd'||!friend(peer))return;
+     const r=direct(peer),m=r&&r.messages.find(m=>m.id===id);
+     if(m?.unread&&m.user===r.dm&&!answered(r,m))api.notifyDirect?.(peer,messagePreview(m),id);
+    },delay);
+    reminders.set(id,{timer,peer});
+   }
+  }
+  // A small text packet can arrive earlier than the file it quotes.
+  // Store unresolved references by message ID until the file is present.
+  const missingReplies=new WeakMap();
+  function insertHistory(k,m,reply){
+   const r=rooms[k],list=r.messages;
+   let pos=list.length;
+   while(pos&&list[pos-1].at>m.at)pos--;
+   const quote=reply?list.findIndex(x=>x.id===reply):-1;
+   if(quote>=0){m.reply=quote;pos=Math.max(pos,quote+1);}
+   else if(reply)missingReplies.set(m,reply);
+   if(S.replies[k]>=pos)S.replies[k]++;
+   for(let i=pos;i<list.length;i++){
+    const next=list[i];
+    if(next.reply>=pos)next.reply++;
+    if(missingReplies.get(next)===m.id){next.reply=pos;missingReplies.delete(next);}
+   }
+   list.splice(pos,0,m);
+  }
+  // An offline batch never restores an outbox, a chat command or a cue.
+  // The attachment must commit in the same transaction as the message.
+  async function restoreRows(rows,raw){
+   if(!ready||dead||signal.aborted||!Array.isArray(rows)||!rows.length||rows.length>64)return false;
+   // Validate the entire envelope before changing the catalog. A new
+   // correspondent gets a historical thread, never a friendship grant.
+   const ids=new Set();
+   for(const v of rows){
+    if(!v||!valid(v.id)||!valid(v.peer)||v.peer===self()||ids.has(v.peer+v.id)||
+       !friend(v.peer)&&(!clean(v.name,48)||api.relationship(v.peer)==='blocked')||
+       typeof v.mine!=='boolean'||typeof v.unread!=='boolean'||v.mine&&v.unread||
+       !Number.isSafeInteger(v.at)||v.at<=0||v.at>8640000000000000||(!v.text&&!v.media)||clean(v.text,3000)!==v.text||
+       v.media!==undefined&&(rows.length!==1||!backgroundDelivery.media.valid(v.media,v.id)||
+         !(raw instanceof Uint8Array)||raw.length!==v.media.size)||
+       !['sent','delivered','read'].every(flag=>typeof v[flag]==='boolean')||
+       v.reply!==undefined&&!valid(v.reply)||v.file!==undefined||v.a!==undefined)return false;
+    ids.add(v.peer+v.id);
+    const i=index(v.peer),old=rooms['dm'+i]?.messages.find(m=>m.id===v.id);
+    if(old&&(old.user!==(v.mine?SELF:i)||old.text!==v.text||!!old.file!==!!v.media||
+       old.file&&old.file.size!==v.media.size))return false;
+   }
+   for(const v of rows){
+    const i=remember({id:v.peer,name:v.name,face:v.face}),k=dm(i),r=rooms[k];
+    let m=r.messages.find(m=>m.id===v.id);
+    if(!m){
+     m={id:v.id,user:v.mine?SELF:i,text:v.text,at:v.at,time:time(v.at),reactions:{},
+      unread:!v.mine&&v.unread,targets:[v.mine?v.peer:self()],delivered:[],read:[]};
+     if(v.media){
+      m.file=asFile(v.media.file);m.fileId=nonce();
+      if(v.media.voice){
+       m.voice=v.media.voice;m.levels=v.media.levels;m.transcript=v.media.transcript;
+      }
+      unsaved.set(m.fileId,raw);
+     }
+     insertHistory(k,m,v.reply);
+     if(m.unread){S.unread[k]=(S.unread[k]||0)+1;mentions.count(k,m,1);}
+     promote(k);
+    }else if(!v.mine&&m.unread&&!v.unread){
+     m.unread=false;mentions.count(k,m,-1);
+     S.unread[k]=r.messages.filter(m=>m.unread).length;
+    }
+    if(v.mine){
+     if(v.sent)m.sent=true;
+     if(v.delivered||v.read)delivered(m,v.peer);
+     if(v.read&&!m.read.includes(v.peer))m.read.push(v.peer);
+    }
+   }
+   // A prior attempt can have updated RAM and failed its disk transaction.
+   // Even an entirely duplicate page needs a successful commit before ACK.
+   if(!await commit()||dead||signal.aborted)return false;
+   renderSoon();
+   return true;
+  }
+  const sentFiles=new Set(),sentRows=new Map();
+  let last='';
+  async function capture(meta,force,reset){
+   if(!ready||dead||damaged||writing&&!await writing)return;
+   if(reset){sentFiles.clear();sentRows.clear();last='';}
+   const data=JSON.parse(snapshot());
+   data.pending=[];data.seen=[];data.active='';
+   for(const row of data.histories){
+    delete row.draft;delete row.draftMentions;delete row.reply;
+   }
+   // On a live link send just the changed rows. A reply may refer to an
+   // earlier batch, so carry its stable ID separately from local indices.
+   const replies=Object.create(null);
+   let changed=false;
+   const sections=data.histories.map(r=>{
+    const all=r.messages;
+    r.messages=all.filter(m=>{
+     const stamp=JSON.stringify(m),id=r.k+'/'+m.id;
+     if(sentRows.get(id)===stamp)return false;
+     sentRows.set(id,stamp);changed=true;
+     if(all[m.reply])replies[id]=all[m.reply].id;
+     delete m.reply;return true;
+    });
+    return {...r,messages:[]};
+   });
+   const json=JSON.stringify({...data,histories:sections});
+   if(!force&&!changed&&last===json)return;
+   const {files}=validateHistoryCatalog(data,self());
+   const ids=[],parts=[];
+   for(const [id,size] of files){
+    if(sentFiles.has(id))continue;
+    const raw=unsaved.get(id)||await get(id);
+    if(!raw||raw.byteLength!==size)throw Error('Attachment unavailable');
+    ids.push(id);parts.push(raw);
+   }
+   const alerts=[...recentAlerts].map(([id,{peer,due}])=>({id,peer,delay:due-Date.now()})).filter(x=>x.delay>0);
+   const head=utf8.encode(JSON.stringify({meta,ids,data,alerts,replies}));
+   const prefix=new Uint8Array(4);
+   new DataView(prefix.buffer).setUint32(0,head.length);
+   for(const id of ids)sentFiles.add(id);
+   last=json;
+   return new Blob([prefix,head,...parts]);
+  }
+  function mergeGroups(data,indices){
+   const map=new Map(),byKey=new Map(data.histories.map(r=>[r.k,r]));
+   for(const g of data.groups){
+    let local=entity(g.gid);
+    if(local&&!local.channels)continue;
+    if(!local){
+     local={id:groups.length,channels:[],gid:g.gid};groups.push(local);S.expanded.add(local.id);
+    }
+    const newer=!local.version||g.version>local.version;
+    const old=new Map(roomList(local).map(r=>[r.cid,keyOf(r)]));
+    if(newer){
+     for(const r of roomList(local)){r.retired=true;r.people=[];}
+     const members=g.members.map(i=>indices[i]);
+     Object.assign(local,{members,name:g.name,owner:g.owner,version:g.version,retired:g.retired,
+      categories:g.categories||[],audience:g.audience,collapsed:[]});
+     local.channels=g.channels.map(remote=>{
+      const r=byKey.get(remote),k=old.get(r.cid)||'chan'+nonce();
+      const room=rooms[k]??={messages:[],voice:[]};
+      Object.assign(room,{kind:r.kind,g:local.id,cid:r.cid,people:[...members],name:r.name,
+       category:r.category,retired:r.retired,friendsOpen:r.friendsOpen});
+      return k;
+     });
+    }
+    for(const k of local.channels)map.set(g.gid+':'+rooms[k].cid,k);
+   }
+   for(const r of data.histories){
+    if(r.kind!=='group')continue;
+    let local=entity(r.gid);
+    if(local&&local.kind!=='group')continue;
+    if(!local)local=rooms['thread'+nonce()]={kind:'group',gid:r.gid,messages:[],voice:[]};
+    if(!local.version||r.version>local.version)Object.assign(local,{name:r.name,owner:r.owner,
+     version:r.version,retired:r.retired,people:r.people.map(i=>indices[i]),audience:r.audience});
+    map.set(r.gid,keyOf(local));
+   }
+   return map;
+  }
+  async function merge(file,live,applyProfile){
+   if(dead||!ready||damaged||file.size<4)throw Error('History unavailable');
+   const length=new DataView(await file.slice(0,4).arrayBuffer()).getUint32(0);
+   if(length>64*1024*1024||length+4>file.size)throw Error('Invalid catalog');
+   const {meta,ids,data,alerts,replies}=JSON.parse(await file.slice(4,4+length).text());
+   const {files}=validateHistoryCatalog(data,self()),raw=new Map();
+   let pos=length+4;
+   for(const id of ids){
+    const size=files.get(id);
+    if(!size||raw.has(id)||pos+size>file.size)throw Error('Invalid attachment');
+    raw.set(id,file.slice(pos,pos+size));pos+=size;
+   }
+   if(pos!==file.size)throw Error('Invalid device record');
+   if(dead||!live())return;
+   // Resolve missing attachments before exposing any new history in the UI.
+   const localFiles=new Set(Object.values(rooms).flatMap(r=>r.messages.map(m=>m.fileId).filter(Boolean)));
+   // A cold restore stores bytes under a new, device-local ID. A later
+   // status-only delta can still point at the sending device's file ID.
+   for(const entry of data.histories)if(entry.kind==='direct'){
+    const peer=data.people[entry.dm].id;
+    for(const m of entry.messages){
+     if(!m.file||raw.has(m.fileId)||localFiles.has(m.fileId))continue;
+     const old=source(peer,m.id);
+     if(old?.file&&uid(old.user)===data.people[m.user].id&&localFiles.has(old.fileId)&&
+        ['size','name','type'].every(key=>old.file[key]===m.file[key]))localFiles.add(m.fileId);
+    }
+   }
+   const additions=new Map();
+   for(const [id] of files){
+    if(localFiles.has(id))continue;
+    if(!raw.has(id))throw Error('Incomplete attachment');
+    additions.set(id,new Uint8Array(await raw.get(id).arrayBuffer()));
+   }
+   if(dead||!live())return;
+   await applyProfile(meta);
+   if(dead||!live())return;
+   const before=snapshot();
+   const indices=data.people.map(remember),keys=mergeGroups(data,indices);
+   for(const entry of data.histories){
+    const k=entry.kind==='direct'?dm(indices[entry.dm]):keys.get(entry.gid||data.groups[entry.g].gid+':'+entry.cid);
+    const r=rooms[k];if(!r)continue;
+    const known=new Map(r.messages.map((m,i)=>[m.id,i]));
+    let appended=false;
+    for(const m of entry.messages){
+     const old=r.messages[known.get(m.id)],author=indices[m.user];
+     if(old){
+      if(old.user!==author)continue;
+      const quote=known.get(replies?.[entry.k+'/'+m.id]);
+      if(quote!==undefined&&quote<known.get(m.id)&&!(old.reply>=0))old.reply=quote;
+      if(old.unread&&!m.unread){old.unread=false;mentions.count(k,old,-1);}
+      if(old.user===SELF){
+       for(const id of m.delivered)if(old.targets.includes(id))delivered(old,id);
+       for(const id of m.read)if(old.targets.includes(id)&&!old.read.includes(id))old.read.push(id);
+       if(m.sent)old.sent=true;
+      }
+      continue;
+     }
+     if(m.fileId){
+      if(!additions.has(m.fileId))continue;
+      unsaved.set(m.fileId,additions.get(m.fileId));
+     }
+     const reply=replies?.[entry.k+'/'+m.id];
+     m.user=author;m.reply=reply?known.get(reply):undefined;
+     if(m.unread)mentions.count(k,m,1);
+     known.set(m.id,r.messages.length);r.messages.push(m);appended=true;
+    }
+    S.unread[k]=r.messages.filter(m=>m.unread).length;
+    if(appended&&r.g==null)promote(k);
+   }
+   if(snapshot()!==before){
+    if(!await commit())throw Error('Could not merge history');
+    renderSoon();
+   }
+   remind(alerts);
+  }
+  return {snapshot:capture,merge,sent,row,locate,source,queuedFile,restore:restoreRows,
+   receipt:()=>backgroundDelivery.history.receipt(),route:()=>backgroundDelivery.history.offered(),
+   setRoute:value=>backgroundDelivery.history.setRoute(value),peerMedia:on=>backgroundDelivery.history.peerMedia(on)};
+ })();
+ return {init,receive,mark,readFromPhone,destroy,localCue,accountHistory,
    pushData:bytes=>localData('private-delivery-v1',bytes),pushedAck,
-   receiveQueued(from,tag,b){
-    if(ready&&!dead&&friend(from)&&valid(tag)&&b.a===''&&!b.file&&b.kind==='message')
-     return accept(from,tag,{...b,quiet:true},null,false);
+   receiveQueued(from,tag,b,raw,mirror){
+    if(ready&&!dead&&friend(from)&&valid(tag)&&b.a===''&&b.kind==='message'&&
+       (b.file?raw instanceof Uint8Array&&asFile(b.file)?.size===raw.length:!raw))
+     return accept(from,tag,{...b,quiet:true},raw,false,mirror);
    },
    pushed,pushSending,
    stillPending:q=>pending.get(q.tag)===q&&saved.has(q.tag)&&friend(q.to)&&!dead,

@@ -203,7 +203,13 @@ async function sendMessage(){
  const reply=S.replies[key];
  posting.add(key);
  try{
-  const ok=await chatStore.post(key,extra?.voice?'Голосовое сообщение':value,extra?.file,extra);
+  let file=extra?.file;
+  if(extra?.photo&&here().kind==='direct'){
+   try{file=await prepareChatPhoto(file,backgroundDelivery.media.level()>=1);}
+   catch{if(!signal.aborted)toast('Не удалось подготовить фото. Для отправки оригинала выберите «Файл».');return;}
+   if(signal.aborted||S.room!==key||S.pendingFile[key]!==extra||!chatStore.writable(here()))return;
+  }
+  const ok=await chatStore.post(key,extra?.voice?'Голосовое сообщение':value,file,extra);
   if(!ok||signal.aborted)return;
   if(!extra?.voice&&S.drafts[key]===value){delete S.drafts[key];mentions.clear(key);}
   if(S.replies[key]===reply)delete S.replies[key];
@@ -226,9 +232,12 @@ function attachFile(key,file,photos){
  if(!file||signal.aborted||!chatStore.writable(rooms[key])||posting.has(key)||S.writing)return;
  const pic=chatStore.images.includes(file.type);
  if(photos&&!pic){toast('Выберите изображение PNG, JPEG, WebP или GIF.');return;}
- if(!file.size||file.size>chatStore.fileLimit){toast('Выберите непустой файл до 8 МБ.');return;}
+ const resize=photos&&rooms[key]?.kind==='direct'&&['image/jpeg','image/png','image/webp'].includes(file.type);
+ if(!file.size||file.size>(resize?32*1024*1024:chatStore.fileLimit)){
+  toast(resize?'Выберите непустое фото до 32 МБ.':'Выберите непустой файл до 8 МБ.');return;
+ }
  removeAttachment(key);
- S.pendingFile[key]={file,local:pic?chatStore.objectUrl(file):''};
+ S.pendingFile[key]={file,photo:!!photos,local:pic?chatStore.objectUrl(file):''};
  if(roomOpen()&&S.room===key){render({bottom:true});$('#compose')?.focus();}
 }
 function pickFile(photos){
@@ -315,7 +324,7 @@ function extraAction(a,v,b){
  case 'info':if(hasSideChat()){if(r.kind==='direct')showProfile(r.dm);else conversationAction('members','',b)}else{S.info=!S.info;render()}break;
  case 'more':menu(b,option('info',r.kind==='direct'?'Профиль':r.g!=null?'О канале':'О группе',r.kind==='direct'?'UserRound':'UsersRound')+memberControls(r)+(isPrivate()?option('pinThread',S.pins.has(S.room)?'Открепить чат':'Закрепить чат',S.pins.has(S.room)?'PinOff':'Pin'):manageChat(r)?option('newchannel','Создать канал','Plus',r.g):'')+(canPresentTo(S.room)?'<hr>'+shareMenu():''));break;
  case 'pinThread':if(S.pins.has(S.room))S.pins.delete(S.room);else S.pins.add(S.room);chatStore.schedule();render({reveal:true});break;
- case 'attach':menu(b,option('attachPhoto','Фото','Image')+option('pasteShot','Скриншот <kbd>Ctrl V</kbd>','ImagePlus')+option('attachFile','Файл','Paperclip'));break;
+ case 'attach':menu(b,option('attachPhoto','Фото','Image')+option('pasteShot','Скриншот <kbd>Ctrl V</kbd>','ImagePlus')+option('attachFile',here().kind==='direct'?'Файл · без сжатия':'Файл','Paperclip'));break;
  case 'pasteShot':pasteScreenshot();break;
  case 'attachPhoto':case 'attachFile':pickFile(a==='attachPhoto');break;
  case 'removeFile':removeAttachment(S.room);render();break;

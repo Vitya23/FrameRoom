@@ -18,6 +18,14 @@
    permissionRequest=finish;send({op:'requestAlerts'});
   });
  }
+ let accountScan=null;
+ function scanAccount(computer=false){
+  if(accountScan||!port||!foreground()||!gesture())return Promise.resolve('');
+  return new Promise(resolve=>{
+   accountScan=value=>{accountScan=null;resolve(typeof value==='string'&&(computer?/^FR4-[\w-]{43}$/:/^FR3-[\w-]{43}$/).test(value)?value:'');};
+   send({op:'scanAccount',computer});
+  });
+ }
  // No profile IDs, files or session keys cross the notification boundary.
  let ring=null,fullScreen=null,capabilities=null;
  let pushCapabilities=null,pushOpen=null;
@@ -77,7 +85,15 @@
  window.addEventListener('focus',notifyOpen);
  document.addEventListener('visibilitychange',notifyOpen);
  function push(op,fields={}){
-  if(!port||!pushCapabilities||!['pushOut','pushEnable','pushDisable','pushSync','pushSeen','pushPull','pushAck','pushDiscard','pushClaim'].includes(op))return Promise.resolve({ok:false});
+  if(!port||!pushCapabilities||!['pushOut','pushMedia','pushEnable','pushDisable','pushSync','pushSeen','pushPull','pushAck','pushDiscard','pushDesktopPut','pushClaim'].includes(op))return Promise.resolve({ok:false});
+  const media=op==='pushMedia';
+  if(media){
+   const action=fields.request?.op,owner=pushCapabilities.profile;
+   if(!['mediaStart','mediaPut','mediaGet','mediaAck'].includes(action))
+    return Promise.resolve({ok:false,error:'invalid',retryable:false});
+   if(!pushId(fields.profile)||(owner?owner!==fields.profile:action==='mediaGet'))
+    return Promise.resolve({ok:false,error:'profile',retryable:false});
+  }
   const claim=op==='pushClaim',ref=claim?fields.grantHash+fields.id:'';
   if(claim){
    if(!visible()||!pushCapabilities.claim||fields.profile!==pushCapabilities.profile||!validRef(fields)||
@@ -88,6 +104,9 @@
   return new Promise(resolve=>{
    const done=value=>{
     clearTimeout(timer);pushPending.delete(rid);
+    if(media&&(pushCapabilities.profile||fields.request.op==='mediaGet')&&fields.profile!==pushCapabilities.profile){
+     resolve({ok:false,error:'profile',retryable:false});return;
+    }
     if(claim){
      claiming.delete(ref);
      if(value.ok===true){
@@ -98,9 +117,10 @@
     }
     resolve(value);
    };
-   const sending=op==='pushOut'&&fields.request?.op==='send'&&['message','call'].includes(fields.request.kind);
-   const timer=setTimeout(()=>done({ok:false,error:'timeout',...sending&&{retryable:true}}),claim?500:op==='pushEnable'?185000:16000);
-   pushPending.set(rid,done);send({...fields,op,rid});
+   const sending=media||op==='pushOut'&&fields.request?.op==='send'&&['message','call'].includes(fields.request.kind);
+   const timer=setTimeout(()=>done({ok:false,error:'timeout',...sending&&{retryable:true}}),claim?500:op==='pushEnable'?185000:media?40000:16000);
+   pushPending.set(rid,done);
+   if(!send({...fields,op,rid}))done({ok:false,error:'invalid',retryable:false});
   });
  }
  const notices=new Map();
@@ -151,9 +171,11 @@
  const error=(text='Запрос отклонён')=>new DOMException(text,'NotAllowedError');
  function send(packet){
   const value=JSON.stringify(packet);
-  if(value.length>(packet.op==='pushSync'?131072:40000))return;
+  const chunk=packet.op==='pushMedia'&&packet.request?.op==='mediaPut';
+  if(value.length>(chunk?704*1024:packet.op==='pushSync'?131072:40000))return false;
   if(port)port.postMessage(value);
   else if(queue.length<20)queue.push(value);
+  return true;
  }
  const postMessage=raw=>{
   if(typeof raw!=='string'||raw.length>40000)return;
@@ -294,6 +316,7 @@
  }
  function deliver(m){
   switch(m.type){
+   case 'accountScan':accountScan?.(m.ticket);return;
    case 'mediaReady':
     if(pending?.id===m.id){
      const p=pending;pending=null;
@@ -379,7 +402,7 @@
   push,get pushCapabilities(){return pushCapabilities;},
   takePushOpen,pushStage,
   get fullScreen(){return fullScreen;},get capabilities(){return capabilities;},
-  requestAlerts,privateNotice,callSettings,testNotice,micStatus,connectionStatus,beginScreen,save,keepCallAwake:active=>send({op:'callActive',active}),cancelScreen:()=>endScreen(display)})});
+  scanAccount,requestAlerts,privateNotice,callSettings,testNotice,micStatus,connectionStatus,beginScreen,save,keepCallAwake:active=>send({op:'callActive',active}),cancelScreen:()=>endScreen(display)})});
  // Keep a stricter privacy setting when upgrading the compact client.
  try{
   const key='frameroom-privacy-1';

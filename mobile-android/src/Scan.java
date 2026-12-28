@@ -28,12 +28,14 @@ public final class Scan extends Activity implements SurfaceHolder.Callback {
     private final AtomicBoolean busy=new AtomicBoolean();
     private Camera camera;
     private boolean active,ready,room;
+    private String prefix;
     private FrameLayout frame;
     private SurfaceView preview;
     private TextView hint;
 
-    static boolean valid(String value){
-        return value!=null&&value.length()==47&&value.matches("FR1-[A-Za-z0-9_-]{43}");
+    static boolean valid(String value,String prefix){
+        return value!=null&&value.length()==47&&("FR1-".equals(prefix)||"FR3-".equals(prefix)||"FR4-".equals(prefix))&&value.startsWith(prefix)
+            &&value.substring(4).matches("[A-Za-z0-9_-]{43}");
     }
 
     private int dp(int size){return Math.round(getResources().getDisplayMetrics().density*size);}
@@ -49,6 +51,7 @@ public final class Scan extends Activity implements SurfaceHolder.Callback {
     @Override protected void onCreate(Bundle state){
         super.onCreate(state);
         room=getIntent().getBooleanExtra("room",false);
+        prefix=getIntent().getStringExtra("prefix");
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         FrameLayout root=new FrameLayout(this);
         root.setBackgroundColor(0xff171825);
@@ -57,7 +60,7 @@ public final class Scan extends Activity implements SurfaceHolder.Callback {
         layout.setOrientation(LinearLayout.VERTICAL);
         layout.setPadding(dp(22),dp(16),dp(22),dp(16));
         root.addView(layout,-1,-1);
-        layout.addView(text(room?"Подключиться к собеседнику":"Привязать телефон",23,0xfff7f5ff),-1,-2);
+        layout.addView(text(room?"Подключиться к собеседнику":"FR4-".equals(prefix)?"Вход на компьютере":"Вход на телефоне",23,0xfff7f5ff),-1,-2);
         frame=new FrameLayout(this);
         preview=new SurfaceView(this);
         preview.setSecure(true);
@@ -65,7 +68,8 @@ public final class Scan extends Activity implements SurfaceHolder.Callback {
         frame.addView(preview,-1,-1);
         layout.addView(frame,new LinearLayout.LayoutParams(-1,0,1));
         hint=text(room?"Наведите камеру на QR-код прямого чата в FrameRoom.":
-            "Наведите камеру на QR-код в FrameRoom на своём компьютере.",16,0xffccc9df);
+            "FR4-".equals(prefix)?"На ПК нажмите «Войти по QR-коду» и наведите камеру на код.":
+            "Наведите камеру на QR-код в разделе «Аккаунт и устройства» на ПК.",16,0xffccc9df);
         layout.addView(hint,-1,-2);
         Button cancel=new Button(this,null,android.R.attr.borderlessButtonStyle);
         cancel.setText("Отмена");
@@ -148,8 +152,9 @@ public final class Scan extends Activity implements SurfaceHolder.Callback {
             String value=new QRCodeReader().decode(new BinaryBitmap(new HybridBinarizer(image))).getText();
             runOnUiThread(()->{
                 if(source!=camera||!active||isFinishing())return;
-                if(room?!RoomTransport.invitation(value):!valid(value)){
-                    hint.setText(room?"Нужен QR-код чата или встречи FrameRoom.":"Нужен QR-код привязки телефона из FrameRoom.");
+                if(room?!RoomTransport.invitation(value):!valid(value,prefix)){
+                    hint.setText(room?"Нужен QR-код чата или встречи FrameRoom.":
+                        "FR4-".equals(prefix)?"Нужен QR-код входа на ПК.":"Нужен QR-код входа на телефон.");
                     return;
                 }
                 stop();

@@ -2,12 +2,14 @@
 (()=>{
 'use strict';
 const {random,to64,decode,encoder,signature,digest,valid,archives}=createFrameProfiles();
-const streamCode=id=>'pf4'+id;
+// The ordinary address stays compatible with existing accounts. A phone
+// enrolled alongside a computer publishes a second address for the same UID.
+const streamCode=(id,secondary=false)=>(secondary?'pfa':'pf4')+id;
 const tag='screen-friends-v4';
 class Network {
   constructor(me,book,hooks){
     this.me=me;this.book=book;this.cb=hooks;
-    this.links=new Map();this.nextTry=new Map();
+    this.links=new Map();this.standby=new Map();this.nextTry=new Map();
     this.online=false;this.connecting=false;this.destroyed=false;
     // Private transport builds must never start legacy discovery, including retries.
     if(hooks.standalone)return;
@@ -32,7 +34,7 @@ class Network {
       document.removeEventListener('visibilitychange',this.visible);
     }
     clearInterval(this.timer);clearTimeout(this.retry);clearTimeout(this.timeout);clearTimeout(this.waking);
-    for(const link of [...this.links.values()])link.drop();
+    for(const link of [...this.standby.values(),...this.links.values()])link.drop();
     this.retire();this.links.clear();
   }
   retire(){
@@ -83,7 +85,7 @@ class Network {
       this.watch(s);
       await s.connect();
       if(this.s!==s)return;
-      await s.publish(new MediaStream(),{streamID:streamCode(this.me.id)});
+      await s.publish(new MediaStream(),{streamID:streamCode(this.me.id,this.cb.secondary)});
       if(this.s===s)this.ready();
     }catch{if(!s||this.s===s)this.restart();}
   }
@@ -99,16 +101,41 @@ class Network {
     const until=this.nextTry.get(id)||0;
     if(until>Date.now()&&!immediate)return;
     this.nextTry.set(id,Date.now()+27000+Math.random()*4200);
-    this.s.view(streamCode(id),{audio:false,video:false,downloads:false}).catch(()=>{});
+    const view=secondary=>this.s.view(streamCode(id,secondary),{audio:false,video:false,downloads:false}).catch(()=>{});
+    view(false);
+    // Phones also dial out. Look up the extra slot for new requests, known
+    // two-device friends and phone-to-phone recovery without a running PC.
+    const r=this.book.contacts[id];
+    if(this.cb.secondary||r?.multiple||r?.state==='sent')view(true);
     return true;
+  }
+  forget(id){
+    this.standby.get(id)?.drop();this.links.get(id)?.drop();
+  }
+  activate(id,link){
+    this.standby.delete(id);
+    const old=this.links.get(id);
+    if(old&&old!==link)this.standby.set(id,old);
+    this.links.set(id,link);
+    this.cb.selected?.(id,link.secondary);
+    this.cb.ready(id);
   }
   refresh(){
     if(this.destroyed)return;
     const now=Date.now();
-    for(const [id,l] of this.links){
+    for(const [id,l] of this.standby){
       if(l.dc.readyState!=='open'||now-l.at>95000){l.drop();continue;}
-      if(l.retryPresence&&this.book.contacts[id]?.state==='friend')this.cb.presence(id);
+      if(!l.secondary&&!this.cb.busy?.())this.activate(id,l);
       if(now-l.lastBeat>18500){l.send({op:'heartbeat'});l.lastBeat=now;}
+    }
+    for(const [id,l] of this.links){
+      const backup=this.standby.get(id);
+      if(l.dc.readyState!=='open'||now-l.at>95000||backup&&!this.cb.busy?.()&&
+         (l.pc.connectionState==='failed'||l.pc.connectionState==='disconnected'||now-l.at>13000&&backup.at>l.at)){
+        l.drop();continue;
+      }
+      if(l.retryPresence&&this.book.contacts[id]?.state==='friend')this.cb.presence(id);
+      if(now-l.lastBeat>(backup?4000:18500)){l.send({op:'heartbeat',probe:!!backup});l.lastBeat=now;}
     }
     for(const [id,r] of Object.entries(this.book.contacts)){
       if(!this.cb.paths&&r.mesh||r.state==='blocked'||r.state==='declined')continue;
@@ -117,7 +144,13 @@ class Network {
       }else if(r.state==='sent'&&now-(r.requestAt||0)>45000)this.cb.ready(id);
     }
   }
-  send(id,payload){return this.links.get(id)?.send(payload)===true;}
+  send(id,payload){
+    const other=this.standby.get(id);
+    if(other&&(payload.op==='presence'||payload.op==='remove'||payload.op==='friend'||
+       payload.op==='chat'&&['ack','reject'].includes(payload.body?.op)||
+       payload.op==='pushRoute'&&(payload.wakeReply||payload.target||payload.off)))other.send(payload);
+    return this.links.get(id)?.send(payload)===true;
+  }
   channel(s,d){
     const c=s.connections.get(d.uuid)?.[d.type],dc=c?.dataChannel,pc=c?.pc;
     if(!dc||!pc||dc.readyState!=='open')return;
@@ -138,8 +171,14 @@ class Network {
     };
     const drop=()=>{
       if(dead)return;dead=true;clearTimeout(deadline);
+      if(this.standby.get(peer)===l)this.standby.delete(peer);
       if(peer&&this.links.get(peer)===l){
-        this.links.delete(peer);this.nextTry.delete(peer);this.cb.gone(peer);
+        this.links.delete(peer);this.nextTry.delete(peer);
+        const next=this.standby.get(peer);
+        if(next&&!this.destroyed&&this.book.contacts[peer]?.state==='friend'&&next.dc.readyState==='open'){
+          this.activate(peer,next);
+          next.send({op:'resumeFriend'});
+        }else this.cb.gone(peer);
       }
       if(dc.readyState==='open')dc.close();
       if(pc.connectionState!=='closed')pc.close();
@@ -158,7 +197,8 @@ class Network {
         const raw=decode(a.pub);
         peer=await digest(raw);nonce=a.n;
         if(peer===me.id||(!this.cb.paths&&this.book.contacts[peer]?.mesh)||this.book.contacts[peer]?.state==='blocked')return drop();
-        if(d.type==='viewer'&&d.streamID!==streamCode(peer))return drop();
+        l.secondary=a.secondary===true;
+        if(d.type==='viewer'&&d.streamID!==streamCode(peer,l.secondary))return drop();
         key=await archives.verifier(peer,a.pub,a.trail);
         if(dead||s!==this.s)return;
         const proof=await crypto.subtle.sign(signature,me.key,bytes(me.id,peer,n,nonce,mine,theirs));
@@ -168,16 +208,40 @@ class Network {
            !await crypto.subtle.verify(signature,key,decode(a.sig),bytes(peer,me.id,nonce,n,theirs,mine))){this.cb.alert();return drop();}
         if(dead||s!==this.s||this.book.contacts[peer]?.state==='blocked')return drop();
         clearTimeout(deadline);ok=true;
-        const prev=this.links.get(peer);
+        const prev=this.links.get(peer),spare=this.standby.get(peer);
+        const same=prev?.secondary===l.secondary?prev:spare;
         const preferred=(peer>me.id?'viewer':'publisher')===d.type;
-        if(prev&&prev.dc!==dc&&prev.dc.readyState==='open'&&!preferred){drop();return;}
-        this.links.set(peer,l);
-        if(prev&&prev.dc!==dc)prev.drop();
-        this.nextTry.delete(peer);
-        l.send({op:'hello'});this.cb.ready(peer);
-      }else if(ok&&a.t==='msg'&&a.p&&this.links.get(peer)===l){
-        l.at=Date.now();if(a.p.op==='friendRoute')this.cb.paths?.receive(peer,a.p);
-        else if(a.p.op!=='heartbeat')this.cb.receive(peer,a.p);
+        if(same&&same.dc!==dc&&same.dc.readyState==='open'&&!preferred)return drop();
+        this.nextTry.delete(peer);l.send({op:'hello'});
+        if(prev&&prev.secondary!==l.secondary){
+          if(spare)spare.drop();
+          if(!l.secondary&&!this.cb.busy?.())this.activate(peer,l);
+          else{
+            this.standby.set(peer,l);
+            this.cb.presence(peer);
+            this.cb.shareRoute?.(peer);
+          }
+        }else{
+          this.links.set(peer,l);
+          if(prev&&prev.dc!==dc)prev.drop();
+          this.cb.selected?.(peer,l.secondary);
+          this.cb.ready(peer);
+        }
+      }else if(ok&&a.t==='msg'&&a.p){
+        const p=a.p;
+        if(this.links.get(peer)!==l&&this.standby.get(peer)!==l)return;
+        l.at=Date.now();
+        if(p.op==='heartbeat'){if(p.probe===true)l.send({op:'heartbeat'});return;}
+        if(this.book.contacts[peer]?.state==='blocked')return drop();
+        if(this.standby.get(peer)===l){
+          // A reply or an outgoing call can originate on either installation.
+          // Only the selected installation can receive a new incoming ring.
+          if(p.op==='voice'&&p.type==='ring'&&!this.cb.busy?.())this.activate(peer,l);
+          else if(!['chat','pushRoute','remove'].includes(p.op))return;
+        }
+        if(p.op==='resumeFriend')this.cb.ready(peer);
+        else if(p.op==='friendRoute')this.cb.paths?.receive(peer,p);
+        else this.cb.receive(peer,p);
       }
     };
     let queue=Promise.resolve();
@@ -189,7 +253,7 @@ class Network {
       }catch{}
     });
     dc.addEventListener('close',drop,{once:true});
-    emit({t:'hello',pub:me.pub,n,trail:me.trail});
+    emit({t:'hello',pub:me.pub,n,trail:me.trail,secondary:this.cb.secondary||undefined});
   }
 }
 

@@ -29,12 +29,14 @@ function dispatch(button){
  case 'settings':settings();break;
  case 'mobileUpdates':mobileUpdates?.open();break;
  case 'mobileUpdate':mobileUpdates?.request(v);break;
+ case 'accountHome':dismiss();S.drawer=false;S.view='chats';render({top:true});break;
  case 'linkedDesktop':
-  if(!window.frameRoomAndroid||api.voice()?.busy()||recording||S.writing||api.state().phase!=='idle'||api.state().watching)
+  if(meshOnly||api.voice()?.busy()||recording||S.writing||api.state().phase!=='idle'||api.state().watching)
     return toast('Сначала завершите разговор, запись или показ.');
   dismiss();
   if(!canRestartLumo())return toast('Дождитесь сохранения переписки и попробуйте ещё раз.');
-  window.MeshAndroid.postMessage(JSON.stringify({op:'switchAccount',linked:true}));break;
+  if(people[SELF].uid)return toast('На этом устройстве уже открыт аккаунт.');
+  openAccountLogin();break;
  case 'developer':showTransportSettings();break;
  case 'refreshPaths':api.testLink();refreshPaths();break;
  case 'testNotice':if(api.state().alerts)window.FrameAndroid?.testNotice?.();break;

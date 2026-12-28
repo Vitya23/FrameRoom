@@ -27,12 +27,18 @@ final class PushCodec {
     }
     static boolean identity(String value){return value!=null&&value.matches("[0-9a-f]{64}");}
     static boolean id(String value){return value!=null&&value.matches("[0-9a-f]{32}");}
+    private static final long MESSAGE_LIFE=3L*86400000, CLOCK_SKEW=5000;
+    static boolean validForSend(String kind,String id,String grant,long until,long now){
+        return valid(kind,id,grant,until,now)&&until<=now+MESSAGE_LIFE+CLOCK_SKEW;
+    }
     static boolean valid(String kind,String id,String grant,long until,long now){
         if(!id(id)||!identity(grant)||until<=now)return false;
         // Match the relay's permitted clock skew. The visible call is still
         // capped at 32 seconds and never extends past the signed deadline.
-        if("call".equals(kind))return until<=now+32000L+5000L;
-        return "message".equals(kind)&&until<=now+7*86400000L+5000L;
+        if("call".equals(kind))return until<=now+32000L+CLOCK_SKEW;
+        // Older senders authenticate the original deadline in the ciphertext.
+        // Accept it only on receipt. The relay enforces the shorter delivery window.
+        return "message".equals(kind)&&until<=now+7L*86400000+CLOCK_SKEW;
     }
     static String open(String key,String kind,String id,String grant,long until,String body) throws GeneralSecurityException {
         if(!identity(key)||!valid(kind,id,grant,until,System.currentTimeMillis())||
