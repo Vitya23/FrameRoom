@@ -89,8 +89,13 @@ try{
   fs.writeFileSync(file,`package ${pkg}; public class ${name}${parent} {${body}}\n`);
   return file;
  });
+ const probe=path.join(temp,'PushOpenTest.java');
+ fs.writeFileSync(probe,fs.readFileSync(path.join(__dirname,'PushOpenTest.java'),'utf8')
+  .replace('void tapped(Activity page,String handle){taps.add(handle);}',
+   'void tapped(Activity page,String handle,String action){taps.add("message".equals(action)?handle:action+"-"+handle);}'));
  run('javac',['--release','11','-encoding','UTF-8','-proc:none','-d',temp,...files,
   path.join(__dirname,'../mobile-android/firebase-src/PushCodec.java'),
-  path.join(__dirname,'../mobile-android/firebase-src/PushOpen.java'),path.join(__dirname,'PushOpenTest.java')]);
+  path.join(__dirname,'../mobile-android/firebase-src/PushOpen.java'),probe,path.join(__dirname,'PushMissedOpenTest.java')]);
  run('java',['-ea','-cp',temp,'app.frameroom.companion.PushOpenTest']);
+ run('java',['-ea','-cp',temp,'app.frameroom.companion.PushMissedOpenTest']);
 }finally{fs.rmSync(temp,{recursive:true,force:true});}

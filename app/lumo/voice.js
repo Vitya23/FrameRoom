@@ -316,6 +316,7 @@ function voiceDismiss(){
  try{
   if(preview?.incoming&&preview.sid===voiceModel?.incoming?.sid){
    voiceDeclined=preview.sid;
+   handledIncomingCall(preview.incoming);
    voiceActions.decline();
   }else if(S.dialog==='outgoing'&&voiceModel?.call?.phase==='outgoing'){soundLeaveSelf();voiceActions.hangup();}
  }finally{voiceClosing=false;}
@@ -334,7 +335,7 @@ function outgoing(key,video,offline){
   `<button class="btn halt" ${act('close')}>${icon('PhoneOff',18)}Отменить</button>`}
  </div>`,'','form-sheet');
 }
-function requestCall(key,video=false,selected=null){
+function requestCall(key,video=false,selected=null,callback=null){
  const r=rooms[key];
  if(!voiceRoom(r)||r.retired)return;
  if(meshOnly&&!meshRoom(key))return toast('В этой сборке доступны личные звонки Mesh.');
@@ -351,12 +352,12 @@ function requestCall(key,video=false,selected=null){
  const ids=selected||voiceCandidates(key);
  if(r.kind!=='voice'){
   if(!ids.length){
-   if(r.kind==='direct'&&backgroundDelivery.can(r.dm)){backgroundDelivery.dial(key,video);return;}
+   if(r.kind==='direct'&&backgroundDelivery.can(r.dm)){backgroundDelivery.dial(key,video,false,callback);return;}
    outgoing(key,video,true);return;
   }
   if(ids.length>5){selectVoiceGroup(key,video);return;}
   if(r.kind==='direct'&&ids.length===1&&ids[0]===r.dm&&!meshRoom(key)&&backgroundDelivery.canCheck(r.dm)){
-   backgroundDelivery.dial(key,video,true);return;
+   backgroundDelivery.dial(key,video,true,callback);return;
   }
  }
  if(video){dialPreview(key,'out',null,ids);return;}
@@ -378,7 +379,12 @@ function openVoice(key,video,incoming,ids,mic,wakeId){
  if(!voiceRoom(r)||r.retired||!control||S.call||meshOnly&&!meshRoom(key))return false;
  voiceIntent={key,direction:incoming&&!incoming.redirected?'in':'out',video:video||!!incoming?.video};
  try{
-  if(incoming)return voiceActions.accept(mic);
+  if(incoming){
+   // accept() can synchronously replace voiceModel and clear incoming.
+   const accepted=voiceActions.accept(mic);
+   if(accepted)handledIncomingCall(incoming);
+   return accepted;
+  }
   if(r.kind==='voice'){
    const open=voiceOpenChannel(key);
    if(open?.via)return control.joinGroup(open.id,open.sid,open.roomKey,r.name);
@@ -514,7 +520,7 @@ function voiceUpdate(model,control,command=''){
  if(previous?.incoming&&previous.incoming.sid!==incoming?.sid){
   const ring=previous.incoming;
   if(call?.sid!==ring.sid&&voiceForwarded!==ring.sid){
-   recordCall({key:voiceIncomingKey,type:voiceDeclined===ring.sid?'declined':'missed',video:ring.video});
+   recordCall({key:voiceIncomingKey,sid:ring.sid,type:voiceDeclined===ring.sid?'declined':'missed',video:ring.video});
    queueVoiceRender();
   }
   if(ring.waiting)queueVoiceRender();
@@ -525,6 +531,7 @@ function voiceUpdate(model,control,command=''){
  }
  if(incoming&&incoming.sid!==previous?.incoming?.sid){
   voiceIncomingKey=voiceKey(incoming);
+  liveIncomingCall(incoming);
   if(incoming.waiting)queueVoiceRender();
   else{
    if(dialog.open)dismiss();
@@ -534,7 +541,7 @@ function voiceUpdate(model,control,command=''){
  }
  if(!call&&S.call){
   const prev=S.call;
-  if(!incoming?.redirected)recordCall({key:prev.key,type:prev.direction,answered:prev.answered,start:prev.connected?prev.start:0,video:prev.video});
+  if(!incoming?.redirected)recordCall({key:prev.key,sid:prev.sid,type:prev.direction,answered:prev.answered,start:prev.connected?prev.start:0,video:prev.video});
   S.call=null;S.mic=false;S.cam=false;S.ears=true;S.spot=null;
   if(draft?.callSid===prev.sid){
    qualityEditor=null;dismiss();
@@ -897,7 +904,10 @@ function voiceAction(a,v,button){
   if(!ring?.waiting||ring.sid!==v)break;
   const connect=a==='connectCaller';
   if(connect)voiceForwarded=v;else voiceDeclined=v;
-  if(voiceActions.answerWaiting(v,connect)&&connect)toast('Приглашение отправлено. Ждём подтверждения.');
+  if(voiceActions.answerWaiting(v,connect)){
+   handledIncomingCall(ring);
+   if(connect)toast('Приглашение отправлено. Ждём подтверждения.');
+  }
   break;
  }
  case 'join':requestCall(v);break;

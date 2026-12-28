@@ -14,18 +14,18 @@ import android.widget.TextView;
 public final class PushOpen extends Activity {
     private final Handler ui=new Handler(Looper.getMainLooper());
     private final Runnable retry=this::openWhenReady;
-    private String handle;
+    private String handle,action;
+    private TextView label;
     private boolean resumed;
 
     @Override protected void onCreate(Bundle state){
         super.onCreate(state);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
-        TextView label=new TextView(this);
+        label=new TextView(this);
         label.setGravity(Gravity.CENTER);
         label.setBackgroundColor(0xff171825);
         label.setTextColor(0xffcad1ea);
         label.setTextSize(17);
-        label.setText("Открываем сообщение…");
         setContentView(label);
         select(getIntent());
     }
@@ -35,8 +35,11 @@ public final class PushOpen extends Activity {
         select(intent);
     }
     private void select(Intent intent){
-        handle="message".equals(intent.getAction())?intent.getIdentifier():null;
+        action=intent==null?null:intent.getAction();
+        boolean message="message".equals(action);
+        handle=message||"missed".equals(action)||"callback".equals(action)?intent.getIdentifier():null;
         if(!PushCodec.identity(handle)){handle=null;finish();return;}
+        label.setText(message?"Открываем сообщение…":"Открываем звонки…");
         openWhenReady();
     }
     @Override protected void onResume(){
@@ -66,7 +69,7 @@ public final class PushOpen extends Activity {
         String selected=handle;
         handle=null;
         PushBridge bridge=PushBridge.service(this);
-        if(bridge!=null)bridge.tapped(this,selected);
+        if(bridge!=null)bridge.tapped(this,selected,action);
         finish();
     }
 }

@@ -146,9 +146,11 @@ public final class IncomingCall extends Activity {
     }
     private void accept(String key){
         if(key==null||!key.equals(handle)||isFinishing()||isDestroyed())return;
-        if(current(key)==null){finish();return;}
+        PushPort.Ring active=current(key);
+        if(active==null){finish();return;}
         KeyguardManager keys=getSystemService(KeyguardManager.class);
         if(keys==null||!answer.tap(key,SystemClock.elapsedRealtime()))return;
+        active.accepting();
         dismissInterrupted=false;lockedSince=-1;
         showState();
         if(!unlocked(keys)){
@@ -189,7 +191,7 @@ public final class IncomingCall extends Activity {
         if(dismissInterrupted&&resumed&&focus&&!clear){
             if(lockedSince<0)lockedSince=now;
             if(now-lockedSince>=1800){
-                answer.retry(handle);
+                answer.retry(handle);active.retryAnswer();
                 dismissInterrupted=false;showState();return;
             }
         }else lockedSince=-1;

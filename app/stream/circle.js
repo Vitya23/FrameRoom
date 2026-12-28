@@ -1560,7 +1560,25 @@ window.setupCircle=function(opts){
         return decode(book.chatSecret);
       },
       log:()=>book?.callLog||[],
-      saveLog:items=>{if(book){book.callLog=items.slice(0,100);save();}},
+      saveLog:(()=>{
+        // save() commits in order, but several calls may already be visible
+        // in memory. Only restore the last durable snapshot on a failure.
+        let batch;
+        return async items=>{
+          if(!book||signingOut)return false;
+          const profile=book,next=items.slice(0,100);
+          if(!batch||batch.latest!==profile.callLog)batch={saved:profile.callLog};
+          const state=batch;
+          profile.callLog=state.latest=next;
+          try{
+            await save();state.saved=next;
+            return profile===book&&!signingOut;
+          }catch{
+            if(profile.callLog===next)profile.callLog=state.saved;
+            return false;
+          }finally{if(batch===state&&state.latest===next)batch=null;}
+        };
+      })(),
       preferences:()=>book?.appearance||{},
       savePreferences:values=>{if(book){book.appearance=values;save();}},
       chooseCallShare,

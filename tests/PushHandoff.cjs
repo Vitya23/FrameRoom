@@ -12,7 +12,7 @@ const action={type:'pushOpen',kind:'call',id,grantHash,delivery:'d'.repeat(32),p
 const reference={profile,id,grantHash};
 
 function page(){
- const sent=[],window=new EventTarget(),document=new EventTarget(),opened=[];
+ const sent=[],window=new EventTarget(),document=new EventTarget(),opened=[],taps=[];
  let focus=false,delay;
  document.hidden=false;document.hasFocus=()=>focus;
  const global={window,document,top:window,location:{href:'https://appassets.androidplatform.net/'},
@@ -23,10 +23,12 @@ function page(){
  const send=m=>port.onmessage({data:JSON.stringify(m)}),api=window.FrameAndroid;
  window.addEventListener('frameroomopen',()=>{
   const item=api.takePushOpen();
-  if(item)opened.push(item.id);
+  if(item)taps.push(item);
+  if(item)opened.push(item.kind==='call'?item.id:item.kind+'-'+item.id);
  });
  send(capability);
- return {api,sent,opened,send,document,focus(){focus=true;window.dispatchEvent(new Event('focus'));},timeout(){delay();}};
+ return {api,sent,opened,send,document,taps,mic:()=>window.MeshAndroid.postMessage('{"op":"roomMic"}'),
+  focus(){focus=true;window.dispatchEvent(new Event('focus'));},timeout(){delay();}};
 }
 async function testPort(){
  const p=page();p.send(action);
@@ -70,6 +72,39 @@ async function testPort(){
  const u=page();u.focus();u.send({...action,until:Date.now()-1});u.send({...action,profile:other});
  assert.equal(u.opened.length,0);assert.equal(u.sent.at(-1).stage,'profile');
  console.log('PASS background, hidden, changed profile, expired and timed-out responses');
+ const missed=page();
+ const open={...action,kind:'missed'},back={...action,kind:'callback',delivery:'e'.repeat(32)};
+ missed.focus();missed.send(back);
+ assert.equal(missed.opened.length,0,'old native capability cannot start a callback');
+ missed.send({...capability,missed:true});
+ missed.send({type:'background'});
+ missed.send({type:'pushCancel',grantHash,id});
+ missed.send(open);
+ assert.deepEqual(missed.opened,[]);
+ missed.send({type:'foreground'});missed.send(open);
+ assert.deepEqual(missed.opened,['missed-'+id],'tap must open history once despite cancellation of the original call');
+ missed.send({...back,profile:other});missed.send({...back,until:Date.now()+90000});
+ assert.equal(missed.opened.length,1);
+ missed.send(back);missed.send(back);
+ assert.deepEqual(missed.opened,['missed-'+id,'callback-'+id]);
+ const [view,dial]=missed.taps;
+ assert.equal(missed.api.runCallback(view,missed.mic),false);
+ assert.equal(missed.api.runCallback({...dial},missed.mic),false);
+ missed.api.runCallback(dial,()=>{missed.mic();missed.mic();});
+ assert.deepEqual(missed.sent.filter(m=>m.op==='roomMic').map(m=>m.callback),[dial.delivery,undefined]);
+ assert.equal(missed.api.runCallback(dial,missed.mic),false);
+ missed.send({...back,delivery:'f'.repeat(32)});
+ missed.send({type:'background'});missed.send({type:'foreground'});
+ assert.equal(missed.api.runCallback(missed.taps.at(-1),missed.mic),false);
+ const stored=missed.api.push('pushMissedStored',reference),request=missed.sent.at(-1);
+ assert.equal(request.op,'pushMissedStored');
+ missed.send({type:'pushResult',rid:request.rid,ok:true});assert.equal((await stored).ok,true);
+ const reading=missed.api.push('pushMissed',{profile}),req=missed.sent.at(-1);
+ assert.equal(req.op,'pushMissed');
+ missed.send({...capability,missed:true,profile:other});
+ missed.send({type:'pushResult',rid:req.rid,ok:true,items:[reference]});
+ assert.equal((await reading).ok,false,'no stale response after switching accounts');
+ console.log('PASS missed call history and explicit callback are separate, foreground-only, profile scoped, no replay');
 }
 
 function run(name,args){

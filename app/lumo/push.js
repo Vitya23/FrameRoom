@@ -480,6 +480,7 @@ const backgroundDelivery=(()=>{
    }
    const next=caps.profile===own()&&long(caps.target)?caps.target:'';
    if(next!==target){
+    resetMissed();
     target=next;bound='';announced.clear();reload=false;registrationError='';
     clearAnswer();claim=null;openThread='';
    }
@@ -495,6 +496,7 @@ const backgroundDelivery=(()=>{
    return;
   }
   // Don't make the user's answer wait for a round trip to the mailbox.
+  loadMissed();
   opened();
   const pin=api.backup.pin(),peers=[];
   for(const i of friends.slice(0,256)){
@@ -531,6 +533,7 @@ const backgroundDelivery=(()=>{
  }
  async function disable(){
   const profile=android?.pushCapabilities?.profile||own();
+  resetMissed();
   target='';bound='';inbound={};announced.clear();clearAnswer();claim=null;reload=false;
   clearTimeout(pullRetry);pullFailures=0;
   history.clear();media.clear();api.account?.changed();
@@ -631,8 +634,12 @@ const backgroundDelivery=(()=>{
    listen(window,'frameroompush',refresh);
    listen(window,'frameroompull',()=>pull());
    listen(window,'frameroomopen',opened);
+   listen(window,'frameroommissed',()=>loadMissed(true));
    listen(window,'focus',opened);
-   listen(window,'frameroomactivity',opened);
+   listen(window,'frameroomactivity',()=>{
+    if(android.visible)loadMissed(true);
+    opened();
+   });
    listen(document,'visibilitychange',opened);
    listen(window,'frameroompushcancel',e=>{
     if(claim&&claim.id===e.detail?.id&&claim.grantHash===e.detail?.grantHash)claim=null;
@@ -810,6 +817,78 @@ const backgroundDelivery=(()=>{
   const p=inbound[from];
   if(target&&p&&short(id))native('pushSeen',{id,grantHash:p.grantHash});
  }
+ // Local handoff from Android's encrypted journal. Keep the row on the
+ // phone until the same profile has durably saved it, including on replay.
+ let missedLoaded=false,missedJob=null,missedTimer=0,missedRetry=0,tapTimer=0;
+ function resetMissed(){
+  clearTimeout(missedTimer);clearTimeout(tapTimer);
+  missedLoaded=false;missedJob=null;missedRetry=0;
+ }
+ function missedEnabled(){
+  const caps=android?.pushCapabilities;
+  return ready&&!signal.aborted&&caps?.missed&&target&&caps.target===target&&caps.profile===own()&&api.state().alerts;
+ }
+ function missedEvent(op,uid,id){
+  const grantHash=inbound[uid]?.grantHash;
+  if(missedEnabled()&&friend(uid)&&short(id)&&long(grantHash))return native(op,{id,grantHash});
+ }
+ const missedRead=(uid,id)=>missedEvent('pushMissedRead',uid,id);
+ const handledCall=(uid,id)=>missedEvent('pushCallHandled',uid,id);
+ async function loadMissed(fresh=false){
+  if(!missedEnabled())return;
+  if(fresh){missedRetry=0;missedLoaded=false;clearTimeout(missedTimer);}
+  if(missedJob){if(fresh)missedJob.again=true;return;}
+  if(missedLoaded)return;
+  const job=missedJob={};
+  const active=()=>missedJob===job&&missedEnabled();
+  let saved=false;
+  try{
+   const result=await native('pushMissed');
+   if(!active()||!result.ok||!Array.isArray(result.items))return;
+   saved=true;
+   for(const row of result.items){
+    if(!active())return;
+    if(!short(row?.id)||!long(row.grantHash)||!Number.isSafeInteger(row.at)||row.at<=0||row.at>Date.now()+5000)continue;
+    const uid=peer(row.grantHash);
+    if(!uid)continue;
+    if(!await importMissedCall({uid,sid:row.id,at:row.at,video:row.video===true})){saved=false;continue;}
+    if(!active()||peer(row.grantHash)!==uid)return;
+    if(!(await missedEvent('pushMissedStored',uid,row.id))?.ok)saved=false;
+   }
+  }catch{saved=false;}
+  finally{
+   if(missedJob===job){
+    missedJob=null;missedLoaded=saved;
+    if(job.again)loadMissed(true);
+    else if(!saved&&missedRetry<3)missedTimer=setTimeout(loadMissed,[1000,5000,15000][missedRetry++]);
+   }
+  }
+ }
+ function missedTap(action,from){
+  // During cold start init() runs just before the first profile render.
+  // A tap on the notification itself is navigation only.
+  clearTimeout(tapTimer);
+  const owner=target,until=Math.min(action.until,Date.now()+8000);
+  let tried=false;
+  function start(){
+   if(!missedEnabled()||target!==owner||action.profile!==own()||!android.foreground||
+      peer(action.grantHash)!==from||Date.now()>=action.until||waiting||handoff||answer||
+      S.call||S.writing||recording||dialog.open||voiceModel?.incoming||voiceModel?.call)return;
+   if(host.hidden){if(Date.now()<until)tapTimer=setTimeout(start,100);return;}
+   if(action.kind==='missed'){historyCalls();return;}
+   if(mutedAnswer())return;
+   const i=byUid.get(from);
+   if(Date.now()<until&&(!voiceActions||!api.voice()||!online(i)&&!can(i))){
+    if(!tried)tried=api.pushConnect?.(from)===true;
+    tapTimer=setTimeout(start,200);return;
+   }
+   android.runCallback(action,()=>{
+    acknowledgeMissedCall(from,action.id);
+    requestCall(dm(i),false,null,action);
+   });
+  }
+  tapTimer=setTimeout(start,0);
+ }
  const stage=value=>android?.pushStage?.(value);
  let claim=null;
  const mutedAnswer=()=>['dnd','invisible'].includes(api.state().me?.presence);
@@ -868,6 +947,9 @@ const backgroundDelivery=(()=>{
    if(action.kind==='message'&&history.owns(action.grantHash)){history.open(action.id);pull();}
    else if(!from||!friend(from)){stage('friend');return;}
    else if(action.kind==='message'){openThread=from;pull();}
+   else if((action.kind==='missed'||action.kind==='callback')&&missedEnabled()){
+    missedTap(action,from);return;
+   }
    if(action.kind==='call'&&action.until<=Date.now()+37000){
     clearAnswer();
     answer={from,id:action.id,grantHash:action.grantHash,until:action.until,profile:own(),target,
@@ -973,7 +1055,8 @@ const backgroundDelivery=(()=>{
   clearDial(job);dismiss();
   if(job.video&&!job.queued){dialPreview(job.key,'out',null,[job.index]);return;}
   if(job.queued)handoff=job;
-  if(!beginVoice(job.key,job.video,null,[job.index],joinWithMic(),job.ref.id)){
+  const start=()=>beginVoice(job.key,job.video,null,[job.index],joinWithMic(),job.ref.id);
+  if(!(job.callback?android.runCallback(job.callback,start):start())){
    voiceState(null);toast('Не удалось установить голосовую связь.');
   }
  }
@@ -1002,7 +1085,7 @@ const backgroundDelivery=(()=>{
   if(Date.now()>=job.until)return finish('Нет ответа');
   job.proof='';job.waking=true;
   try{
-   const request=await seal(cap,'call',ref.id,job.until,{call:true});
+   const request=await seal(cap,'call',ref.id,job.until,job.video?{call:true,video:true}:{call:true});
    if(!current(job))return;
    if(route(job.id)!==cap)return finish('Настройки звонков друга изменились.');
    job.queued=true;
@@ -1036,11 +1119,11 @@ const backgroundDelivery=(()=>{
    if(waiting===job)job.timer=setTimeout(check,3500);
   }catch{if(waiting===job)finish('Нет связи с сервисом уведомлений.');}
  }
- function dial(k,video,startedOnline=false){
+ function dial(k,video,startedOnline=false,callback=null){
   const r=rooms[k],index=r?.dm,id=people[index]?.uid,cap=route(id);
   if(!cap||r.kind!=='direct'||waiting||S.call||voiceModel?.incoming)return;
   const ref={id:chatStore.nonce(),target:cap.target,grant:cap.grant};
-  const job={ref,cap,key:k,id,index,video,startedOnline,until:Date.now()+32000};
+  const job={ref,cap,key:k,id,index,video,startedOnline,callback,until:Date.now()+32000};
   present('pushDial',video?'Видеозвонок':'Аудиозвонок',
    '<div class="outgoing">'+threadImage(k,88)+'<h2>'+esc(r.name)+'</h2><p>Вызываем телефон…</p><button class="btn halt" '+act('close')+'>'+icon('PhoneOff',18)+'Отменить</button></div>','','form-sheet');
   waiting=job;
@@ -1051,10 +1134,11 @@ const backgroundDelivery=(()=>{
   wake(job);
  }
  function destroy(){
+  resetMissed();
   cancel();voiceState(null);clearAnswer();claim=null;ready=false;clearTimeout(retry);clearTimeout(slowTimer);
   clearTimeout(pullRetry);history.clear();media.clear();
   for(const tag of jobs.keys())forget(tag);
  }
- return {init,history,media,can,hello,received,refresh,settingsRow,toggle,offer,forget,seen,dial,cancel,onRing,approved,voiceState,destroy,
+ return {init,history,media,can,hello,received,refresh,settingsRow,toggle,offer,forget,seen,missedRead,handledCall,dial,cancel,onRing,approved,voiceState,destroy,
   canCheck:i=>!!route(people[i]?.uid)?.checkVoice&&api.pushPeer(people[i].uid)};
 })();

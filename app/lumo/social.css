@@ -28,6 +28,8 @@
 .navlist{display:grid;gap:9px}
 .rail-link{position:relative;width:62px;height:61px;border-radius:17px;gap:6px;font-size:11px;font-weight:530;flex-direction:column;line-height:1.2}
 .rail-link>i{background:#b199ff;position:absolute;width:8px;height:8px;border-radius:100%;right:13px;top:9px}
+.rail-link .missed-badge{position:absolute;top:1px;right:2px;min-width:18px;height:18px;padding:0 4px;border-radius:10px;background:#d82c48;color:white;font-weight:700;font-size:11px;line-height:18px;font-variant-numeric:tabular-nums;box-shadow:0 0 0 2px var(--rail)}
+.rail-link.on .missed-badge{box-shadow:0 0 0 2px #7559fa}
 .rail-tool{color:inherit;width:43px;height:43px;border-radius:14px}
 .rail-tool:hover,.rail-link:hover{background:#ffffff17;color:white}
 .rail-link.on{color:white;background:linear-gradient(138deg,#8269ff,#6549e9);box-shadow:0 5px 18px #13132e42,inset 0 1px 1px #ffffff2c}
@@ -401,6 +403,7 @@
 .call-right h2{display:flex;align-items:center;height:45px;font-size:19px}
 .quick-calls,.call-paper,.try-calls{padding:3px 21px}
 .call-paper{margin-top:16px}
+.past-call.is-new time{color:var(--danger);font-weight:700}
 .quick-calls,.try-calls{margin-top:16px;padding:10px 17px}
 .seg .on{background:var(--paper)}.seg button:disabled{opacity:1;cursor:default}
 .call-choice{padding:11px 0;gap:7px}

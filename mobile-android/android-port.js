@@ -28,7 +28,7 @@
  }
  // No profile IDs, files or session keys cross the notification boundary.
  let ring=null,fullScreen=null,capabilities=null;
- let pushCapabilities=null,pushOpen=null;
+ let pushCapabilities=null,pushOpen=null,callbackTap=null,callbackAudio='';
  const pushPending=new Map(),taken=new Set(),cancelled=new Set(),claimed=new Set(),claiming=new Set();
  const visible=()=>!background&&!document.hidden;
  const foreground=()=>visible()&&document.hasFocus();
@@ -50,11 +50,13 @@
   if(set.size>64)set.delete(set.values().next().value);
  }
  function openFailure(m){
-  if(!pushCapabilities||!validRef(m)||!['call','message'].includes(m.kind)||!Number.isSafeInteger(m.until))return 'invalid';
+  const local=m?.kind==='missed'||m?.kind==='callback';
+  if(!pushCapabilities||!validRef(m)||!Number.isSafeInteger(m.until))return 'invalid';
+  if(local?!pushCapabilities.missed||!pushCapabilities.openAck:!['call','message'].includes(m.kind))return 'invalid';
   if(pushCapabilities.openAck&&(!pushId(m.delivery)||!pushId(m.profile)||m.profile!==pushCapabilities.profile))return 'profile';
   const left=m.until-Date.now();
   if(left<=0)return 'expired';
-  if(m.kind==='call'&&left>37000)return 'invalid';
+  if((local||m.kind==='call')&&left>37000)return 'invalid';
   if(m.kind==='call'&&cancelled.has(m.grantHash+m.id))return 'cancel';
   return '';
  }
@@ -66,11 +68,23 @@
   if(!foreground()||!validOpen(pushOpen))return null;
   if(pushOpen.kind==='call'&&claiming.has(pushOpen.grantHash+pushOpen.id))return null;
   const action=pushOpen;pushOpen=null;
+  callbackTap=action.kind==='callback'?action:null;
   if(pushCapabilities.openAck){
    if(action.kind==='call')remember(claimed,action.grantHash+action.id);
    remember(taken,action.delivery);webStage('taken');acknowledge(action);
   }
   return action;
+ }
+ // Only the synchronous start of this user-requested audio call can
+ // consume the native tap. No lease is left for a later recording or video.
+ function runCallback(action,start){
+  if(!action||action!==callbackTap||!foreground()||!validOpen(action))return false;
+  callbackAudio=action.delivery;
+  try{return start();}finally{callbackAudio='';}
+ }
+ function takeCallbackAudio(){
+  if(!callbackAudio||!foreground())return;
+  const delivery=callbackAudio;callbackAudio='';callbackTap=null;return delivery;
  }
  function notifyOpen(){
   if(!pushOpen)return;
@@ -85,7 +99,11 @@
  window.addEventListener('focus',notifyOpen);
  document.addEventListener('visibilitychange',notifyOpen);
  function push(op,fields={}){
-  if(!port||!pushCapabilities||!['pushOut','pushMedia','pushEnable','pushDisable','pushSync','pushSeen','pushPull','pushAck','pushDiscard','pushDesktopPut','pushClaim'].includes(op))return Promise.resolve({ok:false});
+  const local=['pushMissed','pushMissedStored','pushMissedRead','pushCallHandled'].includes(op);
+  if(!port||!pushCapabilities||!local&&!['pushOut','pushMedia','pushEnable','pushDisable','pushSync','pushSeen','pushPull','pushAck','pushDiscard','pushDesktopPut','pushClaim'].includes(op))return Promise.resolve({ok:false});
+  if(local&&(!pushCapabilities.missed||!pushId(fields.profile)||fields.profile!==pushCapabilities.profile||
+    op!=='pushMissed'&&!validRef(fields)))return Promise.resolve({ok:false});
+  const target=pushCapabilities.target;
   const media=op==='pushMedia';
   if(media){
    const action=fields.request?.op,owner=pushCapabilities.profile;
@@ -104,6 +122,9 @@
   return new Promise(resolve=>{
    const done=value=>{
     clearTimeout(timer);pushPending.delete(rid);
+    if(local&&(fields.profile!==pushCapabilities.profile||pushCapabilities.target!==target)){
+     resolve({ok:false,error:'profile'});return;
+    }
     if(media&&(pushCapabilities.profile||fields.request.op==='mediaGet')&&fields.profile!==pushCapabilities.profile){
      resolve({ok:false,error:'profile',retryable:false});return;
     }
@@ -182,6 +203,7 @@
   let m;
   try{m=JSON.parse(raw);}catch{return;}
   if(m?.op==='roomMicStop')roomLease=0;
+  if(m?.op==='roomMic')m.callback=takeCallbackAudio();
   send(m);
  };
  Object.defineProperty(window,'MeshAndroid',{value:Object.freeze({postMessage})});
@@ -210,12 +232,13 @@
    const kind=c?.video&&!c.audio?'video':c?.audio&&!c.video?'audio':'';
    const mesh=kind==='audio'&&roomLease>performance.now();
    roomLease=0;
-   if(!kind||pending||!mesh&&!gesture())throw inputError(kind,pending?'busy':'focus');
+   const callback=!mesh&&kind==='audio'&&!pending?takeCallbackAudio():undefined;
+   if(!kind||pending||!mesh&&!callback&&!gesture())throw inputError(kind,pending?'busy':'focus');
    const epoch=generation;
    if(!mesh)await new Promise((resolve,reject)=>{
     const id=++serial;
     pending={id,kind,resolve,reject};
-    send({op:'mediaRequest',kind,id});
+    send({op:'mediaRequest',kind,id,callback});
     setTimeout(()=>{if(pending?.id===id){pending=null;reject(inputError(kind,'timeout'));}},60000);
    });
    if(epoch!==generation||document.hidden)throw error();
@@ -392,19 +415,20 @@
     window.dispatchEvent(new CustomEvent('frameroomupdate',{detail:updateStatus}));return;
    case 'pushCapabilities':
     if(pushCapabilities&&(pushCapabilities.profile!==m.profile||pushCapabilities.target!==m.target)){
-     pushOpen=null;taken.clear();cancelled.clear();claimed.clear();claiming.clear();
+     pushOpen=callbackTap=null;taken.clear();cancelled.clear();claimed.clear();claiming.clear();
      delivery=webStep=appStep='';
     }
     pushCapabilities=Object.freeze({endpoint:m.endpoint,profile:m.profile,target:m.target,
      registering:m.registering===true,registrationStage:m.registrationStage,registrationTry:m.registrationTry,
      registrationError:m.registrationError,
-     openAck:m.openAck===true,openTrace:m.openTrace===true,claim:m.claim===true});
+     openAck:m.openAck===true,openTrace:m.openTrace===true,claim:m.claim===true,missed:m.missed===true});
     window.dispatchEvent(new Event('frameroompush'));return;
    case 'pushReady':window.dispatchEvent(new Event('frameroompull'));return;
+   case 'pushMissedReady':window.dispatchEvent(new Event('frameroommissed'));return;
    case 'pushOpen':{
     if(taken.has(m.delivery)){acknowledge(m);return;}
     if(m.kind==='call'&&claimed.has(m.grantHash+m.id))return;
-    if(validOpen(pushOpen)&&pushOpen.kind==='call'&&m.kind==='message')return;
+    if(validOpen(pushOpen)&&pushOpen.kind==='call'&&m.kind!=='call')return;
     if(pushCapabilities?.openTrace&&pushId(m.delivery)&&delivery!==m.delivery){
      delivery=m.delivery;appStep=webStep='';
     }
@@ -436,7 +460,7 @@
    case 'background':case 'foreground':
     background=m.type==='background';
     window.dispatchEvent(new Event('frameroomactivity'));
-    if(background){notices.clear();stopInputs(!!m.keepAudio);showRing();}
+    if(background){callbackTap=null;notices.clear();stopInputs(!!m.keepAudio);showRing();}
     else if(pushOpen)notifyOpen();
     else if(foreground())window.dispatchEvent(new Event('frameroomopen'));
     break;
@@ -456,7 +480,7 @@
   get foreground(){return foreground();},get visible(){return visible();},
   get appVersion(){return window.frameRoomApkVersion;},get updateStatus(){return updateStatus;},updateApp,
   push,get pushCapabilities(){return pushCapabilities;},
-  takePushOpen,pushStage,
+  takePushOpen,pushStage,runCallback,
   get fullScreen(){return fullScreen;},get capabilities(){return capabilities;},
   scanAccount,requestAlerts,privateNotice,callSettings,testNotice,micStatus,connectionStatus,beginScreen,save,channelDownload,keepCallAwake:active=>send({op:'callActive',active}),cancelScreen:()=>endScreen(display)})});
  // Keep a stricter privacy setting when upgrading the compact client.

@@ -42,6 +42,7 @@ final class FullMedia {
     private boolean canAsk(){return host.interactive()&&ask==0&&mediaId==0;}
     private String permission(){return video?Manifest.permission.CAMERA:Manifest.permission.RECORD_AUDIO;}
     private boolean granted(){return host.checkSelfPermission(permission())==PackageManager.PERMISSION_GRANTED;}
+    void callbackInput(int id){input(id,false);}
     private void input(int id,boolean camera){
         if(!canAsk()){send.accept(event("mediaReady","id",id,"ok",false,"reason","busy"));return;}
         mediaId=id;video=camera;allowed=false;until=0;

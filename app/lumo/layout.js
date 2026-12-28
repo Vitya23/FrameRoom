@@ -78,10 +78,12 @@ function profileBar(){
 }
 function navigation(){
  const n=section(),hasNew=recent.some(k=>S.unread[k]);
+ const missed=missedCallCount();
+ const badge=missed?`<b class="missed-badge" data-count="${missed}" aria-label="Новых пропущенных звонков — ${missed}">${missed}</b>`:'';
  const channelNews=n!=='channels'&&groups.some(g=>g.channels.some(k=>S.unread[k]));
  return `<nav class="rail" aria-label="Основное меню FrameRoom">
  <button class="logotype" ${act('navigate','chats')} aria-label="FrameRoom · Мои чаты"><img src="${ASSETS.lumo}" width="39" alt="FrameRoom"></button>
- <div class="navlist">${Object.entries(modulesInfo).filter(([key])=>!meshOnly||key!=='channels').map(([key,[title,sym]])=>`<button class="rail-link ${key===n&&(!surfaceCall()||n==='channels')?'on':''}" ${act('navigate',key)} ${key===n?'aria-current="page"':''}>${icon(sym,23)}<span>${title}</span>${(key==='chats'&&hasNew&&n!=='chats'||key==='friends'&&S.invitations.some(i=>people[i].state==='incoming')||key==='channels'&&(channelNews||api.state().offers.length>0))?'<i></i>':''}</button>`).join('')}</div>
+ <div class="navlist">${Object.entries(modulesInfo).filter(([key])=>!meshOnly||key!=='channels').map(([key,[title,sym]])=>`<button class="rail-link ${key===n&&(!surfaceCall()||n==='channels')?'on':''}" ${act('navigate',key)} ${key===n?'aria-current="page"':''}>${icon(sym,23)}<span>${title}</span>${key==='calls'?badge:(key==='chats'&&hasNew&&n!=='chats'||key==='friends'&&S.invitations.some(i=>people[i].state==='incoming')||key==='channels'&&(channelNews||api.state().offers.length>0))?'<i></i>':''}</button>`).join('')}</div>
  ${S.call&&privateCallRoom(rooms[S.call.key])?`<button class="rail-link current-session" ${act('room',S.call.key,'Текущий разговор')}>${levels()}<span>Звонок</span></button>`:''}
  <span class="grow"></span>
  ${ib('theme',S.dark?'Sun':'Moon',S.dark?'Светлая тема':'Тёмная тема','','rail-tool',21)}
@@ -210,4 +212,5 @@ function render(opts={}){
  }
  syncParticipantMenu();
  refreshProfilePresence();
+ journalViewChanged();
 }

@@ -1,6 +1,8 @@
 package app.frameroom.companion;
 
+import android.app.AlarmManager;
 import android.app.KeyguardManager;
+import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
 import android.os.Handler;
@@ -45,6 +47,8 @@ public final class PushBridge extends PushPort {
     private volatile JSONObject config;
     private final PushNotices notices;
     private JSONObject pendingOpen;
+    private JSONObject callback;
+    private long callbackUntil;
     private final PushHandoff handoff=new PushHandoff();
     private final Runnable retryOpen=this::dispatchOpen;
     private String bound="";
@@ -62,6 +66,26 @@ public final class PushBridge extends PushPort {
         config=vault.read("subscription");
         if(config!=null&&config.has("bound"))bound=config.optString("bound");
         notices=new PushNotices(this,app);
+        // Firebase can construct the service on a worker thread. Ring and
+        // notification state belong to the main looper, even on a cold start.
+        ui.post(this::recoverRing);
+    }
+    void recoverRing(){notices.recover(config);}
+    void ringAlarm(long deadline){
+        // The in-process timer is primary. This inexact backup can wake a
+        // reclaimed process. A stale alarm only rechecks the current ring.
+        try{
+            AlarmManager manager=app.getSystemService(AlarmManager.class);
+            if(manager==null)return;
+            Intent i=new Intent(app,PushReject.class).setAction(PushReject.EXPIRY);
+            PendingIntent alarm=PendingIntent.getBroadcast(app,1,i,PendingIntent.FLAG_IMMUTABLE);
+            if(deadline<=0)manager.cancel(alarm);
+            else manager.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP,deadline,alarm);
+        }catch(RuntimeException unavailable){/* Also recover on next attach. */}
+    }
+    void missedReady(){
+        Main current=host.get();
+        if(current!=null&&config!=null&&!linked(app))current.pushEvent(event("pushMissedReady"));
     }
     static PushBridge service(Context c){return (PushBridge)PushPort.get(c);}
     private static boolean linked(Context app){
@@ -83,6 +107,7 @@ public final class PushBridge extends PushPort {
     }
     @Override void attach(Main current){
         host=new WeakReference<>(current);
+        recoverRing();
         capabilities();dispatchOpen();
         if(System.currentTimeMillis()>=retryAt){
             retryAt=System.currentTimeMillis()+60000;
@@ -100,16 +125,17 @@ public final class PushBridge extends PushPort {
         }
     }
     @Override void detach(Main current){
-        if(host.get()==current){host.clear();++mediaGeneration;}
+        if(host.get()==current){host.clear();callback=null;++mediaGeneration;}
     }
     @Override void pauseProfile(){
+        callback=null;
         ++mediaGeneration;
         finishOpen("blocked","linked");notices.close();
         if(!enabling.isEmpty())disable();
     }
     private void capabilities(){
         Main current=host.get();
-        if(current!=null)current.pushEvent(event("pushCapabilities","endpoint",relay.endpoint,"openAck",true,"openTrace",true,"claim",true,
+        if(current!=null)current.pushEvent(event("pushCapabilities","endpoint",relay.endpoint,"openAck",true,"openTrace",true,"claim",true,"missed",true,
             "profile",config==null?enabling:config.optString("profile"),"target",config==null?"":config.optString("target"),
             "registering",!enabling.isEmpty(),"registrationStage",phase,"registrationTry",registrationTry,"registrationError",lastError));
     }
@@ -157,14 +183,18 @@ public final class PushBridge extends PushPort {
         long now=System.currentTimeMillis(),elapsed=SystemClock.elapsedRealtime();
         String kind=meta.optString("kind"),hash=meta.optString("grantHash"),id=meta.optString("id");
         if(origin.isFinishing()||origin.isDestroyed()||locked()||!eligible(config,hash))return;
-        if(pendingOpen!=null&&"call".equals(pendingOpen.optString("kind"))&&"message".equals(kind)&&
+        if(pendingOpen!=null&&"call".equals(pendingOpen.optString("kind"))&&!"call".equals(kind)&&
             handoff.left(now,elapsed)>0)return;
+        callback=null;
         String delivery=PushCodec.random().substring(0,32);
         long until=meta.optLong("until"),deadline=Math.min(meta.optLong("deadline"),elapsed+32000L);
         handoff.start(delivery,until,deadline,meta.optLong("showMs",-1),tapMs);
         String expired=handoff.expired(now,elapsed);
         if(expired!=null){finishOpen("expired",expired);return;}
-        if(!PushCodec.valid(kind,id,hash,until,now)){finishOpen("blocked","invalid");return;}
+        // Local actions have their own short lifetime. They never qualify
+        // as incoming invitations or as network envelope types.
+        boolean local="missed".equals(kind)||"callback".equals(kind);
+        if(!PushCodec.valid(local?"call":kind,id,hash,until,now)){finishOpen("blocked","invalid");return;}
         pendingOpen=event("pushOpen","kind",kind,"id",id,"grantHash",hash,
             "until",now+handoff.left(now,elapsed),"profile",config.optString("profile"),"delivery",delivery);
         try{
@@ -277,6 +307,7 @@ public final class PushBridge extends PushPort {
         });
     }
     private void disable(){
+        callback=null;
         ++attempt;enabling="";checkedToken=false;phase="off";lastError="none";
         JSONObject previous=config==null?vault.read("enrollment"):config;
         vault.write("enrollment",null);registrationTry=0;
@@ -334,7 +365,7 @@ public final class PushBridge extends PushPort {
                 JSONObject next=new JSONObject(config.toString());
                 next.put("token",token);next.remove("bound");
                 if(!vault.write("subscription",next))return;
-                config=next;bound="";
+                config=next;bound="";recoverRing();
                 bind(next,ok->{});
             }catch(Exception ignored){}
         });
@@ -419,8 +450,14 @@ public final class PushBridge extends PushPort {
                 handoff.report(rid,m.optString("layer"),m.optString("stage"));return;
             }
             if("pushOpenAck".equals(op)){
-                if(matchesOpen(m.optString("grantHash"),m.optString("id"))&&rid.equals(pendingOpen.optString("delivery")))
+                if(matchesOpen(m.optString("grantHash"),m.optString("id"))&&rid.equals(pendingOpen.optString("delivery"))){
+                    if("callback".equals(pendingOpen.optString("kind"))&&source.interactive()&&!locked()){
+                        long elapsed=SystemClock.elapsedRealtime();
+                        callbackUntil=elapsed+handoff.left(System.currentTimeMillis(),elapsed);
+                        callback=pendingOpen;
+                    }
                     finishOpen("taken","none");
+                }
                 return;
             }
             if("pushOut".equals(op)){
@@ -449,6 +486,25 @@ public final class PushBridge extends PushPort {
             switch(op){
                 case "pushDisable":disable();done.accept(true);break;
                 case "pushSync":sync(c,m,result);break;
+                // These four operations are local. Never use a mailbox read
+                // or a network ACK to record or clear a missed call.
+                case "pushMissed":
+                    reply.accept(event("pushResult","rid",rid,"ok",true,"items",notices.missed(c)));
+                    break;
+                case "pushMissedStored":case "pushMissedRead":case "pushCallHandled":{
+                    String hash=m.getString("grantHash"),id=m.getString("id");
+                    JSONObject peer=c.getJSONObject("peers").optJSONObject(hash);
+                    if(!PushCodec.id(id)||!PushCodec.identity(hash)||peer==null||peer.optBoolean("history",false)){
+                        done.accept(false);break;
+                    }
+                    if("pushMissedStored".equals(op)){done.accept(notices.stored(c,hash,id));break;}
+                    if("pushMissedRead".equals(op))notices.read(c,hash,id);
+                    else{
+                        notices.handled(hash,id);
+                        if(matchesOpen(hash,id)&&"call".equals(pendingOpen.optString("kind")))finishOpen("taken","none");
+                    }
+                    done.accept(true);break;
+                }
                 case "pushDesktopPut":{
                     // Only the local account's paired computer, never a friend,
                     // may receive a copy. The owner secret stays in native code.
@@ -503,7 +559,17 @@ public final class PushBridge extends PushPort {
     }
     @Override Ring active(String handle){return notices.active(config,handle);}
     @Override boolean duplicate(JSONObject notice){return notices.duplicate(notice);}
-    void tapped(android.app.Activity page,String handle){notices.tapped(page,config,handle);}
+    void tapped(android.app.Activity page,String handle,String action){notices.tapped(page,config,handle,action);}
+    // A callback is an explicit action in a private notification, outside
+    // the WebView. Only its focused recipient can consume it, once, for audio.
+    @Override boolean callbackMic(Main source,String delivery){
+        JSONObject action=callback;
+        if(action==null||!delivery.equals(action.optString("delivery")))return false;
+        callback=null;
+        return source==host.get()&&source.interactive()&&!locked()&&
+            SystemClock.elapsedRealtime()<callbackUntil&&System.currentTimeMillis()<action.optLong("until")&&
+            blocked(action.optString("profile"),action.optString("grantHash"))==null;
+    }
     void rejected(String handle,Runnable finish){notices.rejected(config,handle,finish);}
     // FirebaseMessagingService supplies its own worker thread. Finish the
     // short, bounded check and local notification before returning to Android.

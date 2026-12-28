@@ -287,6 +287,38 @@ function connect({device,uid,phone,relay,snapshot,merge,status,logout,retiring,p
 }
 // Only profile fields with explicit merge rules leave the local book.
 // Grants, signing keys, private settings and network state are device-local.
+// New personal calls have a shared session ID. A device's answer overrides
+// a timeout on the other device, and read receipts cannot go backwards.
+function mergeCallLog(local,remote){
+ const rank={in:3,out:3,declined:2,cancelled:2,missed:1},entries=new Map();
+ const legacyKey=row=>[row.uid,row.address,row.at,row.type].join('/');
+ const upgraded=new Set();
+ for(const row of [...local,...remote]){
+  if(!Number.isSafeInteger(row?.at)||row.at<=0||!Object.hasOwn(rank,row.type)||
+     !L.valid(row.uid)&&typeof row.address!=='string')continue;
+  if(!L.valid(row.uid)||!L.valid(row.sid)){
+   entries.set(legacyKey(row),row);
+   continue;
+  }
+  const key=row.uid+'/'+row.sid,old=entries.get(key);
+  upgraded.add(legacyKey(row));
+  const item={uid:row.uid,address:'',type:row.type,video:row.video===true,at:row.at,
+   seconds:Number.isSafeInteger(row.seconds)&&row.seconds>0?row.seconds:0,sid:row.sid};
+  if(item.type==='missed')item.unread=row.unread===true;
+  if(old){
+   if(rank[old.type]>rank[item.type])continue;
+   if(rank[old.type]===rank[item.type]){
+    if(item.type==='missed')item.unread&&=old.unread;
+    item.video||=old.video;
+    item.seconds=Math.max(item.seconds,old.seconds);
+    if(old.at>item.at||old.at===item.at&&old.type<item.type){item.type=old.type;item.at=old.at;}
+   }
+  }
+  entries.set(key,item);
+ }
+ for(const key of upgraded)entries.delete(key);
+ return [...entries.values()].sort((a,b)=>b.at-a.at||String(a.sid||'').localeCompare(b.sid||'')).slice(0,100);
+}
 function sync({book,uid,phone,relay,save,validAvatar,history,remove,update,logout}){
  const versions=book.accountVersions??={},previous=new Map();
  let channel,online=false,closed=false,lastLink,lastData;
@@ -340,13 +372,7 @@ function sync({book,uid,phone,relay,save,validAvatar,history,remove,update,logou
    versions[id]=v;remember(id);changed=true;
   }
   if(Array.isArray(log)&&log.length<=100){
-   const entries=new Map();
-   for(const row of [...book.callLog||[],...log]){
-    if(!Number.isSafeInteger(row?.at)||!['in','out','missed','declined','cancelled'].includes(row.type)||
-       !L.valid(row.uid)&&typeof row.address!=='string')continue;
-    entries.set([row.uid,row.address,row.at,row.type].join('/'),row);
-   }
-   const merged=[...entries.values()].sort((a,b)=>b.at-a.at).slice(0,100);
+   const merged=mergeCallLog(book.callLog||[],log);
    if(JSON.stringify(merged)!==JSON.stringify(book.callLog||[])){book.callLog=merged;changed=true;}
   }
   return changed;

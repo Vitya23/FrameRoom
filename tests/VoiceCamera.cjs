@@ -24,6 +24,7 @@ const page={
   S,people:[self,friend],rooms,friends:[1],byUid:new Map([[A,0],[B,1]]),SELF:0,dialog,
   signal:{aborted:false},online:i=>i===1,personIndex:()=>1,chatAddress:()=>'',dm:()=>S.room,
   api:{voice:()=>({}),log:()=>history,saveLog:data=>{history=data;}},
+  backgroundDelivery:{canCheck:()=>false},
   act:()=>'',icon:()=>'',ava:()=>'',esc:String,threadImage:()=>'',ib:()=>'',toast:()=>{},
   present(key){
     S.dialog=key;dialog.open=true;

@@ -441,6 +441,10 @@ public final class Main extends Activity {
                 }
                 return;
             }
+            if("mediaRequest".equals(op)&&"audio".equals(message.opt("kind"))&&message.optInt("id",0)>0&&
+               callbackMic(message)){
+                media.callbackInput(message.optInt("id"));return;
+            }
             if(media.handle(op,message))return;
             if("roomScan".equals(op)||"roomListen".equals(op)||"roomJoin".equals(op)||op.startsWith("roomApk")||
                 "roomMeetStart".equals(op)&&!Boolean.TRUE.equals(message.opt("resume")))return;
@@ -515,7 +519,7 @@ public final class Main extends Activity {
                 return;
             case "roomApkPart": download.part(message);return;
             case "roomApkCancel": download.cancel(message);return;
-            case "roomMic": requestMic();return;
+            case "roomMic": requestMic(callbackMic(message));return;
             case "roomMicStop": clearMic();return;
             case "roomScan":
                 gesture(allowed->{
@@ -609,21 +613,26 @@ public final class Main extends Activity {
     private boolean granted(){
         return checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED;
     }
-    private void requestMic(){
+    private boolean callbackMic(JSONObject message){
+        String delivery=message.optString("callback","");
+        return full&&!linkedView&&push!=null&&!delivery.isEmpty()&&push.callbackMic(this,delivery);
+    }
+    private void requestMic(boolean callback){
         if(micPending||prompt>=0||scanning>=0||scanResult!=0||!rooms.connected()){
             signal(event("mic","ok",false));return;
         }
         clearMic();
         micPending=true;
         int request=attempt;
-        gesture(allowed->{
+        java.util.function.Consumer<Boolean> begin=allowed->{
             if(request!=attempt)return;
             if(!allowed||!rooms.connected()){completeMic(false);return;}
             if(granted()){completeMic(true);return;}
             prompt=request;
             try{requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO},MIC);}
             catch(RuntimeException failed){prompt=-1;completeMic(false);}
-        });
+        };
+        if(callback)begin.accept(interactive());else gesture(begin);
     }
     private void clearMic(){
         ++attempt;micUntil=0;micReady=false;
