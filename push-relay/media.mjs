@@ -39,7 +39,9 @@ function plan(f){
   const bytes=(n-1)*encoded(PART)+length(f,n-1);
   // Includes access masks, version checks, first download by each reader,
   // ACKs and cleanup. Extra download attempts are charged before reading.
-  const reads=12+3*n+4*n*r+3*r;
+  // A second uploader can resume the same file. Reserve one status
+  // lookup (manifest and both grant masks), never a second set of bytes.
+  const reads=12+3*n+4*n*r+3*r+(r>1?3:0);
   return {reads,writes:6+2*n+n*r+r,deletes:n+1,traffic:r*bytes+reads*4096};
 }
 function reserve(doc,now,cost,space){
@@ -75,7 +77,15 @@ function release(b,f,remove){
   }
 }
 
-async function start(m,store,secret){
+function startResult(m,f){
+  const result={state:state(f),level:f.level};
+  // Older native clients validate the exact response shape. The cursor is
+  // already part of the authorized manifest, so no extra lookup is needed.
+  if(result.state==='pending'&&Object.hasOwn(m,'resume')&&m.resume===true)result.next=f.next;
+  return result;
+}
+
+async function start(m,store,secret,list){
   const {id,target,readers,kind,size,until}=m,grantHash=await digest(m.grant);
   if(readers.includes(secret)||secret===grantHash||readers.includes(grantHash))invalid();
   const ceiling=Date.now()+TTL;
@@ -87,10 +97,14 @@ async function start(m,store,secret){
     const doc=await store.mediaRead(id);
     if(doc.value){
       const f=doc.value;
-      if(f.target!==target||f.grantHash!==grantHash||f.upload!==secret)denied();
+      if(f.upload!==secret||!allowed(list,f.target))denied();
+      // The caller's grant was checked above. A peer holding the same
+      // upload capability can observe status only while both grants live.
+      // Never rebind the manifest or change its reader capabilities.
+      if((f.target!==target||f.grantHash!==grantHash)&&!await store.mediaAccess(f.target,f.grantHash))denied();
       if(f.expires<=Date.now())expired();
       if(f.size!==size||f.kind!==kind||f.until!==until||f.readers.join()!==readers.join())conflict();
-      return {state:state(f),level:f.level};
+      return startResult(m,f);
     }
     // A fresh generation keeps a delayed GET from reading a future upload
     // even after the old manifest and its ACK marker have been collected.
@@ -101,7 +115,7 @@ async function start(m,store,secret){
     f.level=pressure(reserve(budget,now,plan(f),META+storage(f)));
     if(restrict(f.level,f))return limited(f.level);
     if(f.expires<=Date.now())expired();
-    if(await store.mediaCommit([doc,budget]))return {state:'pending',level:f.level};
+    if(await store.mediaCommit([doc,budget]))return startResult(m,f);
   }
   retry();
 }
@@ -109,7 +123,7 @@ async function start(m,store,secret){
 export async function media(m,store,list){
   if(!list||m.op==='mediaStart'&&!allowed(list,m.target))denied();
   const secret=await digest(m.secret);
-  if(m.op==='mediaStart')return start(m,store,secret);
+  if(m.op==='mediaStart')return start(m,store,secret,list);
   const {id,index,op}=m;
   for(let attempt=0;attempt<5;attempt++){
     const doc=await store.mediaRead(id),f=doc.value;

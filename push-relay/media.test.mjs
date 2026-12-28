@@ -23,21 +23,22 @@ const ack=(r=0)=>({op:'mediaAck',id,secret:keys[r]});
 const yes={limit:async()=>({success:true})};
 const env={IP_LIMIT:yes,PUSH_LIMIT:yes,BIND_LIMIT:yes,TARGET_ALLOWLIST:'*'};
 const denied=/denied/;
-async function fixture(){
-  let value=null,version=0;
+async function fixture(...others){
+  const boxes=new Map();
+  let version=0;
   const store=withMedia({
-    async read(key){return {value:key===target?structuredClone(value):null,version};},
+    async read(key){return structuredClone(boxes.get(key)??{value:null,version:null});},
     async write(key,expected,box){
-      assert.equal(key,target);
-      if(expected!==version)return false;
-      version++;value=structuredClone(box);
+      if(expected!==(boxes.get(key)?.version??null))return false;
+      if(box)boxes.set(key,{version:++version,value:structuredClone(box)});
+      else boxes.delete(key);
       return true;
     },
     async due(){return [];}
   });
   const notify=async()=>assert.fail('Media must not dispatch FCM');
   const call=(m,list)=>handle(m,store,notify,list,'0');
-  await handle(bind,store,notify);
+  for(const registration of [bind,...others])await handle(registration,store,notify);
   return {store,call,notify,budget:()=>store.mediaDocs.get('budget')?.value};
 }
 
@@ -474,4 +475,160 @@ test('concurrent ack and cleanup never double release capacity, even if the clie
   assert.equal(budget().stored,0);
   await cleanup(store);
   assert.equal(budget().stored,0);
+});
+
+const otherOwner=hex(124),otherGrant=hex(457),otherTarget=hash(otherOwner);
+const otherBind={...bind,owner:otherOwner,grants:[hash(otherGrant)]};
+const throughOther=m=>({...m,target:otherTarget,grant:otherGrant});
+
+test('two active routes race to start one immutable upload, resume parts and share only status',async t=>{
+  t.mock.timers.enable({apis:['Date'],now:fixed});
+  const {store,call,budget}=await fixture(otherBind);
+  const a={...start(1,chunk+1),readers:readers.slice(0,2)},b=throughOther(a);
+  const list=[target,otherTarget].join(','),commit=store.mediaCommit;
+  let arrivals=0,saved=0,unlock;
+  const both=new Promise(resolve=>{unlock=resolve;});
+  store.mediaCommit=async(changes,parts)=>{
+    if(changes.some(d=>d.id===id&&d.version===null)){
+      if(++arrivals===2)unlock();
+      await both;
+    }
+    const ok=await commit(changes,parts);
+    if(ok)saved++;
+    return ok;
+  };
+  const pending={state:'pending',level:0};
+  assert.deepEqual(await Promise.all([call(a,list),call(b,list)]),[pending,pending]);
+  assert.equal(arrivals,2);
+  assert.equal(saved,1);
+  assert.equal(store.mediaDocs.size,2);
+  const reserved=structuredClone(budget());
+  assert.equal(reserved.days[fixed/day].reads,12+3*2+4*2*2+3*2+3);
+  const manifest=()=>store.mediaDocs.get(id).value;
+  const [first,second]=manifest().target===target?[a,b]:[b,a];
+  const original=structuredClone(manifest());
+  await call(put(0,chunk));
+  const afterPart=structuredClone(store.mediaDocs);
+  assert.deepEqual(await call(second,list),pending);
+  assert.deepEqual(store.mediaDocs,afterPart);
+  await call(put(0,chunk));
+  await call(put(1));
+  assert.equal(store.mediaChunks.size,2);
+  assert.deepEqual(await call(second,list),{state:'ready',level:0});
+  assert.deepEqual(budget(),reserved);
+  assert.equal(manifest().target,first.target);
+  assert.equal(manifest().grantHash,hash(first.grant));
+  assert.equal(manifest().generation,original.generation);
+  for(const msg of [get(),ack()]){
+    for(const code of [first.grant,second.grant,secret])await assert.rejects(call({...msg,secret:code}),denied);
+  }
+  await call(ack(0));
+  assert.equal(store.mediaChunks.size,2);
+  assert.equal((await call(get(1,1))).body,put(1).body);
+  await call(ack(1));
+  assert.equal(store.mediaChunks.size,0);
+  const before=structuredClone(store.mediaDocs);
+  for(const m of [a,b])assert.deepEqual(await call(m,list),{state:'ack',level:0});
+  assert.deepEqual(store.mediaDocs,before);
+});
+
+test('shared start requires two current authorizations, matching upload secret, metadata and deadline',async t=>{
+  t.mock.timers.enable({apis:['Date'],now:fixed});
+  const {store,call}=await fixture(otherBind);
+  const a=start(),b=throughOther(a),access=store.mediaAccess;
+  let checks=0;
+  store.mediaAccess=async(...args)=>{checks++;return access(...args);};
+  await call(a);
+  const snapshot=structuredClone(store.mediaDocs);
+  checks=0;
+  await call(a);
+  assert.equal(checks,1);
+  await call(b);
+  assert.equal(checks,3);
+  await assert.rejects(call(b,target),denied);
+  await assert.rejects(call(b,otherTarget),denied);
+  await assert.rejects(call({...b,secret:hex(222)}),denied);
+  await assert.rejects(call({...b,grant}),denied);
+  for(const change of [{readers:readers.slice().reverse()},{readers:readers.slice(1)},
+    {size:2},{kind:'voice'},{until:a.until-1}])await assert.rejects(call({...b,...change}),/conflict/);
+  await call({...otherBind,grants:[]});
+  await assert.rejects(call(b),denied);
+  assert.equal((await call(a)).state,'pending');
+  await call(otherBind);
+  await call({...bind,grants:[]});
+  await assert.rejects(call(b),denied);
+  await assert.rejects(call(put()),denied);
+  await call(bind);
+  assert.equal((await call(b)).state,'pending');
+  store.mediaAccess=async(...args)=>{
+    if(args[0]===target)t.mock.timers.tick(3*day);
+    return access(...args);
+  };
+  await assert.rejects(call(b),/expired/);
+  assert.deepEqual(store.mediaDocs,snapshot);
+});
+
+test('opt-in mediaStart resume returns only the next missing block with no additional reads or writes',async()=>{
+  const {store,call}=await fixture(otherBind);
+  const a=start(1,chunk+1),b=throughOther(a),resume={...b,resume:true};
+  const pending={state:'pending',level:0};
+  assert.deepEqual(await call({...a,resume:true}),{...pending,next:0});
+  assert.deepEqual(await call(b),pending);
+  const first=put(0,chunk);
+  await call(first);await call(first);
+  const docs=structuredClone(store.mediaDocs);
+  const counts=async m=>{
+    const read=store.mediaRead,access=store.mediaAccess;
+    let lookups=0;
+    store.mediaRead=async key=>{assert.equal(key,id);lookups++;return read(key);};
+    store.mediaAccess=async(...args)=>{lookups++;return access(...args);};
+    try{
+      assert.deepEqual(await call(m),m.resume?{...pending,next:1}:pending);
+      return lookups;
+    }finally{store.mediaRead=read;store.mediaAccess=access;}
+  };
+  for(const m of [a,b]){
+    assert.equal(await counts({...m,resume:true}),await counts(m));
+  }
+  assert.deepEqual(store.mediaDocs,docs);
+  assert.equal(store.mediaChunks.size,1);
+  await assert.rejects(call({...resume,secret:hex(900)}),denied);
+  await assert.rejects(call({...resume,size:1}),/conflict/);
+  await assert.rejects(call(resume,target),denied);
+  await assert.rejects(call(resume,otherTarget),denied);
+  await call({...otherBind,grants:[]});
+  await assert.rejects(call(resume),denied);
+  await call(otherBind);
+  await call({...bind,grants:[]});
+  await assert.rejects(call(resume),denied);
+  await call(bind);
+  await call(put((await call(resume)).next));
+  assert.deepEqual(await call(resume),{state:'ready',level:0});
+  for(let r=0;r<3;r++)await call(ack(r));
+  assert.deepEqual(await call(resume),{state:'ack',level:0});
+});
+
+test('mediaStart resume accepts exactly boolean true, no other operations or additional fields',async()=>{
+  const {store,call,budget}=await fixture();
+  const m=start();
+  for(const resume of [false,0,1,'true',null,{},[],undefined])
+    await assert.rejects(call({...m,resume}),/invalid/);
+  for(const request of [put(),get(),ack(),bind,{...m,next:0},{...m,extra:true}])
+    await assert.rejects(call({...request,resume:true}),/invalid/);
+  assert.equal(store.mediaDocs.size,0);
+  assert.deepEqual(await call(m),{state:'pending',level:0});
+  assert.deepEqual(await call({...m,resume:true}),{state:'pending',level:0,next:0});
+  budget().stored=mediaLimits.stored;
+  assert.deepEqual(await call({...start(2),resume:true}),{state:'limited',level:4});
+});
+
+test('mediaStart resume never returns a sixteenth index for a complete maximum-size file',async()=>{
+  const {call}=await fixture();
+  const m={...start(1,chunk*16),resume:true},part=put(0,chunk);
+  await call(m);
+  for(let index=0;index<16;index++){
+    assert.deepEqual(await call(m),{state:'pending',level:0,next:index});
+    await call({...part,index});
+  }
+  assert.deepEqual(await call(m),{state:'ready',level:0});
 });

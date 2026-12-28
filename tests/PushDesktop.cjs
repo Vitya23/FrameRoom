@@ -106,10 +106,12 @@ async function media(source){
  const target='1'.repeat(64),grant='2'.repeat(64),id='3'.repeat(32),secret='4'.repeat(64);
  const readers=['5'.repeat(64),'6'.repeat(64),'7'.repeat(64)],until=Date.now()+72*3600000;
  const start={op:'mediaStart',target,grant,id,secret,readers,until,size:8388608,kind:'file'};
+ const resume={...start,resume:true},progress={ok:true,state:'pending',level:1,next:0};
  const body='A'.repeat(699088),put={op:'mediaPut',id,secret,index:15,body};
  const get={op:'mediaGet',id,secret,index:0},ack={op:'mediaAck',id,secret};
  const reply=(wire,text)=>listeners.message({data:wire.slice(0,41)+text});
- for(const bad of [{...start,owner:grant},{...start,readers:[]},{...start,readers:[grant,grant]},
+ for(const bad of [{...start,resume:false},{...start,resume:1},{...start,resume:'true'},{...start,resume:null},
+  {...resume,extra:true},{...get,resume:true},{...start,owner:grant},{...start,readers:[]},{...start,readers:[grant,grant]},
   {...start,readers:[...readers,grant]},{...start,readers:['x']},{...start,grant:'*'},{...start,kind:'call'},
   {...start,size:0},{...start,size:8388609},{...start,size:1.5},{...start,until:until+3600000},
   {...get,index:-1},{...get,index:16},{...get,index:1.5},{...get,index:'0'},{...get,secret:0},
@@ -122,6 +124,7 @@ async function media(source){
  const limited={ok:true,state:'limited',level:4};
  for(const [event,response,ms] of [
   [start,{ok:true,state:'ready',level:2},22000],[{...start,kind:'voice',size:1,readers:[grant]},limited,22000],
+  [resume,progress,22000],[resume,{...progress,next:15},22000],[resume,{ok:true,state:'pending',level:0},22000],
   [put,{ok:true,state:'pending'},37000],[{...put,body:'A'.repeat(39)},limited,37000],
   [get,{ok:true,body},37000],[get,limited,37000],[ack,{ok:true,state:'ack'},12000]]){
   const p=request(event);assert.deepEqual([...timers.values()],[ms]);
@@ -130,6 +133,10 @@ async function media(source){
   assert.deepEqual({...await p},response);
  }
  for(const [req,invalid] of [[start,{ok:true,state:'ready'}],[start,{...limited,level:5}],
+   [resume,{...progress,next:-1}],[resume,{...progress,next:16}],[resume,{...progress,next:1.5}],
+   [resume,{...progress,next:'1'}],[resume,{...progress,next:null}],[resume,{...progress,extra:true}],
+   [resume,{ok:true,state:'pending',next:1}],[resume,{...progress,state:'ready'}],
+   [resume,{...progress,state:'ack'}],[resume,{...limited,next:0}],[put,progress],
    [put,{ok:true,state:'ready',level:0}],[get,{ok:true,body:body+'AAAA'}],[get,{ok:true,body,secret}],
    [get,{ok:false,body}],[get,{...limited,level:3}],[ack,{ok:true,state:'ready'}],[ack,'ack']]){
   const p=request(req);
@@ -145,7 +152,7 @@ async function media(source){
  listeners.pagehide();
  assert((await Promise.all(parts)).every(r=>r.error==='cancelled'));
  assert.equal(timers.size,0);
- console.log('PASS WebView2 media requests, quota levels, encrypted transfers, reserved call slots and navigation cleanup');
+ console.log('PASS WebView2 media requests, optional part resume, quota levels, encrypted transfers, reserved call slots and navigation cleanup');
 }
 async function run(){
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'frameroom-push-'));

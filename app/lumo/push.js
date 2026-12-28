@@ -23,13 +23,15 @@ const backgroundDelivery=(()=>{
  let pullRetry=0,pullFailures=0;
  let waiting=null,handoff=null,answer=null,openThread='',reload=false,needsSync=false,syncing=false,retry=0;
  const media=createMediaDelivery({request:q=>android?native('pushMedia',{request:q}):out(q),
+  sendReady:(peer,msg,id)=>friend(peer)&&api.send(peer,{op:'mediaReady',tag:msg,id}),
+  sendReceipt:(peer,msg,id,reader)=>friend(peer)&&api.send(peer,{op:'mediaSaved',tag:msg,id,reader}),
   save,short,long,secret,hash,key,toHex,enc,life:messageLife,routeFor:(peer,role)=>role==='history'?history.access():route(peer),
   queued:(peer,id,role)=>role==='history'?history.has(peer,id):
    !!route(peer)&&friend(peer)&&chatStore.accountHistory.queuedFile(peer,id)});
  // A phone allocates a separate delivery grant to its own PC. This is never
  // advertised as a friend route and never included in a profile backup.
  const history=(()=>{
-  const wait=15000,reverse='desktop-history-v1';
+  const wait=15000,attachmentWait=15*60000,reverse='desktop-history-v1';
   let batch=null,unsupported=false,reading=false,readTimer,lastRead=0,failures=0;
   let uploaded='',reread=false,capability='';
   const sending=new WeakSet(),fileRetry=new WeakMap(),forwarded=new Map();
@@ -129,7 +131,8 @@ const backgroundDelivery=(()=>{
     queue.push({peer,id,time:Date.now(),file:file||undefined,media:mirror});
    }
    if(mirror)forwarded.set(mirror.id,mirror.until);
-   if(file&&!api.account.online()&&!busy){clearTimeout(timer);timer=null;}
+   // A delayed file must never hold the timer for text or a ready reference.
+   if(!busy){clearTimeout(timer);timer=null;}
    api.account.changed();schedule();
    return save().catch(e=>{
     toast('Не удалось сохранить очередь синхронизации.');
@@ -161,8 +164,11 @@ const backgroundDelivery=(()=>{
    if(!item.file)return exiting?0:item.time+(android?(api.account.online()?6000:1200):wait);
    const retry=fileRetry.get(item);
    if(retry&&(!exiting||retry.tries))return retry.at;
-   if(exiting||android&&!android.visible&&!api.account.online())return 0;
-   return item.time+(api.account.online()?wait:1200);
+   if(exiting||item.media||media.ready(item.peer,item.id))return 0;
+   if(android&&!android.visible)return api.account.online()?item.time+6000:0;
+   // Only defer mirroring an attachment. First delivery to a friend,
+   // text notifications and forwarding an existing cloud link stay prompt.
+   return item.time+attachmentWait+media.stagger(item.peer,item.id);
   }
   function schedule(delay){
    if(timer||busy||!canSend())return;
@@ -171,16 +177,22 @@ const backgroundDelivery=(()=>{
    const next=Math.min(...pending.map(due));
    timer=setTimeout(flush,delay??(batch?0:Math.max(40,next-Date.now())));
   }
+  function uploadedFile(peer,id){
+   if(!has(peer,id)||busy)return;
+   clearTimeout(timer);timer=null;schedule();
+  }
   function background(){
-   if(android.visible||!canSend()||attempt)return;
+   if(android.visible)return;
+   expediteFiles();
+   if(!canSend()||attempt)return;
    clearTimeout(timer);timer=null;
    if(api.account.online())schedule(400);else flush();
   }
   let exiting=false;
   function prepareExit(){
-   if(!valid(route)||!desktop||signal.aborted)return true;
-   if(busy)return false;
-   if(!queue.length)return true;
+   if(!desktop||signal.aborted)return true;
+   const sendingFile=expediteFiles();
+   if(!valid(route)||!busy&&queue.every(x=>!sending.has(x)&&fileRetry.get(x)?.resumeAt>Date.now()))return !sendingFile;
    if(!exiting){
     exiting=true;clearTimeout(timer);timer=null;
     // Give an in-flight direct receipt a chance to win before using the mailbox.
@@ -188,6 +200,7 @@ const backgroundDelivery=(()=>{
    }
    return false;
   }
+  prepareExit.files=()=>queue.some(item=>item.file)||[...jobs.values()].some(j=>j.q.fileId&&j.pending);
   // Do not hold up text while a multi-part upload is running.
   async function upload(item,dest){
    sending.add(item);
@@ -199,10 +212,12 @@ const backgroundDelivery=(()=>{
    }catch(e){
     if(!current(dest)||!queue.includes(item)||item.media)return;
     const tries=(fileRetry.get(item)?.tries||0)+1;
-    if(e.directOnly||tries>5){
+    if(e.resumeAt&&tries<=5){
+     fileRetry.set(item,{tries,at:e.resumeAt,resumeAt:e.resumeAt});
+    }else if(e.directOnly||tries>5){
      if(!e.directOnly)toast('Вложение сохранено локально. Передадим при прямом подключении.');
      await clear(new Set([item])).catch(()=>{});
-    }else fileRetry.set(item,{tries,at:Date.now()+Math.min(60000,1500*2**tries)});
+    }else fileRetry.set(item,{tries,at:Date.now()+(exiting?500*tries:Math.min(60000,1500*2**tries))});
    }finally{
     sending.delete(item);
     clearTimeout(timer);timer=null;schedule();
@@ -359,6 +374,12 @@ const backgroundDelivery=(()=>{
   }
   function start(){
    schedule();
+   listen(window,'online',()=>{
+    media.resetTransport();
+    for(const item of queue)if(fileRetry.get(item)?.resumeAt)fileRetry.set(item,{tries:0,at:Date.now()});
+    for(const job of jobs.values())job.reconnect?.();
+    clearTimeout(timer);timer=null;schedule();
+   });
    if(android){
     listen(window,'frameroomactivity',background);
     listen(document,'visibilitychange',background);
@@ -370,7 +391,7 @@ const backgroundDelivery=(()=>{
     });
    }
   }
-  return {access:()=>current(route)?route:null,data,load,enroll,offered,setRoute,peerMedia,has,receipt,changed,owns,accept,open,prepareExit,start,schedule,clear:reset};
+  return {access:()=>current(route)?route:null,data,load,enroll,offered,setRoute,peerMedia,has,receipt,changed,uploadedFile,owns,accept,open,prepareExit,start,schedule,clear:reset};
  })();
  function save(){
   const bytes=enc.encode(JSON.stringify({inbound,routes,history:history.data(),media:media.data()}));
@@ -686,6 +707,16 @@ const backgroundDelivery=(()=>{
   const job=jobs.get(tag);
   if(job){clearTimeout(job.timer);jobs.delete(tag);if(!job.accepted&&chatStore.stillPending(job.q))chatStore.pushSending(job.q,false);}
  }
+ // A standalone friend upload may still be in its initial grace period
+ // when the app closes. Do not bypass backoff or a rate-limit response.
+ function expediteFiles(){
+  let pending=false;
+  for(const job of jobs.values())if(job.q.fileId&&job.pending){
+   pending=true;
+   if(job.expedite){job.expedite();job.expedite=null;}
+  }
+  return pending;
+ }
  function offer(q,connected){
   const {tag,body:b,to}=q,r=route(to);
   if(!r||jobs.has(tag)||signal.aborted)return;
@@ -707,6 +738,7 @@ const backgroundDelivery=(()=>{
      if(file){
       if(r.media!==1){forget(tag);return;}
       const ref=await media.upload(to,b.id,'friend',r,until);
+      history.uploadedFile(to,b.id);
       if(!current())return;
       j.mediaId=ref.id;
       const preview=b.voice?'Голосовое сообщение':chatStore.images.includes(b.file.type)?'Фото':'Файл';
@@ -739,6 +771,10 @@ const backgroundDelivery=(()=>{
     if(result.error==='http429')pause=60000;
    }catch(e){
     if(e.directOnly){if(current())chatStore.pushSending(q,false);return;}
+    if(e.resumeAt){
+     pause=Math.max(0,e.resumeAt-Date.now());
+     j.reconnect=()=>{clearTimeout(j.timer);if(current())enqueue();};
+    }
    }
    if(current()&&j.attempt<5){
     const delay=Math.max(pause,[800,12300,45000,120000,300000][j.attempt++]);
@@ -746,9 +782,14 @@ const backgroundDelivery=(()=>{
    }else{j.request=j.route=null;if(current())chatStore.pushSending(q,false);}
   };
   function enqueue(){
+   j.reconnect=j.expedite=null;j.pending=true;
    const chain=(queues.get(to)||Promise.resolve()).then(run).catch(()=>{});
    queues.set(to,chain);
-   chain.then(()=>{if(queues.get(to)===chain)queues.delete(to);});
+   chain.then(()=>{j.pending=false;if(queues.get(to)===chain)queues.delete(to);});
+  }
+  if(file){
+   j.pending=true;
+   j.expedite=()=>{clearTimeout(j.timer);j.timer=setTimeout(enqueue,connected?400:0);};
   }
   const grace=file?Math.max(8000,3000+Math.ceil(b.file.size/8192)*25):5200;
   j.timer=setTimeout(enqueue,connected?grace:650);

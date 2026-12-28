@@ -213,7 +213,7 @@ async function run(){
    if(losePart&&m.op==='mediaPut'){
     losePart=false;return {ok:false,error:'timeout',retryable:true};
    }
-   if(corruptPart&&m.op==='mediaGet'&&result.body)
+   if(corruptPart&&m.op==='mediaGet'&&m.index===1&&result.body)
     result.body=(result.body.startsWith('a')?'b':'a')+result.body.slice(1);
    return result;
   };
@@ -519,10 +519,12 @@ async function run(){
   await desktop.evaluate(()=>FrameLumoPrepareExit());
   await waitFor(()=>box.events.length===1);
   assert(!losePart&&storage.mediaChunks.size===2);
+  assert.deepEqual(mediaCalls.filter(q=>q.op==='mediaPut').map(q=>q.index),[0,1],
+   'A lost reply must resume after the part stored by the Worker');
   assert(!JSON.stringify(box).includes(pcsFile));
   assert(![...storage.mediaChunks.values()].join('').includes(raw.subarray(0,120).toString('base64url')));
   await shut(desktop);corruptPart=true;
-  await openPhone();await waitFor(()=>mediaCalls.some(c=>c.op==='mediaGet'));
+  await openPhone();await waitFor(()=>mediaCalls.some(c=>c.op==='mediaGet'&&c.index===1));
   await android.waitForTimeout(400);
   assert.equal(mediaAcks(),0);assert.equal(storage.mediaChunks.size,2);
   assert.equal(await android.locator('.entry:has-text("'+pcsFile+'")').count(),0);
@@ -530,6 +532,8 @@ async function run(){
   await openPhone();await visible(android,pcsFile);
   await waitFor(()=>!storage.mediaChunks.size&&!box.events.length);
   assert.equal(mediaAcks(),1);
+  assert.deepEqual(mediaCalls.filter(q=>q.op==='mediaGet').map(q=>q.index),[0,1,1],
+   'An Android restart must keep the first authenticated part and retry only the corrupt one');
   await shut(android);await openPhone();await visible(android,pcsFile);
   console.log('PASS multi-part Windows to cold Android, lost upload response, corruption, atomic save, ACK and cleanup');
   const picture=Buffer.from(await android.evaluate(()=>{

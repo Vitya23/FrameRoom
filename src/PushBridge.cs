@@ -63,7 +63,8 @@ internal sealed class PushBridge : IDisposable {
                 const {op,id,secret,index,body,target,grant,kind,size,until,readers}=v,n=Object.keys(v).length;
                 if(!id32(id)||!id64(secret))return false;
                 if(op==='mediaAck')return n===3;
-                if(op==='mediaStart')return n===9&&id64(target)&&id64(grant)&&['photo','voice','file'].includes(kind)&&
+                if(op==='mediaStart')return (n===9||n===10&&v.resume===true)&&
+                    id64(target)&&id64(grant)&&['photo','voice','file'].includes(kind)&&
                     Number.isInteger(size)&&size>=1&&size<=maxFile&&Number.isSafeInteger(until)&&until<=Date.now()+maxLife&&
                     Array.isArray(readers)&&readers.length>=1&&readers.length<=3&&readers.every(id64)&&new Set(readers).size===readers.length;
                 return Number.isInteger(index)&&index>=0&&index<=15&&(op==='mediaGet'?n===4:n===5&&chunk(body));
@@ -75,7 +76,8 @@ internal sealed class PushBridge : IDisposable {
                 if(op==='mediaGet')return n===2&&chunk(v.body)||n===3&&state==='limited'&&level===4;
                 const success=['pending','ready','ack'].includes(state);
                 if(op==='mediaPut'&&success)return n===2;
-                return n===3&&(success||state==='limited')&&Number.isInteger(level)&&level>=0&&level<=4;
+                const progress=op==='mediaStart'&&state==='pending'&&n===4&&Number.isInteger(v.next)&&v.next>=0&&v.next<=15;
+                return (n===3||progress)&&(success||state==='limited')&&Number.isInteger(level)&&level>=0&&level<=4;
             };
             const failure=code=>{
                 const http=/^http[345][0-9]{2}$/.test(code);
@@ -187,7 +189,8 @@ internal sealed class PushBridge : IDisposable {
         }
         string kind=Field(m,"kind");
         object value;
-        if(m.Count!=9||!Hex(Field(m,"target"),64)||!Hex(Field(m,"grant"),64)||
+        bool resume=m.Count==10&&m.TryGetValue("resume",out value)&&true.Equals(value);
+        if((m.Count!=9&&!resume)||!Hex(Field(m,"target"),64)||!Hex(Field(m,"grant"),64)||
            !InRange(m,"size",1,MaxFile)||(kind!="photo"&&kind!="voice"&&kind!="file"))return false;
         var readers=m.TryGetValue("readers",out value)?value as IList:null;
         if(readers==null||readers.Count<1||readers.Count>3)return false;
@@ -207,7 +210,8 @@ internal sealed class PushBridge : IDisposable {
             m.Count==3&&state=="limited"&&InRange(m,"level",4,4);
         bool success=state=="pending"||state=="ready"||state=="ack";
         if(op=="mediaPut"&&success)return m.Count==2;
-        return m.Count==3&&(success||state=="limited")&&InRange(m,"level",0,4);
+        bool progress=op=="mediaStart"&&state=="pending"&&m.Count==4&&InRange(m,"next",0,15);
+        return (m.Count==3||progress)&&(success||state=="limited")&&InRange(m,"level",0,4);
     }
     static string Payload(string raw,long now,out int budget,out string op,out string grant){
         budget=0;op=grant=null;

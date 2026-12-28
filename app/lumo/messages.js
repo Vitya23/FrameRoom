@@ -634,7 +634,14 @@ const chatStore=(()=>{
    if(q.fileId&&!j.bytes)j.bytes=await get(q.fileId);
    if(dead||jobs.get(to)!==j||!pending.has(tag))return;
    const packet=body.kind==='message'&&!liveMessages.has(q)?{...body,quiet:true}:body;
-   if(!emit(to,{op:'begin',tag,body:packet})){j.due=Date.now()+240;return;}
+   // This ticket travels beside a 1:1 transfer, outside the chat catalog.
+   const share=j.bytes&&body.a===''&&!q.pushAccepted?
+    await backgroundDelivery.media.prepare(to,body.id,j.bytes,body.at).catch(()=>undefined):undefined;
+   // A durable delivered/read receipt can arrive before, or instead of,
+   // the transport ACK. Both carry the same one-file reader hash.
+   const joined=body.kind==='receipt'&&body.a===''&&backgroundDelivery.media.joined(to,body.id);
+   if(dead||jobs.get(to)!==j||!pending.has(tag))return;
+   if(!emit(to,{op:'begin',tag,body:packet,...(share?{share}:joined?{joined}:{})})){j.due=Date.now()+240;return;}
    liveMessages.delete(q);
    j.offset=0;
   }
@@ -698,7 +705,7 @@ const chatStore=(()=>{
   if(mention)soundMention(id,k);else soundChannelMessage(id,k);
  }
  const pendingAcks=new Set();
- async function accept(from,tag,body,raw,peerLive=false,mirror){
+ async function accept(from,tag,body,raw,peerLive=false,mirror,share){
   const token=from+':'+tag;
   if(pendingAcks.has(token))return;
   pendingAcks.add(token);
@@ -717,6 +724,8 @@ const chatStore=(()=>{
       (rooms[result].kind==='direct'||liveChannel(from))?rooms[result].messages.at(-1):null;
     const tail=$('.history'),bottom=result===S.room&&(!tail||tail.scrollHeight-tail.scrollTop-tail.clientHeight<90);
     renderSoon(bottom);
+    const directFile=share&&raw&&body?.kind==='message'&&body.a===''&&body.author===from&&typeof result==='string';
+    if(directFile)await backgroundDelivery.media.join(from,body.id,share,raw,body.at);
     if(!await commit())return;
     if(body?.kind==='message'&&body.a===''&&body.author===from){
      if(peerLive)backgroundDelivery.seen(from,body.id);
@@ -734,14 +743,19 @@ const chatStore=(()=>{
     if(!m?.file||uid(m.user)!==from)return;
     await accountHistory.sent('dm'+index(from),m,mirror);
    }
-   emit(from,{op:'ack',tag});
+   const joined=share&&backgroundDelivery.media.joined(from,body.id);
+   emit(from,{op:'ack',tag,...(joined?{joined}:{})});
    return !dead;
   }finally{pendingAcks.delete(token);}
  }
  function receive(from,b,peerLive=false){
   if(!ready||dead||!friend(from)||!valid(b?.tag))return;
   const {op,tag,body}=b;
+  if(op==='mediaReady')return backgroundDelivery.media.available(from,tag,b.id)?.catch(()=>{});
+  if(op==='mediaSaved')return backgroundDelivery.media.saved(from,tag,b.id,b.reader).catch(()=>{});
   if(op==='ack'||op==='reject'){
+   // A chat-level receipt may already have removed the transport tag.
+   if(op==='ack'&&b.joined)backgroundDelivery.media.confirm(from,b.joined)?.catch(()=>{});
    const q=pending.get(tag);
    if(q?.to!==from||jobs.get(from)?.tag!==tag&&!(op==='ack'&&q.pushAccepted))return;
    if(op==='ack'&&q.fileId&&!q.pushAccepted&&q.body.a==='')backgroundDelivery.media.direct(from,q.body.id,'friend');
@@ -757,13 +771,15 @@ const chatStore=(()=>{
   if(op==='begin'){
    rx.delete(from);
    if(!body||typeof body!=='object')return;
-   if(!body.file||seen.has(from+':'+tag))return accept(from,tag,body,null,peerLive);
+   if(body.kind==='receipt'&&body.a===''&&body.author===from&&body.id===b.joined?.msg)
+    backgroundDelivery.media.confirm(from,b.joined)?.catch(()=>{});
+   if(!body.file||seen.has(from+':'+tag))return accept(from,tag,body,null,peerLive,null,b.share);
    if(body.kind!=='message'||!valid(body.id)||!asFile(body.file)||!resolve(from,body)){
     emit(from,{op:'reject',tag});return;
    }
    for(const [id,j] of rx)if(Date.now()-j.at>60000)rx.delete(id);
    if([...rx.values()].reduce((s,j)=>s+j.bytes.length,body.file.size)>4*fileLimit)return;
-   rx.set(from,{tag,body,peerLive,bytes:new Uint8Array(body.file.size),at:Date.now(),offset:0});
+   rx.set(from,{tag,body,peerLive,share:body.a===''?b.share:undefined,bytes:new Uint8Array(body.file.size),at:Date.now(),offset:0});
   }else if(op==='part'){
    const j=rx.get(from);
    if(!j||j.tag!==tag||b.offset!==j.offset||typeof b.data!=='string'||b.data.length>11000)return;
@@ -771,7 +787,7 @@ const chatStore=(()=>{
    if(data.length!==Math.min(chunk,j.bytes.length-j.offset))return;
    for(let i=0;i<data.length;i++)j.bytes[j.offset++]=data.charCodeAt(i);
    j.at=Date.now();
-   if(j.offset===j.bytes.length){rx.delete(from);return accept(from,tag,j.body,j.bytes,j.peerLive&&peerLive);}
+   if(j.offset===j.bytes.length){rx.delete(from);return accept(from,tag,j.body,j.bytes,j.peerLive&&peerLive,null,j.share);}
   }
  }
  function readFromPhone(k,id){
@@ -1148,6 +1164,12 @@ const chatStore=(()=>{
  })();
  return {init,receive,mark,readFromPhone,destroy,localCue,accountHistory,
    pushData:bytes=>localData('private-delivery-v1',bytes),pushedAck,
+   // At most sixteen encrypted part slots per profile, outside the catalog,
+   // direct account snapshots, backups and the outgoing message queue.
+   partialMedia(index,bytes){
+    if(!Number.isInteger(index)||index<0||index>=16)throw Error('Invalid media part');
+    return localData('partial-media-v1-'+index,bytes);
+   },
    receiveQueued(from,tag,b,raw,mirror){
     if(ready&&!dead&&friend(from)&&valid(tag)&&b.a===''&&b.kind==='message'&&
        (b.file?raw instanceof Uint8Array&&asFile(b.file)?.size===raw.length:!raw))

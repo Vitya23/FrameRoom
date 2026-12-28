@@ -149,6 +149,7 @@ internal static class PushDesktop {
             var readers=new[]{Digest(grant),Digest(target),Digest(secret)};
             const string start="mediaStart",put="mediaPut",get="mediaGet",ack="mediaAck";
             var begin=Json.Serialize(new {op=start,target,grant,id,secret,readers,size=8388608,until,kind="file"});
+            var resume=Json.Serialize(new {op=start,target,grant,id,secret,readers,size=8388608,until,kind="file",resume=true});
             var upload=Json.Serialize(new {op=put,id,secret,index=15,body});
             var download=Json.Serialize(new {op=get,id,secret,index=0});
             var commit=Json.Serialize(new {op=ack,id,secret});
@@ -163,6 +164,11 @@ internal static class PushDesktop {
                 new {op=start,target,grant,id,secret,readers=new[]{readers[0],readers[1],readers[2],grant},size=1,until,kind="file"},
                 new {op=start,target,grant,id,secret,readers=new[]{"invalid"},size=1,until,kind="voice"},
                 new {op=start,target,grant,id,secret,readers,size=1,until,kind="file",extra=true},
+                new {op=start,target,grant,id,secret,readers,size=1,until,kind="file",resume=false},
+                new {op=start,target,grant,id,secret,readers,size=1,until,kind="file",resume=1},
+                new {op=start,target,grant,id,secret,readers,size=1,until,kind="file",resume="true"},
+                new {op=start,target,grant,id,secret,readers,size=1,until,kind="file",resume=true,extra=true},
+                new {op=get,id,secret,index=0,resume=true},
                 new {op=put,id,secret,index=-1,body},new {op=put,id,secret,index=16,body},
                 new {op=put,id,secret,index=0,body=new string('A',38)},
                 new {op=put,id,secret,index=0,body=new string('A',41)},
@@ -185,6 +191,20 @@ internal static class PushDesktop {
                 f.responseBody=Json.Serialize(new {ok=true,state,level=4});
                 Check(await post(begin)==f.responseBody,"media start");
             }
+            f.expected=resume;
+            foreach(var reply in new object[]{new {ok=true,state="pending",level=0},
+                new {ok=true,state="pending",level=0,next=0},new {ok=true,state="pending",level=2,next=15}}){
+                f.responseBody=Json.Serialize(reply);
+                Check(await post(resume)==f.responseBody,"media resume and legacy response");
+            }
+            foreach(var bad in new object[]{new {ok=true,state="pending",next=0},
+                new {ok=true,state="pending",level=1,next=-1},new {ok=true,state="pending",level=1,next=16},
+                new {ok=true,state="pending",level=1,next=1.5},new {ok=true,state="pending",level=1,next="1"},
+                new {ok=true,state="ready",level=1,next=1},new {ok=true,state="ack",level=1,next=0},
+                new {ok=true,state="limited",level=4,next=0},new {ok=true,state="pending",level=1,next=0,extra=true}}){
+                f.responseBody=Json.Serialize(bad);
+                Check(await post(resume)=="relay","invalid media resume reply");
+            }
             foreach(var kind in new[]{"photo","voice"}){
                 f.expected=Json.Serialize(new {op=start,target,grant,id,secret,readers=new[]{readers[0]},size=1,until,kind});
                 f.responseBody=Json.Serialize(new {ok=true,state="pending",level=0});
@@ -203,6 +223,8 @@ internal static class PushDesktop {
             }
             f.responseBody=Json.Serialize(new {ok=true,state="ready",level=3});
             Check(await post(upload)=="relay","unexpected upload level");
+            f.responseBody=Json.Serialize(new {ok=true,state="pending",level=0,next=1});
+            Check(await post(upload)=="relay","next only belongs to mediaStart");
             f.expected=download;
             foreach(var result in new object[]{new {ok=true,body},new {ok=true,body=new string('A',39)},new {ok=true,state="limited",level=4}}){
                 f.responseBody=Json.Serialize(result);Check(await post(download)==f.responseBody,"media download");

@@ -132,7 +132,8 @@ final class PushRelay {
                 String target=string(request.opt("target")),grant=string(request.opt("grant")),kind=string(request.opt("kind"));
                 long size=integer(request.opt("size"),1,8*1024*1024),until=integer(request.opt("until"),now+1,now+3L*86400000+5000);
                 JSONArray readers=request.optJSONArray("readers");
-                if(request.length()!=9||!PushCodec.identity(target)||!PushCodec.identity(grant)||
+                boolean resume=Boolean.TRUE.equals(request.opt("resume"));
+                if(request.length()!=(resume?10:9)||!PushCodec.identity(target)||!PushCodec.identity(grant)||
                     !kind.matches("photo|voice|file")||readers==null||readers.length()<1||readers.length()>3)
                     throw new IllegalArgumentException();
                 for(int i=0;i<readers.length();i++){
@@ -140,6 +141,9 @@ final class PushRelay {
                     if(!PushCodec.identity(reader))throw new IllegalArgumentException();
                     for(int j=0;j<i;j++)if(reader.equals(readers.opt(j)))throw new IllegalArgumentException();
                 }
+                // Keep the original nine fields for callers that did not opt in.
+                if(resume)return obj("op",op,"id",id,"secret",secret,"target",target,"grant",grant,
+                    "size",size,"until",until,"kind",kind,"readers",readers,"resume",true);
                 return obj("op",op,"id",id,"secret",secret,"target",target,"grant",grant,
                     "size",size,"until",until,"kind",kind,"readers",readers);
             }
@@ -169,6 +173,9 @@ final class PushRelay {
                 case "mediaStart":
                 case "mediaPut":
                     if(!state.matches("pending|ready|ack|limited"))throw new IllegalArgumentException();
+                    if("mediaStart".equals(op)&&"pending".equals(state)&&fields==4)
+                        return obj("state",state,"level",integer(response.opt("level"),0,4),
+                            "next",integer(response.opt("next"),0,15));
                     if("mediaPut".equals(op)&&!"limited".equals(state)){
                         if(fields==2)return obj("state",state);
                     }else if(fields==3)return obj("state",state,"level",integer(response.opt("level"),0,4));

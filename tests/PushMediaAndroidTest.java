@@ -32,6 +32,13 @@ public final class PushMediaAndroidTest {
     public static void main(String[] args)throws Exception{
         String max="A".repeat(699088);
         assert mediaRequest(start(),NOW).length()==9;
+        JSONObject resumed=mediaRequest(field(start(),"resume",true),NOW);
+        assert resumed.length()==10&&Boolean.TRUE.equals(resumed.opt("resume"));
+        for(Object value:new Object[]{false,1,"true",new JSONObject()})reject(field(start(),"resume",value));
+        reject(field(field(start(),"resume",true),"extra",true));
+        reject(field(put(max),"resume",true));
+        reject(field(field(request("mediaGet"),"index",0),"resume",true));
+        reject(field(request("mediaAck"),"resume",true));
         for(String kind:new String[]{"photo","file","voice"})mediaRequest(field(start(),"kind",kind),NOW);
         mediaRequest(field(start(),"size",1),NOW);
         mediaRequest(put(max),NOW);
@@ -60,6 +67,21 @@ public final class PushMediaAndroidTest {
         rejectReply("mediaGet",obj("ok",true,"body",max,"extra",SECRET));
         assert mediaResponse("mediaAck",obj("ok",true,"state","ack")).length()==1;
         assert mediaResponse("mediaStart",obj("ok",true,"state","pending","level",0)).length()==2;
+        for(int next=0;next<=15;next++){
+            JSONObject response=mediaResponse("mediaStart",obj("ok",true,"state","pending","level",1,"next",next));
+            assert response.length()==3&&((Number)response.opt("next")).intValue()==next;
+        }
+        for(Object next:new Object[]{-1,16,0.5,true,"0"})
+            rejectReply("mediaStart",obj("ok",true,"state","pending","level",1,"next",next));
+        for(String state:new String[]{"ready","ack","limited"})
+            rejectReply("mediaStart",obj("ok",true,"state",state,"level",1,"next",0));
+        rejectReply("mediaStart",obj("ok",true,"state","pending","next",0));
+        rejectReply("mediaStart",obj("ok",true,"state","pending","level",5,"next",0));
+        rejectReply("mediaStart",obj("ok",true,"state","pending","level",1,"next",0,"extra",1));
+        rejectReply("mediaPut",obj("ok",true,"state","pending","level",1,"next",0));
+        rejectReply("mediaPut",obj("ok",true,"state","pending","next",0));
+        rejectReply("mediaGet",obj("ok",true,"body",max,"next",0));
+        rejectReply("mediaAck",obj("ok",true,"state","ack","next",0));
         assert mediaResponse("mediaPut",obj("ok",true,"state","ready")).length()==1;
         for(String op:new String[]{"mediaGet","mediaPut","mediaStart"})
             assert mediaResponse(op,obj("ok",true,"state","limited","level",4)).length()==2;

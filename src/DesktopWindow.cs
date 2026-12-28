@@ -445,12 +445,16 @@ internal static class DesktopWindow {
                     if(core!=null){
                         try{
 #if FRAMEROOM_PUSH
-                            // A normal exit may precede the phone's notification
-                            // grace period. Only wait when there is an actual batch.
+                            // Finish promptly when drained. Give actual attachments a
+                            // longer, bounded grace period for multi-part uploads.
                             var deadline=Task.Delay(2500);
+                            bool extended=false;
                             while(!deadline.IsCompleted){
-                                var drained=core.ExecuteScriptAsync("window.FrameLumoPrepareExit?.() !== false");
-                                if(await Task.WhenAny(drained,deadline)!=drained||await drained!="false")break;
+                                var state=core.ExecuteScriptAsync("window.FrameLumoPrepareExit?.() !== false ? 0 : window.FrameLumoPrepareExit.files?.() ? 2 : 1");
+                                if(await Task.WhenAny(state,deadline)!=state)break;
+                                var pending=await state;
+                                if(pending!="1"&&pending!="2")break;
+                                if(pending=="2"&&!extended){extended=true;deadline=Task.Delay(10000);}
                                 await Task.Delay(80);
                             }
 #endif
