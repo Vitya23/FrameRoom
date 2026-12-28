@@ -57,7 +57,8 @@ async function run(){
   for(const name of ['Борис','Соня'])await click(a,'#dialog [data-do=select]:has-text("'+name+'")');
   await action(a,'saveMembers');await click(a,'.group-block [data-do=newchannel]');
   await action(a,'kind','voice');await a.fill('#newName','Голос');await action(a,'saveName');
-  await click(a,'.voice-lobby [data-do=join]');await show(a,'.dock');
+  await click(a,'.voice-lobby [data-do=join]');await show(a,'.dock [data-do=mic]:not(.off)');
+  await click(a,'.dock [data-do=mic]');await show(a,'.dock [data-do=mic].off');
   await click(b,member('Алиса'));await visibleMenu(b);await show(b,item('message'));
   phase='sidebar before entering';
   const preset=loc(b,'#participantVolume');
@@ -66,12 +67,41 @@ async function run(){
   await show(b,member('Алиса')+' .local-silence');
   await escape(b);await connected(b,0);await hide(b,'.dock');
   await click(b,cmd);await connected(b,1);
+  await show(b,'.dock [data-do=mic]:not(.off)');await click(b,'.dock [data-do=mic]');
+  await show(b,'.dock [data-do=mic].off');
   await click(b,member('Алиса'));await visibleMenu(b);
   assert.equal(await preset.inputValue(),'0');await menu(b,'mute');
   assert.equal(await preset.inputValue(),'42');await menu(b,'resetLevel');await escape(b);
+  // Directory entries must stay visible between joining and the activation
+  // of each media path. Hold C's verification, never bypass it.
+  await show(c,member('Борис'));
+  await c.evaluate(()=>{
+   const security=window.FrameCallSecurity;
+   const pending=new Promise(ok=>fixture.allowMedia=ok);
+   window.FrameCallSecurity={...security,verifyMedia:async(...args)=>{await pending;return security.verifyMedia(...args);}};
+   const app=document.querySelector('#frameLumo').shadowRoot.querySelector('#app');
+   fixture.rosterDrops=0;
+   fixture.rosterObserver=new MutationObserver(()=>{
+    if(!app.querySelector('.call-heading'))return;
+    const people=[...app.querySelectorAll('.group-indent .channel-person .truncate')].map(el=>el.textContent);
+    if(!['Алиса','Борис'].every(name=>people.includes(name))||app.querySelectorAll('.video-grid .tile').length!==3)
+     fixture.rosterDrops++;
+   });
+   fixture.rosterObserver.observe(app,{childList:true,subtree:true});
+  });
+  for(const p of [a,b])await p.evaluate(()=>{fixture.existingCall=fixture.calls()[0];});
   await click(c,cmd);for(const p of [a,b,c])await connected(p,2);
+  await show(c,'.call-heading .party:has-text("3")');
+  await show(c,'.channel-person.connecting:has-text("Борис")');
+  assert.equal(await loc(c,'.channel-person.connecting[data-do]').count(),0);
+  await c.evaluate(()=>fixture.allowMedia());
+  await show(c,'button.channel-person[data-seated]:has-text("Борис")');
+  await show(c,'button.channel-person[data-seated]:has-text("Алиса")');
+  assert.equal(await c.evaluate(()=>{fixture.rosterObserver.disconnect();return fixture.rosterDrops;}),0);
+  for(const p of [a,b])assert(await p.evaluate(()=>fixture.calls().includes(fixture.existingCall)));
+  console.log('Channel roster OK: pending media, passive rows, stable tiles and existing transport');
   for(const p of [a,b])await show(p,tile('Соня'));
-  await click(c,'.dock [data-do=mic]');
+  await show(c,'.dock [data-do=mic]:not(.off)');
   // Only C sends non-silent audio. Match her track to its HTMLAudioElement
   // independently on A and B. Muting on B must not change the sound on A.
   for(const p of [a,b])await p.evaluate(async()=>{

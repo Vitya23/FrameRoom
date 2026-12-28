@@ -1,6 +1,6 @@
-// Calls use a separate set of WebRTC connections. All signaling
-// uses authenticated, ordered links in circle.js, including temporary links
-// between guests. The coordinator never forwards another person's media.
+// Standard calls use separate WebRTC connections. Signaling uses the
+// authenticated, ordered links in circle.js, including guest links.
+// Direct Mesh calls keep audio and signaling on the existing Mesh session.
 (()=>{
 'use strict';
 const limit=5,ringMs=32000,connectMs=20000;
@@ -27,8 +27,13 @@ window.createFrameVoice=function(api){
   const self=api.self().id,channels=new Map(),cooldown=new Map(),abort=new AbortController();
   const bridge=window.frameRoomVoice&&window.chrome?.webview;
   let call=null,incoming=null,error='',closed=false,ptt=false,surface=null;
-  const friend=id=>valid(id)&&id!==self&&api.friend(id)?.online===true;
-  const eligible=id=>valid(id)&&id!==self&&api.permitted(id);
+  let direct=null;
+  const meshLink=id=>valid(id)&&id!==self&&api.mesh?.(id)||null;
+  const personalLink=id=>api.personalPath?.(id)||meshLink(id);
+  const legacyBusy=()=>!!call||!!incoming;
+  const busy=()=>legacyBusy()||!!direct;
+  const friend=id=>valid(id)&&id!==self&&!meshLink(id)&&api.friend(id)?.online===true;
+  const eligible=id=>valid(id)&&id!==self&&!meshLink(id)&&api.permitted(id);
   const linked=id=>eligible(id)&&api.online(id);
   const member=(sid,id)=>!!call&&call.sid===sid&&!!call.peers.get(id)?.ready&&linked(id);
   const send=(id,type,body={})=>{
@@ -50,7 +55,8 @@ window.createFrameVoice=function(api){
   const canInvite=()=>!!call&&(owner()||!call.syncing&&member(call.sid,call.host));
   const freeSeats=()=>Math.max(0,limit-call.peers.size-call.offers.size-call.reserved);
   function state(){
-    return {active:!!call,roomId:call?.roomId||'',host:call?.host||'',
+    return {active:!!call||!!direct&&!direct.ringing,roomId:call?.roomId||'',
+      host:call?.host||(direct&&!direct.ringing?(direct.owner?self:direct.id):''),
       channels:Array.from(channels,([id,a])=>({...api.friend(id),...a,id})).filter(c=>c.online)};
   }
   // An unanswered invitation does not add a listener. Until all admitted
@@ -74,7 +80,7 @@ window.createFrameVoice=function(api){
   function refresh(command=''){
     if(closed)return;
     const peers=call&&Array.from(call.peers.values(),p=>({
-      ...profile(p.id),id:p.id,phase:p.phase,muted:p.muted,deaf:p.deaf,
+      ...profile(p.id),id:p.id,phase:p.phase,admitted:!!p.joined,muted:p.muted,deaf:p.deaf,
       volume:p.volume,restoreVolume:p.restoreVolume,speaking:p.speaking,screen:p.phase==='active'&&api.screen(p.id),
       secure:!!p.secure,verificationCode:p.secure?p.verificationCode:'',kickToken:kickHandle(p),
       video:p.video,camera:p.secure&&p.showCamera&&!p.videoTrack?.muted?p.remoteCamera:null
@@ -87,13 +93,15 @@ window.createFrameVoice=function(api){
       call:call&&{title:call.title||(peers.length>1?'Групповой звонок':''),channel:call.channel,
         sid:call.sid,roomKey:call.roomKey,host:call.host,video:call.video,camera:call.camera,
         owner:owner(),canInvite:canInvite(),free:freeSeats(),peers,startedAt:call.startedAt,privacy:callPrivacy(),
+        awaitingRoster:call.channel&&!owner()&&!call.hasRoster,
         phase:active?'active':peers.some(p=>p.phase!=='invited')?'connecting':'outgoing'},
       incoming:incoming&&{...api.friend(incoming.id),title:incoming.title,group:incoming.group,
-        sid:incoming.sid,waiting:!!incoming.waitingFor,redirected:incoming.redirected,video:incoming.video,channel:incoming.channel,roomKey:incoming.roomKey},
+        sid:incoming.sid,personal:incoming.personal,waiting:!!incoming.waitingFor,redirected:incoming.redirected,video:incoming.video,channel:incoming.channel,roomKey:incoming.roomKey},
       error,busy:!!audio.local&&!audio.mic,settings:audio.settings,needsResume:audio.needsResume,
       mic:!!audio.mic,deaf:audio.deaf,muted:audio.muted,speaking:!!call?.speaking,
       inCallScreen:call&&api.screenMode?.()||'',sharing:api.sharing(),
       canShare:!!call&&(!!screens().length||call.channel&&owner())&&api.canShare()};
+    if(direct)meshModel(model);
     if(surface)surface(model,actions,command);
     else legacy.draw(model);
   }
@@ -152,6 +160,89 @@ window.createFrameVoice=function(api){
     if(percent!==100||!p.volume)levels.set(p.id,{id:p.id,percent,muted:p.volume===0});
     if(levels.size>256)levels.delete(levels.keys().next().value);
     clearTimeout(levelSave);levelSave=setTimeout(flushLevels,300);
+  }
+  // Mesh owns its audio and signaling. Keep it out of the WebRTC roster,
+  // screen permissions and guest admission, but use the same Lumo lifecycle.
+  // A saved offline contact exposes state() only. A delayed UI action
+  // must not act on a new session with the same person.
+  function currentMesh(){
+    if(!direct)return null;
+    const link=personalLink(direct.id);
+    return link?.state().callId===direct.sid?link:null;
+  }
+  function meshModel(model){
+    const d=direct,p=d.peer;
+    if(d.ringing){
+      model.incoming={...p,mesh:true,sid:d.sid,group:false,channel:false,video:false};
+      return;
+    }
+    model.call={mesh:true,sid:d.sid,owner:d.owner,host:d.owner?self:d.id,channel:false,
+      title:'',roomKey:'',video:false,camera:null,free:0,canInvite:false,peers:[p],
+      phase:d.phase,startedAt:d.startedAt,privacy:{secure:d.secure}};
+    model.mic=!d.muted;model.deaf=d.deaf;model.muted=d.muted||d.deaf;
+    model.needsResume=false;model.busy=d.micBusy;
+    if(d.micError)model.error=d.micError;
+  }
+  function clearMesh(){
+    const d=direct;
+    direct=null;d.notice?.close();
+    if(!d.ringing){
+      flushLevels();post('call:off');
+      if(!closed)api.active?.(false);
+    }
+  }
+  function meshChanged(id){
+    if(closed)return;
+    const link=personalLink(id),s=link?.state();
+    const live=s?.phase==='online'&&s.peer?.id===id&&valid(s.callId)&&
+      ['incoming','starting','outgoing','active'].includes(s.call);
+    if(direct?.id===id&&(!live||direct.sid!==s.callId)){
+      clearMesh();error='';api.draw();
+      if(s?.error||s?.notice&&s.notice!=='Звонок завершён.')api.flash(s.error||s.notice);
+    }
+    if(!live)return;
+    if(!surface||legacyBusy()||direct&&direct.id!==id||!direct&&!api.allowed()){
+      link.hangup();return;
+    }
+    const first=!direct,ringing=s.call==='incoming';
+    if(first){
+      error='';
+      direct={id,sid:s.callId,owner:!ringing,ringing};
+      if(ringing)direct.notice=api.notify?.(id,'',true,direct.sid);
+    }
+    const d=direct,started=!ringing&&(first||d.ringing);
+    d.ringing=ringing;
+    d.phase=s.call==='active'?'active':d.owner?'outgoing':'connecting';
+    d.startedAt=s.callSince||0;
+    d.muted=s.muted!==false;d.deaf=!!s.deaf;
+    d.micBusy=!!s.micBusy;d.micError=s.micError;
+    d.secure=s.automatic===true||/^[0-9]{6}$/.test(s.verificationCode);
+    const mix=playback(id);
+    d.peer={id,name:title(s.peer.name)||'Собеседник',face:s.peer.face,video:false,
+      phase:d.phase==='outgoing'?'invited':d.phase,muted:!!s.remoteMuted,deaf:false,
+      volume:s.volume??mix.volume,restoreVolume:mix.restoreVolume};
+    if(started){
+      d.notice?.close();d.notice=null;
+      api.clearAlert?.();post('call:on');api.active?.(true);
+      if(d.peer.volume!==mix.volume)link.volume(mix.volume);
+    }
+    if(direct!==d)return;
+    if(first||started)api.draw();else refresh();
+    if(started&&direct===d)ui.open();
+  }
+  function beginMesh(id,answer,mic){
+    const link=personalLink(id),s=link?.state();
+    if(!surface||closed||!api.allowed()||s?.phase!=='online'||s.peer?.id!==id||
+       s.call!==(answer?'incoming':'idle')||answer&&s.callId!==direct?.sid)return false;
+    if(answer)link.accept(mic);else link.call(mic);
+    // The call enters "starting" synchronously, before any device request.
+    if(!direct||direct.ringing)meshChanged(id);
+    return direct?.id===id&&!direct.ringing;
+  }
+  function endMesh(){
+    const d=direct;
+    currentMesh()?.hangup();
+    if(direct===d)meshChanged(d.id);
   }
   let audio=makeAudio();
   function replace(p,track){
@@ -396,7 +487,7 @@ window.createFrameVoice=function(api){
        !list.some(m=>m?.id===call.host&&valid(m.key))||
        list.some(m=>!valid(m?.id)||m.id===self||!(valid(m.key)||m.key===null))||
        new Set(list.map(m=>m.id)).size!==list.length)return finish(unavailable);
-    call.syncing=false;
+    call.syncing=false;call.hasRoster=true;
     for(const p of call.peers.values())if(!list.some(m=>m.id===p.id))dispose(p);
     for(const {id,key} of list){
       if(!eligible(id)||key===null)continue;
@@ -506,10 +597,16 @@ window.createFrameVoice=function(api){
     notifySeats();api.draw();
     return ok||problem(failed);
   }
-  function dial(ids,label='',video=false,key='',direct=!label){
-    if(call||incoming||!api.allowed()||!ids?.length)return false;
-    start(self,token(),title(label));
-    call.direct=direct===true&&ids.length===1;
+  function dial(ids,label='',video=false,key='',personal=!label,mic,wakeId){
+    if(closed||busy()||!api.allowed()||!ids?.length)return false;
+    if(ids.length===1&&personal&&!video&&!api.fullVoice?.(ids[0])&&api.personalPath?.(ids[0])?.state().phase==='online')return beginMesh(ids[0],false,mic);
+    if(ids.length===1&&personal&&!video&&!api.fullVoice?.(ids[0])&&api.strictPath?.(ids[0]))return false;
+    if(ids.some(meshLink)){
+      if(ids.length!==1||!personal||video)return false;
+      return beginMesh(ids[0],false,mic);
+    }
+    start(self,personal===true&&ids.length===1&&valid(wakeId)?wakeId:token(),title(label));
+    call.direct=personal===true&&ids.length===1;
     call.video=call.cameraCapable&&video===true;call.roomKey=roomKey(key);
     if(!invite(ids,true)){finish(failed);return false;}
     ui.open();return true;
@@ -518,6 +615,7 @@ window.createFrameVoice=function(api){
     clearTimeout(incoming?.timer);incoming?.notice?.close();incoming=null;
   }
   function decline(){
+    if(direct?.ringing)return endMesh();
     if(!incoming)return;
     const {id,sid,nonce}=incoming;
     send(id,'decline',{sid,nonce});clearIncoming();api.draw();
@@ -554,20 +652,29 @@ window.createFrameVoice=function(api){
       pending?.phase==='invited'&&!pending.joined&&!pending.check&&m.group===true&&
       m.replyTo?.sid===call.sid&&m.replyTo.nonce===pending.invitation;
     const waiting=!redirected&&call&&m.direct===true&&!m.group&&!m.channel&&!m.host&&waitingSeat(id);
-    if((redirected?!match:call&&!waiting)||incoming||!api.allowed()||(!match&&Date.now()<(cooldown.get(id)||0))){
+    if(direct||(redirected?!match:call&&!waiting)||incoming||!api.allowed()||(!match&&Date.now()<(cooldown.get(id)||0))){
       send(id,'busy',{sid:m.sid,nonce:m.nonce});return;
     }
     cooldown.set(id,Date.now()+2500);
     incoming={id,sid:m.sid,nonce:m.nonce,host:m.host,ticket:m.ticket,title:title(m.title),group:m.group===true,channel:m.channel===true,
       roomKey:roomKey(m.roomKey),video:m.video===true,waitingFor:waiting?call.sid:null,redirected,
       timer:setTimeout(decline,ringMs)};
-    incoming.notice=api.notify?.(id,incoming.channel?incoming.roomKey:'');
+    // A room may have a single addressee and an invitation may hide its room key.
+    // Only an explicit one-to-one dial may request a background phone alert.
+    const personal=m.direct===true&&!waiting&&!m.channel&&!m.group&&!m.roomKey&&!m.host&&!m.ticket&&!redirected;
+    incoming.personal=personal;
+    incoming.notice=api.notify?.(id,incoming.channel?incoming.roomKey:'',personal,incoming.sid);
     // Deliver the transition as one model, so the caller never sees a
     // transient idle screen or a spurious cancelled entry in their journal.
     if(match)finish('',false);
     else{error='';api.draw();}
   }
-  function accept(){
+  function accept(mic){
+    if(direct?.ringing){
+      if(beginMesh(direct.id,true,mic))return true;
+      if(direct?.ringing)endMesh();
+      return false;
+    }
     if(!incoming||call)return;
     if(!api.allowed()||!friend(incoming.id))return decline();
     const {id,sid,title,nonce,channel,host,ticket,roomKey,video}=incoming;
@@ -583,17 +690,19 @@ window.createFrameVoice=function(api){
   }
   // Closed by default. Only the starter's friends can use public entry.
   function channel(key,label,ids,friendsOpen=false){
-    if(!surface||call||incoming||!api.allowed()||!roomKey(key)||!Array.isArray(ids))return false;
+    if(!surface||busy()||!api.allowed()||!roomKey(key)||!Array.isArray(ids))return false;
     start(self,token(),title(label),true,{id:key,open:true});
     call.roomKey=key;call.audience=new Set(ids.filter(eligible));call.friendsOpen=friendsOpen===true;
     announce();api.draw();ui.open();return true;
   }
   function room(r){
+    if(direct)return direct.ringing?false:ui.open();
     if(call)return ui.open();
     if(!r?.voice||!api.allowed()||incoming)return;
     start(self,token(),r.name,true,r);announce();api.draw();ui.open();
   }
   function join(id,sid){
+    if(direct)return direct.ringing?false:ui.open();
     if(call)return ui.open();
     const a=channels.get(id);
     if(!a||sid&&sid!==a.sid||!friend(id)||incoming||!api.allowed())return;
@@ -604,7 +713,7 @@ window.createFrameVoice=function(api){
   // The group owner can tell two non-friends about a live channel. The
   // authenticated endpoint still checks its own current membership list.
   function joinGroup(id,sid,address,label){
-    if(!surface||call||incoming||!api.allowed()||!eligible(id)||!valid(sid)||!roomKey(address))return false;
+    if(!surface||busy()||!api.allowed()||!eligible(id)||!valid(sid)||!roomKey(address))return false;
     start(id,sid,title(label),true);call.roomKey=address;
     const p=add(id,'connecting');p.ticket=token();p.groupJoin=true;
     requestGroup(p);api.draw();ui.open();return true;
@@ -941,28 +1050,42 @@ window.createFrameVoice=function(api){
   }
   function destroy(){
     flushLevels();closed=true;clearIncoming();finish();audio.close();
+    if(direct){
+      const link=currentMesh();
+      clearMesh();link?.hangup();
+    }
     if(bridge)bridge.removeEventListener('message',hotkey);
     abort.abort();legacy.destroy();channels.clear();cooldown.clear();
     const previous=surface;surface=null;previous?.(null,null,'destroy');
   }
   const actions={
-    call:dial,invite,accept,decline,answerWaiting,camera,kick,hangup:()=>finish(),
-    mic:on=>{if(call){error='';audio.enable(on);refresh();}},
-    deafen:on=>{if(call)audio.deafen(on);},
-    playback:id=>!closed&&eligible(id)?playback(id):null,
+    call:dial,invite,accept,decline,answerWaiting,camera,kick,hangup:()=>direct?endMesh():finish(),
+    details:()=>currentMesh()?.details(),
+    mic:on=>{
+      if(direct&&!direct.ringing)currentMesh()?.mute(!on);
+      else if(call){error='';audio.enable(on);refresh();}
+    },
+    deafen:on=>{
+      if(direct&&!direct.ringing)currentMesh()?.deafen(on);
+      else if(call)audio.deafen(on);
+    },
+    playback:id=>!closed&&(meshLink(id)||eligible(id))?playback(id):null,
     // A private playback preference can be changed before joining. Never
     // create a peer, send signalling, or open the microphone to do that.
     presetVolume:(id,v)=>{
-      if(closed||!eligible(id)||call?.peers.has(id)||!Number.isFinite(v))return;
+      if(closed||direct?.id===id||!meshLink(id)&&!eligible(id)||call?.peers.has(id)||!Number.isFinite(v))return;
       const level=Math.round(Math.min(2,Math.max(0,v))*100)/100,prev=playback(id);
       if(level!==prev.volume)rememberLevel({id,volume:level,restoreVolume:prev.volume||prev.restoreVolume});
     },
     volume:(id,v)=>{
-      const p=call?.peers.get(id);
+      const p=direct?.id===id?direct.peer:call?.peers.get(id);
       if(!p||p.phase!=='active'||!Number.isFinite(v))return;
       const level=Math.round(Math.min(2,Math.max(0,v))*100)/100;
       if(level===p.volume)return;
       if(!level)p.restoreVolume=p.volume;
+      if(direct){
+        rememberLevel({...p,volume:level});currentMesh()?.volume(level);return;
+      }
       p.volume=level;audio.setVolume(id,level);rememberLevel(p);
       // Local playback only. Update the view without signalling the peer.
       if(surface)refresh();
@@ -976,7 +1099,7 @@ window.createFrameVoice=function(api){
     stopShare:()=>{if(call&&api.screenMode()==='host')api.stopShare();},
     stopWatch:()=>{if(call&&api.screenMode()==='viewer')api.stopWatch();},
     watch:id=>{if(call?.peers.get(id)?.phase==='active'&&api.screen(id))api.watch(id);},
-    resume:()=>audio.resume(),devices:()=>audio.devices(),processing:()=>audio.mic?audio.processing:null,
+    level:()=>audio.level(),resume:()=>audio.resume(),devices:()=>audio.devices(),processing:()=>audio.mic?audio.processing:null,
     configure:s=>{error='';return audio.configure(s);},
     clearError:()=>{error='';refresh();}
   };
@@ -986,9 +1109,11 @@ window.createFrameVoice=function(api){
     choose:()=>surface?refresh('choose'):legacy.choose(),
     settings:()=>surface?refresh('settings'):legacy.settings()
   };
-  return {receive,refresh,state,room,channel,audience,join,joinGroup,gone,advertise,destroy,busy:()=>!!call||!!incoming,
+  return {receive,refresh,state,room,channel,audience,join,joinGroup,gone,advertise,destroy,busy,legacyBusy,
+    meshChanged,mesh:id=>!!meshLink(id),
     surface:listener=>{
       if(closed||listener===surface)return;
+      if(direct&&!listener)endMesh();
       if(surface&&call?.camera)camera(null,call.sid);
       if(!surface&&listener)legacy.draw({call:null,incoming:null,error:''});
       surface=typeof listener==='function'?listener:null;
@@ -1004,14 +1129,15 @@ window.createFrameVoice=function(api){
       else if(p?.via)redeem(p);
     },
     screen:(sid,id,packet)=>member(sid,id)&&send(id,'screen',{packet}),
-    show:()=>{if(call)ui.open();},
+    show:()=>{if(call||direct&&!direct.ringing)ui.open();},
     settings:()=>{refresh();ui.settings();},
     open:id=>{
+      if(direct)return direct.ringing?false:ui.open();
       if(call)return ui.open();
       if(incoming)return;
       error='';refresh();
       if(!id)return ui.choose();
-      if(!friend(id))return api.flash('Друг сейчас не в сети.');
+      if(!friend(id)&&!meshLink(id))return api.flash('Друг сейчас не в сети.');
       dial([id]);
     }};
 };

@@ -32,10 +32,8 @@ async function file(p,type,color){
 async function pick(p,payload,previous){
  const chooser=p.waitForEvent('filechooser');
  await click(p,'pickAvatar');await (await chooser).setFiles(payload);
- await p.waitForFunction(()=>{
-  const root=document.getElementById('frameLumo').shadowRoot;
-  return !root.querySelector('[data-do=pickAvatar]').disabled;
- });
+ await p.waitForSelector('#frameLumo .avatar-crop canvas');
+ await click(p,'cropUse');
  const failure=await p.textContent('#frameLumo #avatarNotice');
  if(failure)throw Error(failure);
  await p.waitForFunction(previous=>{
@@ -100,6 +98,29 @@ async function run(){
   await a.setInputFiles('#frameLumo #avatarFile',large);
   await a.locator('#frameLumo #avatarNotice.error').filter({hasText:'разрешение'}).waitFor();
   await image(a,preview,first);
+  phase='custom crop';
+  const chooseSide=async()=>{
+   await a.setInputFiles('#frameLumo #avatarFile',await file(a,'png','#2244bb'));
+   const frame=a.locator('#frameLumo .avatar-crop canvas');
+   await frame.waitFor();
+   await a.locator('#frameLumo #avatarZoom').fill('200');
+   const r=await frame.boundingBox();
+   await a.mouse.move(r.x+2,r.y+r.height/2);await a.mouse.down();
+   await a.mouse.move(r.x+r.width*2,r.y+r.height/2,{steps:4});await a.mouse.up();
+   assert(await frame.evaluate(c=>c.getContext('2d').getImageData(320,320,1,1).data[0]>180));
+  };
+  await a.setViewportSize({width:320,height:640});await chooseSide();
+  assert(await a.locator('#frameLumo #dialog').evaluate(d=>d.scrollWidth<=d.clientWidth+1));
+  await click(a,'cropReset');assert.equal(await a.locator('#frameLumo #avatarZoom').inputValue(),'100');
+  await a.keyboard.press('Escape');await image(a,preview,first);
+  await a.setViewportSize({width:1300,height:800});await chooseSide();await click(a,'cropUse');
+  await a.waitForFunction(first=>{const img=document.getElementById('frameLumo').shadowRoot.getElementById('avatarPreview');
+   return img.complete&&img.src!==first;},first);
+  assert(await a.locator('#frameLumo '+preview).evaluate(img=>{
+   const c=document.createElement('canvas'),g=c.getContext('2d');g.drawImage(img,0,0);
+   return g.getImageData(64,64,1,1).data[0]>180;
+  }));
+  await click(a,'close');await edit(a);await image(a,preview,first);
   phase='cancel and replace';
   const second=await pick(a,await file(a,'png','#3344dd'),first);
   await click(a,'close');await edit(a);await image(a,preview,first);await image(b,other,first);

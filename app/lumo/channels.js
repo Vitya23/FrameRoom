@@ -63,9 +63,26 @@ function findChannel(key){
  return direct||(relayed&&ids.includes(relayed.id)&&reachable(byUid.get(relayed.owner))?relayed:null);
 }
 function rosterFor(key,entry=findChannel(key)){
- if(inCall(key))return [SELF,...S.call.others.filter(i=>voicePeer(i)?.phase==='active')].map(i=>({
-  i,name:people[i].display,muted:voiceMuted(i),speaking:voicePeer(i)?.speaking
- }));
+ if(!inCall(key))return directoryPeople(key,entry);
+ const self={i:SELF,name:people[SELF].display,muted:voiceMuted(SELF),speaking:voicePeer(SELF)?.speaking};
+ // Keep the last visible directory during admission, only for this call
+ // and coordinator. These passive rows never enable participant controls.
+ const call=voiceModel?.call;
+ if(call?.awaitingRoster&&entry?.sid===call.sid&&entry.id===call.host){
+  const shown=directoryPeople(key,entry).filter(p=>p.i!==SELF).slice(0,5);
+  return [self,...shown.map(p=>({...p,connecting:true}))];
+ }
+ // Membership and media readiness are independent. A peer with a pending
+ // invite is not a member. An admitted peer negotiating ICE still is.
+ const peopleHere=[self];
+ for(const i of S.call.others){
+  const p=voicePeer(i);
+  if(!p?.admitted&&p?.phase!=='active')continue;
+  peopleHere.push({i,name:people[i].display,muted:voiceMuted(i),speaking:p.speaking,connecting:p.phase!=='active'});
+ }
+ return peopleHere;
+}
+function directoryPeople(key,entry){
  if(!entry)return [];
  const members=key?voiceUids(key):[];
  return (entry.occupants||[entry]).map((p,n)=>{
@@ -79,6 +96,8 @@ function channelFace(p,size){
 function occupantsHtml(list,local=false){
  if(!list.length)return '';
  return '<div class="channel-people" aria-label="В разговоре">'+list.map(p=>{
+  if(p.connecting)return '<span class="channel-person connecting" title="Подключение…">'+channelFace(p,23)+
+   '<span class="truncate">'+esc(p.name)+'</span><span aria-label="Подключение…">'+icon('Clock3',14)+'</span></span>';
   const tag=p.i!=null?'button':'span';
   return '<'+tag+' class="channel-person" '+(p.i!=null?participantTrigger(p.i,local?'seated':'channel')+(local?' data-seated="'+p.i+'"':''):'title="Для настройки звука войдите в разговор"')+'>'+
    channelFace(p,23)+'<span class="truncate">'+esc(p.name)+'</span>'+
@@ -100,6 +119,8 @@ function channelAccessLabel(open){
 function channelSections(g,side){
  const categories=g.categories||[],edit=canManageGroup(g.id);
  const create=edit?'<button class="new-category" '+act('newCategory',g.id)+'>'+icon('FolderPlus',16)+'Новая категория</button>':'';
+ const tools=edit&&side?'<div class="channel-create"><button class="jump add-channel" '+act('newchannel',g.id)+'>'+
+  icon('Plus',17)+'Новый канал</button>'+create+'</div>':create;
  const ungrouped=g.channels.filter(k=>!rooms[k].category);
  const main=[['text','Текстовые каналы'],['voice','Голосовые каналы'],['stream','Трансляции']].map(([kind,label])=>{
   const keys=ungrouped.filter(k=>rooms[k].kind===kind);
@@ -122,7 +143,7 @@ function channelSections(g,side){
     (edit?ib('editCategory','Ellipsis','Изменить категорию',token,'',17):'')+'</div>'+
     (folded?'':keys.length?keys.map(k=>'<div class="channel-section '+rooms[k].kind+'">'+channelRow(k,side)+'</div>').join(''):
       '<p class="category-empty">'+(edit?'Перетащите канал сюда':'Нет каналов')+'</p>')+'</section>';
- }).join('')+create;
+ }).join('')+tools;
 }
 function categorySelect(g,id,selected=''){
  return '<label class="category-field">Категория<select id="'+id+'"><option value="">Без категории</option>'+
@@ -222,21 +243,22 @@ function channelRow(key,side){
  const list=rosterFor(key,entry),n=inCall(key)?list.length:entry?.count||0;
  const open=entry?.access?entry.access==='friends':r.friendsOpen===true;
  const unread=S.unread[key]||0;
- const status=(live?'<i class="hot"></i>':'')+mentionBadge(key)+
+ const show=live?'<span class="channel-live" aria-label="Идёт трансляция"><i class="hot"></i>Эфир</span>':'';
+ const status=(!voice?show:'')+mentionBadge(key)+
   (unread?'<span class="channel-unread" aria-label="Непрочитанных сообщений: '+unread+'">'+(unread>99?'99+':unread)+'</span>':'');
  const edit=voice&&manageChat(r)?ib('channelAccess','Settings','Доступ к каналу',key,'channel-config',15):'';
  const quick=voice?ib('channelChat','MessageCircleMore','Открыть чат канала',key,'channel-chat',16):'';
  const watch=voice&&live&&!inCall(key)?ib('room','MonitorPlay','Открыть показ без входа в разговор',key,'channel-watch',17):'';
  const jump=voice&&!inCall(key)?'join':'room';
- const title=jump==='join'?(n>=6?'Канал заполнен':('Войти в «'+r.name+'» с выключенным микрофоном')):r.name;
+ const title=jump==='join'?(n>=6?'Канал заполнен':('Войти в «'+r.name+'» '+(joinWithMic()?'с микрофоном':'без микрофона'))):r.name;
  const move=canManageGroup(r.g);
  return '<div class="channel-item"><div class="channel-row'+(chatStore.alertsMuted(key)?' is-muted':'')+'" data-channel-key="'+esc(key)+'"'+(move?' draggable="true"':'')+'>'+
   (move?'<button type="button" class="channel-grip" '+act('moveChannel',key,'Переместить канал «'+r.name+'»')+'><i></i></button>':'')+
   '<button class="jump '+(side?'channel ':'')+(on?'active':'')+'" '+act(jump,key,title)+(on?' aria-current="page"':'')+'>'+
   icon(roomIcon(r),18)+'<span class="channel-summary"><span class="truncate">'+esc(r.name)+'</span>'+
-  (voice?'<span class="channel-meta">'+channelAccessLabel(open)+(n?'<small class="seat-count">'+n+'/6</small>':'')+'</span>':'')+
-  '</span>'+status+
-  '</button>'+watch+quick+channelAlertButton(key,true)+edit+'</div>'+occupantsHtml(list,inCall(key))+'</div>';
+  (status?'<span class="channel-flags">'+status+'</span>':'')+
+  (voice?'<span class="channel-meta">'+channelAccessLabel(open)+(n?'<small class="seat-count">'+n+'/6</small>':'')+show+'</span>':'')+
+  '</span></button>'+watch+quick+edit+channelAlertButton(key,true)+'</div>'+occupantsHtml(list,inCall(key))+'</div>';
 }
 // Drag only a local, currently editable row. Neither file drops nor
 // data from another window can select a channel or a destination group.

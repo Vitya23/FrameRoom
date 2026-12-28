@@ -1,0 +1,21 @@
+.call-guide .sheet-content{display:grid;gap:12px}
+.call-guide p{line-height:1.45;font-size:13px;color:var(--muted);margin:4px 0 0}
+.call-guide .call-intro{margin:0 0 4px;font-size:14px;color:var(--body)}
+.call-step{display:flex;gap:12px;padding:13px 14px;background:var(--ctrl);border-radius:16px}
+.call-step>span{flex:none;display:grid;place-items:center;width:26px;height:26px;border-radius:50%;background:var(--accent-bg);color:var(--accent);font-weight:650}
+.call-step.ready>span{background:#32c99125;color:#168458}
+:host([data-theme=night]) .call-step.ready>span{color:#69e6b5}
+.call-step b{display:block;line-height:1.45;font-size:15px}
+.call-buttons{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}
+.call-buttons .btn{min-height:40px;height:auto;padding:8px 12px;white-space:normal}
+.call-guide .options .choice .friend-info :is(b,small){white-space:normal}
+@media(max-width:360px){
+ .call-step{padding:12px 10px;gap:8px}
+ .call-guide .sheet-heading h2{font-size:19px}
+ .call-guide .options .choice>.icon{display:none}
+}
+
+.lock-preview{display:grid;gap:8px;background:var(--ctrl);border-radius:14px;padding:14px;line-height:1.4}
+.lock-preview label{font-size:14px;font-weight:560}
+.lock-preview select{display:block;width:100%;min-width:0;height:42px;border-radius:10px;padding:0 10px;background:var(--paper);color:var(--text)}
+.lock-preview small{font-size:12px;white-space:normal}

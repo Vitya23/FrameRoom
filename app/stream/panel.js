@@ -79,8 +79,8 @@
   const videoMode=()=>liveSettings?.videoMode??selectedMode();
   // Screens in a call go directly to participants. A previous cinema
   // distribution preference must never turn a caller into a relay.
-  const distribute=()=>!social?.inCall?.()&&FrameRelaySettings.casting();
-  const canFixGame=()=>(shareReview||$('target').value!=='link')&&!distribute()&&FrameRelay.supported()&&!!window.FrameRelayRtp?.supported();
+  const distribute=()=>!window.frameRoomAndroid&&!social?.inCall?.()&&FrameRelaySettings.casting();
+  const canFixGame=()=>!window.frameRoomAndroid&&(shareReview||$('target').value!=='link')&&!distribute()&&FrameRelay.supported()&&!!window.FrameRelayRtp?.supported();
   const fixedGame=(q=settings())=>q.videoMode==='games'&&q.fixedGame&&(node?node.directOnly:canFixGame());
   const adaptiveDirect=(q=settings())=>!!FrameQuality.presets[q.videoMode]&&(node?node.directOnly:canFixGame());
   let offerGames=false;
@@ -661,7 +661,7 @@
     if(!active()&&!localPhone&&!social.allowStart())return;
     if(mobile&&(!phone.ready()||(!localPhone&&(active()||source||!$('shareSheet').open))))return;
     if(localPhone&&(active()?!privacyGuard:!!source))return;
-    if((!mobile&&!item&&!navigator.mediaDevices?.getDisplayMedia)||!window.isSecureContext) {
+    if((!mobile&&!item&&!window.FrameAndroid&&!navigator.mediaDevices?.getDisplayMedia)||!window.isSecureContext) {
       notice('Откройте файл «index.html» в настольном Chrome или Edge.');return;
     }
     const id=epoch,request=shareRequest;
@@ -678,8 +678,12 @@
       const screenSound=requested==='monitor'&&consent('screenAudio','switchScreen');
       opening=new AbortController();
       if(mobile&&!active())mixer.reset();
+      if(window.FrameAndroid){
+        if(requested!=='monitor'||item)throw new Error('unavailable');
+        opening.signal.addEventListener('abort',()=>FrameAndroid.cancelScreen(),{once:true});
+      }
       fresh=mobile?phone.take(captureProfile()):
-        item?await FrameSources.open(item,requested,bounds(),opening.signal):await navigator.mediaDevices.getDisplayMedia({
+        item?await FrameSources.open(item,requested,bounds(),opening.signal):window.FrameAndroid?await FrameAndroid.beginScreen():await navigator.mediaDevices.getDisplayMedia({
         video:{displaySurface:requested,...bounds()},
         audio:tabSound?
           {echoCancellation:false,noiseSuppression:false,autoGainControl:false,suppressLocalAudioPlayback:false}:false,
@@ -1485,7 +1489,7 @@
   // Divide the video budget among active viewers. Network/CPU backoff stays
   // individual and can only lower that share. Neither changes source capture.
   const adaptive=(q=settings())=>q.videoMode!=='manual'||q.auto;
-  const steadyRoom=()=>adaptiveDirect()||fixedGame()||(!adaptive()&&!distribute()&&$('steadyRate').checked);
+  const steadyRoom=()=>!window.frameRoomAndroid&&(adaptiveDirect()||fixedGame()||(!adaptive()&&!distribute()&&$('steadyRate').checked));
   const videoHint=()=>{const {fps,mode}=prefs();return FrameMedia.videoHint(adaptive(),fps,mode);};
   let policyVersion=0;
   const activeCount=()=>[...peers.values()].filter(p=>!p.paused).length;

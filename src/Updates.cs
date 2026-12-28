@@ -118,6 +118,23 @@ internal static class Updates {
 #endif
     }
 
+    // Display the PC changelog as plain text, without the download links
+    // or the Android setup guide. The installed copy also works offline.
+    static string Notes(string text) {
+        text = (text ?? "").Replace("\r", "");
+        int end = text.IndexOf("\n## Загрузка и установка", StringComparison.Ordinal);
+        if (end >= 0) text = text.Substring(0, end);
+        text = Regex.Replace(text, @"(?m)^#{1,3} ", "").Replace("**", "").Trim();
+        return text.Length <= 12000 ? text : text.Substring(0, 11999) + "…";
+    }
+    static string InstalledNotes() {
+        using (var file = Assembly.GetExecutingAssembly().GetManifestResourceStream("release.md")) {
+            if (file == null) return "";
+            using (var reader = new StreamReader(file, Encoding.UTF8))
+                return Notes(reader.ReadToEnd());
+        }
+    }
+
     static object Check() {
         var data = Encoding.UTF8.GetString(Download(Api, 1024 * 1024));
         var r = new JavaScriptSerializer().Deserialize<Release>(data);
@@ -134,9 +151,8 @@ internal static class Updates {
         offered = newer ? r : null;
         if (pending != null && (offered == null || pending.Tag != offered.tag_name ||
             pending.Digest != Find(offered, Asset).digest)) pending = null;
-        string notes = r.body ?? "";
         return new {current = Current, latest = r.tag_name.Substring(1), available = newer,
-            notes = notes.Substring(0, Math.Min(notes.Length, 1400))};
+            notes = Notes(r.body)};
     }
 
     internal static void Verify(string tag, Item asset, byte[] bytes, byte[] signature) {
@@ -277,7 +293,7 @@ internal static class Updates {
     internal static string Request(string action, string target, string prefix, int port, Func<bool> idle, byte[] resumeState, out bool restart) {
         var json = new JavaScriptSerializer();
         restart = false;
-        if (action == "version") return json.Serialize(new {current = Current, recoverable = incomingState != null});
+        if (action == "version") return json.Serialize(new {current = Current, recoverable = incomingState != null, notes = InstalledNotes()});
         if (action == "recover") {
             var state = target == Current ? Interlocked.Exchange(ref incomingState,null) : null;
             if (state == null || ResumeClock.ElapsedMilliseconds>75000) return json.Serialize(new {error="stale"});

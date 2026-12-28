@@ -92,7 +92,7 @@ async function run(){
    await verify(p,2);
   };
   const pick=async(p,name)=>{
-   await click(p,'.screen-switcher [data-do=watchShare]:has-text("'+name+'")');
+   await click(p,':is(.screen-switcher,.call-offer) [data-do=watchShare]:has-text("'+name+'")');
    if(await loc(p,'#dialog [data-do=confirmWatch]').isVisible())await action(p,'confirmWatch');
    await viewing(p,name);
   };
@@ -100,8 +100,8 @@ async function run(){
   await publish(a);await click(c,'.call-offer [data-do=watchShare]');await viewing(c,'Алиса');
   phase='C starts a second screen while watching A';
   await publish(c);await viewing(c,'Алиса');
-  await show(b,'.screen-choice:has-text("Соня")');await show(b,'.screen-choice:has-text("Алиса")');
-  await shot(b,'choices','.screen-switcher');
+  await show(b,'.video-grid .call-offer:has-text("Соня")');await show(b,'.video-grid .call-offer:has-text("Алиса")');
+  await shot(b,'choices','.video-grid');
   phase='B switches from A to C';
   await pick(b,'Алиса');
   await b.evaluate(()=>{fixture.firstFilm=fixture.film().srcObject;});
@@ -118,6 +118,7 @@ async function run(){
   await shot(b,'switcher','.workspace');
   await shot(b,'streams','.screen-switcher');
   phase='full screen switching';
+  await loc(b,'.fr-player').hover();
   await click(b,'.fr-player [data-do=focus]');await b.waitForFunction(()=>!!document.fullscreenElement);
   await click(b,'.fr-player [data-do=screenMenu]');await click(b,'#popup [data-do=watchShare]:has-text("Алиса")');
   await viewing(b,'Алиса');assert(await b.evaluate(()=>!!document.fullscreenElement));

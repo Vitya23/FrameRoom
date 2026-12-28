@@ -104,7 +104,15 @@ function conversationAction(a,v,b){
   case 'reply':S.replies[S.room]=i;chatStore.schedule();render();$('#compose')?.focus();break;
   case 'cancelReply':cancelReply();break;
   case 'smile':emojiPicker(b,v);break;
-  case 'insert':{const e=$('#compose');e.setRangeText(v,e.selectionStart,e.selectionEnd,'end');saveDraft(e);e.focus();break}
+  case 'insert':{
+   const e=$('#compose');
+   if(!e)break;
+   if(e.value.length-(e.selectionEnd-e.selectionStart)+v.length>e.maxLength){
+    toast('Достигнута максимальная длина сообщения.');e.focus();break;
+   }
+   e.setRangeText(v,e.selectionStart,e.selectionEnd,'end');
+   saveDraft(e);updateSend();e.focus();break;
+  }
   case 'react':toggleReaction(v);break;
   case 'findText':findMessages();break;
   case 'jumpMessage':{dismiss();if(hasSideChat()&&!mediaChat()){if(surfaceCall())S.callChat=true;else S.chat=true;render()}const el=$('#m-'+i);el?.scrollIntoView({block:'center',behavior:'instant'});el?.classList.add('flash');setTimeout(()=>el?.classList.remove('flash'),1300);break}

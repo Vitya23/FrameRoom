@@ -1,0 +1,390 @@
+// The signed main page is the only owner of the private Android port.
+// Native code checks the document, the current gesture and OS consent again.
+(()=>{
+ 'use strict';
+ if(window!==top||location.href!=='https://appassets.androidplatform.net/')return;
+ let port,generation=0,pending,display,exporting,roomLease=0,serial=0;
+ let background=false,permissionRequest=null,updateStatus=null;
+ function updateApp(command){
+  if(!['check','download','cancel'].includes(command)||!port||!foreground()||!gesture())return false;
+  send({op:'appUpdate',command});
+  return true;
+ }
+ function requestAlerts(){
+  if(permissionRequest||!port||background||document.hidden||!navigator.userActivation.isActive)return Promise.resolve(false);
+  return new Promise(resolve=>{
+   const finish=ok=>{clearTimeout(timer);permissionRequest=null;resolve(ok===true);};
+   const timer=setTimeout(()=>finish(false),60000);
+   permissionRequest=finish;send({op:'requestAlerts'});
+  });
+ }
+ // No profile IDs, files or session keys cross the notification boundary.
+ let ring=null,fullScreen=null,capabilities=null;
+ let pushCapabilities=null,pushOpen=null;
+ const pushPending=new Map(),taken=new Set(),cancelled=new Set(),claimed=new Set(),claiming=new Set();
+ const visible=()=>!background&&!document.hidden;
+ const foreground=()=>visible()&&document.hasFocus();
+ let delivery='',webStep='',appStep='';
+ function pushStage(stage){
+  if(!delivery||stage===appStep||!/^(ready|profile|friend|waiting|dialling|signalled|ring|accepted|mismatch|busy|late|cancel)$/.test(stage))return;
+  appStep=stage;send({op:'pushOpenStage',rid:delivery,layer:'app',stage});
+ }
+ function webStage(stage){
+  if(!delivery||stage===webStep)return;
+  webStep=stage;send({op:'pushOpenStage',rid:delivery,layer:'web',stage});
+ }
+ const pushId=s=>typeof s==='string'&&/^[a-f0-9]{32}$/.test(s);
+ function validRef(m){
+  return pushId(m?.id)&&typeof m.grantHash==='string'&&/^[a-f0-9]{64}$/.test(m.grantHash);
+ }
+ function remember(set,key){
+  set.add(key);
+  if(set.size>64)set.delete(set.values().next().value);
+ }
+ function openFailure(m){
+  if(!pushCapabilities||!validRef(m)||!['call','message'].includes(m.kind)||!Number.isSafeInteger(m.until))return 'invalid';
+  if(pushCapabilities.openAck&&(!pushId(m.delivery)||!pushId(m.profile)||m.profile!==pushCapabilities.profile))return 'profile';
+  const left=m.until-Date.now();
+  if(left<=0)return 'expired';
+  if(m.kind==='call'&&left>37000)return 'invalid';
+  if(m.kind==='call'&&cancelled.has(m.grantHash+m.id))return 'cancel';
+  return '';
+ }
+ const validOpen=m=>!openFailure(m);
+ function acknowledge(m){
+  if(pushCapabilities?.openAck)send({op:'pushOpenAck',rid:m.delivery,id:m.id,grantHash:m.grantHash});
+ }
+ function takePushOpen(){
+  if(!foreground()||!validOpen(pushOpen))return null;
+  if(pushOpen.kind==='call'&&claiming.has(pushOpen.grantHash+pushOpen.id))return null;
+  const action=pushOpen;pushOpen=null;
+  if(pushCapabilities.openAck){
+   if(action.kind==='call')remember(claimed,action.grantHash+action.id);
+   remember(taken,action.delivery);webStage('taken');acknowledge(action);
+  }
+  return action;
+ }
+ function notifyOpen(){
+  if(!pushOpen)return;
+  const reason=openFailure(pushOpen);
+  if(reason){pushOpen=null;webStage(reason);return;}
+  webStage(background?'background':document.hidden?'hidden':!document.hasFocus()?'blur':'queued');
+  // The direct ring might already exist. In a visible, unfocused WebView
+  // the app may request an exact native claim, never take an unfocused tap.
+  if(foreground()||visible()&&pushOpen.kind==='call'&&pushCapabilities.claim)
+   window.dispatchEvent(new Event('frameroomopen'));
+ }
+ window.addEventListener('focus',notifyOpen);
+ document.addEventListener('visibilitychange',notifyOpen);
+ function push(op,fields={}){
+  if(!port||!pushCapabilities||!['pushOut','pushEnable','pushDisable','pushSync','pushSeen','pushPull','pushAck','pushDiscard','pushClaim'].includes(op))return Promise.resolve({ok:false});
+  const claim=op==='pushClaim',ref=claim?fields.grantHash+fields.id:'';
+  if(claim){
+   if(!visible()||!pushCapabilities.claim||fields.profile!==pushCapabilities.profile||!validRef(fields)||
+      cancelled.has(ref)||claimed.has(ref)||claiming.has(ref))return Promise.resolve({ok:false});
+   claiming.add(ref);
+  }
+  const rid=crypto.randomUUID().replaceAll('-','');
+  return new Promise(resolve=>{
+   const done=value=>{
+    clearTimeout(timer);pushPending.delete(rid);
+    if(claim){
+     claiming.delete(ref);
+     if(value.ok===true){
+      remember(claimed,ref);
+      if(pushOpen?.kind==='call'&&pushOpen.grantHash+pushOpen.id===ref)pushOpen=null;
+     }
+     resolve({ok:value.ok===true&&!cancelled.has(ref)&&visible()&&fields.profile===pushCapabilities.profile});return;
+    }
+    resolve(value);
+   };
+   const sending=op==='pushOut'&&fields.request?.op==='send'&&['message','call'].includes(fields.request.kind);
+   const timer=setTimeout(()=>done({ok:false,error:'timeout',...sending&&{retryable:true}}),claim?500:op==='pushEnable'?185000:16000);
+   pushPending.set(rid,done);send({...fields,op,rid});
+  });
+ }
+ const notices=new Map();
+ const preview=(value,max)=>Array.from(String(value||'').slice(0,2*max)
+  .replace(/[\u0000-\u001f\u007f-\u009f\u061c\u200b\u200e\u200f\u2028-\u202e\u2066-\u2069\ufeff\s]+/gu,' ').trim()).slice(0,max).join('');
+ function showRing(){
+  if(!ring||!background||ring.handled)return;
+  const remaining=ring.until-Date.now();
+  if(remaining>0)send({op:'privateNotice',kind:'call',token:ring.token,name:ring.name,pushId:pushCapabilities?ring.pushId:undefined,remaining:Math.min(32000,remaining)});
+ }
+ function privateNotice(kind,name='',text='',respond,locked,pushId){
+  if(!port)return;
+  if(kind==='clear'){ring=null;notices.clear();send({op:'privateNotice',kind});return;}
+  if(kind==='clearChannel'){notices.delete('channel');send({op:'privateNotice',kind});return;}
+  name=preview(name,48);
+  if(kind==='message'||kind==='channel'){
+   if(background&&typeof respond==='function'){
+    const token=crypto.randomUUID();
+    notices.set(kind,{token,respond});
+    const lock=kind==='message'&&name&&['sender','text'].includes(locked)?locked:undefined;
+    send({op:'privateNotice',kind,token,name,text:preview(text,160),lock,pushId:pushCapabilities?pushId:undefined});
+   }
+   return;
+  }
+  if(kind!=='call'||typeof respond!=='function')return;
+  const token=crypto.randomUUID();
+  ring={token,name,until:Date.now()+32000,respond,pushId};
+  showRing();
+  return {close(){
+   if(ring?.token!==token)return;
+   ring=null;send({op:'privateNotice',kind:'endCall',token});
+  }};
+ }
+ function callSettings(page='full'){
+  if(port&&!background&&!document.hidden&&navigator.userActivation.isActive&&
+    ['full','notifications','calls','messages','channels','device'].includes(page))send({op:'callSettings',page});
+ }
+ function testNotice(){
+  if(port&&!background&&!document.hidden&&navigator.userActivation.isActive)send({op:'testNotice'});
+ }
+ function micStatus(stage){
+  if(['opening','listening','signal','silent','stopped','failed'].includes(stage))send({op:'micStatus',stage});
+ }
+ function connectionStatus(stage){
+  if(['connecting','online','retry'].includes(stage))send({op:'connectionStatus',stage});
+ }
+ const queue=[],streams=new Set(),devices=navigator.mediaDevices;
+ const error=(text='Запрос отклонён')=>new DOMException(text,'NotAllowedError');
+ function send(packet){
+  const value=JSON.stringify(packet);
+  if(value.length>(packet.op==='pushSync'?131072:40000))return;
+  if(port)port.postMessage(value);
+  else if(queue.length<20)queue.push(value);
+ }
+ const postMessage=raw=>{
+  if(typeof raw!=='string'||raw.length>40000)return;
+  let m;
+  try{m=JSON.parse(raw);}catch{return;}
+  if(m?.op==='roomMicStop')roomLease=0;
+  send(m);
+ };
+ Object.defineProperty(window,'MeshAndroid',{value:Object.freeze({postMessage})});
+ function release(track){
+  if(!streams.delete(track))return;
+  if(track.kind==='audio'&&![...streams].some(t=>t.kind==='audio'))send({op:'audioReleased'});
+ }
+ function stopInputs(keepAudio=false){
+  generation++;roomLease=0;
+  if(pending){pending.reject(error());pending=null;}
+  for(const t of [...streams]){
+   if(keepAudio&&t.kind==='audio')continue;
+   if(t.readyState==='live'){t.stop();t.dispatchEvent(new Event('ended'));}
+   release(t);
+  }
+ }
+ function inputError(kind,reason){
+  const e=error();
+  if(kind==='audio')e.frameAudio=['permission','busy','focus','timeout'].includes(reason)?reason:'permission';
+  return e;
+ }
+ const gesture=()=>!!navigator.userActivation?.isActive&&!document.hidden;
+ if(devices?.getUserMedia){
+  const capture=devices.getUserMedia.bind(devices);
+  async function acquire(c){
+   const kind=c?.video&&!c.audio?'video':c?.audio&&!c.video?'audio':'';
+   const mesh=kind==='audio'&&roomLease>performance.now();
+   roomLease=0;
+   if(!kind||pending||!mesh&&!gesture())throw inputError(kind,pending?'busy':'focus');
+   const epoch=generation;
+   if(!mesh)await new Promise((resolve,reject)=>{
+    const id=++serial;
+    pending={id,kind,resolve,reject};
+    send({op:'mediaRequest',kind,id});
+    setTimeout(()=>{if(pending?.id===id){pending=null;reject(inputError(kind,'timeout'));}},60000);
+   });
+   if(epoch!==generation||document.hidden)throw error();
+   const stream=await capture(c);
+   if(epoch!==generation||document.hidden){stream.getTracks().forEach(t=>t.stop());throw error();}
+   for(const t of stream.getTracks()){
+    const nativeStop=t.stop.bind(t);
+    t.stop=()=>{nativeStop();release(t);};
+    t.addEventListener('ended',()=>release(t),{once:true});
+    streams.add(t);
+    if(t.kind==='audio')send({op:'audioLive'});
+   }
+   return stream;
+  }
+  for(const name of ['getUserMedia','webkitGetUserMedia'])if(name in navigator)Object.defineProperty(navigator,name,{value:undefined});
+  Object.defineProperty(Object.getPrototypeOf(devices),'getUserMedia',{value:acquire,writable:false,configurable:false});
+ }
+ // A single outstanding image bounds memory when the WebView is busy.
+ function endScreen(d,notify=true,ended=false){
+  if(!d||display!==d)return;
+  display=null;clearTimeout(d.timeout);
+  if(notify)send({op:'endDisplay',id:d.id});
+  d.reject(error('Показ экрана отменён'));
+  d.writer?.abort().catch(()=>{});
+  if(d.track){d.stop();if(ended)d.track.dispatchEvent(new Event('ended'));}
+ }
+ function beginScreen(){
+  if(!gesture()||display||pending||!port)return Promise.reject(error());
+  return new Promise((resolve,reject)=>{
+   const id=++serial;
+   display={id,resolve,reject,timeout:setTimeout(()=>{if(display?.id===id)endScreen(display);},120000)};
+   send({op:'requestDisplay',id});
+  });
+ }
+ async function frame(m){
+  const d=display;
+  if(!d||m.id!==d.id||d.loading)return;
+  d.loading=true;let bitmap;
+  try{
+   const bytes=Uint8Array.from(atob(m.image),x=>x.charCodeAt(0));
+   bitmap=await createImageBitmap(new Blob([bytes],{type:'image/jpeg'}));
+   if(d!==display)return;
+   if(!d.track){
+    // A track generator continues to accept frames when the user switches
+    // apps. Older WebViews can use the same frames through a capture canvas.
+    if(window.MediaStreamTrackGenerator&&window.VideoFrame)try{
+     d.track=new MediaStreamTrackGenerator({kind:'video'});
+     d.writer=d.track.writable.getWriter();
+    }catch{d.track=null;}
+    if(!d.track){
+     const canvas=document.createElement('canvas');
+     canvas.width=bitmap.width;canvas.height=bitmap.height;
+     d.ctx=canvas.getContext('2d',{alpha:false});
+     d.track=canvas.captureStream(0).getVideoTracks()[0];
+    }
+    d.stop=d.track.stop.bind(d.track);d.track.stop=()=>endScreen(d);
+    d.track.addEventListener('ended',()=>endScreen(d),{once:true});
+    const settings=d.track.getSettings.bind(d.track);
+    d.track.getSettings=()=>({...settings(),displaySurface:'monitor'});
+    clearTimeout(d.timeout);d.resolve(new MediaStream([d.track]));
+   }
+   if(d.writer){
+    const v=new VideoFrame(bitmap,{timestamp:Math.round(performance.now()*1000)});
+    try{await d.writer.write(v);}finally{v.close();}
+   }else{
+    const canvas=d.ctx.canvas;
+    if(canvas.width!==bitmap.width||canvas.height!==bitmap.height){canvas.width=bitmap.width;canvas.height=bitmap.height;}
+    d.ctx.drawImage(bitmap,0,0);d.track.requestFrame?.();
+   }
+  }catch{endScreen(d,true,true);}
+  finally{
+   bitmap?.close();d.loading=false;
+   if(d===display)send({op:'displayConsumed',id:d.id});
+  }
+ }
+ function save(blob,name){
+  if(exporting||!blob.size||document.hidden)return Promise.reject(error());
+  return new Promise((resolve,reject)=>{
+   const id=++serial;
+   exporting={blob,resolve,reject,id,offset:0};
+   send({op:'saveFile',id,name,size:blob.size});
+  });
+ }
+ async function writeNext(m){
+  const x=exporting;
+  if(!x||m.id!==x.id)return;
+  if(m.type==='saved'){
+   exporting=null;
+   if(m.ok)x.resolve();else x.reject(error());
+   return;
+  }
+  try{
+   const buf=await x.blob.slice(x.offset,x.offset+24576).arrayBuffer();
+   if(x!==exporting)return;
+   const offset=x.offset;x.offset+=buf.byteLength;
+   send({op:'fileChunk',id:x.id,offset,chunk:btoa(String.fromCharCode(...new Uint8Array(buf)))});
+  }catch{send({op:'cancelFile',id:x.id});exporting=null;x.reject(error());}
+ }
+ function deliver(m){
+  switch(m.type){
+   case 'mediaReady':
+    if(pending?.id===m.id){
+     const p=pending;pending=null;
+     if(m.ok)p.resolve();else p.reject(inputError(p.kind,m.reason));
+    }
+    return;
+   case 'displayFrame':frame(m);return;
+   case 'displayEnd':if(display?.id===m.id)endScreen(display,false,true);return;
+   case 'fileNext':case 'saved':writeNext(m);return;
+   case 'mic':roomLease=m.ok?performance.now()+12000:0;break;
+   case 'stopCapture':roomLease=0;return;
+   case 'alertsPermission':permissionRequest?.(m.ok);return;
+   case 'noticeResult':window.dispatchEvent(new CustomEvent('frameroomnotice',{detail:m.ok===true}));return;
+   case 'appUpdate':
+    if(!m.status||typeof m.status.state!=='string')return;
+    updateStatus=Object.freeze({...m.status});
+    window.dispatchEvent(new CustomEvent('frameroomupdate',{detail:updateStatus}));return;
+   case 'pushCapabilities':
+    if(pushCapabilities&&(pushCapabilities.profile!==m.profile||pushCapabilities.target!==m.target)){
+     pushOpen=null;taken.clear();cancelled.clear();claimed.clear();claiming.clear();
+     delivery=webStep=appStep='';
+    }
+    pushCapabilities=Object.freeze({endpoint:m.endpoint,profile:m.profile,target:m.target,
+     registering:m.registering===true,registrationStage:m.registrationStage,registrationTry:m.registrationTry,
+     registrationError:m.registrationError,
+     openAck:m.openAck===true,openTrace:m.openTrace===true,claim:m.claim===true});
+    window.dispatchEvent(new Event('frameroompush'));return;
+   case 'pushReady':window.dispatchEvent(new Event('frameroompull'));return;
+   case 'pushOpen':{
+    if(taken.has(m.delivery)){acknowledge(m);return;}
+    if(m.kind==='call'&&claimed.has(m.grantHash+m.id))return;
+    if(validOpen(pushOpen)&&pushOpen.kind==='call'&&m.kind==='message')return;
+    if(pushCapabilities?.openTrace&&pushId(m.delivery)&&delivery!==m.delivery){
+     delivery=m.delivery;appStep=webStep='';
+    }
+    const reason=openFailure(m);
+    if(reason){webStage(reason);return;}
+    pushOpen=m;notifyOpen();return;
+   }
+   case 'pushCancel':
+    if(!validRef(m))return;
+    remember(cancelled,m.grantHash+m.id);
+    if(pushOpen?.kind==='call'&&pushOpen.id===m.id&&pushOpen.grantHash===m.grantHash)pushOpen=null;
+    window.dispatchEvent(new CustomEvent('frameroompushcancel',{detail:{id:m.id,grantHash:m.grantHash}}));return;
+   case 'pushResult':pushPending.get(m.rid)?.(m);return;
+   case 'callCapabilities':
+    fullScreen=m.allowed===true;
+    capabilities=Object.freeze({fullScreen,notifications:m.notifications===true,calls:m.calls!==false,xiaomi:m.xiaomi===true});
+    window.dispatchEvent(new Event('frameroompermissions'));return;
+   case 'openNotice':{
+    const item=notices.get(m.kind);
+    if(background||!item||m.token!==item.token)return;
+    notices.delete(m.kind);item.respond('open');return;
+   }
+   case 'callAction':{
+    const live=ring;
+    if(!live||live.handled||live.token!==m.token||Date.now()>=live.until||
+       !['answer','decline'].includes(m.action)||m.action==='answer'&&background)return;
+    live.handled=true;live.respond(m.action);return;
+   }
+   case 'background':case 'foreground':
+    background=m.type==='background';
+    window.dispatchEvent(new Event('frameroomactivity'));
+    if(background){notices.clear();stopInputs(!!m.keepAudio);showRing();}
+    else if(pushOpen)notifyOpen();
+    else if(foreground())window.dispatchEvent(new Event('frameroomopen'));
+    break;
+   case 'stopInputs':stopInputs();return;
+  }
+  window.FrameConnectEvent?.(m);
+ }
+ function attach(e){
+  if(port||e.data!=='FrameRoomCompanion/1'||e.ports.length!==1)return;
+  port=e.ports[0];window.removeEventListener('message',attach);
+  port.onmessage=msg=>deliver(JSON.parse(msg.data));
+  for(const v of queue.splice(0))port.postMessage(v);
+ }
+ window.addEventListener('message',attach);
+ window.addEventListener('pagehide',()=>{stopInputs();endScreen(display);});
+ Object.defineProperty(window,'FrameAndroid',{value:Object.freeze({
+  get foreground(){return foreground();},get visible(){return visible();},
+  get appVersion(){return window.frameRoomApkVersion;},get updateStatus(){return updateStatus;},updateApp,
+  push,get pushCapabilities(){return pushCapabilities;},
+  takePushOpen,pushStage,
+  get fullScreen(){return fullScreen;},get capabilities(){return capabilities;},
+  requestAlerts,privateNotice,callSettings,testNotice,micStatus,connectionStatus,beginScreen,save,keepCallAwake:active=>send({op:'callActive',active}),cancelScreen:()=>endScreen(display)})});
+ // Keep a stricter privacy setting when upgrading the compact client.
+ try{
+  const key='frameroom-privacy-1';
+  if(localStorage.getItem('frameroom.mesh.relayOnly')==='yes'&&!localStorage.getItem(key)){
+   localStorage.setItem(key,JSON.stringify({privateOnly:true,relayOnly:true}));
+  }
+ }catch{}
+})();

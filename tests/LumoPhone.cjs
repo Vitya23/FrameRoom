@@ -93,13 +93,15 @@ async function run(){
   await show(a,'#dialog [data-do=selectedFriends]');await modal('select');await modal('selectedFriends');
   await show(a,'#dialog [data-do=start]:enabled');await show(a,'.fr-preview-caption:has-text("iPhone")');
   await show(a,'#dialog [data-do=phoneMonitor][aria-label="Включить звук на ПК"]');
-  await show(a,'#dialog [data-do=sounds][aria-checked=false]');
+  await show(a,'#dialog [data-do=sounds][aria-checked=true]');
+  await modal('sounds');await show(a,'#dialog [data-do=sounds][aria-checked=false]');
   assert.equal(await loc(b,'[data-do=watchShare],.fr-player').count(),0);
   await modal('sounds');await show(a,'#dialog [data-do=sounds][aria-checked=true]');
   await shot(a,'iphone','#dialog');await modal('start');await show(a,'.fr-player');
   await action(b,'watchShare');
-  if(await Promise.race([b.waitForSelector('#relayNotice').then(()=>true),a.waitForSelector('.fr-request').then(()=>false)]))await b.click('#relayJoinAccept');
-  await click(a,'.fr-player .fr-request');await modal('admitShare');if(await loc(a,'#dialog[open]').isVisible())await a.keyboard.press('Escape');
+  if(await Promise.race([b.waitForSelector('#relayNotice').then(()=>true),
+    b.waitForFunction(()=>!!window.FrameLumoWatch.info()).then(()=>false)]))await b.click('#relayJoinAccept');
+  assert.equal(await a.locator('#frameLumo .fr-request').count(),0,'No second admission prompt');
   await viewing();assert(await a.evaluate(()=>FrameLumoShare.state().sound&&!FrameLumoShare.state().phoneListening));
   await emit('bye');await hide(a,'.fr-player');await hide(b,'.fr-player');
   console.log('Phone settings OK: private portrait preview, choice of friends, independent audio, live video, disconnect');
@@ -116,7 +118,7 @@ async function run(){
   await modal('connectPhone');await a.click('#phoneCancel');await show(a,'.phone-picker');
   await modal('connectPhone');await ready(true);await phonePreview();
   await show(a,'.fr-preview-caption:has-text("Android")');
-  await modal('phoneMonitor');await modal('sounds');await shot(a,'android','#dialog');
+  await modal('phoneMonitor');await show(a,'#dialog [data-do=sounds][aria-checked=true]');await shot(a,'android','#dialog');
   assert.equal(await loc(b,'[data-do=watchShare],.fr-player').count(),0);
   await modal('start');await show(a,'.fr-player');await action(b,'watchShare');await viewing();await verify(b,1);
   await shot(b,'phone-viewer','.workspace');

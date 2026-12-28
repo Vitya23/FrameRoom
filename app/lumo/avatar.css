@@ -8,3 +8,21 @@
 #avatarNotice{font-size:13px;color:var(--muted);margin:-4px 0 12px}
 #avatarNotice.error{color:var(--danger)}
 @media(max-width:440px){.avatar-edit{gap:12px}.avatar-edit img{width:56px;height:56px}}
+
+.cropping>:is(.sheet-content,.sheet-foot){display:none}
+.avatar-crop{display:flex;flex-direction:column;min-height:0}
+.avatar-crop .sheet-content{min-height:0;overflow:auto}
+.crop-frame{position:relative;isolation:isolate;overflow:hidden;aspect-ratio:1;width:min(100%,340px,max(180px,46dvh));margin:0 auto;border-radius:18px}
+.crop-frame canvas{display:block;width:100%;height:100%;cursor:grab;touch-action:none;outline-offset:-4px}
+.crop-frame canvas:active{cursor:grabbing}
+.crop-frame:after{content:"";position:absolute;inset:0;border-radius:50%;box-shadow:0 0 0 90px #0b0c1baa,inset 0 0 0 2px #fffe;pointer-events:none}
+.crop-frame canvas:focus-visible{outline:2px solid var(--accent)}
+.crop-controls{display:grid;grid-template-columns:1fr auto;gap:13px;align-items:center;margin:17px auto 10px;max-width:340px;font-weight:560;font-size:14px}
+.crop-controls output{color:var(--accent);font-variant-numeric:tabular-nums}
+.crop-controls input[type=range]{grid-column:1/-1;width:100%;background:linear-gradient(to right,var(--accent) var(--zoom),var(--soft) var(--zoom))}
+.avatar-crop p{max-width:340px;margin:16px auto 0;font-size:13px;line-height:1.45;color:var(--muted)}
+.avatar-crop .sheet-foot .ib{color:var(--muted)}
+@media(max-width:360px){
+ .cropping .sheet-heading h2{font-size:18px}
+ .avatar-crop .sheet-foot .btn{font-size:13px}
+}

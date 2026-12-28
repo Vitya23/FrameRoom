@@ -1,7 +1,19 @@
 #Requires -Version 7.2
 [CmdletBinding()]
-param([switch]$TestHost, [string]$TestVersion, [string]$TestPublicKey, [switch]$Desktop, [switch]$Installer, [string]$Iscc = 'ISCC.exe')
+param([switch]$TestHost, [string]$TestVersion, [string]$TestPublicKey, [switch]$Desktop, [switch]$Installer, [string]$Iscc = 'ISCC.exe', [string]$PushEndpoint)
 $ErrorActionPreference = 'Stop'
+$pushOrigin=$null
+if($PSBoundParameters.ContainsKey('PushEndpoint')){
+    if($TestHost -or !$Desktop){throw 'Push requires the Windows desktop build.'}
+    $endpoint=$PushEndpoint -creplace '/\z',''
+    $uri=$null
+    if($endpoint.Length -gt 512 -or $endpoint -cnotmatch '\Ahttps://[a-z0-9.-]+(:[0-9]{1,5})?\z' -or
+       ![Uri]::TryCreate($endpoint,[UriKind]::Absolute,[ref]$uri) -or
+       $uri.HostNameType -notin @('Dns','IPv4') -or $uri.Port -le 0 -or $uri.GetLeftPart([UriPartial]::Authority) -cne $endpoint){
+        throw 'PushEndpoint must be a canonical HTTPS origin without /v1, credentials, query or fragment.'
+    }
+    $pushOrigin=$endpoint
+}
 $root = Split-Path $PSScriptRoot
 Push-Location $root
 try {
@@ -40,7 +52,7 @@ using System.Reflection;
         '/r:System.Web.Extensions.dll','/r:System.Windows.Forms.dll',
         "/out:$exe","/resource:$key,public.xml",'/resource:app/index.html,index.html',
         '/resource:app/player.html,player.html','/resource:app/help.txt,help.txt')
-    foreach ($file in 'icon.svg','panel.css','gallery.css','gallery.js','frames.js','mixer.css','mixer.js','pcm.js','lumo.css','desk.css','desk.js','voice-audio.js','voice-ui.js','voice.js','voice.css','panel.js','watch.js','watch.css','circle.js',
+    foreach ($file in 'icon.svg','panel.css','gallery.css','gallery.js','frames.js','mixer.css','mixer.js','pcm.js','lumo.css','desk.css','desk.js','voice-audio.js','voice-ui.js','voice.js','voice.css','panel.js','watch.js','watch.css','profile-backup.js','profile.js','device-link.js','linked-devices.js','friend-network.js','friend-paths.js','mesh-routes.js','mesh-vdo.js','mesh-meet.js','connect-audio.js','connect.js','connect-ui.js','connect.css','circle.js',
         'security.js','security.css','room-media.js','hevc.js','native-player.js','native-preview.js','relay-codec.js','relay-plan.js','relay-wire.js','relay-timing.js','relay-rtp.js','relay-media.js','relay-settings.js',
         'quality.js','updates.js','updates.css','vdoninja-sdk.js','LICENSE-vdoninja.txt') {
         $opts += "/resource:app/stream/$file,stream/$file"
@@ -61,8 +73,12 @@ using System.Reflection;
         if ($LASTEXITCODE) { throw 'Test bridge compilation failed' }
         $opts += '/target:winexe','/define:TEST','tests\TestFeed.cs'
     }
-    else { $opts += '/target:winexe' }
+    else { $opts += '/target:winexe','/define:FRAMEROOM_HYBRID','/define:FRAMEROOM_FRIENDS' }
+    if (!$TestHost -and (Test-Path -LiteralPath 'RELEASE.md')) {
+        $opts += '/resource:RELEASE.md,release.md'
+    }
     if (!$TestHost) { . ./scripts/Desktop.ps1 }
+    if (!$TestHost) { $opts += 'mesh\windows\Protocol.cs','src\ConnectHost.cs','src\ConnectDial.cs','src\ConnectPaths.cs','src\ConnectMeet.cs','src\ConnectBridge.cs' }
     . ./scripts/Scrcpy.ps1
     & $compiler @opts $meta /r:System.Security.dll 'src\PanelHost.cs' 'src\CaptureHost.cs' 'src\PhoneHost.cs' 'src\AndroidHost.cs' 'src\ScrcpyHost.cs' 'src\WirelessDiscovery.cs' 'src\AndroidDns.cs' 'src\ProcessAudio.cs' 'src\ScreenAudio.cs' 'src\Updates.cs'
     if ($LASTEXITCODE) { throw 'Compilation failed' }

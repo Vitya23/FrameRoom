@@ -17,3 +17,12 @@
 .env*
 .vs/
 .idea/
+
+*.aab
+**/local.properties
+.gradle/
+*.p12
+google-services.json
+*-firebase-adminsdk-*.json
+service-account*.json
+.wrangler/

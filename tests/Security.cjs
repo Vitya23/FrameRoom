@@ -32,7 +32,7 @@ async function run(){
     assert.equal(await page.locator('#target option[value=link]').count(),0);
     await click('safeBtn');
     assert.equal(await page.isChecked('#privateOnly'),true);
-    assert.equal(await page.isChecked('#askFirst'),true);
+    assert.equal(await page.locator('#askFirst').count(),0);
     assert.equal(await page.isChecked('#relayOnly'),false);
     await click('privateOnly');assert.equal(await page.locator('#target option[value=link]').count(),1);
     await click('privateOnly');assert.equal(await page.locator('#target option[value=link]').count(),0);

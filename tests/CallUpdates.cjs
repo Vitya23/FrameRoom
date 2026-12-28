@@ -7,7 +7,7 @@ const controller=read('updates.js'),panel=read('panel.js');
 const wire=panel.slice(panel.indexOf('const restartSafe='),panel.lastIndexOf('  hotkeys();'));
 const tick=()=>new Promise(resolve=>setImmediate(resolve));
 const version='2.4.0';
-async function setup(){
+async function setup(history=false){
   const f={call:true,requests:[],writes:[],snapshots:0,interrupts:0,restores:0,reloads:0,checks:0};
   const nodes={};
   const get=id=>nodes[id]??={dataset:{},open:false,classList:{toggle(){}},setAttribute(){},
@@ -29,8 +29,12 @@ async function setup(){
       const action=url.slice(2);
       f.requests.push({url,options});
       let result;
-      if(action==='version')result={current:f.restarting?version:'2.3.0'};
-      if(action==='check'){f.checks++;result={available:true,latest:version};}
+      if(action==='version')result={current:f.restarting?version:'2.3.0',notes:'Список изменений на ПК'};
+      if(action==='check'){
+        f.checks++;
+        result=history?(f.offline?{error:'network'}:{available:false,latest:'2.3.0'}):
+          {available:true,latest:version,notes:'Новые функции'};
+      }
       if(action==='prepare'){
         if(f.hold)await f.hold;
         result=f.prepared||{prepared:true,version};
@@ -63,7 +67,19 @@ async function setup(){
     assert.deepEqual(f.writes,restarts?[['frameroom-updated',version]]:[]);
     if(!restarts)assert.equal(body.dataset.updating,undefined);
   };
-  f.open();assert(dialog.open);assert(!get('installButton').disabled);
+  f.open();assert(dialog.open);
+  if(history){
+    await tick();
+    assert.equal(dialog.dataset.state,'current');
+    assert.equal(get('updateNotes').textContent,'Список изменений на ПК');
+    assert(get('installButton').hidden);
+    f.offline=true;await f.refresh();await tick();
+    assert.equal(dialog.dataset.state,'error');
+    assert.equal(get('updateNotes').textContent,'Список изменений на ПК');
+    return;
+  }
+  assert.equal(get('updateNotes').textContent,'Новые функции');
+  assert(!get('installButton').disabled);
   assert.match(get('installButton').textContent,/после звонка/);
   f.dialog=dialog;f.cancelButton=get('cancelUpdate');
   f.check([]);return f;
@@ -107,6 +123,6 @@ async function rejected(){
   }
 }
 (async()=>{
-  await waitForIdle();await cancellation();await rejected();
+  await setup(true);await waitForIdle();await cancellation();await rejected();
   console.log('Call updates OK: explicit prepare, no call state, cancel, wait for idle, busy retry, signature refusal, bodyless apply');
 })().catch(e=>{console.error(e);process.exitCode=1;});

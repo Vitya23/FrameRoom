@@ -34,6 +34,7 @@ function room(key,mini=false,openChat=false){
  if(r.guest){S.chat=false;S.callChat=false;}
  else if(r.g!=null){S.expanded.add(r.g);S.lastChannel=key}
  else{S.activeThread=key;if(!recent.includes(key))promote(key);if(S.folder==='new'||S.folder==='group'&&r.kind!=='group'||S.folder==='direct'&&r.kind!=='direct')S.folder='all'}
+ if(r.kind==='direct')wakeMesh(r.dm);
  render({top:true,reveal:true,bottom:true});
 }
 function navigate(v,pip=false){
@@ -48,7 +49,10 @@ function statusIcon(m){
 }
 function profileAudio(){
  if(!people[SELF]?.uid)return '';
- if(!S.call)return `<button class="profile-audio devices" ${act('voiceSettings','','Голос и устройства')}>${icon('Headset',19)}${icon('ChevronRight',13)}</button>`;
+ if(!S.call)return `<div class="profile-audio devices" role="group" aria-label="Голос и устройства">
+  ${ib('voiceSettings','Mic','Настроить микрофон','voiceIn','',19)}
+  ${ib('voiceSettings','Headphones','Настроить вывод звука','voiceOut','',19)}
+ </div>`;
  const busy=voiceModel?.busy,paused=S.mic&&voiceModel?.muted;
  const mic=busy?'Отменить подключение микрофона':S.mic?'Выключить микрофон':
   S.ears?'Включить микрофон':'Включить микрофон и звук разговора';
@@ -56,28 +60,32 @@ function profileAudio(){
   voiceModel.settings?.ptt?'Говорить — Ctrl + Пробел · ':'Нет сигнала · ';
  const ears=S.ears?'Отключить звук разговора и микрофон':
   voiceModel?.mic?'Включить звук разговора и микрофон':'Включить звук разговора';
- return `<div class="profile-audio" role="group" aria-label="Звук разговора">
-  <button ${act('mic','',hint+mic+' (M)')} aria-keyshortcuts="M" aria-pressed="${S.mic}" aria-busy="${!!busy}" class="${busy||paused?'standby':''}">${icon(S.mic&&!paused?'Mic':'MicOff',18)}</button>
-  <button ${act('ears','',ears)} aria-pressed="${S.ears}">${icon(S.ears?'Headphones':'HeadphoneOff',18)}</button>
+ return `<div class="profile-audio in-call" role="group" aria-label="Звук разговора">
+  <button ${act('mic','',hint+mic+' (M)')} aria-keyshortcuts="M" aria-pressed="${S.mic}" aria-busy="${!!busy}" class="${busy||paused?'standby':''}">${icon(S.mic&&!paused?'Mic':'MicOff',19)}</button>
+  <button ${act('ears','',ears)} aria-pressed="${S.ears}">${icon(S.ears?'Headphones':'HeadphoneOff',19)}</button>
  </div>`;
+}
+function profileBar(){
+ const me=people[SELF],label=me.uid?'Мой профиль · '+me.name+' · '+me.bio:'Создать профиль';
+ return `<footer class="rail-profile" aria-label="Профиль и настройки"><div class="profile-bar">
+  <button class="my-face" ${act('profile',SELF,label)} aria-haspopup="dialog">
+   ${ava(SELF,42,true)}
+   <span class="profile-copy"><b class="truncate">${displayName(SELF)}</b><small>${esc(me.bio)}</small></span>
+  </button>
+  ${profileAudio()}
+  ${ib('settings','Settings','Настройки','','profile-settings',20)}
+ </div></footer>`;
 }
 function navigation(){
  const n=section(),hasNew=recent.some(k=>S.unread[k]);
  const channelNews=n!=='channels'&&groups.some(g=>g.channels.some(k=>S.unread[k]));
  return `<nav class="rail" aria-label="Основное меню FrameRoom">
  <button class="logotype" ${act('navigate','chats')} aria-label="FrameRoom · Мои чаты"><img src="${ASSETS.lumo}" width="39" alt="FrameRoom"></button>
- <div class="navlist">${Object.entries(modulesInfo).map(([key,[title,sym]])=>`<button class="rail-link ${key===n&&(!surfaceCall()||n==='channels')?'on':''}" ${act('navigate',key)} ${key===n?'aria-current="page"':''}>${icon(sym,23)}<span>${title}</span>${(key==='chats'&&hasNew&&n!=='chats'||key==='friends'&&S.invitations.some(i=>people[i].state==='incoming')||key==='channels'&&(channelNews||api.state().offers.length>0))?'<i></i>':''}</button>`).join('')}</div>
+ <div class="navlist">${Object.entries(modulesInfo).filter(([key])=>!meshOnly||key!=='channels').map(([key,[title,sym]])=>`<button class="rail-link ${key===n&&(!surfaceCall()||n==='channels')?'on':''}" ${act('navigate',key)} ${key===n?'aria-current="page"':''}>${icon(sym,23)}<span>${title}</span>${(key==='chats'&&hasNew&&n!=='chats'||key==='friends'&&S.invitations.some(i=>people[i].state==='incoming')||key==='channels'&&(channelNews||api.state().offers.length>0))?'<i></i>':''}</button>`).join('')}</div>
  ${S.call&&privateCallRoom(rooms[S.call.key])?`<button class="rail-link current-session" ${act('room',S.call.key,'Текущий разговор')}>${levels()}<span>Звонок</span></button>`:''}
  <span class="grow"></span>
- <div class="rail-tools">
-  ${ib('theme',S.dark?'Sun':'Moon',S.dark?'Светлая тема':'Тёмная тема','','rail-tool',21)}
-  ${ib('settings','Settings','Настройки','','rail-tool',22)}
- </div>
- <div class="rail-profile">
-  <button class="my-face" ${act('profile',SELF,'Мой профиль')}>${ava(SELF,41,true)}</button>
-  ${profileAudio()}
- </div>
- </nav>`
+ ${ib('theme',S.dark?'Sun':'Moon',S.dark?'Светлая тема':'Тёмная тема','','rail-tool',21)}
+ </nav>`+profileBar()
 }
 function finder(){return `<button class="quick" ${act('search')}>${icon('Search',18)}<span>Поиск</span><kbd>Ctrl K</kbd></button>`}
 function threadRows(){
@@ -124,12 +132,18 @@ function channelSidebar(){
  ${currentChannel()}${pinnedChannels()}${friendsDirectory(true)}${groups.map(g=>{
   const open=S.expanded.has(g.id),unread=open?0:g.channels.reduce((total,k)=>total+(S.unread[k]||0),0);
   return `<section class="group-block${chatStore.groupMuteUntil(g.id)?' is-muted':''}" data-group-id="${g.id}"><div class="group-head"><button class="group-title" ${act('expand',g.id)} aria-expanded="${open}">${groupMark(g.id,33)}<b class="truncate">${esc(g.name)}</b><span class="grow"></span>${unread?`<span class="unread">${unread}</span>`:''}${icon(open?'ChevronDown':'ChevronRight',17)}</button>${groupAlertButton(g)}</div>
-  ${open?`<div class="group-indent">${channelSections(g,true)}${canManageGroup(g.id)?`<button class="jump add-channel" ${act('newchannel',g.id)}>${icon('Plus',17)}Новый канал</button>`:''}
-  </div>`:''}</section>`
+  ${open?`<div class="group-indent">${channelSections(g,true)}</div>`:''}</section>`
  }).join('')}</div>`
 }
 function sidebar(){
  return `<aside class="sidebar" aria-label="${section()==='chats'?'Чаты':'Каналы'}">${section()==='chats'?threadSidebar():channelSidebar()}</aside>`
+}
+function meshButton(id){
+ if(!meshPerson(id)||!meshAvailable())return '';
+ const phase=api.mesh(people[id].uid).state().phase;
+ const label=phase==='closed'?(meshSaved(id)?'Подключиться к другу':'Подключить друга по QR'):
+  phase==='reconnecting'?'Восстанавливаем связь · Диагностика':'Состояние связи Mesh';
+ return ib('meshTalk','Smartphone',label,id);
 }
 function contactHeading(){
  const r=here(),isGroup=r.g!=null;
@@ -142,7 +156,8 @@ function topbar(){
  return `<header class="topbar">
  ${ib('collapse','PanelLeftOpen','Открыть список','','open-side')}
  ${contactHeading()}<span class="grow"></span>
- ${privateCallRoom(r)&&!S.call?dialTools(S.room):''}
+ ${r.kind==='direct'?meshButton(r.dm):''}
+ ${privateCallRoom(r)&&!S.call&&(!meshOnly||meshRoom(S.room))?dialTools(S.room):''}
  ${split?ib('toggleChat','MessageCircleMore',S.chat?'Скрыть чат':'Открыть чат','','show-chat '+(S.chat?'selected':''),21):''}
  ${channelAlertButton(S.room)}<i class="vert"></i>${ib('findText','Search','Поиск в переписке','','find-action',21)}
  ${ib('more','Ellipsis','Действия с беседой','','menu-action',23)}
@@ -169,7 +184,7 @@ function render(opts={}){
  const prev=$('.history'),past=prev?.scrollTop||0,atBottom=!prev||prev.scrollHeight-prev.clientHeight-past<32;
  const pos=$('.side-scroll')?.scrollTop||0,oldPage=$('.catalog')?.scrollTop||0;
  const typing=root.activeElement?.id==='compose',caret=typing?$('#compose').selectionStart:0;
- const railFocus=root.activeElement?.matches('.rail-profile button:focus-visible')&&root.activeElement.dataset.do;
+ const profileFocus=root.activeElement?.matches('.rail-profile button:focus-visible')&&root.activeElement.dataset;
  const anchor=!popup.hidden&&!opts.top&&lastPopup?.dataset;
  if(!anchor)closePopup();hideTip();
  const inside=roomOpen(),call=surfaceCall(),side=call?(here().g!=null||S.call.channel)&&!S.focus:['chats','channels'].includes(section());
@@ -178,7 +193,8 @@ function render(opts={}){
  app.className=[side?'two':'one',S.drawer?'drawer':'',S.focus?'focus':'',S.reduce?'reduced':'',hasSideChat()&&mediaChat()?'with-chat':'',call?'calling':'',S.paper?'pattern':''].join(' ');
  app.innerHTML=navigation()+(side?sidebar():'')+`<div class="workspace">${sessionStrip()}${inside?topbar():''}<div class="body-area">${inside?stage():catalog()}</div></div>`+(S.drawer?'<button class="veil" data-do="collapse" aria-label="Закрыть меню"></button>':'')+(S.pip&&stream(S.pip)&&(!inside||S.room!==S.pip)?miniPlayer():'')+waitingCall();
  if($('.catalog'))$('.catalog').scrollTop=opts.top?0:oldPage;
- if(railFocus&&!opts.top&&!dialog.open)$$('.rail-profile button').find(b=>b.dataset.do===railFocus)?.focus({preventScroll:true});
+ if(profileFocus&&!opts.top&&!dialog.open)$$('.rail-profile button').find(b=>
+  b.dataset.do===profileFocus.do&&b.dataset.val===profileFocus.val)?.focus({preventScroll:true});
  if($('.side-scroll'))$('.side-scroll').scrollTop=opts.top&&!opts.reveal?0:pos;
  if(opts.reveal) $('.thread-row.active,.channel.active')?.scrollIntoView({block:'nearest'});
  const area=$('#compose'),h=$('.history');

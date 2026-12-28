@@ -262,7 +262,26 @@ fetch=async(url,options)=>{
             core.Navigate(Home);
         }catch(Exception error){Console.WriteLine(error);Close();}
     }
+    static void CheckVideoPlacement(){
+        var client=new System.Drawing.Rectangle(0,0,1280,720);
+        System.Drawing.Rectangle bounds;
+        const string head="fr-d3d 0123456789abcdef0123456789abcdef place 0 0 1280 720 ";
+        using(var mask=VideoPlacement.Read((head+"0 0 0 20 15 160 34 8 900 660 350 44 12").Split(' '),client,out bounds)){
+            if(mask==null||bounds!=client||mask.IsVisible(80,30)||mask.IsVisible(1000,680)||
+               !mask.IsVisible(620,30)||!mask.IsVisible(620,680)||!mask.IsVisible(640,360))
+                throw new Exception("D3D controls must expose only the control shapes, never a whole row");
+        }
+        using(var mask=VideoPlacement.Read((head+"0 0").Split(' '),client,out bounds)){
+            if(mask==null||!mask.IsVisible(80,30)||!mask.IsVisible(1000,680))
+                throw new Exception("A quiet player must show the whole frame");
+        }
+        foreach(string bad in new[]{"0 0 0 1","0 0 0 3 4 5 6 -1","710 40","0 0 1280","0 0 0 200000 1 5 8 5"})
+            if(VideoPlacement.Read((head+bad).Split(' '),client,out bounds)!=null)throw new Exception("Invalid placement accepted");
+        Console.WriteLine("Native video masks OK");
+    }
     [STAThread]static void Main(){
+        CheckVideoPlacement();
+        if(Array.IndexOf(Environment.GetCommandLineArgs(),"--placement-only")>=0)return;
         Environment.ExitCode=1;Application.EnableVisualStyles();Application.Run(new SharedCapture());
     }
 }

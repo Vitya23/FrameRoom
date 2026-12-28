@@ -1,0 +1,332 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src 'none'; base-uri 'none'; object-src 'none'; form-action 'none'; frame-src 'none'">
+  <meta name="referrer" content="no-referrer">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+  <meta name="format-detection" content="telephone=no,address=no,email=no,date=no,url=no">
+  <meta name="color-scheme" content="light dark">
+  <title>FrameRoom Mesh</title>
+  <link rel="icon" type="image/svg+xml" href="assets/lumo.svg">
+  <link rel="stylesheet" href="style.css">
+  <script defer src="qrcode.js"></script>
+  <script defer src="call-security.js"></script>
+  <script defer src="mesh.js"></script>
+  <script defer src="ui.js"></script>
+</head>
+<body>
+  <svg class="sprite" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="iRadio" viewBox="0 0 24 24"><path d="M16.247 7.761a6 6 0 0 1 0 8.478"/><path d="M19.075 4.933a10 10 0 0 1 0 14.134"/><path d="M4.925 19.067a10 10 0 0 1 0-14.134"/><path d="M7.753 16.239a6 6 0 0 1 0-8.478"/><circle cx="12" cy="12" r="2"/></symbol>
+    <symbol id="iPlus" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="M12 5v14"/></symbol>
+    <symbol id="iChevronDown" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+    <symbol id="iChevronRight" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></symbol>
+    <symbol id="iEye" viewBox="0 0 24 24"><path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"/><circle cx="12" cy="12" r="3"/></symbol>
+    <symbol id="iEyeOff" viewBox="0 0 24 24"><path d="M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.8 10.8 0 0 1-1.444 2.49"/><path d="M14.084 14.158a3 3 0 0 1-4.242-4.242"/><path d="M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143"/><path d="m2 2 20 20"/></symbol>
+    <symbol id="iClock3" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 6v6h4"/></symbol>
+    <symbol id="iPlay" viewBox="0 0 24 24"><path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z"/></symbol>
+    <symbol id="iMonitor" viewBox="0 0 24 24"><rect width="20" height="14" x="2" y="3" rx="2"/><line x1="8" x2="16" y1="21" y2="21"/><line x1="12" x2="12" y1="17" y2="21"/></symbol>
+    <symbol id="iWifi" viewBox="0 0 24 24"><path d="M12 20h.01"/><path d="M2 8.82a15 15 0 0 1 20 0"/><path d="M5 12.859a10 10 0 0 1 14 0"/><path d="M8.5 16.429a5 5 0 0 1 7 0"/></symbol>
+    <symbol id="iCheck" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
+    <symbol id="iX" viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></symbol>
+    <symbol id="iGlobe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/></symbol>
+    <symbol id="iLoader" viewBox="0 0 24 24"><path d="M12 2v4"/><path d="m16.2 7.8 2.9-2.9"/><path d="M18 12h4"/><path d="m16.2 16.2 2.9 2.9"/><path d="M12 18v4"/><path d="m4.9 19.1 2.9-2.9"/><path d="M2 12h4"/><path d="m4.9 4.9 2.9 2.9"/></symbol>
+    <symbol id="iLockKeyhole" viewBox="0 0 24 24"><circle cx="12" cy="16" r="1"/><rect x="3" y="10" width="18" height="12" rx="2"/><path d="M7 10V7a5 5 0 0 1 10 0v3"/></symbol>
+    <symbol id="iArrowLeft" viewBox="0 0 24 24"><path d="m12 19-7-7 7-7"/><path d="M19 12H5"/></symbol>
+    <symbol id="iArrowRight" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></symbol>
+    <symbol id="iArrowUp" viewBox="0 0 24 24"><path d="m5 12 7-7 7 7"/><path d="M12 19V5"/></symbol>
+    <symbol id="iArrowDown" viewBox="0 0 24 24"><path d="M12 5v14"/><path d="m19 12-7 7-7-7"/></symbol>
+    <symbol id="iCopy" viewBox="0 0 24 24"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></symbol>
+    <symbol id="iLink" viewBox="0 0 24 24"><path d="m11 6 1.5-1.5a5 5 0 0 1 8.415 3.51A5 5 0 0 1 19.5 11.5L18 13"/><path d="m13 18-1.5 1.5a5 5 0 0 1-8.415-3.51A5 5 0 0 1 4.5 12.5L6 11"/><path d="m9 15 6-6"/></symbol>
+    <symbol id="iShieldCheck" viewBox="0 0 24 24"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/></symbol>
+    <symbol id="iTriangleAlert" viewBox="0 0 24 24"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></symbol>
+    <symbol id="iInfo" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></symbol>
+    <symbol id="iRefreshCw" viewBox="0 0 24 24"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></symbol>
+    <symbol id="iRadioTower" viewBox="0 0 24 24"><path d="M4.9 16.1C1 12.2 1 5.8 4.9 1.9"/><path d="M7.8 4.7a6.14 6.14 0 0 0-.8 7.5"/><circle cx="12" cy="9" r="2"/><path d="M16.2 4.8c2 2 2.26 5.11.8 7.47"/><path d="M19.1 1.9a9.96 9.96 0 0 1 0 14.1"/><path d="M9.5 18h5"/><path d="m8 22 4-11 4 11"/></symbol>
+    <symbol id="iCircleCheck" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m16 9-5.5 5.5L8 12"/></symbol>
+    <symbol id="iKeyboard" viewBox="0 0 24 24"><path d="M10 8h.01"/><path d="M12 12h.01"/><path d="M14 8h.01"/><path d="M16 12h.01"/><path d="M18 8h.01"/><path d="M6 8h.01"/><path d="M7 16h10"/><path d="M8 12h.01"/><rect width="20" height="16" x="2" y="4" rx="2"/></symbol>
+    <symbol id="iZap" viewBox="0 0 24 24"><path d="M15.914 4a1.5 1.5 0 0 0-2.474-1.561l-9 9A1.5 1.5 0 0 0 5.5 14h4.002a.5.5 0 0 1 .471.666L8.086 20a1.5 1.5 0 0 0 2.475 1.56l9-9A1.5 1.5 0 0 0 18.5 10h-3.997a.5.5 0 0 1-.472-.667z"/></symbol>
+    <symbol id="iArrowRightLeft" viewBox="0 0 24 24"><path d="m16 3 4 4-4 4"/><path d="M20 7H4"/><path d="m8 21-4-4 4-4"/><path d="M4 17h16"/></symbol>
+    <symbol id="iSmartphone" viewBox="0 0 24 24"><rect x="5.5" y="2" width="13" height="20" rx="3"/><path d="M10 5h4M11 19h2"/></symbol>
+    <symbol id="iMessageCircle" viewBox="0 0 24 24"><path d="M2.992 16.342a2 2 0 0 1 .094 1.167l-1.065 3.29a1 1 0 0 0 1.236 1.168l3.413-.998a2 2 0 0 1 1.099.092 10 10 0 1 0-4.777-4.719"/></symbol>
+    <symbol id="iSendHorizontal" viewBox="0 0 24 24"><path d="M22 12H6"/><path d="M3.1 5.43a1 1 0 0 1 1.28-1.35l17 7a1 1 0 0 1 0 1.84l-17 7a1 1 0 0 1-1.28-1.35l2.5-5.28a3 3 0 0 0 0-2.58z"/></symbol>
+    <symbol id="iCircleStop" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><rect x="9" y="9" width="6" height="6" rx="1"/></symbol>
+    <symbol id="iSun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></symbol>
+    <symbol id="iMoon" viewBox="0 0 24 24"><path d="M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6 6 0 0 0 8.268 8.268c.344-.215.825-.004.803.401"/></symbol>
+    <symbol id="iFileText" viewBox="0 0 24 24"><path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z"/><path d="M14 2v5a1 1 0 0 0 1 1h5"/><path d="M10 9H8"/><path d="M16 13H8"/><path d="M16 17H8"/></symbol>
+    <symbol id="iUnplug" viewBox="0 0 24 24"><path d="m19 5 3-3"/><path d="m2 22 3-3"/><path d="M6.3 20.3a2.4 2.4 0 0 0 3.4 0L12 18l-6-6-2.3 2.3a2.4 2.4 0 0 0 0 3.4Z"/><path d="M7.5 13.5 10 11"/><path d="M10.5 16.5 13 14"/><path d="m12 6 6 6 2.3-2.3a2.4 2.4 0 0 0 0-3.4l-2.6-2.6a2.4 2.4 0 0 0-3.4 0Z"/></symbol>
+    <symbol id="iCircleHelp" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M9 9.5a3 2.5 0 0 1 6 0c0 2-2 2-3 3.5"/><path d="M12 17h.01"/></symbol>
+    <symbol id="iCamera" viewBox="0 0 24 24"><path d="M13.997 4a2 2 0 0 1 1.76 1.05l.486.9A2 2 0 0 0 18.003 7H20a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2h1.997a2 2 0 0 0 1.759-1.048l.489-.904A2 2 0 0 1 10.004 4z"/><circle cx="12" cy="13" r="3"/></symbol>
+    <symbol id="iArrowDownToLine" viewBox="0 0 24 24"><path d="M12 17V3"/><path d="m6 11 6 6 6-6"/><path d="M19 21H5"/></symbol>
+    <symbol id="iFileUp" viewBox="0 0 24 24"><path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z"/><path d="M14 2v5a1 1 0 0 0 1 1h5"/><path d="M12 12v6"/><path d="m15 15-3-3-3 3"/></symbol>
+    <symbol id="iQr" viewBox="0 0 24 24"><rect x="3" y="3" width="6" height="6" rx="1"/><rect x="15" y="3" width="6" height="6" rx="1"/><rect x="3" y="15" width="6" height="6" rx="1"/><path d="M14 14h2v3m5-3v2m-7 5h2m3-2v2h2"/></symbol>
+    <symbol id="iPulse" viewBox="0 0 24 24"><path d="M2 12h5l3-9 4 18 3-9h5"/></symbol>
+    <symbol id="iNetwork" viewBox="0 0 24 24"><rect x="8" y="2" width="8" height="6" rx="1"/><rect x="2" y="16" width="8" height="6" rx="1"/><rect x="14" y="16" width="8" height="6" rx="1"/><path d="M12 8v4m-6 4v-4h12v4"/></symbol>
+    <symbol id="iNodes" viewBox="0 0 24 24"><circle cx="12" cy="5" r="3"/><circle cx="5" cy="18" r="3"/><circle cx="19" cy="18" r="3"/><path d="M10.5 7.6 6.5 15.4M8 18h8M13.5 7.6l4 7.8"/></symbol>
+    <defs>
+      <linearGradient id="edge" x1="0" y1="0" x2=".2" y2="1">
+        <stop stop-color="#fff"/><stop offset="1" stop-color="#cdc5ff"/>
+      </linearGradient>
+      <linearGradient id="glass" x1="0" y1="0" x2=".9" y2=".8">
+        <stop stop-color="#b09dff"/><stop offset=".55" stop-color="#8065f8"/><stop offset="1" stop-color="#5841ce"/>
+      </linearGradient>
+      <g id="mark" fill="white">
+        <path d="M10.8 3.4a5.05 5.05 0 0 1 9.24 4.07L9.96 30.2a5.05 5.05 0 1 1-9.23-4.09Z"/>
+        <path opacity=".62" d="M25.57 3.36a5.06 5.06 0 0 1 9.25 4.1l-7.19 16.13H34a5.05 5.05 0 0 1 0 10.1H20.08a5.06 5.06 0 0 1-4.6-7.13Z"/>
+      </g>
+      <g id="desktop">
+        <path d="M-14 34h28l4 21h12a4 4 0 0 1 4 4v2h-68v-2a4 4 0 0 1 4-4h12z" fill="url(#edge)"/>
+        <rect x="-75" y="-56" width="150" height="101" rx="15" stroke="#fff" stroke-width="2" fill="url(#edge)"/>
+        <rect x="-69" y="-50" width="138" height="88" rx="10" fill="url(#glass)"/>
+        <path d="M-59-50H47L-35 38H-59Q-69 38-69 28V-40Q-69-50-59-50" fill="white" opacity=".09"/>
+        <use href="#mark" transform="translate(-21 -25) scale(1.07)"/>
+        <circle cy="41.5" r="1.7" fill="#9484f5"/>
+      </g>
+      <g id="handset">
+        <rect x="-35" y="-63" width="70" height="126" rx="16" stroke="white" stroke-width="2" fill="url(#edge)"/>
+        <rect x="-30" y="-58" width="60" height="116" rx="12" fill="url(#glass)"/>
+        <path d="M-18-58H18Q30-58 30-46V-32L-30 26V-46Q-30-58-18-58" fill="white" opacity=".12"/>
+        <rect x="-10" y="-54" width="20" height="4" rx="2" fill="#edeaff"/>
+        <rect x="-10" y="51" width="20" height="2" rx="1" fill="white"/>
+        <use href="#mark" transform="translate(-15 -13) scale(.75)"/>
+      </g>
+      <path id="spark" d="M0-9 2-2 9 0 2 2 0 9-2 2-9 0-2-2Z"/>
+    </defs>
+  </svg>
+
+  <header class="header">
+    <div class="wrap top">
+      <div class="brand"><img src="assets/lumo.svg" alt="">FrameRoom <span>Mesh</span></div>
+      <div class="actions">
+        <button id="help" class="plain" aria-label="Как проверить связь" aria-haspopup="dialog"><svg class="drawing" aria-hidden="true"><use href="#iCircleHelp"/></svg><span>Как проверить связь</span></button>
+        <button id="theme" class="icon" aria-label="Сменить тему"><svg class="drawing" aria-hidden="true"><use href="#iMoon"/></svg><svg class="drawing" aria-hidden="true"><use href="#iSun"/></svg></button>
+      </div>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <div id="feedback" role="status" hidden></div>
+    <div id="workspace">
+      <div class="column">
+        <section id="route" class="card">
+          <div class="row">
+            <div id="network"><svg class="drawing" aria-hidden="true"><use href="#iWifi"/></svg><span>Локальная сеть</span></div>
+            <span id="phase" class="pill">Нет подключения</span>
+          </div>
+          <div id="visual" aria-hidden="true">
+            <svg viewBox="0 0 530 170" class="illustration">
+              <g fill="none" stroke="currentColor" opacity=".18">
+                <circle cx="105" cy="85" r="83"/><circle cx="425" cy="85" r="83"/>
+                <circle cx="105" cy="85" r="70"/><circle cx="425" cy="85" r="70"/>
+              </g>
+              <g fill="#aa94ff"><use href="#spark" x="24" y="40"/><use href="#spark" x="486" y="38"/></g>
+              <g fill="#f193c6"><use href="#spark" x="168" y="148"/><use href="#spark" x="371" y="132"/></g>
+              <path class="wire" d="M128 85H402"/>
+              <g class="device"><use href="#desktop" x="105" y="85"/><use id="rightDevice" href="#handset" x="425" y="85"/></g>
+              <circle cx="265" cy="85" r="35" fill="currentColor" opacity=".10"/>
+              <circle cx="265" cy="85" r="27" class="hub" stroke-width="2"/>
+              <svg class="drawing" x="251" y="71" width="28" height="28"><use id="linkIcon" href="#iArrowRightLeft"/></svg>
+            </svg>
+            <div class="captions"><span id="leftLabel">Этот ПК</span><span id="linkLabel"></span><span id="rightLabel">Android</span></div>
+          </div>
+          <div id="labVisual" hidden>
+            <svg class="illustration" viewBox="0 0 440 154" aria-hidden="true">
+              <g class="lab-edges"></g><g class="lab-nodes"></g>
+            </svg>
+          </div>
+          <div id="intro">
+            <h1 id="title">Проверка связи</h1>
+            <p id="summary">Подключите компьютер и телефон к одной сети Wi-Fi. Интернет и аккаунт не нужны.</p>
+          </div>
+          <div id="phoneNet" role="status" hidden>
+            <div class="cell-summary"><svg class="drawing" aria-hidden="true"><use id="phoneNetworkIcon" href="#iRadioTower"/></svg><strong id="mobileLabel"></strong><span id="mobileFamilies"></span></div>
+            <p id="mobileHint"></p>
+          </div>
+          <div id="labStats" hidden>
+            <div><span>Связи WebRTC</span><strong id="labLinks"></strong></div>
+            <div><span>Проверки сбоев</span><strong id="labChecks"></strong></div>
+          </div>
+        </section>
+
+        <section id="local" class="card tool" hidden>
+          <div class="symbol"><svg class="drawing" aria-hidden="true"><use href="#iNodes"/></svg></div>
+          <div><h2>Проверить на этом ПК</h2><p>Шесть виртуальных устройств. Второй компьютер или телефон не нужен.</p></div>
+          <button id="selfTest" class="secondary"><svg class="drawing" aria-hidden="true"><use href="#iPlay"/></svg>Запустить</button>
+        </section>
+
+        <section id="mobileSteps" class="card" hidden>
+          <h2>Проверка маршрута</h2>
+          <ol>
+            <li id="tcpStep"><span></span>Входящий TCP</li>
+            <li id="tlsStep"><span></span>Защита TLS</li>
+            <li id="boundStep"><span></span><b id="boundLabel">Сеть телефона</b></li>
+          </ol>
+          <p id="stepsHint" role="status"></p>
+        </section>
+
+        <section id="metrics" class="card" hidden>
+          <div class="row"><h2>Качество связи</h2><button id="aboutMetrics" class="icon" aria-label="Как читать измерения" aria-haspopup="dialog"><svg class="drawing" aria-hidden="true"><use href="#iInfo"/></svg></button></div>
+          <div class="gauges">
+            <div><span>Задержка</span><strong id="rtt">—</strong></div>
+            <div><span>Джиттер</span><strong id="jitter">—</strong></div>
+            <div><span>Пропуски</span><strong id="missed">—</strong></div>
+          </div>
+          <div class="traffic">
+            <span><svg class="drawing" aria-hidden="true"><use href="#iArrowDown"/></svg>Входящий <b id="rx">—</b></span>
+            <span><svg class="drawing" aria-hidden="true"><use href="#iArrowUp"/></svg>Исходящий <b id="tx">—</b></span>
+          </div>
+          <p id="probes" class="fine"></p>
+        </section>
+
+        <section id="transfer" class="card tool" hidden>
+          <div class="symbol"><svg class="drawing" aria-hidden="true"><use href="#iFileUp"/></svg></div>
+          <div><h2>Передача 256 КиБ</h2><p id="fileStatus"></p><progress id="progress" max="100" hidden></progress></div>
+          <button id="fileTest" class="secondary"><svg class="drawing" aria-hidden="true"><use href="#iArrowUp"/></svg>Отправить блок</button>
+        </section>
+
+        <section id="chat" class="card" hidden>
+          <h2>Тестовое сообщение</h2>
+          <div id="messages" aria-label="Тестовые сообщения"></div>
+          <div class="input"><input id="text" placeholder="Введите текст" aria-label="Тестовый текст" autocomplete="off" maxlength="400" spellcheck="false">
+            <button id="send" class="primary icon" aria-label="Отправить сообщение"><svg class="drawing" aria-hidden="true"><use href="#iSendHorizontal"/></svg></button>
+          </div>
+        </section>
+      </div>
+
+      <aside class="column">
+        <section id="setup" class="card">
+          <h2 id="setupTitle">Новое подключение</h2>
+          <div id="tabs">
+            <button id="hostTab" aria-pressed="true">Создать</button>
+            <button id="joinTab" aria-pressed="false">Ввести код</button>
+          </div>
+          <div id="hosting" hidden>
+            <div id="modes" role="group" aria-label="Режим проверки">
+              <button id="lanMode" aria-pressed="true"><svg class="drawing" aria-hidden="true"><use href="#iWifi"/></svg>LAN</button>
+              <button id="mobileMode" aria-pressed="false"><svg class="drawing" aria-hidden="true"><use href="#iRadioTower"/></svg>4G / 5G</button>
+              <button id="vpnMode" aria-pressed="false"><svg class="drawing" aria-hidden="true"><use href="#iLockKeyhole"/></svg>VPN</button>
+            </div>
+            <div class="row">
+              <label for="adapter">Сетевой адаптер</label>
+              <button id="refresh" class="icon" aria-label="Обновить список адаптеров" title="Обновить список адаптеров"><svg class="drawing" aria-hidden="true"><use href="#iRefreshCw"/></svg></button>
+            </div>
+            <div class="select"><svg class="drawing" aria-hidden="true"><use href="#iNetwork"/></svg><select id="adapter"></select><svg class="drawing" aria-hidden="true"><use href="#iChevronDown"/></svg></div>
+            <div id="addressRow"><span id="address"></span><button id="reveal" class="icon" aria-label="Показать IP-адрес" aria-pressed="false"><svg class="drawing" aria-hidden="true"><use href="#iEye"/></svg><svg class="drawing" aria-hidden="true"><use href="#iEyeOff"/></svg></button></div>
+            <p id="adapterHint"></p>
+            <div id="mobileWarning" hidden>
+              <svg class="drawing" aria-hidden="true"><use href="#iTriangleAlert"/></svg>
+              <p>ПК будет ждать входящее TCP-соединение до двух минут. QR-код содержит публичный адрес и секрет. Не передавайте его другим. Доступность извне зависит от сети.</p>
+            </div>
+            <div id="vpnWarning" hidden>
+              <svg class="drawing" aria-hidden="true"><use href="#iTriangleAlert"/></svg>
+              <p>На выбранном адресе ПК откроется входящий TCP-порт на срок до двух минут. QR-код содержит адрес и секрет. Никому его не передавайте.</p>
+            </div>
+            <button id="listen" class="primary wide"><svg class="drawing" aria-hidden="true"><use href="#iQr"/></svg>Создать QR-код</button>
+            <button id="backToPeers" class="plain wide" hidden><svg class="drawing" aria-hidden="true"><use href="#iArrowLeft"/></svg>К устройствам</button>
+          </div>
+          <div id="joining" hidden>
+            <div id="camera" hidden>
+              <button id="scan" class="primary wide"><svg class="drawing" aria-hidden="true"><use href="#iQr"/></svg>Сканировать QR-код</button>
+              <button id="manual" class="plain wide"><svg class="drawing" aria-hidden="true"><use href="#iKeyboard"/></svg>Ввести код вручную</button>
+            </div>
+            <div id="enterTicket" hidden>
+              <p id="accepted" hidden><svg class="drawing" aria-hidden="true"><use href="#iCircleCheck"/></svg>QR-код распознан</p>
+              <div id="manualEntry">
+                <label for="ticket">Код приглашения</label>
+                <div class="input"><input id="ticket" type="password" placeholder="Вставьте код с ПК" autocomplete="one-time-code" autocapitalize="off" autocorrect="off" spellcheck="false"></div>
+              </div>
+              <p id="joinHint">Используйте приглашение из другого окна FrameRoom Mesh на своём ПК.</p>
+              <button id="join" class="primary wide"><svg class="drawing" aria-hidden="true"><use href="#iLink"/></svg>Подключиться</button>
+              <button id="backToScan" class="plain wide">Назад</button>
+            </div>
+          </div>
+        </section>
+
+        <section id="pairing" class="card" hidden>
+          <div class="row"><h2 id="pairTitle">Приглашение</h2><span id="expiry" class="pill"></span></div>
+          <div id="offer" hidden>
+            <canvas id="qr" aria-label="Одноразовый QR-код" role="img"></canvas>
+            <p id="ticketHint"></p>
+            <button id="copy" class="secondary wide"><svg class="drawing" aria-hidden="true"><use href="#iCopy"/></svg>Скопировать код</button>
+          </div>
+          <div id="verify" hidden>
+            <p>Сравните все шесть цифр с кодом на втором устройстве.</p>
+            <div id="digits"></div>
+            <p id="verifyHint">Подтвердите совпадение на обоих экранах. Если цифры отличаются, отмените подключение.</p>
+            <button id="approve" class="primary wide"><svg class="drawing" aria-hidden="true"><use href="#iCheck"/></svg>Коды совпадают</button>
+          </div>
+          <div id="pending" hidden><span class="spinner"></span><p id="pendingText"></p></div>
+          <button id="cancel" class="plain wide">Отменить</button>
+        </section>
+
+        <section id="labPanel" class="card" hidden>
+          <h2>Самопроверка</h2>
+          <p>Приложение создаёт на этом ПК шесть узлов и соединяет их по WebRTC. Затем проверяет, смогут ли остальные связаться при отключении любых двух узлов.</p>
+          <p class="hint">Проверка внутри ПК не показывает, пройдёт ли трафик между разными сетями.</p>
+          <button id="clearLab" class="secondary wide"><svg class="drawing" aria-hidden="true"><use href="#iArrowLeft"/></svg>Назад к подключению</button>
+        </section>
+
+        <section id="devices" class="card" hidden>
+          <div class="row"><h2>Устройства</h2><span id="count" class="pill"></span></div>
+          <div id="self"></div><div id="peers"></div>
+          <button id="add" class="secondary wide"><svg class="drawing" aria-hidden="true"><use href="#iPlus"/></svg>Добавить устройство</button>
+          <button id="disconnect" class="danger wide"><svg class="drawing" aria-hidden="true"><use href="#iUnplug"/></svg>Отключить</button>
+        </section>
+
+        <section id="results" class="card" hidden>
+          <button id="report" class="plain wide"><svg class="drawing" aria-hidden="true"><use href="#iArrowDownToLine"/></svg>Сохранить отчёт</button>
+          <p>Только результаты теста, без IP-адресов и текста сообщений.</p>
+        </section>
+
+        <button id="why" class="plain"><svg class="drawing" aria-hidden="true"><use href="#iCircleHelp"/></svg>Почему нет связи?<svg class="drawing" aria-hidden="true"><use href="#iChevronRight"/></svg></button>
+      </aside>
+    </div>
+    <noscript>Для работы FrameRoom Mesh включите JavaScript.</noscript>
+  </main>
+
+  <dialog id="guide" aria-labelledby="guideTitle">
+    <div class="row"><h2 id="guideTitle">Как проверить связь</h2><button id="dismiss" class="icon" aria-label="Закрыть"><svg class="drawing" aria-hidden="true"><use href="#iX"/></svg></button></div>
+    <div id="instructions">
+      <h3>Компьютер и телефон</h3>
+      <p>Подключите оба устройства к одной домашней сети. ПК может быть подключён кабелем к тому же роутеру. На ПК выберите нужный адаптер и создайте QR-код. Откройте FrameRoom Mesh на Android и отсканируйте его.</p>
+      <h3>Телефон через 4G или 5G</h3>
+      <p>На ПК выберите «Создать» → «4G / 5G». Нужен публичный адрес, доступный с телефона. На Android отключите Wi-Fi и проверьте мобильный интернет. Создайте QR-код на ПК и отсканируйте его на телефоне.</p>
+      <p>В этом режиме тест идёт напрямую по TCP с защитой TLS и расходует мобильный трафик. Тип сети определяет Android. Чтобы проверить именно 4G, убедитесь, что на телефоне виден значок 4G или LTE. Тест проверяет обмен данными, без звонков.</p>
+      <h3>Телефон с активным VPN</h3>
+      <p>На ПК выберите «Создать» → «VPN». Если ПК и телефон в общей VPN-сети и её участники могут связываться друг с другом, выберите адрес интерфейса VPN на ПК. Иначе нужен публичный адрес ПК, до которого телефон может дойти через VPN.</p>
+      <p>Проверьте, что на телефоне VPN активен. Откройте порт кнопкой создания QR-кода и отсканируйте код на Android. Приложение не переключит телефон на прямое подключение через 4G. Проверяется VPN на Android. Наличие туннеля на стороне ПК тест не подтверждает.</p>
+      <h3>Два окна Windows</h3>
+      <p>На одном ПК выберите адаптер «На этом ПК» (127.0.0.1). Создайте приглашение и скопируйте код. В другом окне выберите «Ввести код». Если ПК разные, используйте их общую сеть.</p>
+      <h3>Подтверждение</h3>
+      <p>Сверьте цифры и подтвердите совпадение на обоих экранах. Для каждого следующего устройства создавайте новый код. Одновременно доступны до пяти подключений к одному ПК.</p>
+      <h3>Что проверить после подключения</h3>
+      <p>Дождитесь ответов на пробы. Нажмите «Отправить блок» на каждом устройстве, затем отправьте по короткому сообщению. До отключения сохраните отчёт на обоих устройствах.</p>
+      <h3>Только для проверки</h3>
+      <p>Этот тест не затрагивает профиль и друзей. Код содержит адрес подключения. Показывайте его только своим устройствам.</p>
+    </div>
+    <div id="trouble" hidden>
+      <h3>VPN и версии IP</h3>
+      <p>Если на телефоне через VPN доступен только IPv4, а на ПК выбран IPv6, без общего маршрута они не свяжутся. Попробуйте доступный через VPN адрес IPv4 на ПК. В общей VPN-сети проверьте, разрешена ли связь между устройствами.</p>
+      <p>Название адаптера и значки IPv4 или IPv6 не гарантируют доступ к конкретному адресу. После подключения дождитесь ответа на пробу. Это подтверждает обмен данными с ПК через VPN на телефоне.</p>
+      <h3>Wi-Fi и мобильный интернет</h3>
+      <p>Телефон в сети оператора обычно не видит домашний адрес ПК. Для прямого подключения из другой сети нужен доступный извне адрес и маршрут до него. Оператор, роутер или сетевой экран могут ограничивать входящие соединения.</p>
+      <h3>Проверка через 4G или 5G</h3>
+      <p>На ПК выберите «4G / 5G», обновите адаптеры и создайте новое приглашение. Если список пуст, у ПК нет подходящего публичного адреса. На телефоне отключите Wi-Fi и проверьте, доступен ли мобильный интернет без VPN.</p>
+      <p>Для IPv6 на ПК нужна поддержка IPv6 в мобильной сети. Даже при наличии адреса входящий TCP может быть недоступен. Только после сверки кодов и подтверждения мобильной сети приложением на Android можно считать этот путь проверенным.</p>
+      <h3>Проверка в домашней сети</h3>
+      <p>В режиме LAN подключите Android к той же сети Wi-Fi, что и ПК. Выберите на ПК адаптер этой сети и создайте новое приглашение. Гостевые сети могут изолировать устройства друг от друга.</p>
+      <p>Если два окна на одном ПК соединяются, а телефон нет, проверьте выбранную сеть. Успешный локальный тест не гарантирует связь через интернет.</p>
+    </div>
+    <div id="definitions" hidden>
+      <h3>Задержка и джиттер</h3>
+      <p>Приложение отправляет пробу каждую секунду. Задержка показывает среднее время до ответа за последние десять проб. Джиттер показывает, насколько это время меняется от пробы к пробе в среднем.</p>
+      <h3>Пропуски</h3>
+      <p>Считаем пропуск, если ответ не пришёл за пять секунд. Недавние пробы ещё могут ждать ответа.</p>
+      <h3>Трафик</h3>
+      <p>Показан объём тестовых сообщений вместе с кодированием и служебными полями. Заголовки сетевых протоколов не учитываются.</p>
+      <h3>Передача блока</h3>
+      <p>Устройство отправляет 256 КиБ случайных данных и сверяет свою контрольную сумму SHA-256 с ответом получателя. Для проверки обратного направления отправьте блок со второго устройства.</p>
+    </div>
+  </dialog>
+</body>
+</html>

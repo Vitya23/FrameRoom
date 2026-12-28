@@ -1,0 +1,301 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; connect-src 'self' wss://wss.vdo.ninja https://turnservers.vdo.ninja; media-src 'self' blob:; img-src 'self' data: blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta name="referrer" content="no-referrer">
+  <meta name="format-detection" content="telephone=no,address=no,email=no,date=no,url=no">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#f6f7fc" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#171825" media="(prefers-color-scheme: dark)">
+  <title>FrameRoom Mobile</title>
+  <link rel="icon" href="assets/lumo.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="mobile.css">
+  <script defer src="vdoninja-sdk.js"></script>
+  <script defer src="call-security.js"></script>
+  <script defer src="device-link.js"></script>
+  <script defer src="jsQR.js"></script>
+  <script defer src="qrcode.js"></script>
+  <script defer src="mesh-routes.js"></script>
+  <script defer src="mesh-meet.js"></script>
+  <script defer src="connect-audio.js"></script>
+  <script defer src="connect.js"></script>
+  <script defer src="connect-ui.js"></script>
+  <script defer src="client.js"></script>
+  <script defer src="profile-backup.js"></script>
+  <script defer src="profile.js"></script>
+  <script defer src="friend-network.js"></script>
+  <script defer src="friend-paths.js"></script>
+  <script defer src="local-profile.js"></script>
+  <script defer src="mobile.js"></script>
+</head>
+<body>
+  <svg class="sprite" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="iSearch" viewBox="0 0 24 24"><path d="m21 21-4.34-4.34"/><circle cx="11" cy="11" r="8"/></symbol>
+    <symbol id="iChevronRight" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></symbol>
+    <symbol id="iClock3" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 6v6h4"/></symbol>
+    <symbol id="iMonitor" viewBox="0 0 24 24"><rect width="20" height="14" x="2" y="3" rx="2"/><line x1="8" x2="16" y1="21" y2="21"/><line x1="12" x2="12" y1="17" y2="21"/></symbol>
+    <symbol id="iCheck" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
+    <symbol id="iCheckCheck" viewBox="0 0 24 24"><path d="M18 6 7 17l-5-5"/><path d="m22 10-7.5 7.5L13 16"/></symbol>
+    <symbol id="iX" viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></symbol>
+    <symbol id="iShieldCheck" viewBox="0 0 24 24"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/></symbol>
+    <symbol id="iRefreshCw" viewBox="0 0 24 24"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></symbol>
+    <symbol id="iCircleCheck" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m16 9-5.5 5.5L8 12"/></symbol>
+    <symbol id="iSmartphone" viewBox="0 0 24 24"><rect x="5.5" y="2" width="13" height="20" rx="3"/><path d="M10 5h4M11 19h2"/></symbol>
+    <symbol id="iSendHorizontal" viewBox="0 0 24 24"><path d="M22 12H6"/><path d="M3.1 5.43a1 1 0 0 1 1.28-1.35l17 7a1 1 0 0 1 0 1.84l-17 7a1 1 0 0 1-1.28-1.35l2.5-5.28a3 3 0 0 0 0-2.58z"/></symbol>
+    <symbol id="iChevronLeft" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></symbol>
+    <symbol id="iMessageCircleMore" viewBox="0 0 24 24"><path d="M2.992 16.342a2 2 0 0 1 .094 1.167l-1.065 3.29a1 1 0 0 0 1.236 1.168l3.413-.998a2 2 0 0 1 1.099.092 10 10 0 1 0-4.777-4.719"/><path d="M8 12h.01"/><path d="M12 12h.01"/><path d="M16 12h.01"/></symbol>
+    <symbol id="iLogOut" viewBox="0 0 24 24"><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/></symbol>
+    <symbol id="iQrCode" viewBox="0 0 24 24"><rect x="3" y="3" width="6" height="6" rx="1"/><rect x="15" y="3" width="6" height="6" rx="1"/><rect x="3" y="15" width="6" height="6" rx="1"/><path d="M14 14h2v3m5-3v2m-7 5h2m3-2v2h2"/></symbol>
+    <symbol id="iWifiOff" viewBox="0 0 24 24"><path d="m2 2 20 20M8 5a16 16 0 0 1 14 3M2 8a16 16 0 0 1 3-2m7 4a9.5 9.5 0 0 1 6.7 2.6m-13.4 0a9.5 9.5 0 0 1 3.8-2.2M8.6 16.6a5 5 0 0 1 6.8 0M12 20h.01"/></symbol>
+    <symbol id="iCopy" viewBox="0 0 24 24"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></symbol>
+    <symbol id="iUserRound" viewBox="0 0 24 24"><circle cx="12" cy="8" r="5"/><path d="M20 21a8 8 0 0 0-16 0"/></symbol>
+    <symbol id="iPhone" viewBox="0 0 24 24"><path d="M13.832 16.568a1 1 0 0 0 1.213-.303l.355-.465A2 2 0 0 1 17 15h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2A18 18 0 0 1 2 4a2 2 0 0 1 2-2h3a2 2 0 0 1 2 2v3a2 2 0 0 1-.8 1.6l-.468.351a1 1 0 0 0-.292 1.233 14 14 0 0 0 6.392 6.384"/></symbol>
+    <symbol id="iPhoneOff" viewBox="0 0 24 24"><path d="M10.1 13.9a14 14 0 0 0 3.732 2.668 1 1 0 0 0 1.213-.303l.355-.465A2 2 0 0 1 17 15h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2 18 18 0 0 1-12.728-5.272"/><path d="M22 2 2 22"/><path d="M4.76 13.582A18 18 0 0 1 2 4a2 2 0 0 1 2-2h3a2 2 0 0 1 2 2v3a2 2 0 0 1-.8 1.6l-.468.351a1 1 0 0 0-.292 1.233 14 14 0 0 0 .244.473"/></symbol>
+    <symbol id="iMic" viewBox="0 0 24 24"><path d="M12 19v3"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><rect x="9" y="2" width="6" height="13" rx="3"/></symbol>
+    <symbol id="iMicOff" viewBox="0 0 24 24"><path d="M12 19v3"/><path d="M15 9.34V5a3 3 0 0 0-5.68-1.33"/><path d="M16.95 16.95A7 7 0 0 1 5 12v-2"/><path d="M18.89 13.23A7 7 0 0 0 19 12v-2"/><path d="m2 2 20 20"/><path d="M9 9v3a3 3 0 0 0 5.12 2.12"/></symbol>
+    <symbol id="iUserPlus" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M19 8v6m-3-3h6"/></symbol>
+    <symbol id="iAlert" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 8v4m0 4h.01"/></symbol>
+  </svg>
+  <main id="app">
+    <section id="accountChoice" class="local-page" hidden>
+      <header class="brand"><img src="assets/lumo.svg" alt="">FrameRoom</header>
+      <div class="intro">
+        <div class="constellation" aria-hidden="true">
+          <span><svg aria-hidden="true"><use href="#iMessageCircleMore"/></svg></span>
+          <img src="assets/face-8.webp" alt=""><img src="assets/face-3.webp" alt=""><img src="assets/face-13.webp" alt="">
+          <i></i><i></i>
+        </div>
+        <h1>Добро пожаловать</h1>
+        <p>Создайте свой профиль на телефоне или&nbsp;войдите в существующий с компьютера.</p>
+        <button id="createProfile" class="primary"><svg aria-hidden="true"><use href="#iUserRound"/></svg>Создать профиль</button>
+        <button id="loginPC" class="secondary"><svg aria-hidden="true"><use href="#iMonitor"/></svg>Войти в профиль с ПК</button>
+        <p id="accountError" role="alert" class="error" hidden></p>
+        <button id="retryLocal" class="plain" hidden>Попробовать снова</button>
+      </div>
+      <footer><svg aria-hidden="true"><use href="#iShieldCheck"/></svg><p>Профили на телефоне и ПК хранятся отдельно.</p></footer>
+    </section>
+
+    <section id="profileEditor" class="local-page" hidden>
+      <header class="local-bar">
+        <button id="editorBack" class="icon" aria-label="Назад"><svg aria-hidden="true"><use href="#iChevronLeft"/></svg></button>
+        <h1 id="editorTitle">Новый профиль</h1>
+      </header>
+      <div class="editor-body">
+        <div id="facePreview"></div>
+        <label for="profileName">Ваше имя</label>
+        <div class="field"><svg aria-hidden="true"><use href="#iUserRound"/></svg><input id="profileName" maxlength="24" autocomplete="off" autocorrect="off" spellcheck="false" dir="auto" placeholder="Как вас зовут?"></div>
+        <h2 id="avatarsTitle">Аватар</h2>
+        <div id="avatars" role="group" aria-labelledby="avatarsTitle"></div>
+        <p id="editorError" role="alert" class="error" hidden></p>
+        <button id="saveProfile" class="primary">Создать профиль</button>
+      </div>
+    </section>
+
+    <section id="localHome" hidden>
+      <header class="listhead">
+        <img src="assets/lumo.svg" alt=""><h1>Чаты</h1>
+        <button id="localFind" class="icon" aria-label="Поиск контактов" aria-expanded="false" aria-controls="localSearchBox"><svg aria-hidden="true"><use href="#iSearch"/></svg></button>
+      </header>
+      <div id="localSearchBox" class="field" hidden>
+        <svg aria-hidden="true"><use href="#iSearch"/></svg><input id="localSearch" type="search" placeholder="Найти контакт" autocomplete="off" spellcheck="false" aria-label="Поиск контактов">
+        <button id="localClear" class="icon" aria-label="Закрыть поиск"><svg aria-hidden="true"><use href="#iX"/></svg></button>
+      </div>
+      <button id="openConversation" class="primary">
+        <svg aria-hidden="true"><use href="#iUserPlus"/></svg><span>Добавить друга<small>По QR-коду или приглашению</small></span><svg aria-hidden="true"><use href="#iChevronRight"/></svg>
+      </button>
+      <div id="friendRequests" hidden aria-live="polite"></div>
+      <div id="voiceBar" hidden>
+        <button id="returnCall" aria-label="Вернуться к звонку">
+          <svg aria-hidden="true"><use href="#iPhone"/></svg><span><strong id="callName"></strong><span id="callInfo"></span></span>
+        </button>
+        <button class="icon" id="mute" aria-label="Выключить микрофон" aria-pressed="false"><svg aria-hidden="true"><use href="#iMic"/></svg><svg aria-hidden="true"><use href="#iMicOff"/></svg></button>
+        <button class="icon hangup" id="hangup" aria-label="Завершить звонок"><svg aria-hidden="true"><use href="#iPhoneOff"/></svg></button>
+      </div>
+      <p id="localNotice" role="status" hidden></p>
+      <div id="contacts"></div>
+      <div id="localEmpty" class="placeholder">
+        <svg aria-hidden="true"><use href="#iMessageCircleMore"/></svg>
+        <h2 id="localEmptyTitle">Начните разговор</h2>
+        <p id="localEmptyText">Создайте приглашение или примите его от друга.</p>
+      </div>
+
+      <div class="local-dock">
+        <button id="localProfile" aria-haspopup="dialog">
+          <span id="localAvatar"></span>
+          <span class="local-person"><strong id="localName"></strong><small>Код профиля</small><span id="localCode"></span></span>
+        </button>
+        <button id="copyFriendCode" class="icon" aria-label="Скопировать код профиля"><svg aria-hidden="true"><use href="#iCopy"/></svg></button>
+      </div>
+    </section>
+    <section id="login" aria-label="Привязка устройства">
+      <header class="brand"><button id="accountBack" class="icon" aria-label="Назад к профилям" hidden><svg aria-hidden="true"><use href="#iChevronLeft"/></svg></button><img src="assets/lumo.svg" alt="">FrameRoom</header>
+      <div class="pairing">
+        <div class="devices" aria-hidden="true">
+          <div class="monitor"><img src="assets/lumo.svg" alt=""></div>
+          <div class="phone"><svg aria-hidden="true"><use href="#iQrCode"/></svg></div>
+          <i></i><i></i>
+        </div>
+        <section id="setup">
+          <h1 id="setupTitle">Подключить телефон</h1>
+          <p>На компьютере откройте FrameRoom и&nbsp;выберите <strong>Настройки → Аккаунт и&nbsp;устройства → Привязать телефон</strong>.</p>
+          <p id="revoked" class="notice" hidden>Доступ отозван. Чтобы войти снова, создайте на&nbsp;компьютере новый QR-код.</p>
+          <label for="deviceName">Имя устройства</label>
+          <div class="field"><svg aria-hidden="true"><use href="#iSmartphone"/></svg><input id="deviceName" autocomplete="off" maxlength="24" spellcheck="false" placeholder="Телефон" dir="auto"></div>
+          <div id="choose">
+            <button id="scan" class="primary"><svg aria-hidden="true"><use href="#iQrCode"/></svg>Сканировать QR-код</button>
+            <button id="manual" class="plain">Ввести код вручную</button>
+          </div>
+          <div id="enter" hidden>
+            <div id="paste">
+              <label for="pairCode">Код привязки</label>
+              <div class="field"><input id="pairCode" type="password" autocapitalize="off" autocomplete="one-time-code" autocorrect="off" spellcheck="false" placeholder="Вставьте код FR1-…" aria-describedby="hint"></div>
+              <p id="hint" class="small">На ПК нажмите «Показать код» и скопируйте его.</p>
+            </div>
+            <p id="scanned" hidden><svg aria-hidden="true"><use href="#iCircleCheck"/></svg>Код распознан. Нажмите «Привязать телефон», чтобы отправить запрос на ПК.</p>
+            <button id="pair" class="primary"><svg aria-hidden="true"><use href="#iSmartphone"/></svg>Привязать телефон</button>
+            <button id="changeMethod" class="plain">Назад</button>
+          </div>
+        </section>
+        <section id="wait" hidden>
+          <h1 id="waitTitle">Подключаемся к ПК</h1>
+          <div id="checking" role="status" hidden>
+            <p>Сравните эти цифры с кодом в&nbsp;FrameRoom на&nbsp;компьютере.</p>
+            <div id="compareCode"></div>
+            <p>Подтвердите привязку на&nbsp;ПК, только если все&nbsp;шесть цифр совпадают.</p>
+          </div>
+          <p id="connecting">Оставьте вкладку открытой и&nbsp;проверьте, что FrameRoom запущен на&nbsp;компьютере.</p>
+          <button id="cancel" class="secondary">Отменить</button>
+        </section>
+        <p id="loginError" class="error" role="alert" hidden></p>
+      </div>
+      <footer><svg aria-hidden="true"><use href="#iShieldCheck"/></svg><p>Подключайте только свои устройства.<br>Не передавайте код другим людям.</p></footer>
+    </section>
+
+    <section id="home" hidden>
+      <div id="offline" role="status" hidden>
+        <svg aria-hidden="true"><use href="#iWifiOff"/></svg><div><strong id="offlineTitle">Нет связи с ПК</strong><p id="offlineHint">Откройте FrameRoom на компьютере.</p></div>
+        <button id="retry" class="icon" aria-label="Подключиться снова"><svg aria-hidden="true"><use href="#iRefreshCw"/></svg></button>
+      </div>
+      <p id="homeError" class="error" role="alert" hidden></p>
+      <section id="inbox" aria-label="Личные чаты">
+        <header class="listhead">
+          <img src="assets/lumo.svg" alt="">
+          <h1>Чаты</h1>
+          <button id="find" class="icon" aria-label="Поиск друзей" aria-expanded="false" aria-controls="searchBox"><svg aria-hidden="true"><use href="#iSearch"/></svg></button>
+        </header>
+        <div id="searchBox" class="field" hidden>
+          <svg aria-hidden="true"><use href="#iSearch"/></svg><input id="search" type="search" placeholder="Найти друга" aria-label="Найти друга" autocomplete="off" spellcheck="false">
+          <button id="clearSearch" class="icon" aria-label="Закрыть поиск"><svg aria-hidden="true"><use href="#iX"/></svg></button>
+        </div>
+        <div id="friends"></div>
+        <div id="empty" class="placeholder" hidden>
+          <svg aria-hidden="true"><use href="#iMessageCircleMore"/></svg>
+          <h2 id="emptyTitle">Здесь будут ваши чаты</h2>
+          <p id="emptyHint">Добавьте друзей в FrameRoom на ПК.</p>
+        </div>
+        <button id="profile" aria-haspopup="dialog">
+          <span id="ownAvatar"></span>
+          <span class="person"><strong id="ownName"></strong><span id="ownPresence"></span></span>
+          <svg aria-hidden="true"><use href="#iChevronRight"/></svg>
+        </button>
+      </section>
+
+      <section id="thread" aria-label="Переписка" hidden>
+        <header class="threadhead">
+          <button id="back" class="icon" aria-label="Назад к чатам"><svg aria-hidden="true"><use href="#iChevronLeft"/></svg></button>
+          <span id="peerAvatar"></span>
+          <button id="peerStatus" class="person" disabled><strong id="peerName"></strong><span id="peerPresence"></span></button>
+          <button id="call" class="icon" aria-label="Позвонить" hidden><svg aria-hidden="true"><use href="#iPhone"/></svg></button>
+        </header>
+        <div id="restoreBar" hidden>
+          <span id="restoreHint" role="status"></span>
+          <button id="restore"><svg aria-hidden="true"><use href="#iQrCode"/></svg><span>По приглашению</span></button>
+        </div>
+        <div id="messages" aria-label="Сообщения"></div>
+        <div id="threadEmpty" class="placeholder" hidden>
+          <svg aria-hidden="true"><use href="#iMessageCircleMore"/></svg><p id="threadHint"></p>
+        </div>
+        <div class="composer">
+          <textarea id="compose" rows="1" maxlength="3000" aria-label="Сообщение" placeholder="Написать сообщение…" autocomplete="off" dir="auto"></textarea>
+          <button id="send" class="icon primary" aria-label="Отправить" disabled><svg aria-hidden="true"><use href="#iSendHorizontal"/></svg></button>
+        </div>
+      </section>
+    </section>
+  </main>
+
+  <dialog id="incomingCall" aria-labelledby="callerName">
+    <p>Входящий звонок</p>
+    <div id="callerAvatar"></div>
+    <h2 id="callerName"></h2>
+    <div class="answer-actions">
+      <button id="decline" class="hangup"><svg aria-hidden="true"><use href="#iPhoneOff"/></svg>Отклонить</button>
+      <button id="accept"><svg aria-hidden="true"><use href="#iPhone"/></svg>Ответить</button>
+    </div>
+  </dialog>
+
+  <dialog id="switchConnection" aria-labelledby="switchTitle">
+    <h2 id="switchTitle">Отключиться от друга?</h2>
+    <p id="switchText"></p>
+    <div class="answer-actions">
+      <button id="keepConnection" class="secondary" autofocus>Отмена</button>
+      <button id="confirmSwitch" class="primary">Отключиться</button>
+    </div>
+  </dialog>
+
+  <dialog id="newFriend" aria-labelledby="newFriendTitle">
+    <header><h2 id="newFriendTitle">Добавить друга</h2><button class="icon close" aria-label="Закрыть"><svg aria-hidden="true"><use href="#iX"/></svg></button></header>
+    <p class="small">Вставьте код профиля друга из FrameRoom. Для доставки заявки откройте оба приложения.</p>
+    <div class="field"><input id="friendCode" placeholder="Код профиля друга" aria-label="Код профиля друга" autocomplete="off" maxlength="64" spellcheck="false"></div>
+    <p class="small" id="friendError" role="alert" hidden></p>
+    <button id="sendRequest" class="primary">Отправить заявку</button>
+  </dialog>
+  <dialog id="localSettings" aria-labelledby="localTitle">
+    <header><h2 id="localTitle">Профиль на телефоне</h2><button class="icon close" aria-label="Закрыть"><svg aria-hidden="true"><use href="#iX"/></svg></button></header>
+    <button id="editProfile" class="switch-account"><svg aria-hidden="true"><use href="#iUserRound"/></svg>Изменить имя и аватар<svg aria-hidden="true"><use href="#iChevronRight"/></svg></button>
+    <p class="small">Код профиля</p>
+    <div class="field"><input id="profileCode" readonly autocomplete="off" spellcheck="false" aria-label="Код профиля"><button id="copyProfileCode" class="icon" aria-label="Скопировать код профиля"><svg aria-hidden="true"><use href="#iCopy"/></svg></button></div>
+    <p id="copyResult" class="small" role="status" hidden></p>
+    <p class="small">Чтобы добавить друга, обменяйтесь приглашениями в FrameRoom. По коду профиля можно сверить собеседника.</p>
+    <button id="switchPC" class="switch-account"><svg aria-hidden="true"><use href="#iMonitor"/></svg><span>Войти в профиль с ПК</span><svg aria-hidden="true"><use href="#iChevronRight"/></svg></button>
+    <label id="hideAddress" class="small" hidden><input id="relayOnly" type="checkbox"> Скрывать IP от друга · только TURN</label>
+    <details id="developer" hidden><summary>Для разработчика</summary>
+      <label for="pathMode" class="small">Личные сообщения и аудиозвонки</label>
+      <select id="pathMode"></select>
+      <p id="pathHint" class="small"></p>
+      <div id="pathResults" aria-live="polite"></div>
+      <button class="secondary" id="pingFriends">Проверить связь</button>
+    </details>
+    <section id="apkUpdate" hidden aria-label="Обновление приложения">
+      <div class="apk-title"><strong>FrameRoom Mobile</strong><span id="apkVersion"></span></div>
+      <p id="apkDetails" class="small" role="status" aria-live="polite"></p>
+      <progress id="apkMeter" hidden max="100" aria-label="Получение обновления"></progress>
+      <button id="checkUpdate" class="primary" disabled><svg aria-hidden="true"><use href="#iRefreshCw"/></svg>Обновить с ПК</button>
+    </section>
+  </dialog>
+
+  <dialog id="settings" aria-labelledby="settingsTitle">
+    <header><h2 id="settingsTitle">Профиль</h2><button class="icon close" aria-label="Закрыть"><svg aria-hidden="true"><use href="#iX"/></svg></button></header>
+    <p class="small">Статус для всех устройств</p>
+    <div id="statuses">
+      <button data-presence="online"><i class="dot online"></i>В сети<svg aria-hidden="true"><use href="#iCheck"/></svg></button>
+      <button data-presence="away"><i class="dot away"></i>Отошёл<svg aria-hidden="true"><use href="#iCheck"/></svg></button>
+      <button data-presence="dnd"><i class="dot dnd"></i>Не беспокоить<svg aria-hidden="true"><use href="#iCheck"/></svg></button>
+      <button data-presence="invisible"><i class="dot invisible"></i>Невидимый<svg aria-hidden="true"><use href="#iCheck"/></svg></button>
+    </div>
+    <p id="deviceLabel" class="small"></p>
+    <button id="switchLocal" class="switch-account" hidden><svg aria-hidden="true"><use href="#iSmartphone"/></svg><span>Профиль на телефоне</span><svg aria-hidden="true"><use href="#iChevronRight"/></svg></button>
+    <button id="unlink" class="danger"><svg aria-hidden="true"><use href="#iLogOut"/></svg>Отвязать телефон</button>
+    <p id="settingsError" class="error" role="alert" hidden></p>
+  </dialog>
+
+  <dialog id="confirmation" aria-labelledby="confirmTitle">
+    <h2 id="confirmTitle">Отвязать телефон?</h2>
+    <p>Вы выйдете из аккаунта на этом устройстве. Для нового входа понадобится код с компьютера. Если ПК недоступен, удалите телефон и в настройках ПК.</p>
+    <button class="secondary close" autofocus>Отмена</button>
+    <button id="confirmUnlink" class="danger">Отвязать телефон</button>
+    <p id="confirmationError" class="error" role="alert" hidden></p>
+  </dialog>
+</body>
+</html>

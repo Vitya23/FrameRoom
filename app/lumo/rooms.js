@@ -11,7 +11,7 @@ function catalog(){
 }
 function peopleCatalog(){
  return `<div class="catalog-inner friends">
- <div class="page-title"><h1>Друзья</h1><span class="grow"></span><button class="btn video-link" ${act("addfriend")}>${icon("UserRoundPlus",18)}Добавить друга</button></div><div class="friends-head"><div class="seg">${[['all','Все',friends.length],['online','В сети',friends.filter(online).length],['sent','Заявки',S.invitations.length]].map(([key,label,n])=>`<button ${act('filter',key)} class="${key===S.filter?'on':''}">${label} <span>${n}</span></button>`).join('')}</div>
+ <div class="page-title"><h1>Друзья</h1><span class="grow"></span>${meshAvailable()&&!meshOnly?`<button class="btn quiet" ${act("meshTalk")}>${icon("Smartphone",18)}${meshSession?'Состояние связи':'Добавить по QR'}</button>`:''}<button class="btn video-link" ${act("addfriend")}>${icon("UserRoundPlus",18)}Добавить друга</button></div><div class="friends-head"><div class="seg">${[['all','Все',friends.length],['online','В сети',friends.filter(online).length],['sent','Заявки',S.invitations.length]].map(([key,label,n])=>`<button ${act('filter',key)} class="${key===S.filter?'on':''}">${label} <span>${n}</span></button>`).join('')}</div>
  <label class="field">${icon('Search',17)}<input id="filter" placeholder="Найти друга" aria-label="Найти друга" value="${esc(S.search)}"></label></div>
  <div id="friendList" class="call-paper">${friendResults()}</div></div>`
 }
@@ -23,7 +23,7 @@ function friendResults(){
  }).join('')||empty('Нет заявок','Здесь появятся входящие и отправленные заявки.');
  return friends.filter(id=>(S.filter==='all'||online(id))&&matches([people[id].display,people[id].tag,people[id].uid,codeOf(people[id].uid)],S.search)).sort((a,b)=>Number(online(b))-Number(online(a))).map(id=>`<div class="friend-row">
  <button class="identity" ${act('profile',id)}>${ava(id,46,true)}<span><b>${displayName(id)} ${people[id].status==='В эфире'?icon('Radio',16):''}</b><small>${note(id)}</small></span></button>
- <span class="grow"></span>${ib('dm','MessageCircle','Написать',id)}${S.share&&!S.share.callSid?`<button class="btn quiet" ${act('inviteOne',id)}>${icon('UserRoundPlus',18)}Пригласить</button>`:''}</div>`).join('')||empty(friends.length?'Никого не нашли':'Здесь появятся друзья',friends.length?'Попробуйте другое имя.':'Поделитесь кодом или добавьте друга по его коду.');
+ <span class="grow"></span>${meshButton(id)}${(online(id)||backgroundDelivery.can(id))&&!S.share?(inCall(dm(id))?ib('room','CornerUpLeft','Вернуться в разговор',dm(id)):ib('dial','Phone','Позвонить',id,'',18)):''}${ib('dm','MessageCircle','Написать',id)}${S.share&&!S.share.callSid&&!meshPerson(id)?`<button class="btn quiet" ${act('inviteOne',id)}>${icon('UserRoundPlus',18)}Пригласить</button>`:''}</div>`).join('')||empty(friends.length?'Никого не нашли':'Здесь появятся друзья',friends.length?'Попробуйте другое имя.':meshOnly?'Создайте приглашение и отсканируйте QR на телефоне.':'Поделитесь кодом или добавьте друга по его коду.');
 }
 function empty(title,text){
  return `<div class="empty-result">${icon('SearchX',28)}<h3>${esc(title)}</h3><small>${esc(text)}</small></div>`
@@ -49,8 +49,8 @@ function welcome(){
  return `<section class="welcome"><div class="welcome-card">
  <div class="welcome-icon">${icon(profile?'MessageCircleMore':'UsersRound',37)}</div>
  <h1>${profile?'Начните разговор':'Добро пожаловать в FrameRoom'}</h1>
- <p>${profile?have?'Напишите другу или соберите всех в одной беседе.':'Добавьте друга по его коду или отправьте ему свой.':'Создайте профиль на этом компьютере, чтобы переписываться, звонить и показывать экран друзьям.'}</p>
+ <p>${meshOnly?(profile?have?'Откройте переписку с другом.':'Создайте приглашение и отсканируйте QR на телефоне.':'Создайте профиль на этом компьютере для проверки переписки и звонков.'):profile?have?'Напишите другу или соберите всех в одной беседе.':'Добавьте друга по его коду или отправьте ему свой.':window.frameRoomAndroid?'Создайте отдельный профиль на телефоне, чтобы звонить друзьям и показывать экран.':'Создайте профиль на этом компьютере, чтобы переписываться, звонить и показывать экран друзьям.'}</p>
  <div class="profile-buttons"><button class="btn primary" ${act(create)}>${icon(have?'SquarePen':'UserRoundPlus',18)}${profile?have?'Новый чат':'Добавить друга':'Создать профиль'}</button>
- ${profile?`<button class="btn quiet" ${act('copyCode')}>${icon('Copy',16)}Скопировать мой код</button>`:''}</div>
+ ${profile?meshOnly?'':`<button class="btn quiet" ${act('copyCode')}>${icon('Copy',16)}Скопировать мой код</button>`:`<button class="btn quiet" ${act('restoreBackup')}>${icon('FolderOpen',18)}Восстановить профиль</button>`}</div>
  ${S.invitations.some(i=>people[i].state==='incoming')?`<button class="btn quiet" ${act('friendInbox')}>Заявки в друзья</button>`:''}</div></section>`
 }

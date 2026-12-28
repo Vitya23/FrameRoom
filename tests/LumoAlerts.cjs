@@ -1,8 +1,9 @@
 'use strict';
 // Exercise actual Chromium audio nodes with synthetic contacts. The browser's
-// output is muted and neither endpoint turns its microphone on.
+// output is muted and all microphone tracks are synthetic.
 const assert=require('node:assert/strict'),fs=require('node:fs');
 const {openClients}=require('./ClientHarness.cjs');
+const {wave}=require('./LumoMediaEdit.cjs');
 async function run(){
  const {browser,server,participant,errors}=await openClients(),out=process.env.FR_LUMO_OUT;
  if(out)fs.mkdirSync(out,{recursive:true});
@@ -21,6 +22,7 @@ async function run(){
    const original=AudioBufferSourceNode.prototype.start;
    fixture.alerts=[];
    AudioBufferSourceNode.prototype.start=function(...args){
+    if(this.testMicSource)return original.apply(this,args);
     const b=this.buffer,record={ms:Math.round(b.duration*1000),loop:this.loop,done:false,
       signal:b.getChannelData(0).some(x=>Math.abs(x)>.05)};
     fixture.alerts.push(record);
@@ -49,6 +51,25 @@ async function run(){
   assert.equal((await sounds(b)).filter(r=>r.ms===300).length,1);
   if(await b.locator('#frameLumo').getAttribute('data-theme')!=='night')await act(b,'theme');
   const open=async()=>{await act(b,'settings');await act(b,'uiSounds');await sel(b,'#uiSoundVolume').waitFor();};
+  await open();
+  const custom=async(kind,sec)=>{
+   await act(b,'uiSoundEdit',kind);
+   await sel(b,'#cueInput').setInputFiles(wave(24));
+   const field=sel(b,'#cueTo');
+   await field.waitFor();await field.fill(String(sec));await field.blur();
+   await act(b,'cueSave');await sel(b,'#uiSoundVolume').waitFor();
+  };
+  await custom('direct',1.21);await custom('incoming',2.15);await act(b,'close');
+  await act(b,'navigate','friends');
+  // A direct message within 950 ms of a mention intentionally stays silent.
+  await b.waitForTimeout(1050);
+  await a.fill('#compose','Сигнал личного сообщения');await a.press('#compose','Enter');await cue(b,1210);
+  await b.waitForTimeout(1250);
+  assert.equal((await sounds(b)).filter(r=>r.ms===1210).length,1);
+  await click(a,'.dial-tools [data-do=join]');await cue(b,2700);
+  assert((await sounds(b)).some(r=>r.ms===2700&&r.loop));
+  await act(b,'accept');await quiet(b);await quiet(a);
+  await click(b,'.dock [data-do=leave]');
   await open();
   await sel(b,'#uiSoundVolume').fill('43');await act(b,'uiSoundToggle','outgoing');
   await act(b,'uiSoundPreview','leave');await cue(b,190);

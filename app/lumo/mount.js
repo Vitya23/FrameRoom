@@ -3,6 +3,7 @@
 const abortController=new AbortController(),signal=abortController.signal;
 const host=document.createElement('section');
 host.id='frameLumo';host.hidden=true;
+if(window.frameRoomAndroid)host.setAttribute('data-android','');
 const root=host.attachShadow({mode:'open'});
 root.innerHTML='<link rel="stylesheet" href="stream/lumo-v3.css"><div id="app"></div><dialog id="dialog" aria-labelledby="dialogTitle"></dialog><div id="popup" hidden></div><div id="tooltip" role="tooltip" hidden></div><div id="toast" role="status" aria-live="polite"></div>';
 const styled=new Promise((resolve,reject)=>{

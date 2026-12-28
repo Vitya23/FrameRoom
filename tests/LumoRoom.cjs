@@ -8,7 +8,12 @@ const run=async()=>{
  const fs=require('node:fs'),out=process.env.FR_LUMO_OUT;
  if(out)fs.mkdirSync(out,{recursive:true});
  const sel=(action,val)=>'[data-do="'+action+'"]'+(val==null?'':'[data-val="'+val+'"]');
- const action=(p,name,val,base='')=>p.locator('#frameLumo '+base+sel(name,val)+':visible').first().click();
+ const action=async(p,name,val,base='')=>{
+  // Another client may have occupied the test long enough for the player
+  // to hide its controls. A real pointer would enter the player first.
+  if(base==='.player-controls ')await p.locator('#frameLumo .fr-player').hover();
+  await p.locator('#frameLumo '+base+sel(name,val)+':visible').first().click();
+ };
  const modal=(p,name,val)=>action(p,name,val,'#dialog[open] ');
  const visible=(p,q)=>p.locator('#frameLumo '+q).first().waitFor();
  const shot=async(p,name)=>{
@@ -110,6 +115,13 @@ const run=async()=>{
   step='friends';await add(a,b,'Alpha');await add(a,c,'Alpha');
   await shot(a,'friends');await chat(a,'Bravo');await chat(b,'Alpha');
   if(!process.env.FR_ONLY_SHARE){
+  step='emoji-only draft';
+  const emoji=async()=>{await action(a,'smile','compose');await action(a,'insert',null,'#popup ');};
+  await emoji();
+  await visible(a,'.composer .send-action[data-do=send]');
+  assert.equal(await a.inputValue('#compose'),'🔥');
+  await a.fill('#compose','а'.repeat(2999));await emoji();
+  assert.equal((await a.inputValue('#compose')).length,2999,'A picker cannot exceed the editor limit or split an emoji');
   step='direct';
   await send(a,'Первое сообщение');await message(b,'Первое сообщение');await visible(a,'.entry .read');
   await send(b,'Привет от Bravo');await message(a,'Привет от Bravo');
@@ -146,13 +158,23 @@ const run=async()=>{
   await action(a,'video',null,'.topbar ');await modal(a,'startVideo');await visible(b,'#dialog[open] [data-do=accept]');
   assert.equal(await b.evaluate(()=>fixture.cameras?.length||0),0);
   await modal(b,'previewCam');await visible(b,'[data-local-camera]');await modal(b,'accept');
-  for(const client of [a,b])await action(client,'mic',null,'.dock ');
+  for(const client of [a,b])await visible(client,'.dock [data-do=mic]:not(.off)');
   await Promise.all([a,b].map(p=>checkMedia(p,['video','audio'])));
   step='two-person verification';
   const initial=await callPrivacy([a,b]);
   await shot(a,'video');await action(a,'spot');await visible(a,'.speaker-grid');await action(a,'layout');
   await chat(c,'Alpha');await chat(a,'Charlie');await send(a,'Привет от Alpha');await message(c,'Привет от Alpha');await shot(a,'mini');
-  await action(a,'room',null,'.session-strip ');
+  step='return to a live call from the journal';
+  await nav(a,'calls');
+  const back='[data-do=room][aria-label="Вернуться в разговор"]';
+  for(const section of ['.quick-calls .call-choice','.past-call','#dialog .call-choice']){
+   if(section.startsWith('#dialog'))await action(a,'newCall');
+   const row=a.locator('#frameLumo '+section+':has-text("Bravo")').first();
+   await row.locator(back).waitFor();
+   assert.equal(await row.locator('[data-do=join],[data-do=dial],[data-do=video]').count(),0);
+   if(section.startsWith('#dialog'))await row.locator(back).click();
+  }
+  await visible(a,'.dock');await connected(a,1);
   step='third participant';
   await action(a,'voiceInvite');await modal(a,'voicePick');await modal(a,'addToVoice');await modal(c,'accept');
   await Promise.all([a,b,c].map(p=>connected(p,2)));
@@ -239,6 +261,11 @@ const run=async()=>{
   };
   const source=async i=>{
    if(i!==1)await modal(a,'sourceTab',String(i));
+   if(i===0)await visible(a,'#dialog [data-do=sounds][aria-checked=false]');
+   if(i===2){
+    await a.evaluate(()=>fixture.tabSound=true);
+    await visible(a,'#dialog [data-do=sounds][aria-checked=true]');
+   }
    await shot(a,'choose'+i);await modal(a,'systemSource');await visible(a,'.fr-preview');await shot(a,'source'+i);
    if(i===2){step='quality before sharing';await qualityDialog(false);step='show in a call';}
    await modal(a,'start');await visible(a,'.fr-player');
@@ -248,11 +275,24 @@ const run=async()=>{
   await modal(a,'shareScope','private');
   await visible(a,'#dialog .destination:has-text("Bravo")');await source(2);
   await action(b,'watchShare');
-  if(await Promise.race([b.waitForSelector('#relayNotice').then(()=>true),a.waitForSelector('.fr-request').then(()=>false)]))await b.click('#relayJoinAccept');
-  await visible(a,'.fr-request');await action(a,'viewers',null,'.fr-player ');await modal(a,'admitShare');
-  if(await a.isVisible('#frameLumo #dialog[open]'))await a.keyboard.press('Escape');
+  if(await Promise.race([b.waitForSelector('#relayNotice').then(()=>true),
+    b.waitForFunction(()=>!!window.FrameLumoWatch.info()).then(()=>false)]))await b.click('#relayJoinAccept');
+  assert.equal(await a.locator('#frameLumo .fr-request').count(),0,'No second admission prompt');
   const playing=async page=>page.waitForFunction(()=>{let v=fixture.film();return v&&v.currentTime>.4&&v.readyState>=2&&v.videoWidth>0});
-  await playing(b);await action(a,'toggleChat',null,'.dock ');await visible(a,'.rail-chat');
+  await playing(b);
+  assert(await a.evaluate(()=>FrameLumoShare.state().sound&&fixture.tabTrack.readyState==='live'));
+  await b.waitForFunction(async()=>{
+   const v=fixture.film(),track=v?.srcObject?.getAudioTracks()[0];
+   if(!track||v.muted||!v.volume||v.paused)return false;
+   for(const pc of fixture.pcs)if(pc.getReceivers().some(r=>r.track===track)&&await fixture.report(pc))return true;
+   return false;
+  });
+  await action(b,'volume',null,'.player-controls ');
+  await b.waitForFunction(()=>fixture.film().muted&&!FrameLumoWatch.info().volume);
+  await action(b,'volume',null,'.player-controls ');
+  await b.waitForFunction(()=>!fixture.film().muted&&FrameLumoWatch.info().volume>0);
+  console.log('Tab audio OK: enabled by default, incoming Opus on the actual player, mute and restore');
+  await action(a,'toggleChat',null,'.dock ');await visible(a,'.rail-chat');
   await shot(a,'cowatch');await shot(b,'viewer');
   step='quality in a call';
   await action(a,'quality',null,'.player-controls ');await visible(a,'#popup [data-do=setquality][data-val=balanced]');
@@ -275,7 +315,7 @@ const run=async()=>{
   await shot(b,'paused');await action(a,'pause',null,'.player-controls ');await visible(b,'.fr-player:not(.paused)');
   step='replace source';
   await action(a,'edit',null,'.player-controls ');await source(0);
-  await a.waitForFunction(()=>fixture.displays.length>=2&&fixture.displays[0].readyState==='ended');
+  await a.waitForFunction(()=>fixture.displays.length>=2&&fixture.displays[0].readyState==='ended'&&fixture.tabTrack.readyState==='ended');
   await visible(b,'.fr-player:not(.paused)');await playing(b);
   step='leave and keep screen';await action(a,'leave',null,'.dock ');
   await b.waitForFunction(()=>!document.getElementById('frameLumo').shadowRoot.querySelector('.dock'));
@@ -297,13 +337,24 @@ const run=async()=>{
   await visible(a,'.dock [data-do=share]');await visible(b,'.dock');await connected(b,1);
   await action(a,'leave',null,'.dock ');
   console.log('Share OK: browser, audience, pause, change to monitor, leave and continue, window without call');
+  step='saved opt-out';
+  await action(a,'settings');await visible(a,'#dialog [data-do=hideSound][aria-checked=false]');
+  await modal(a,'hideSound');await a.keyboard.press('Escape');
+  await a.reload();await a.waitForFunction(()=>!!window.discovery?.name);
+  await chat(a,'Bravo');await visible(a,'.title-id .status.online');
+  await action(a,'more');await action(a,'share',null,'#popup ');await modal(a,'sourceTab','2');
+  await visible(a,'#dialog [data-do=sounds][aria-checked=false]');
+  await a.evaluate(()=>fixture.tabSound=true);await modal(a,'systemSource');await visible(a,'.fr-preview');
+  assert(await a.evaluate(()=>!fixture.tabTrack&&!FrameLumoShare.state().hasSound));
+  await a.keyboard.press('Escape');await a.waitForFunction(()=>FrameLumoShare.state().stage==='idle');
+  console.log('Saved silent start OK: no source audio capture after reload');
 
   step='desktop panel access';await a.waitForSelector('#frameLumo .dock',{state:'hidden'});
-  for(const [id,sheet] of [['prefsBtn','prefsBox'],['safeBtn','safety']]){
-   await action(a,'settings');await modal(a,'legacy',id);await a.waitForSelector('#'+sheet+'[open]');await a.keyboard.press('Escape');
-  }
-  await action(a,'settings');await modal(a,'classic');await a.click('#backToChats');await visible(a,'.rail');
-  console.log('Settings OK: FrameRoom preferences, security, return from classic panel');
+  await action(a,'settings');await modal(a,'distribution');await visible(a,'#accessLimit');await a.keyboard.press('Escape');
+  await action(a,'settings');await modal(a,'access');await visible(a,'[data-do=accessPin]');
+  await modal(a,'accessHistory');await visible(a,'.access-log');await a.keyboard.press('Escape');
+  assert.equal(await a.locator('#frameLumo [data-do=classic], #backToChats, #askFirst').count(),0);
+  console.log('Settings OK: access and distribution in the main UI');
   assert.equal(errors.length,0);
  }catch(error){
   for(const [n,p] of pages)await shot(p,'error-'+n).catch(()=>{});

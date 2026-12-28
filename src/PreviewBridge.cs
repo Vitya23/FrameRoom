@@ -100,7 +100,7 @@ internal sealed class PreviewBridge : IDisposable {
         bool Interactive(){
             return !Owner.disposed&&!Owner.hidden&&Owner.active==this&&requested!=null&&!panel.IsDisposed&&panel.Visible;
         }
-        internal void Place(Rectangle bounds,Rectangle clip){
+        internal void Place(Rectangle bounds,Region region){
             if(panel==null){
                 panel=new Surface();
                 Owner.form.Controls.Add(panel);
@@ -120,7 +120,7 @@ internal sealed class PreviewBridge : IDisposable {
             }
             lastPointer=Control.MousePosition;
             panel.Bounds=bounds;
-            var old=panel.Region;panel.Region=new Region(clip);
+            var old=panel.Region;panel.Region=region;
             if(old!=null)old.Dispose();
             Owner.active=this;
             if(requested==null)requested=new Request{Window=panel.Handle};
@@ -153,29 +153,21 @@ internal sealed class PreviewBridge : IDisposable {
             if(disposed||e.Source!=home||core.Source!=home)return;
             text=e.TryGetWebMessageAsString();
         }catch(Exception){return;}
-        if(text==null||text.Length>146||!text.StartsWith("fr-preview ",StringComparison.Ordinal))return;
+        if(text==null||text.Length>288||!text.StartsWith("fr-preview ",StringComparison.Ordinal))return;
         var p=text.Split(' ');
         if(p.Length<3||p[1].Length!=32)return;
         Feed feed;
         lock(feeds)if(!feeds.TryGetValue(p[1],out feed)||feed.Owner!=this)return;
         if(p[2]=="hide"){feed.Hide();return;}
-        if(p[2]!="place"||(p.Length!=9&&p.Length!=10))return;
+        if(p[2]!="place")return;
         try{
             if(!form.Visible||form.WindowState==FormWindowState.Minimized){Visibility(null,EventArgs.Empty);return;}
-            var values=new int[7];
-            for(int i=0;i<p.Length-3;++i){
-                int n;
-                if(!Int32.TryParse(p[i+3],NumberStyles.AllowLeadingSign,CultureInfo.InvariantCulture,out n)||
-                    n < -32768||n>32768){feed.Hide();return;}
-                values[i]=n;
-            }
-            int x=values[0],y=values[1],w=values[2],h=values[3],top=values[4],bottom=values[5],right=values[6];
-            if(w<2||h<2||w>16384||h>16384||top<0||bottom<0||top+bottom>=h||right<0||right>=w){feed.Hide();return;}
-            var clip=Rectangle.Intersect(view.ClientRectangle,new Rectangle(x,y+top,w-right,h-top-bottom));
-            if(clip.Width<=0||clip.Height<=0){feed.Hide();return;}
-            clip.Offset(-x,-y);
+            Rectangle bounds;
+            var region=VideoPlacement.Read(p,view.ClientRectangle,out bounds);
+            if(region==null){feed.Hide();return;}
+            bounds.Offset(view.Location);
             if(active!=null&&active!=feed)active.Hide();
-            feed.Place(new Rectangle(x+view.Left,y+view.Top,w,h),clip);
+            feed.Place(bounds,region);
         }catch(Exception){feed.Hide();Send(feed.Id,"error");}
     }
     public void Dispose(){

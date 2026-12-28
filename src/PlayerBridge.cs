@@ -109,7 +109,7 @@ internal sealed class PlayerBridge : IDisposable {
             if(disposed||e.Source!=home||core.Source!=home)return;
             text=e.TryGetWebMessageAsString();
         }catch(Exception){return;}
-        if(text==null||text.Length>160||!text.StartsWith("fr-d3d ",StringComparison.Ordinal))return;
+        if(text==null||text.Length>288||!text.StartsWith("fr-d3d ",StringComparison.Ordinal))return;
         var p=text.Split(' ');
         if(p.Length<3||p[1].Length!=32)return;
         string id=p[1],op=p[2];
@@ -129,21 +129,17 @@ internal sealed class PlayerBridge : IDisposable {
             if(s==null||s.Id!=id)return;
             if(op=="close"){Stop();return;}
             if(op=="hide"){s.Placed=false;s.Video.Hide();return;}
-            if(op=="place"&&(p.Length==9||p.Length==10)){
-                int x=Number(p[3],32768),y=Number(p[4],32768),w=Number(p[5],16384),h=Number(p[6],16384);
-                int top=Number(p[7],16384),bottom=Number(p[8],16384);
-                int right=p.Length==10?Number(p[9],16384):0;
-                if(x==Int32.MinValue||y==Int32.MinValue||w<2||h<2||top<0||bottom<0||top+bottom>=h||right<0||right>=w)return;
-                var r=new Rectangle(x,y,w,h);
-                var clip=Rectangle.Intersect(view.ClientRectangle,new Rectangle(x,y+top,w-right,h-top-bottom));
-                s.Placed=clip.Width>0&&clip.Height>0;
+            if(op=="place"){
+                Rectangle r;
+                var region=VideoPlacement.Read(p,view.ClientRectangle,out r);
+                s.Placed=region!=null;
                 if(!s.Placed){s.Video.Hide();return;}
-                clip.Offset(-x,-y);r.Offset(view.Location);
+                r.Offset(view.Location);
                 // Changing Region under the pointer may create WM_MOUSEMOVE.
                 s.LastPointer=Control.MousePosition;
                 s.Video.Bounds=r;
                 var old=s.Video.Region;
-                s.Video.Region=new Region(clip);if(old!=null)old.Dispose();
+                s.Video.Region=region;if(old!=null)old.Dispose();
                 if(s.Started)Reveal(s);
                 return;
             }

@@ -189,7 +189,7 @@ async function run(){
   assert(await pc.evaluate(connection=>connection.connectionState==='connected'));
   await pc.dispose();
   for(const p of [a,b]){
-   await show(p,'.dock');assert.equal(await p.evaluate(()=>fixture.noise.length),0);
+   await show(p,'.dock [data-do=mic]:not(.off)');assert.equal(await p.evaluate(()=>fixture.noise.length),1);
   }
   await click(b,'.dock [data-do=leave]');await click(a,'.dock [data-do=leave]');
   phase='multi-group overview and pin across collapsed sections';
@@ -214,6 +214,41 @@ async function run(){
     if(width===1440)await act(b,'theme');
    }
   }
+  phase='offline history is delivered silently after a real disconnect';
+  await open(b,general,'silent');await close(b,'all');
+  await click(b,jump(plans));await nav(a,'friends');
+  await show(a,'.friend-row .status.online');
+  const url=b.url();
+  // A same-origin blank page tears down the client without losing the test
+  // profile or causing insecure-context errors in the media fixtures.
+  const offline=new URL('/offline.html',url).href;
+  await b.route(offline,r=>r.fulfill({contentType:'text/html',body:'<!doctype html><title>Offline</title>'}));
+  await b.goto(offline);
+  await el(a,'.friend-row .status[data-presence=offline]').waitFor({state:'attached'});
+  await nav(a,'channels');await click(a,jump(general));
+  await a.fill('#compose','@Ма');await click(a,'#mentionList [data-do=mention]:has-text("Максим")');
+  await a.keyboard.insertText('архив канала');await a.press('#compose','Enter');
+  await show(a,'.entry:has-text("архив канала")');
+  await b.addInitScript(()=>{
+   window.queuedNotices=[];
+   document.hasFocus=()=>false;
+   window.Notification=class{
+    static permission='granted';
+    constructor(title,options){queuedNotices.push(options.body);}
+    close(){}
+   };
+   const start=AudioBufferSourceNode.prototype.start;
+   AudioBufferSourceNode.prototype.start=function(...args){
+    if(this.buffer)queuedNotices.push(Math.round(this.buffer.duration*1000));
+    return start.apply(this,args);
+   };
+  });
+  await b.goto(url);await b.waitForFunction(()=>!!window.discovery?.name);
+  await nav(b,'channels');await show(b,row(general)+' .mention-badge');
+  await b.waitForTimeout(450);
+  assert.deepEqual(await b.evaluate(()=>queuedNotices),[],'historical mention must not alert');
+  await click(b,jump(general));await show(b,'.entry:has-text("архив канала")');
+  assert.equal(await b.locator('#frameLumo .entry:has-text("архив канала")').count(),1);
   assert.deepEqual(errors,[]);
   console.log('Lumo channel alerts OK: per-person, per-channel, reload, audio, unread badges and ongoing voice');
  }catch(e){console.error('Channel alerts failed during '+phase);throw e;}

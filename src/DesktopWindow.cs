@@ -107,6 +107,10 @@ internal static class DesktopWindow {
         PlayerBridge player;
         PreviewBridge preview;
         CaptureBridge capture;
+        ConnectBridge connect;
+#if FRAMEROOM_PUSH
+        PushBridge push;
+#endif
         bool fullscreen,prompting,exiting,nativeVideoFull;
         long videoGesture;
         void VideoGesture(){videoGesture=Stopwatch.GetTimestamp();}
@@ -293,6 +297,12 @@ internal static class DesktopWindow {
                        a.ProcessFailedKind==CoreWebView2ProcessFailedKind.BrowserProcessExited)StopVoice();
                     else ReleaseTalk();
                 };
+                connect=new ConnectBridge(core,this,home);
+#if FRAMEROOM_PUSH
+                push=new PushBridge(core,home);
+                await core.AddScriptToExecuteOnDocumentCreatedAsync(PushBridge.Startup(home));
+                if(IsDisposed||exiting)return;
+#endif
                 capture=new CaptureBridge(core,this,home);
                 player=new PlayerBridge(core,this,view,home);
                 preview=new PreviewBridge(core,this,view,home);
@@ -355,7 +365,7 @@ internal static class DesktopWindow {
                     Fullscreen(core.ContainsFullScreenElement||nativeVideoFull);
                 };
                 // Phone playback handles F11 at the dialog before the event bubbles here.
-                await core.AddScriptToExecuteOnDocumentCreatedAsync(@"window.frameRoomHevc=true;window.frameRoomCapture=true;window.frameRoomD3D=true;window.frameRoomPreview=true;window.frameRoomVoice=true;window.frameRoomVideoFull=true;
+                await core.AddScriptToExecuteOnDocumentCreatedAsync(connect.Startup()+@"window.frameRoomHevc=true;window.frameRoomCapture=true;window.frameRoomD3D=true;window.frameRoomPreview=true;window.frameRoomVoice=true;window.frameRoomVideoFull=true;
                 window.addEventListener('keydown',event=>{
                     if(event.key!=='F11'||!event.isTrusted||event.defaultPrevented||event.repeat||
                         event.ctrlKey||event.altKey||event.shiftKey||event.metaKey)return;
@@ -461,6 +471,10 @@ internal static class DesktopWindow {
                     try{runtime.ProcessInfosChanged-=RefreshAudioExclusions;}catch(Exception){}
                     runtime=null;
                 }
+#if FRAMEROOM_PUSH
+                if(push!=null){push.Dispose();push=null;}
+#endif
+                if(connect!=null){connect.Dispose();connect=null;}
                 if(capture!=null){capture.Dispose();capture=null;}
                 if(preview!=null){preview.Dispose();preview=null;}
                 if(player!=null){player.Dispose();player=null;}

@@ -48,7 +48,7 @@ async function run(){
    fixture.rings=[];
    AudioBufferSourceNode.prototype.start=function(...args){
     const result=start.apply(this,args);
-    if(this.loop&&this.buffer){
+    if(this.loop&&this.buffer&&!this.testMicSource){
      const r={ms:Math.round(this.buffer.duration*1000),signal:this.buffer.getChannelData(0).some(x=>Math.abs(x)>.05),ended:false};
      fixture.rings.push(r);
      this.addEventListener('ended',()=>{r.ended=true;},{once:true});
@@ -67,20 +67,31 @@ async function run(){
   phase='away and friend profile';
   await click(b,row+'.identity');await show(b,dialog+'[data-profile-status]:has-text("В сети")');
   await change(a,'away');await show(b,dialog+'[data-profile-status]:has-text("Отошёл")');
-  await close(b);await observed(b,'away');
+  await close(b);await observed(b,'away');await show(a,'.my-face small:has-text("Отошёл")');
   phase='invisible and private messages';
   await popup(a,'away');await click(a,option(quick,'invisible'));await hide(a,'#popup');
   await show(a,'.my-face .status[data-presence=invisible]');
+  await show(a,'.my-face small:has-text("Невидимый")');
   await observed(b,'offline');
   await act(b,'filter','online');await hide(b,row+'.identity');
   await act(b,'filter','all');await observed(b,'offline');
   await click(a,'.friend-row [data-do=dm]');await click(b,row+'[data-do=dm]');
+  await show(a,'.my-face small:has-text("Невидимый")');
   await send(b,a,'Сообщение для Бориса');await send(a,b,'Алиса, сообщение получил');
   await friends(b);await observed(b,'offline');
   phase='do not disturb and restart';
   await change(a,'dnd');await observed(b,'dnd');
+  const original=a.viewportSize();
+  for(const width of [1001,500]){
+   await a.setViewportSize({width,height:540});
+   const label=el(a,'.my-face small:has-text("Не беспокоить")');
+   await label.waitFor();
+   assert(await label.evaluate(e=>e.scrollWidth<=e.clientWidth),'Profile status clipped at '+width);
+  }
+  await a.setViewportSize(original);
   await a.reload();await a.waitForFunction(()=>!!window.discovery?.name);await friends(a);
   await show(a,'.friend-row:has-text("Алиса") .status[data-presence=online]');
+  await show(a,'.my-face small:has-text("Не беспокоить")');
   await profile(a);await selected(a,dialog,'dnd');await close(a);
   await observed(b,'dnd');
   if(out){
@@ -112,7 +123,8 @@ async function run(){
   await a.waitForFunction(()=>fixture.rings.some(r=>r.ms===2650&&r.signal&&!r.ended));
   await click(a,dialog+'[data-do=decline]');
   await a.waitForFunction(()=>fixture.rings.every(r=>r.ended));
-  for(const p of [a,b])assert.equal(await p.evaluate(()=>fixture.noise.length),0);
+  for(const p of [a,b])await p.waitForFunction(()=>fixture.noise.every(n=>n.track.readyState==='ended'));
+  assert.equal(await a.evaluate(()=>fixture.noise.length),1,'Only the answered call opened the mic');
   assert.deepEqual(errors,[]);
   console.log('Lumo presence OK: four statuses, invisible DM, profile reload, silent answer, ringtone restored');
  }catch(e){console.error('Lumo presence failed during '+phase);throw e;}

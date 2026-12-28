@@ -111,19 +111,109 @@ async function readAvatar(input){
   if(w>8192||h>8192||w*h>16*1024*1024)return fail('Слишком большое разрешение. Уменьшите фото до 16 Мп.');
   bitmap=await createImageBitmap(file);
   if(!current())return;
-  const size=api.avatars.size,side=Math.min(bitmap.width,bitmap.height);
-  const canvas=document.createElement('canvas');
-  canvas.width=canvas.height=size;
-  const ctx=canvas.getContext('2d',{alpha:false});
-  ctx.fillStyle='#eeeef6';ctx.fillRect(0,0,size,size);
-  ctx.imageSmoothingQuality='high';
-  ctx.drawImage(bitmap,(bitmap.width-side)/2,(bitmap.height-side)/2,side,side,0,0,size,size);
-  // Encode pixels only. The original file, name and metadata stay local.
-  for(const quality of [.86,.74,.59,.42,.24,.12]){
-   const photo=avatarFrame(canvas.toDataURL('image/webp',quality));
-   if(photo)return selectAvatar(editFace,photo);
-  }
-  fail('Не удалось сжать фото. Выберите другое изображение.');
+  showAvatarCrop(bitmap);
+  bitmap=null; // The cropper now owns the decoded bitmap.
  }catch{fail('Не удалось прочитать фото. Выберите другое изображение.');}
  finally{bitmap?.close();}
+}
+
+let avatarCrop=null;
+function clearAvatarCrop(){
+ if(!avatarCrop)return;
+ avatarCrop.bitmap.close();avatarCrop=null;
+ dialog.classList.remove('cropping');
+ $('.avatar-crop',dialog)?.remove();
+}
+function finishAvatarCrop(apply){
+ if(!avatarCrop)return;
+ let encoded=null;
+ if(apply){
+  const canvas=document.createElement('canvas');
+  canvas.width=canvas.height=api.avatars.size;
+  try{
+   avatarCrop.draw(canvas);
+   // Encode only the selected pixels. Never retain the filename or EXIF.
+   for(const quality of [.86,.74,.59,.42,.24,.12]){
+    encoded=avatarFrame(canvas.toDataURL('image/webp',quality));
+    if(encoded)break;
+   }
+  }catch{}
+ }
+ const {title,scroll}=avatarCrop;
+ clearAvatarCrop();readingPhoto=false;
+ $('#dialogTitle').textContent=title;$('.sheet-content',dialog).scrollTop=scroll;
+ if(encoded)selectAvatar(editFace,encoded);
+ else showPhotoNotice(apply?'Не удалось сжать фрагмент. Попробуйте другое фото.':'');
+ $('[data-do=pickAvatar]',dialog).focus({preventScroll:true});
+}
+function showAvatarCrop(bitmap){
+ const {width:w,height:h}=bitmap,short=Math.min(w,h);
+ let x=w/2,y=h/2,side=short;
+ const box=document.createElement('div');
+ box.className='avatar-crop';
+ box.innerHTML='<div class="sheet-content scroll">'+
+  '<div class="crop-frame"><canvas tabindex="0" width="640" height="640" aria-label="Фрагмент фото. Перемещайте стрелками, меняйте масштаб клавишами плюс и минус."></canvas></div>'+
+  '<div class="crop-controls"><label for="avatarZoom">Масштаб</label><output for="avatarZoom"></output>'+
+  '<input type="range" id="avatarZoom" min="100" max="600" value="100" step="1"></div>'+
+  '<p>Перемещайте фото внутри круга. Для увеличения '+(window.frameRoomAndroid?'разведите два пальца':'прокрутите колёсико мыши')+' или сдвиньте ползунок.</p></div>'+
+  '<footer class="sheet-foot">'+ib('cropReset','RefreshCw','По центру')+'<span class="grow"></span>'+
+  '<button class="btn cancelbtn" '+act('cropCancel')+'>Отмена</button><button class="btn primary" '+act('cropUse')+'>Применить</button></footer>';
+ const canvas=$('canvas',box),slider=$('input',box),pct=$('output',box),title=$('#dialogTitle').textContent;
+ const scroll=$('.sheet-content',dialog).scrollTop;
+ const clamp=(v,lo,hi)=>Math.max(lo,Math.min(v,hi));
+ function draw(target){
+  const g=target.getContext('2d',{alpha:false}),n=target.width;
+  g.fillStyle='#eeeef6';g.fillRect(0,0,n,n);
+  g.imageSmoothingQuality='high';
+  g.drawImage(bitmap,x-side/2,y-side/2,side,side,0,0,n,n);
+ }
+ function update(){
+  x=clamp(x,side/2,w-side/2);y=clamp(y,side/2,h-side/2);
+  const z=Math.round(100*short/side);
+  slider.value=z;pct.textContent=z+'%';
+  slider.style.setProperty('--zoom',(z-100)/5+'%');
+  draw(canvas);
+ }
+ function zoom(z,fx=0,fy=0){
+  const before=side;side=short/clamp(z,1,6);
+  x+=fx*(before-side);y+=fy*(before-side);update();
+ }
+ const pointers=new Map();
+ function point(){
+  const [a,b=a]=pointers.values();
+  return {cx:(a.clientX+b.clientX)/2,cy:(a.clientY+b.clientY)/2,
+   dist:Math.hypot(b.clientX-a.clientX,b.clientY-a.clientY)};
+ }
+ canvas.onpointerdown=e=>{
+  if(e.button||pointers.size===2)return;
+  canvas.setPointerCapture(e.pointerId);pointers.set(e.pointerId,e);
+ };
+ canvas.onpointermove=e=>{
+  if(!pointers.has(e.pointerId))return;
+  const p=point();pointers.set(e.pointerId,e);
+  const q=point(),r=canvas.getBoundingClientRect();
+  x+=(p.cx-q.cx)*side/r.width;y+=(p.cy-q.cy)*side/r.height;
+  if(p.dist>1&&q.dist>1)zoom(short/side*q.dist/p.dist,(q.cx-r.left)/r.width-.5,(q.cy-r.top)/r.height-.5);
+  else update();
+ };
+ canvas.onlostpointercapture=canvas.onpointerup=canvas.onpointercancel=e=>pointers.delete(e.pointerId);
+ canvas.onwheel=e=>{
+  e.preventDefault();const r=canvas.getBoundingClientRect();
+  zoom(short/side*Math.pow(1.12,-Math.sign(e.deltaY)),(e.clientX-r.left)/r.width-.5,(e.clientY-r.top)/r.height-.5);
+ };
+ canvas.onkeydown=e=>{
+  const step=side/(e.shiftKey?10:75);
+  if(e.key==='ArrowLeft')x-=step;
+  else if(e.key==='ArrowRight')x+=step;
+  else if(e.key==='ArrowUp')y-=step;
+  else if(e.key==='ArrowDown')y+=step;
+  else if(e.key==='+'||e.key==='=')zoom(short/side+.1);
+  else if(e.key==='-')zoom(short/side-.1);
+  else return;
+  e.preventDefault();e.stopPropagation();update();
+ };
+ slider.oninput=()=>zoom(+slider.value/100);
+ avatarCrop={bitmap,title,scroll,draw,reset(){x=w/2;y=h/2;zoom(1);}};
+ dialog.classList.add('cropping');dialog.append(box);$('#dialogTitle').textContent='Выберите фрагмент';
+ update();canvas.focus({preventScroll:true});
 }

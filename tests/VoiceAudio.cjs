@@ -111,7 +111,7 @@ function setup(){
     clearInterval:fn=>f.timers.delete(fn)
   });
   vm.runInNewContext(script,page);
-  f.create=()=>new page.FrameVoiceAudio({
+  f.create=initial=>new page.FrameVoiceAudio({initial,
     changed:()=>f.changes++,speaking:(id,on)=>f.speaking.push([id,on]),
     track:t=>f.published.push(t),error:msg=>f.errors.push(msg)
   });
@@ -236,17 +236,21 @@ async function micVolume(){
   assert(await opening);
   const gate=f.gates[0],sender=e.mic;
   assert.equal(gate.process(.008),0,'Boost must not change the speech threshold');
-  assert.equal(gate.process(.125),.25);
-  const peak=gate.process(1);
-  assert(peak>.95&&peak<1);assert.equal(gate.process(-1),-peak);
+  // Allow the four-block lookahead to advance before checking the
+  // steady-state output. The onset and delay are checked separately.
+  const through=level=>{for(let i=0;i<4;i++)gate.process(level);return gate.process(level);};
+  assert.equal(through(.125),.25);
+  const peak=through(1);
+  assert(peak>.95&&peak<1);assert.equal(through(-1),-peak);
+  through(.125);
   assert(await e.configure({micVolume:50}));
   const ramp=gate.block(.125);
   assert(ramp[0]>.24&&ramp[0]<.25);assert.equal(ramp.at(-1),.0625);
   assert.equal(gate.process(.125),.0625);
   assert(await e.configure({micVolume:100}));
   gate.process(.125);
-  assert.equal(gate.process(1),1);assert.equal(gate.process(-1),-1);
-  assert.equal(gate.process(.999),Math.fround(.999));
+  assert.equal(through(1),1);assert.equal(through(-1),-1);
+  assert.equal(through(.999),Math.fround(.999));
   const silent=e.configure({micVolume:0});
   assert(e.muted);assert(await silent);
   assert.deepEqual(f.speaking.at(-1),['self',false]);
@@ -264,6 +268,54 @@ async function micVolume(){
   assert.equal(e.mic,sender);assert.equal(f.published.length,1);
   await e.enable(false);await e.configure({micVolume:200});assert.equal(e.mic,null);
   assert.equal(f.requests.length,1);f.finish();
+}
+async function meterAndClicks(){
+  const f=setup(),e=f.engine;
+  assert.equal(e.level(),null);
+  assert(!e.preview({threshold:95}),'A test slider cannot modify the real call');
+  const probe=f.create({threshold:50,noise:true,micVolume:100,echo:false,agc:false});
+  const opened=probe.enable(true);f.grant();assert(await opened);
+  const node=f.gates[0],feed=(level,n)=>{for(let i=0;i<n;++i)node.process(level);};
+  const news=[],handler=node.port.onmessage;
+  node.port.onmessage=event=>{if(typeof event.data!=='boolean')news.push(event.data);handler(event);};
+  assert.equal(probe.level().thresholdDb,-39);
+  assert.equal(probe.constructor.thresholdDb(0),null);assert.equal(probe.constructor.thresholdDb(100),-12);
+  feed(.01,15);assert(Math.abs(probe.level().db+40)<.01);assert(!probe.level().open);
+  feed(0,15);assert(Math.abs(probe.level().db+40)<.01,'Short level hold');
+  feed(0,480);assert.equal(probe.level().db,-100);
+  const count=news.length;feed(.01,375);
+  assert.equal(news.length-count,25,'One second produces 25 aggregate reports');
+  assert(news.every(x=>Object.keys(x).sort().join(',')==='db,revision,thresholdDb'));
+  assert(probe.preview({threshold:25,micVolume:43,ptt:false}));
+  assert.equal(probe.settings.echo,false);assert.equal(probe.settings.agc,false);assert.equal(probe.settings.noise,true);
+  feed(.01,30);
+  assert(probe.level().open);assert(Math.abs(probe.level().db+40)<.01,'Meter is pre-gain');
+  assert.equal(probe.level().thresholdDb,-52.5);assert.equal(f.stored,null);
+  probe.preview({threshold:0,micVolume:0,ptt:false});feed(.3,30);
+  assert(!probe.level().open);assert(probe.level().db>-12,'Zero gain does not erase the input meter');
+  assert(Number.isFinite(probe.level().thresholdDb));assert.equal(f.requests.length,1);
+  probe.deafen(true);assert.equal(probe.level(),null);
+  probe.close();assert.equal(probe.level(),null);f.finish();
+  // Both AudioWorklet and the larger Android fallback callback must suppress
+  // isolated clicks and retain the very first sample of a sustained tone.
+  for(const frames of [128,1024]){
+    const gate=new VoiceGate(),reports=[];
+    gate.port.postMessage=m=>reports.push(m);
+    const config={active:true,measure:true,noise:true,threshold:50,ptt:false,micVolume:100};
+    gate.port.onmessage({data:config});
+    const input=new Float32Array(8192),output=new Float32Array(input.length);
+    input[8]=.9;input.fill(.46,1550,1780);
+    for(let i=4096;i<input.length;i++)input[i]=.2*Math.cos((i-4096)*Math.PI/64);
+    for(let i=0;i<input.length;i+=frames)gate.process([[input.subarray(i,i+frames)]],[[output.subarray(i,i+frames)]]);
+    assert(output.subarray(0,4608).every(x=>x===0),'Clicks must not open the idle gate');
+    assert.deepEqual(output.subarray(4608),input.subarray(4096,input.length-512),'No clipped speech onset');
+    assert.deepEqual(reports.filter(x=>typeof x==='boolean'),[true]);
+    gate.port.onmessage({data:{...config,active:false}});
+    gate.port.onmessage({data:config});
+    const clean=new Float32Array(1024);
+    gate.process([[new Float32Array(1024).fill(.3)]],[[clean]]);
+    assert(clean.subarray(0,512).every(x=>x===0),'No retained samples across a mute');
+  }
 }
 async function filters(){
   const f=setup(),e=f.engine;
@@ -420,6 +472,31 @@ async function exclusiveFilters(){
   assert.equal(late.stops,1);assert.equal(restored.stops,1);assert.equal(output.stops,1);
   assert.equal(e.mic,null);assert.equal(f.published.at(-1),null);f.finish();
 }
+async function sharedProcessing(){
+  const f=setup(),e=f.engine;
+  f.supported=dsp;
+  const opening=e.enable(true),old=f.grant(0,microphoneTrack({},'ignore'));
+  assert(await opening);const sender=e.mic;
+  // Never stop a working microphone when the candidate belongs to another
+  // group or lacks information to verify the old processing chain.
+  for(const values of [{groupId:'other'},{echoCancellation:undefined}]){
+    const change=e.configure({agc:false});await tick();
+    const trial=f.grant(f.requests.length-1,microphoneTrack(values));await tick();
+    assert.equal(old.stops,0);assert.equal(trial.stops,1);
+    assert(!await change);assert.equal(f.stored,null);assert.equal(e.mic,sender);
+  }
+  const change=e.configure({agc:false});await tick();
+  const clone=f.grant(3,microphoneTrack());await tick();
+  assert.equal(old.stops,1);assert.equal(clone.stops,1);assert(!clone.source);
+  assert.equal(f.requests.length,5);assert.equal(f.stored,null);
+  assert.equal(f.requests[4].options.audio.deviceId.exact,'usb');
+  assert.equal(f.requests[4].options.audio.autoGainControl.exact,false);
+  assert(!sender.enabled);assert.equal(e.mic,sender);
+  const live=f.grant(4,microphoneTrack({autoGainControl:false}));
+  assert(await change);assert.equal(e.processing.agc,false);assert.equal(JSON.parse(f.stored).agc,false);
+  assert.equal(e.mic,sender);assert.equal(f.published.length,1);assert(sender.enabled);
+  assert.equal(live.source.link,f.gates[0]);f.finish();assert.equal(live.stops,1);
+}
 async function exclusiveFailures(){
   for(const denied of [true,false]){
     const f=setup(),e=f.engine,opening=e.enable(true),raw=f.grant(0,microphoneTrack({},'exact'));
@@ -574,8 +651,8 @@ async function peerBoostRaces(){
   unavailable.finish();
 }
 (async()=>{
-  await microphone();await micVolume();await races();await filters();await filterRaces();
-  await exclusiveFilters();await exclusiveFailures();await exclusiveRace();await peers();
+  await microphone();await micVolume();await meterAndClicks();await races();await filters();await filterRaces();
+  await exclusiveFilters();await sharedProcessing();await exclusiveFailures();await exclusiveRace();await peers();
   await peerBoost();await peerBoostRaces();
   console.log('Voice audio OK: peer boost, mic volume, peak limiting, consent, verified processing, same-input retries, rollback, PTT, speech gate, routing and stale permission cleanup');
 })().catch(e=>{console.error(e);process.exitCode=1;});

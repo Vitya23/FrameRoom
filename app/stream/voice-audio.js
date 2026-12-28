@@ -2,60 +2,110 @@
 (()=>{
 'use strict';
 const processor='frameroom-voice';
-// Loaded again in the audio worklet. Gate at audio cadence even when the
-// document is backgrounded. Only changes in speech activity cross the port.
-if(typeof AudioWorkletProcessor!=='undefined'){
-  registerProcessor(processor,class extends AudioWorkletProcessor {
+// Audio cadence is independent of UI timers. Only speech transitions and
+// aggregate pre-gate levels leave the processor, never microphone samples.
+function voiceGate(Base,sampleRate){
+  return class extends Base {
     constructor(){
       super();
       this.live=true;this.sound=false;this.noise=.0015;this.remaining=0;
+      this.frames=0;this.peak=0;this.db=-100;this.hold=0;
+      this.attack=0;this.cursor=0;
+      // The default context runs at 48 kHz. Four 128-frame blocks retain
+      // the onset while we distinguish brief isolated clicks from speech.
+      this.delay=new Float32Array(Math.round(sampleRate*.01067));
       this.port.onmessage=({data})=>{
-        if(data==='close'){this.live=false;return;}
+        if(data==='close'){this.live=false;this.delay.fill(0);return;}
         this.target=(data.micVolume??100)/100;
         if(!this.active||!data.active)this.gain=this.target;
         this.active=data.active&&this.target>0;this.ptt=data.ptt;
+        this.measure=data.measure;this.revision=data.revision;
         this.threshold=data.threshold?10**((-66+.54*data.threshold)/20):0;
+        const filter=data.noise===true&&!this.ptt;
+        if(!this.active||filter!==this.filter){
+          this.delay.fill(0);this.attack=this.cursor=0;
+        }
+        this.filter=filter;
         if(!this.active){this.remaining=0;this.sound=false;}
+        if(!this.measure){this.frames=this.peak=this.hold=0;this.db=-100;}
       };
+    }
+    meter(rms,limit,n){
+      this.peak=Math.max(this.peak,rms);this.frames+=n;
+      if(this.frames<sampleRate*.04)return;
+      const db=Math.min(0,20*Math.log10(Math.max(.00001,this.peak)));
+      if(db>=this.db){this.db=db;this.hold=sampleRate*.08;}
+      else if(this.hold>0)this.hold-=this.frames;
+      else this.db=Math.max(db,this.db-72*this.frames/sampleRate);
+      this.port.postMessage({revision:this.revision,db:this.db,thresholdDb:20*Math.log10(limit)});
+      this.peak=this.frames=0;
     }
     process(inputs,outputs){
       if(!this.live)return false;
-      if(!this.active)return true;
-      const src=inputs[0][0],out=outputs[0][0];
-      let power=0;
-      if(src)for(let i=0;i<src.length;++i)power+=src[i]*src[i];
-      const rms=Math.sqrt(power/out.length);
-      // Learn quiet background slowly. Keep a short tail across syllables.
-      const limit=this.threshold||Math.max(.004,this.noise*3);
-      if(rms>=limit*(this.sound ? .65 : 1))this.remaining=sampleRate*.22;
-      else{
-        this.remaining=Math.max(0,this.remaining-out.length);
-        if(!this.sound&&!this.threshold)this.noise+=(rms-this.noise)*.005;
-      }
-      const speaking=this.remaining>0;
-      if(this.sound!==speaking){this.sound=speaking;this.port.postMessage(speaking);}
-      // The gate always measures the unscaled input. Ramp an in-call level
-      // change over one audio block. At unity preserve the exact samples.
-      const start=this.gain,end=this.target;
+      if(!this.active&&!this.measure)return true;
+      const src=inputs[0][0],out=outputs[0][0],start=this.gain,end=this.target;
       this.gain=end;
-      if(src&&(speaking||this.ptt)){
-        if(start===1&&end===1)out.set(src);
-        else{
-          const step=(end-start)/out.length;
-          for(let i=0;i<out.length;i++){
-            const gain=start+(i+1)*step,x=src[i]*gain;
-            // Smooth knee for boosted peaks only. Match the linear slope
-            // at 0.9, then approach +/-1 without hard clipping.
-            out[i]=gain>1&&Math.abs(x)>.9?Math.sign(x)*(1-.01/(Math.abs(x)-.8)):x;
+      const step=(end-start)/out.length;
+      // ScriptProcessor fallback supplies 1024 frames. Apply the exact
+      // same decision cadence to the WebView and the desktop worklet.
+      for(let offset=0;offset<out.length;offset+=128){
+        const stop=Math.min(offset+128,out.length),n=stop-offset;
+        let power=0;
+        if(src)for(let i=offset;i<stop;++i)power+=src[i]*src[i];
+        const rms=Math.sqrt(power/n);
+        const limit=this.threshold||Math.max(.004,this.noise*3);
+        if(this.measure)this.meter(rms,limit,n);
+        if(!this.active)continue;
+        if(rms>=limit*(this.sound ? .65 : 1)){
+          this.attack+=n;
+          if(this.sound||!this.filter||this.attack>this.delay.length)this.remaining=sampleRate*.22;
+        }else{
+          this.attack=0;
+          this.remaining=Math.max(0,this.remaining-n);
+          if(!this.sound&&!this.threshold)this.noise+=(rms-this.noise)*.005;
+        }
+        const speaking=this.remaining>0;
+        if(this.sound!==speaking){this.sound=speaking;this.port.postMessage(speaking);}
+        for(let i=offset;i<stop;++i){
+          let sample=src?src[i]:0;
+          if(this.filter){
+            const delayed=this.delay[this.cursor];this.delay[this.cursor]=sample;
+            if(++this.cursor===this.delay.length)this.cursor=0;
+            sample=delayed;
           }
+          if(!speaking&&!this.ptt)continue;
+          const gain=start+(i+1)*step,x=sample*gain;
+          // Soft knee for boosted peaks only. Preserve exact unity samples.
+          out[i]=gain>1&&Math.abs(x)>.9?Math.sign(x)*(1-.01/(Math.abs(x)-.8)):x;
         }
       }
       return true;
     }
-  });
+  };
+}
+if(typeof AudioWorkletProcessor!=='undefined'){
+  registerProcessor(processor,voiceGate(AudioWorkletProcessor,sampleRate));
   return;
 }
 
+// A local WebView can load our document but fail to load a second copy
+// of the module into an AudioWorklet. Only reuse an already granted stream.
+// The fallback has the same mute, level, threshold and push-to-talk gate.
+function webViewGate(ctx){
+  const node=ctx.createScriptProcessor(1024,1,1);
+  const port={onmessage:null,postMessage(data){gate.port.onmessage({data});},close(){node.onaudioprocess=null;}};
+  class LocalProcessor{
+    constructor(){this.port={postMessage:data=>port.onmessage?.({data})};}
+  }
+  const Gate=voiceGate(LocalProcessor,ctx.sampleRate),gate=new Gate();
+  node.port=port;
+  node.onaudioprocess=e=>{
+    const output=e.outputBuffer.getChannelData(0);
+    output.fill(0);
+    gate.process([[e.inputBuffer.getChannelData(0)]],[[output]]);
+  };
+  return node;
+}
 const storage='frameroom.voice.audio.v1';
 const defaults={input:'',output:'',noise:true,echo:true,agc:true,threshold:0,ptt:false,micVolume:100};
 function settings(values,current=defaults){
@@ -76,12 +126,12 @@ function load(){
 const filters={noise:'noiseSuppression',echo:'echoCancellation',agc:'autoGainControl'};
 const filterKeys=Object.keys(filters);
 const filterNames={noise:'шумоподавление',echo:'эхоподавление',agc:'автоусиление'};
-function constraints(values,input=values.input){
+function constraints(values,input=values.input,prefer=false){
   const options={...(input?{deviceId:{exact:input}}:{}),channelCount:{ideal:1}};
   const supported=navigator.mediaDevices.getSupportedConstraints?.();
   for(const key of filterKeys){
     const field=filters[key];
-    options[field]=supported?.[field]?{exact:values[key]}:values[key];
+    options[field]=supported?.[field]?(prefer?{ideal:values[key]}:{exact:values[key]}):values[key];
   }
   return options;
 }
@@ -142,14 +192,34 @@ function dropBoost(p){
   stop(b.out?.stream);
 }
 window.FrameVoiceAudio=class FrameVoiceAudio {
-  constructor({changed=noop,speaking=noop,error=noop,track=noop}={}){
+  constructor({changed=noop,speaking=noop,error=noop,track=noop,initial=null}={}){
     this.changed=changed;this.speaking=speaking;this.error=error;this.track=track;
-    this.settings=load();this.mic=null;this.local=null;this.context=null;
+    this.previewOnly=!!initial;
+    this.settings=initial?settings(initial,load()):load();this.mic=null;this.local=null;this.context=null;
     this.deaf=false;this.held=false;this.closed=false;
     this.peers=new Map();this.volumes=new Map();this.meter=0;
     // A global shortcut remains held when focus moves back to a game.
     this.release=()=>{if(!(window.frameRoomVoice&&window.chrome?.webview))this.hold(false);};
     window.addEventListener('blur',this.release);
+  }
+  static thresholdDb(value){
+    return Number.isInteger(value)&&value>0&&value<=100?-66+.54*value:null;
+  }
+  level(){
+    const s=this.local;
+    if(this.closed||!this.mic||this.deaf||s?.raw?.readyState!=='live'||s.raw.muted)return null;
+    const sample=s.level;
+    const thresholdDb=FrameVoiceAudio.thresholdDb(this.settings.threshold)??sample?.thresholdDb??20*Math.log10(.0045);
+    const running=this.context?.state==='running'&&sample&&Date.now()-sample.at<450;
+    return {db:running?sample.db:-100,thresholdDb,open:!!running&&!this.muted&&(this.settings.ptt||!!s.speaking)};
+  }
+  // Only the local check may preview slider values. No device switch,
+  // permissions, storage writes, or changes to another call's settings.
+  preview({threshold,micVolume,ptt}={}){
+    if(this.closed||!this.previewOnly)return false;
+    this.settings=settings({threshold,micVolume,ptt},this.settings);
+    if(!this.settings.ptt||this.settings.micVolume===0)this.held=false;
+    this.gate();return true;
   }
   get muted(){return !this.mic?.enabled;}
   get processing(){return processing(read(this.local?.raw));}
@@ -289,11 +359,22 @@ window.FrameVoiceAudio=class FrameVoiceAudio {
     const open=choice=>navigator.mediaDevices.getUserMedia({video:false,audio:constraints(choice,device)});
     let candidate,released=false,denied=false;
     try{
-      try{candidate=await open(next);}
-      catch(e){
-        // Chromium may forbid two processing configurations on one physical
-        // device. Never relax exact deviceId to get around this conflict.
-        if(e?.name!=='OverconstrainedError'||e.constraint!=='deviceId'||!allowed()||!consent())return false;
+      let conflict=false;
+      try{
+        candidate=await open(next);
+        // Chromium may silently reuse the old processing chain when both
+        // tracks are live. Retry only a verified clone of the same input.
+        const raw=candidate.getAudioTracks()[0],info=read(raw);
+        conflict=!window.frameRoomAndroid&&raw!==s.raw&&raw?.readyState==='live'&&!raw.muted&&info.deviceId===device&&
+          before.groupId&&info.groupId===before.groupId&&mismatch(info,next).length>0&&
+          !mismatch(info,processing(before),known).length;
+      }catch(e){
+        if(e?.name!=='OverconstrainedError'||e.constraint!=='deviceId')return false;
+        conflict=true;
+      }
+      if(conflict){
+        if(!allowed()||!consent())return false;
+        stop(candidate);candidate=null;
         released=true;
         this.releaseInput(s);this.gate();
         if(!current()||!consent())return false;
@@ -360,8 +441,11 @@ window.FrameVoiceAudio=class FrameVoiceAudio {
     let unsupported;
     try{
       const ctx=this.ensure();
-      if(!ctx.audioWorklet||!navigator.mediaDevices?.getUserMedia)throw Error();
-      const stream=await navigator.mediaDevices.getUserMedia({video:false,audio:constraints(s.choice)});
+      const android=window.frameRoomAndroid===true;
+      if(!ctx.audioWorklet&&!android||!navigator.mediaDevices?.getUserMedia)throw Error();
+      // Android may do signal processing in hardware. Keep the selected input
+      // strict but allow the system to negotiate individual DSP capabilities.
+      const stream=await navigator.mediaDevices.getUserMedia({video:false,audio:constraints(s.choice,s.choice.input,android)});
       // A permission prompt can outlive a call, a mute or a device change.
       if(this.local!==s){stop(stream);return false;}
       s.input=stream;
@@ -372,7 +456,7 @@ window.FrameVoiceAudio=class FrameVoiceAudio {
       if(first.deviceId&&s.choice.input&&!alias(s.choice.input)&&first.deviceId!==s.choice.input){
         throw new DOMException('','NotFoundError');
       }
-      if(mismatched.length){
+      if(mismatched.length&&!android){
         unsupported=mismatched;
         await raw.applyConstraints(constraints(s.choice));
         if(this.local!==s)return false;
@@ -380,14 +464,27 @@ window.FrameVoiceAudio=class FrameVoiceAudio {
         if(failed.length){unsupported=failed;throw Error();}
         unsupported=null;
       }
-      this.module??=ctx.audioWorklet.addModule('stream/voice-audio.js').catch(e=>{this.module=null;throw e;});
-      await this.module;
-      if(this.local!==s)return false;
+      try{
+        this.module??=ctx.audioWorklet.addModule('stream/voice-audio.js').catch(e=>{this.module=null;throw e;});
+        await this.module;
+        if(this.local!==s)return false;
+        s.node=new AudioWorkletNode(ctx,processor,{channelCount:1,channelCountMode:'explicit',outputChannelCount:[1]});
+      }catch(error){
+        if(this.local!==s)return false;
+        if(!android||!ctx.createScriptProcessor)throw error;
+        s.node=webViewGate(ctx);
+      }
       if(raw.readyState!=='live')throw Error();
       s.source=ctx.createMediaStreamSource(stream);
-      s.node=new AudioWorkletNode(ctx,processor,{channelCount:1,channelCountMode:'explicit',outputChannelCount:[1]});
       s.node.onprocessorerror=()=>this.lost(s);
-      s.node.port.onmessage=({data})=>{if(this.local===s&&!this.muted)this.indicate(s,data===true);};
+      s.node.port.onmessage=({data})=>{
+        if(this.local!==s)return;
+        if(typeof data==='boolean'){
+          if(!this.muted)this.indicate(s,data);
+        }else if(data?.revision===s.revision&&Number.isFinite(data.db)&&Number.isFinite(data.thresholdDb)){
+          s.level={db:data.db,thresholdDb:data.thresholdDb,at:Date.now()};
+        }
+      };
       s.out=ctx.createMediaStreamDestination();s.out.channelCount=1;
       s.source.connect(s.node);s.node.connect(s.out);
       this.mic=s.out.stream.getAudioTracks()[0];
@@ -398,7 +495,13 @@ window.FrameVoiceAudio=class FrameVoiceAudio {
       this.drop();this.changed();
       const constraint=filterKeys.find(k=>filters[k]===e?.constraint);
       this.error(unsupported?filterError(unsupported):constraint?filterError([constraint]):
-        e?.name==='NotAllowedError'?'Нет разрешения на микрофон. Проверьте доступ в настройках Windows или браузера.':
+        e?.frameAudio==='busy'?'Идёт другой запрос к устройству. Дождитесь его окончания.':
+        e?.frameAudio==='focus'?'Откройте FrameRoom на экране и нажмите микрофон ещё раз.':
+        e?.frameAudio==='timeout'?'Истекло время ожидания разрешения на микрофон. Попробуйте ещё раз.':
+        e?.frameAudio==='permission'?'В Android откройте «FrameRoom Mobile» → «Разрешения» → «Микрофон».':
+        window.frameRoomAndroid&&e?.name==='NotAllowedError'?'WebView не открыл микрофон. Проверьте доступ к микрофону в Android и запустите проверку в «Голос и устройства».':
+        window.frameRoomAndroid&&e?.name==='NotReadableError'?'Устройство записи недоступно. Проверьте, не занят ли микрофон другим приложением.':
+        e?.name==='NotAllowedError'?'Нет разрешения на микрофон. Проверьте разрешения приложения или браузера.':
         e?.name==='NotFoundError'||e?.name==='OverconstrainedError'?'Микрофон не найден. Выберите другое устройство.':
         'Не удалось включить микрофон. Проверьте подключение и настройки звука.');
       return false;
@@ -428,7 +531,9 @@ window.FrameVoiceAudio=class FrameVoiceAudio {
     const active=micVolume>0&&this.config?.next.micVolume!==0&&!!s.raw&&!this.deaf&&!s.raw.muted&&(!ptt||this.held);
     if(!active&&this.mic.enabled)s.revision++;
     this.mic.enabled=active;
-    s.node.port.postMessage({threshold,ptt,active,micVolume});
+    const measure=!!s.raw&&!this.deaf&&!s.raw.muted;
+    if(!measure)s.level=null;
+    s.node.port.postMessage({threshold,ptt,active,micVolume,noise:this.settings.noise,measure,revision:s.revision});
     if(!active)this.indicate(s,false);
   }
   hold(on){

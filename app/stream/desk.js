@@ -109,7 +109,7 @@ function catalog(s){
   html('owned',s.rooms.length?list(s.rooms,r=>roomCard(s,r)):`<article class="group-card starter"><header>${mark({theme:'sunset'})}<h3>${s.me?'Новая комната':'Создайте профиль'}</h3></header>
     <p>${s.me?'Выберите название и настройте доступ.':'Придумайте имя, чтобы приглашать друзей без ссылок.'}</p>${button(s.me?'new':'me',s.me?'Создать комнату':'Создать профиль','','invite','Plus')}</article>
     <article class="group-card starter"><header>${mark({theme:'city'})}<h3>Друзья</h3></header><p>Обменяйтесь личными кодами, чтобы смотреть вместе.</p>${button('add','Добавить друга','','invite','UserRoundPlus')}</article>
-    <article class="group-card starter"><header>${mark({theme:'planet'})}<h3>Доступ к эфиру</h3></header><p>${s.private?'Ссылки отключены. Настройте вход и видимость IP.':'Проверьте доступ, режим сети и подтверждение входа.'}</p>${button('safe','Безопасность','','invite','ShieldCheck')}</article>`);
+    <article class="group-card starter"><header>${mark({theme:'planet'})}<h3>Доступ к эфиру</h3></header><p>${s.private?'Ссылки отключены. Настройте вход и видимость IP.':'Проверьте доступ и режим сети.'}</p>${button('safe','Безопасность','','invite','ShieldCheck')}</article>`);
 }
 function sidebar(s){
   put('meName',s.me?.name||'Гость');
@@ -140,7 +140,7 @@ function sidebar(s){
   const own=s.me?.face??3;
   html('ownAvatar',avatar(own,46));
   html('liveAvatars',list(s.people.filter(p=>p.watching).slice(0,4),p=>avatar(p.face,30)));
-  put('audienceCaption',s.waiting?'Запросы':'Зрители');
+  put('audienceCaption','Зрители');
   $('tabCast').classList.toggle('selected',s.screen==='cast');
   $('tabPeople').classList.toggle('selected',s.screen==='people');
 }
@@ -156,7 +156,7 @@ function people(s){
     else if(p.state==='sent')tools=button('reject','Отменить',p.id);
     else if(s.room&&!s.selected?.voiceSid){
       if(p.excluded)tools='<small>Исключён</small>';
-      else if(p.waiting||p.watching||p.admitted)tools=button('audience',p.waiting?'Запрос':'Смотрит эфир',p.id);
+      else if(p.watching||p.admitted)tools=button('audience','Смотрит эфир',p.id);
       else if(p.invited)tools=button('withdraw','Отозвать',p.id);
       else tools=button('invite','Пригласить',p.id,'primary','UserRoundPlus');
     }else if(!isLive(s)){

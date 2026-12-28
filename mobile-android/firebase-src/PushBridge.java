@@ -1,0 +1,484 @@
+package app.frameroom.companion;
+
+import android.app.KeyguardManager;
+import android.content.Context;
+import android.content.Intent;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
+import com.google.android.gms.tasks.Tasks;
+import com.google.firebase.messaging.FirebaseMessaging;
+import java.lang.ref.WeakReference;
+import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
+import java.util.function.BiConsumer;
+import org.json.JSONArray;
+import org.json.JSONObject;
+import static app.frameroom.companion.PushRelay.obj;
+import static app.frameroom.mesh.RoomTransport.event;
+
+/** Single-device subscription. State changes and UI callbacks are serialized
+ * on the main looper. HTTP and Firebase token requests never run there. */
+public final class PushBridge extends PushPort {
+    private final Context app;
+    final PushRelay relay;
+    final PushVault vault;
+    final Handler ui=new Handler(Looper.getMainLooper());
+    final ExecutorService transfers=Executors.newFixedThreadPool(3);
+    private final ExecutorService registration=Executors.newSingleThreadExecutor();
+    // An incoming check must not queue behind attachment transfers / outgoing RPC.
+    private final ExecutorService verification=Executors.newFixedThreadPool(2);
+    private String phase="idle",lastError="none";
+    private volatile String wake="none";
+    private WeakReference<Main> host=new WeakReference<>(null);
+    private volatile JSONObject config;
+    private final PushNotices notices;
+    private JSONObject pendingOpen;
+    private final PushHandoff handoff=new PushHandoff();
+    private final Runnable retryOpen=this::dispatchOpen;
+    private String bound="";
+    private String binding="";
+    private boolean retiring,checkedToken;
+    private String enabling="";
+    private volatile int attempt;
+    private int registrationTry;
+    private long retryAt;
+    public PushBridge(Context context){
+        app=context;
+        relay=new PushRelay(app.getString(R.string.push_endpoint));
+        vault=new PushVault(app,relay.endpoint);
+        config=vault.read("subscription");
+        if(config!=null&&config.has("bound"))bound=config.optString("bound");
+        notices=new PushNotices(this,app);
+    }
+    static PushBridge service(Context c){return (PushBridge)PushPort.get(c);}
+    private static boolean linked(Context app){
+        return app.getSharedPreferences("client",Context.MODE_PRIVATE).getBoolean("linkedView",false);
+    }
+    private boolean locked(){
+        KeyguardManager keyguard=app.getSystemService(KeyguardManager.class);
+        return keyguard==null||keyguard.isKeyguardLocked();
+    }
+    boolean eligible(JSONObject c,String grant){
+        return c!=null&&c==config&&!c.optBoolean("silent",true)&&
+            c.optJSONObject("peers")!=null&&c.optJSONObject("peers").has(grant)&&!linked(app);
+    }
+    @Override String status(){
+        String state=config==null?(enabling.isEmpty()?"off":"enabling"):
+            "registered="+(!bound.isEmpty())+" paired="+(config.optJSONObject("peers")!=null&&config.optJSONObject("peers").length()>0)
+            +" silent="+config.optBoolean("silent",true);
+        return state+" phase="+phase+" enrollTry="+registrationTry+" error="+lastError+" wake="+wake+handoff.status(System.currentTimeMillis(),SystemClock.elapsedRealtime())+notices.tapStatus();
+    }
+    @Override void attach(Main current){
+        host=new WeakReference<>(current);
+        capabilities();dispatchOpen();
+        if(System.currentTimeMillis()>=retryAt){
+            retryAt=System.currentTimeMillis()+60000;
+            retire();
+            if(config!=null){
+                bind(config,ok->{});
+                if(!checkedToken){
+                    checkedToken=true;
+                    // Recover if Android killed this process during a token refresh.
+                    try{FirebaseMessaging.getInstance().getToken().addOnSuccessListener(this::refreshed)
+                        .addOnFailureListener(failure->checkedToken=false);}
+                    catch(RuntimeException|LinkageError ignored){checkedToken=false;}
+                }
+            }
+        }
+    }
+    @Override void detach(Main current){
+        if(host.get()==current)host.clear();
+    }
+    @Override void pauseProfile(){
+        finishOpen("blocked","linked");notices.close();
+        if(!enabling.isEmpty())disable();
+    }
+    private void capabilities(){
+        Main current=host.get();
+        if(current!=null)current.pushEvent(event("pushCapabilities","endpoint",relay.endpoint,"openAck",true,"openTrace",true,"claim",true,
+            "profile",config==null?enabling:config.optString("profile"),"target",config==null?"":config.optString("target"),
+            "registering",!enabling.isEmpty(),"registrationStage",phase,"registrationTry",registrationTry,"registrationError",lastError));
+    }
+    private void finishOpen(String stage,String reason){
+        ui.removeCallbacks(retryOpen);
+        pendingOpen=null;
+        handoff.finish(stage,reason,System.currentTimeMillis(),SystemClock.elapsedRealtime());
+    }
+    private boolean matchesOpen(String hash,String id){
+        return pendingOpen!=null&&id.equals(pendingOpen.optString("id"))&&hash.equals(pendingOpen.optString("grantHash"));
+    }
+    private String blocked(String profile,String hash){
+        if(config==null)return "disabled";
+        if(linked(app))return "linked";
+        if(!config.optString("profile").equals(profile))return "profile";
+        if(config.optBoolean("silent",true))return "silent";
+        if(config.optJSONObject("peers")==null||!config.optJSONObject("peers").has(hash))return "peer";
+        return null;
+    }
+    private void dispatchOpen(){
+        ui.removeCallbacks(retryOpen);
+        if(pendingOpen==null)return;
+        long now=System.currentTimeMillis(),elapsed=SystemClock.elapsedRealtime();
+        String expired=handoff.expired(now,elapsed);
+        if(expired!=null){finishOpen("expired",expired);return;}
+        String why=blocked(pendingOpen.optString("profile"),pendingOpen.optString("grantHash"));
+        if(why!=null){finishOpen("blocked",why);return;}
+        // Posting to a WebMessagePort does not mean the app has consumed
+        // the action. Its profile, port and focus can become ready in any order.
+        Main current=host.get();
+        if(current==null)handoff.host="detached";
+        else if(!current.interactive())handoff.host="inactive";
+        else if(locked())handoff.host="locked";
+        else{
+            handoff.host=current.focusPushAction()?"focused":"blur";
+            if(current.pushEvent(pendingOpen))handoff.posted(handoff.left(now,elapsed));
+            else handoff.host="port";
+        }
+        long left=handoff.left(System.currentTimeMillis(),SystemClock.elapsedRealtime());
+        ui.postDelayed(retryOpen,current==null?left:Math.min(left,350L));
+    }
+    // Called only from the two private activities. No data from the exported
+    // launch Intent is trusted, including when Main already has focus.
+    void open(android.app.Activity origin,JSONObject meta,long tapMs){
+        long now=System.currentTimeMillis(),elapsed=SystemClock.elapsedRealtime();
+        String kind=meta.optString("kind"),hash=meta.optString("grantHash"),id=meta.optString("id");
+        if(origin.isFinishing()||origin.isDestroyed()||locked()||!eligible(config,hash))return;
+        if(pendingOpen!=null&&"call".equals(pendingOpen.optString("kind"))&&"message".equals(kind)&&
+            handoff.left(now,elapsed)>0)return;
+        String delivery=PushCodec.random().substring(0,32);
+        long until=meta.optLong("until"),deadline=Math.min(meta.optLong("deadline"),elapsed+32000L);
+        handoff.start(delivery,until,deadline,meta.optLong("showMs",-1),tapMs);
+        String expired=handoff.expired(now,elapsed);
+        if(expired!=null){finishOpen("expired",expired);return;}
+        if(!PushCodec.valid(kind,id,hash,until,now)){finishOpen("blocked","invalid");return;}
+        pendingOpen=event("pushOpen","kind",kind,"id",id,"grantHash",hash,
+            "until",now+handoff.left(now,elapsed),"profile",config.optString("profile"),"delivery",delivery);
+        try{
+            origin.startActivity(new Intent(origin,Main.class)
+                .setFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_SINGLE_TOP|Intent.FLAG_ACTIVITY_CLEAR_TOP));
+            dispatchOpen();
+        }catch(RuntimeException unavailable){finishOpen("failed","launch");}
+    }
+    // A direct ring can arrive while the document is still waiting for
+    // DOM focus. This path consumes the same explicit, verified tap as ACK.
+    private boolean claim(Main source,String profile,String hash,String id){
+        if(!matchesOpen(hash,id)||!"call".equals(pendingOpen.optString("kind"))||
+            !profile.equals(pendingOpen.optString("profile"))||!source.interactive()||locked()||
+            !eligible(config,hash)||!profile.equals(config.optString("profile")))return false;
+        source.focusPushAction();
+        // The consumer measures the 500 ms allowance from request creation.
+        // Reserve it in both clocks, without extending the invitation.
+        if(!source.interactive()||locked()||handoff.left(System.currentTimeMillis(),SystemClock.elapsedRealtime())<500L)
+            return false;
+        finishOpen("claimed","none");return true;
+    }
+    private JSONObject capabilitiesFor(String profile,String owner,String token) throws Exception {
+        return obj("profile",profile,"owner",owner,"token",token,"target",PushCodec.target(owner),
+            "peers",new JSONObject(),"silent",true,"caller",false,"mode","hidden","preview",false);
+    }
+    // No target is advertised until the first bind has been confirmed.
+    // A failed reply must not delete a usable token or allocate a second mailbox.
+    private void progress(int issued,String step,int n){
+        ui.post(()->{
+            if(issued!=attempt||enabling.isEmpty())return;
+            phase=step;registrationTry=n;
+            capabilities();
+        });
+    }
+    private void enable(String profile,BiConsumer<JSONObject,String> done){
+        if(config!=null||!enabling.isEmpty()){
+            if(config!=null&&profile.equals(config.optString("profile")))
+                bind(config,error->done.accept(error==null?config:null,error));
+            else done.accept(null,config==null?"busy":"profile");
+            return;
+        }
+        JSONObject draft=vault.read("enrollment");
+        String owner=draft!=null&&profile.equals(draft.optString("profile"))?draft.optString("owner"):"";
+        final String selected=PushCodec.identity(owner)?owner:PushCodec.random();
+        if(!vault.write("enrollment",obj("owner",selected,"profile",profile))){
+            done.accept(null,"storage");return;
+        }
+        phase="installation";lastError="none";registrationTry=1;
+        enabling=profile;
+        int issued=++attempt;
+        capabilities();
+        registration.execute(()->{
+            BiConsumer<String,Integer> status=(step,n)->progress(issued,step,n);
+            try{
+                String token=PushRegistration.acquire(status,()->issued==attempt);
+                if(issued!=attempt||linked(app))throw new PushEnrollment.Failure("disabled");
+                JSONObject candidate=capabilitiesFor(profile,selected,token);
+                JSONObject post=obj("op","bind","owner",selected,"token",token,"grants",new JSONArray());
+                PushEnrollment bindingAttempt=new PushEnrollment(PushEnrollment.REAL,25000L,
+                    ()->issued==attempt&&!linked(app),status);
+                bindingAttempt.run("bind",2,left->{
+                    try{relay.post(post);return true;}
+                    catch(Exception failure){throw new PushEnrollment.Failure(PushRelay.error(failure));}
+                });
+                String signature=bindingKey(candidate);
+                candidate.put("bound",signature);
+                ui.post(()->{
+                    if(attempt!=issued){done.accept(null,"disabled");return;}
+                    if(linked(app)||!vault.write("subscription",candidate)){
+                        String reason=linked(app)?"disabled":"storage";
+                        disable();phase="save";done.accept(null,reason);return;
+                    }
+                    config=candidate;checkedToken=true;bound=signature;
+                    vault.write("enrollment",null);
+                    try{FirebaseMessaging.getInstance().setAutoInitEnabled(true);}
+                    catch(RuntimeException|LinkageError unavailable){disable();phase="token";done.accept(null,"config");return;}
+                    enabling="";phase="ready";lastError="none";
+                    capabilities();done.accept(candidate,null);
+                });
+            }catch(Exception|LinkageError unavailable){
+                String reason=unavailable instanceof PushEnrollment.Failure?
+                    ((PushEnrollment.Failure)unavailable).code:"internal";
+                ui.post(()->{
+                    if(issued==attempt){
+                        enabling="";lastError=reason;
+                        capabilities();
+                    }
+                    done.accept(null,issued==attempt?reason:"disabled");
+                });
+            }
+        });
+    }
+    private void retire(){
+        JSONObject old=vault.read("retiring");
+        if(old==null||retiring)return;
+        retiring=true;
+        registration.execute(()->{
+            boolean completed=false;
+            try{
+                relay.post(obj("op","unbind","owner",old.getString("owner")));
+                completed=true;
+            }catch(Exception unavailable){/* Retry on a later foreground launch. */}
+            final boolean ok=completed;
+            ui.post(()->{
+                retiring=false;
+                JSONObject latest=vault.read("retiring");
+                if(latest!=null&&ok&&latest.optString("owner").equals(old.optString("owner")))vault.write("retiring",null);
+                else if(latest!=null&&!latest.optString("owner").equals(old.optString("owner")))retire();
+            });
+        });
+    }
+    private void disable(){
+        ++attempt;enabling="";checkedToken=false;phase="off";lastError="none";
+        JSONObject previous=config==null?vault.read("enrollment"):config;
+        vault.write("enrollment",null);registrationTry=0;
+        config=null;finishOpen("blocked","disabled");bound=binding="";
+        if(previous!=null)vault.write("retiring",obj("owner",previous.optString("owner")));
+        vault.write("subscription",null);
+        notices.reset();retire();
+        try{
+            FirebaseMessaging.getInstance().setAutoInitEnabled(false);
+            registration.execute(()->{
+                try{Tasks.await(FirebaseMessaging.getInstance().deleteToken(),8,TimeUnit.SECONDS);}
+                catch(Exception ignored){}
+            });
+        }catch(RuntimeException|LinkageError unavailable){}
+        capabilities();
+    }
+    private static String bindingKey(JSONObject c)throws Exception{
+        JSONArray list=c.getJSONObject("peers").names();
+        return PushCodec.target(c.getString("owner")+"#"+c.getString("token")+"#"+(list==null?"[]":list.toString()));
+    }
+    private void bind(JSONObject c,Consumer<String> done){
+        try{
+            String signature=bindingKey(c);
+            if(signature.equals(bound)&&binding.isEmpty()){
+                phase="ready";lastError="none";done.accept(null);return;
+            }
+            JSONArray grants=c.getJSONObject("peers").names();
+            JSONObject post=obj("op","bind","owner",c.getString("owner"),"token",c.getString("token"),
+                "grants",grants==null?new JSONArray():grants);
+            phase="bind";binding=signature;
+            registration.execute(()->{
+                String reason=null;
+                try{if(config==c)relay.post(post);else reason="disabled";}
+                catch(Exception unavailable){reason=PushRelay.error(unavailable);}
+                final String error=reason;
+                ui.post(()->{
+                    if(signature.equals(binding))binding="";
+                    if(config!=c){done.accept("disabled");return;}
+                    if(error==null){
+                        bound=signature;phase="ready";lastError="none";
+                        // The credential and grants were already saved before
+                        // binding. Losing this cache only requires a new bind.
+                        try{JSONObject saved=new JSONObject(c.toString());saved.put("bound",signature);vault.write("subscription",saved);}
+                        catch(Exception ignored){}
+                    }else lastError=error;
+                    done.accept(error);
+                });
+            });
+        }catch(Exception invalid){lastError="internal";done.accept(lastError);}
+    }
+    void refreshed(String token){
+        ui.post(()->{
+            try{
+                if(config==null||token.equals(config.optString("token")))return;
+                JSONObject next=new JSONObject(config.toString());
+                next.put("token",token);next.remove("bound");
+                if(!vault.write("subscription",next))return;
+                config=next;bound="";
+                bind(next,ok->{});
+            }catch(Exception ignored){}
+        });
+    }
+    private void sync(JSONObject c,JSONObject request,Consumer<String> done)throws Exception {
+        JSONArray values=request.getJSONArray("peers");
+        if(values.length()>256)throw new IllegalArgumentException();
+        JSONObject peers=new JSONObject();
+        for(int i=0;i<values.length();i++){
+            JSONObject in=values.getJSONObject(i);
+            String hash=in.getString("grantHash"),key=in.getString("key");
+            if(!PushCodec.identity(hash)||!PushCodec.identity(key)||peers.has(hash))throw new IllegalArgumentException();
+            peers.put(hash,obj("key",key,"name",PrivateAlerts.clean(in.optString("name",""),48)));
+        }
+        String mode=request.optString("mode","hidden");
+        if(!mode.matches("sender|text|hidden"))throw new IllegalArgumentException();
+        JSONObject next=capabilitiesFor(c.getString("profile"),c.getString("owner"),c.getString("token"));
+        next.put("peers",peers).put("silent",request.optBoolean("silent",true))
+            .put("mode",mode).put("caller",request.optBoolean("caller",false)).put("preview",request.optBoolean("preview",false));
+        JSONObject before=new JSONObject(c.toString());before.remove("bound");
+        if(next.toString().equals(before.toString())){bind(c,done);return;}
+        if(bindingKey(next).equals(bound))next.put("bound",bound);
+        if(!vault.write("subscription",next)){disable();done.accept("storage");return;}
+        config=next;notices.review(next);
+        bind(next,done);
+    }
+    @Override void request(Main source,JSONObject m,Consumer<JSONObject> reply){
+        final String rid=m.optString("rid"),op=m.optString("op"),profile=m.optString("profile","");
+        Consumer<Boolean> done=ok->reply.accept(event("pushResult","rid",rid,"ok",ok));
+        Consumer<String> result=error->{
+            if(error==null)done.accept(true);
+            else{
+                if("pushEnable".equals(op)||"pushSync".equals(op)){
+                    lastError=error;
+                    if(config==null&&enabling.isEmpty()&&("off".equals(phase)||"idle".equals(phase)))phase="failed";
+                }
+                reply.accept(event("pushResult","rid",rid,"ok",false,"error",error));
+            }
+        };
+        if(source!=host.get()||linked(app)){result.accept("disabled");return;}
+        try{
+            if("pushClaim".equals(op)){
+                done.accept(claim(source,profile,m.optString("grantHash"),m.optString("id")));return;
+            }
+            if("pushOpenStage".equals(op)){
+                handoff.report(rid,m.optString("layer"),m.optString("stage"));return;
+            }
+            if("pushOpenAck".equals(op)){
+                if(matchesOpen(m.optString("grantHash"),m.optString("id"))&&rid.equals(pendingOpen.optString("delivery")))
+                    finishOpen("taken","none");
+                return;
+            }
+            if("pushOut".equals(op)){
+                transfers.execute(()->{
+                    try{reply.accept(event("pushResult","rid",rid,"ok",true,"state",relay.outgoing(m.getJSONObject("request"))));}
+                    catch(Exception failed){
+                        JSONObject request=m.optJSONObject("request");
+                        if(request!=null&&"send".equals(request.optString("op"))&&request.optString("kind").matches("message|call")){
+                            String code=PushRelay.error(failed);
+                            reply.accept(event("pushResult","rid",rid,"ok",false,"error",code,"retryable",PushRelay.retryable(code)));
+                        }else done.accept(false);
+                    }
+                });return;
+            }
+            if(!PushCodec.id(profile)){result.accept("profile");return;}
+            if("pushEnable".equals(op)){
+                enable(profile,(candidate,error)->{
+                    if(error!=null||candidate==null)result.accept(error==null?"internal":error);
+                    else reply.accept(event("pushResult","rid",rid,"ok",true,"target",candidate.optString("target")));
+                });
+                return;
+            }
+            JSONObject c=config;
+            if("pushDisable".equals(op)&&profile.equals(enabling)){disable();done.accept(true);return;}
+            if(c==null||!profile.equals(c.optString("profile"))){result.accept(c==null?"disabled":"profile");return;}
+            switch(op){
+                case "pushDisable":disable();done.accept(true);break;
+                case "pushSync":sync(c,m,result);break;
+                case "pushPull":
+                    transfers.execute(()->{
+                        try{
+                            JSONArray items=relay.pull(c);
+                            if(config==c)reply.accept(event("pushResult","rid",rid,"ok",true,"items",items));
+                            else done.accept(false);
+                        }catch(Exception failed){done.accept(false);}
+                    });break;
+                case "pushAck":case "pushSeen":case "pushDiscard":{
+                    String id=m.getString("id"),hash=m.getString("grantHash");
+                    if(!PushCodec.id(id)||!c.getJSONObject("peers").has(hash))throw new IllegalArgumentException();
+                    if("pushSeen".equals(op)){notices.seen(hash,id,false);done.accept(true);break;}
+                    settle(c,hash,id,done,"pushDiscard".equals(op)?"discard":"ack");break;
+                }
+                default:done.accept(false);
+            }
+        }catch(Exception unavailable){result.accept("internal");}
+    }
+    void ack(JSONObject c,String hash,String id,Consumer<Boolean> done){
+        settle(c,hash,id,done,"ack");
+    }
+    private void settle(JSONObject c,String hash,String id,Consumer<Boolean> done,String action){
+        transfers.execute(()->{
+            try{
+                if(config!=c)throw new IllegalStateException();
+                relay.post(obj("op",action,"owner",c.getString("owner"),"grantHash",hash,"id",id));
+                done.accept(true);
+            }catch(Exception failed){done.accept(false);}
+        });
+    }
+    @Override Ring active(String handle){return notices.active(config,handle);}
+    @Override boolean duplicate(JSONObject notice){return notices.duplicate(notice);}
+    void tapped(android.app.Activity page,String handle){notices.tapped(page,config,handle);}
+    void rejected(String handle,Runnable finish){notices.rejected(config,handle,finish);}
+    // FirebaseMessagingService supplies its own worker thread. Finish the
+    // short, bounded check and local notification before returning to Android.
+    void receive(Map<String,String> data){
+        try{
+            JSONObject c=config;
+            String kind=data.get("kind"),id=data.get("id"),hash=data.get("grantHash");
+            if(!PushCodec.id(id)||!PushCodec.identity(hash)||!eligible(c,hash)){wake="ignored";return;}
+            boolean cancel="cancel".equals(kind);
+            long until=cancel?0:Long.parseLong(data.get("until"));
+            if(!cancel&&!PushCodec.valid(kind,id,hash,until,System.currentTimeMillis())){wake="invalid";return;}
+            final JSONObject decoded;
+            if(cancel)decoded=null;
+            else{
+                wake="check";
+                long budget=Math.min(5300L,until-System.currentTimeMillis());
+                if(budget<=0){wake="expired";return;}
+                long deadline=SystemClock.elapsedRealtime()+budget;
+                Future<JSONObject> check=verification.submit(()->relay.verifyWake(c,kind,id,hash,until,deadline));
+                try{decoded=check.get(budget,TimeUnit.MILLISECONDS);}
+                finally{if(!check.isDone())check.cancel(true);}
+            }
+            FutureTask<Void> notify=new FutureTask<>(()->{
+                if(!eligible(c,hash)){wake="ignored";return null;}
+                if(cancel){
+                    wake="cancel";notices.cancel(hash,id);
+                    if(matchesOpen(hash,id)&&"call".equals(pendingOpen.optString("kind")))finishOpen("cancel","remote");
+                    Main active=host.get();
+                    if(active!=null)active.pushEvent(event("pushCancel","id",id,"grantHash",hash));
+                    return null;
+                }
+                Main current=host.get();
+                boolean message="message".equals(kind);
+                if(message&&current!=null)current.pushEvent(event("pushReady"));
+                if(message&&current!=null&&current.interactive()&&!locked()){wake="foreground";return null;}
+                notices.show(c,kind,id,hash,until,decoded);
+                wake="handled";return null;
+            });
+            ui.post(notify);
+            try{notify.get(2,TimeUnit.SECONDS);}
+            finally{if(!notify.isDone())notify.cancel(false);}
+        }catch(Exception unavailable){wake=PushRelay.error(unavailable);}
+    }
+}

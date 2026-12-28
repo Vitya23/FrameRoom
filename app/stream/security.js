@@ -83,11 +83,10 @@ function createUI(actions){
     if(!box.open)return;
     $('reqCount').textContent=s.requests?'+'+s.requests:'';
     $('pathLabel').textContent=s.relay?'IP скрыт от участников · Только TURN':'Прямое соединение в приоритете';
-    $('privateOnly').checked=s.privateOnly;$('askFirst').checked=s.approve;$('relayOnly').checked=s.relay;
+    $('privateOnly').checked=s.privateOnly;$('relayOnly').checked=s.relay;
     $('privateOnly').disabled=$('relayOnly').disabled=!s.canEdit;
-    $('askFirst').disabled=!s.canEdit||!s.profile;
     $('safeHint').textContent=!s.canEdit?'Изменить защиту можно после завершения показа или просмотра.':
-      !s.privateOnly?'Любой получатель ссылки может смотреть эфир. Подтверждение входа и исключение работают только в комнатах.':
+      !s.privateOnly?'Любой получатель ссылки может смотреть эфир. Отключить отдельного зрителя можно в комнате.':
       !s.profile?'Создайте профиль в разделе «Друзья», чтобы открыть комнату.':
       s.relay?'Без TURN подключение не начнётся. Изменение режима переподключает сеть друзей.':
       'Для минимальной задержки используется прямое соединение, если оно доступно. Собеседник может видеть ваш IP.';
@@ -100,12 +99,9 @@ function createUI(actions){
       for(const v of s.viewers){
         const row=make(list,'div','','safeItem'),info=make(row,'div','');
         make(info,'b',v.name);make(info,'small',v.detail);
-        if(v.pending){
-          button(row,'Впустить',()=>actions.approve(v.id,v.token,true),'admit');
-          button(row,'Отклонить',()=>actions.approve(v.id,v.token,false),'reject');
-        }else if(v.id)button(row,'Исключить',()=>actions.kick(v.id),'reject');
+        if(v.id)button(row,'Исключить',()=>actions.kick(v.id),'reject');
       }
-      $('audienceHint').textContent=!s.live?'Во время показа здесь появятся зрители и запросы на вход.':
+      $('audienceHint').textContent=!s.live?'Во время показа здесь появятся зрители.':
         !s.room?'Личность зрителей по ссылке не подтверждена. Остановите эфир, чтобы закрыть доступ всем.':
         !s.viewers.length?'Зрителей пока нет. Пригласите друзей в комнату.':
         'Исключённый зритель не сможет вернуться до конца этого эфира.';
@@ -123,6 +119,7 @@ function createUI(actions){
     }
   }
   function show(page='protection'){
+    if(actions.overlay?.(page))return;
     active=page;
     for(const button of box.querySelectorAll('[data-shelf]')){
       const yes=button.dataset.shelf===page;
@@ -140,8 +137,8 @@ function createUI(actions){
   $('clearLog').onclick=actions.clear;
   $('lockNow').onclick=actions.lock;
   $('pinEdit').onclick=actions.editPin;
-  for(const id of ['privateOnly','askFirst','relayOnly'])$(id).onchange=()=>actions.toggle(id,$(id).checked);
+  for(const id of ['privateOnly','relayOnly'])$(id).onchange=()=>actions.toggle(id,$(id).checked);
   return {show,refresh};
 }
-window.FrameSafety={unlock,editKey,createUI};
+window.FrameSafety={unlock,editKey,createUI,pinKey:derive};
 })();

@@ -54,17 +54,26 @@ async function run(){
   for(const name of ['night','day']){
    if(await p.locator('#frameLumo').getAttribute('data-theme')!==name)await action('theme');
    await open();await layout(name,1440,900);
+   await layout(name+'-short',1280,720);
    assert.equal(await modal.locator('#voiceMicLevel').textContent(),'100%');
    await modal.locator('#voiceMicVolume').press('End');
    assert.equal(await modal.locator('#voiceMicLevel').textContent(),'200%');
-   assert.equal(await modal.locator('#voiceLevel').textContent(),'Авто');
+   assert.equal(await modal.locator('#voiceLevel').textContent(),'−47 дБ');
+   assert.equal(await modal.locator('#voiceAuto').getAttribute('aria-pressed'),'true');
    await modal.locator('#voiceIn').selectOption('in');await modal.locator('#voiceOut').selectOption('out');
-   for(const w of [780,460,360])await layout(name+'-'+w,w,w===780?802:600);
+   for(const w of [780,460,390,360,320,820])await layout(name+'-'+w,w,w===780?802:w===820?390:600);
    for(const k of keys){
     await verify(k,k!=='ptt');await row(k).locator('.toggle').click();await verify(k,k==='ptt');
    }
    await modal.locator('#voiceThreshold').press('End');
-   assert.equal(await modal.locator('#voiceLevel').textContent(),'100%');
+   assert.equal(await modal.locator('#voiceLevel').textContent(),'−12 дБ');
+   assert.equal(await modal.locator('#voiceAuto').getAttribute('aria-pressed'),'false');
+   await modal.locator('#voiceAuto').click();
+   assert.equal(await modal.locator('#voiceLevel').textContent(),'−47 дБ');
+   assert.equal(await modal.locator('#voiceAuto').getAttribute('aria-pressed'),'true');
+   await modal.locator('#voiceThreshold').press('ArrowRight');
+   assert.ok(+await modal.locator('#voiceThreshold').inputValue()>30,'Fine tuning starts at the automatic marker');
+   await modal.locator('#voiceThreshold').press('End');
    await p.setViewportSize({width:1440,height:900});
    if(name==='night'){
     await p.keyboard.press('Escape');await modal.waitFor({state:'hidden'});assert.equal(await saved(),null);
@@ -78,7 +87,7 @@ async function run(){
     assert.equal(await modal.locator('#voiceMicVolume').inputValue(),'200');
     await modal.locator('#voiceMicReset').click();
     assert.equal(await modal.locator('#voiceMicVolume').inputValue(),'100');
-    assert.equal(await modal.locator('#voiceLevel').textContent(),'100%');
+    assert.equal(await modal.locator('#voiceLevel').textContent(),'−12 дБ');
    }
   }
   assert.equal(await p.evaluate(()=>fixture.noise.length),0);
@@ -89,6 +98,26 @@ async function run(){
   for(const id of ['voiceIn','voiceOut'])await modal.locator('#'+id).selectOption('');
   await modal.locator('#voiceThreshold').press('Home');
   await action('voiceSave');await modal.waitFor({state:'hidden'});
+  // Drive the real gate with the synthetic fixture. The input remains on
+  // the same pre-gain scale even when the gate blocks the outgoing signal.
+  await p.setViewportSize({width:1280,height:720});
+  await open();
+  const started=await saved();
+  const gauge=modal.locator('#micCheckLevel');
+  const heard=async()=>modal.locator('.mic-signal[data-tone=open]').waitFor();
+  await action('testMic');await heard();
+  const db=Number(await gauge.getAttribute('aria-valuenow'));
+  assert.ok(db>-30&&db<-13,'Input in dBFS');
+  await modal.locator('#voiceThreshold').press('End');
+  await modal.locator('.mic-signal[data-tone=quiet]').waitFor();
+  assert.ok(Math.abs(Number(await gauge.getAttribute('aria-valuenow'))-db)<=3,'Gate did not change the measured input');
+  await modal.locator('#voiceMicVolume').press('End');
+  await modal.locator('#voiceAuto').click();await heard();
+  assert.deepEqual(await saved(),started,'Local check is private and does not persist settings');
+  await p.keyboard.press('Escape');await modal.waitFor({state:'hidden'});
+  assert.ok(await p.evaluate(()=>fixture.noise.length===1&&fixture.noise[0].track.readyState==='ended'));
+  assert.deepEqual(await saved(),started);
+  console.log('PASS local dBFS meter, manual gate, automatic reset, release and cancelled edits');
   const q=await participant('Listener');
   const click=(page,selector)=>page.locator(root+selector+':visible').first().click();
   await click(q,'[data-do=setup]');await q.fill('#nickname','Слушатель');await click(q,'[data-do=saveIdentity]');
@@ -104,7 +133,7 @@ async function run(){
     pc.getReceivers().some(r=>r.track.kind==='audio'));});
    await tab.waitForFunction(()=>!!fixture.callPC());
   }
-  await click(p,'.dock [data-do=mic]');
+  await p.waitForSelector(root+'.dock [data-do=mic]:not(.off)');
   await p.waitForFunction(()=>fixture.callPC()?.getSenders().some(s=>s.track?.kind==='audio'&&s.track.enabled));
   await q.waitForFunction(async()=>!!await fixture.report(fixture.callPC()));
   await p.evaluate(()=>{
@@ -117,7 +146,14 @@ async function run(){
     for(const k of Object.keys(filters))filters[k]=values[k].exact??values[k];
    };
   });
-  await action('voiceSettings');
+  const sources=await p.evaluate(()=>fixture.noise.length);
+  await action('voiceSettings');await heard();
+  assert.equal(await modal.locator('[data-do=testMic]').count(),0,'No second microphone in a call');
+  assert.equal(await p.evaluate(()=>fixture.noise.length),sources);
+  await modal.locator('#voiceThreshold').press('End');
+  await p.waitForTimeout(340);
+  assert.equal(await modal.locator('.mic-signal').getAttribute('data-tone'),'open','Unsaved threshold did not mute a call');
+  await modal.locator('#voiceAuto').click();
   await modal.locator('#voiceMicVolume').press('Home');
   assert.equal(await modal.locator('#voiceMicLevel').textContent(),'0%');
   await action('voiceSave');await modal.waitFor({state:'hidden'});

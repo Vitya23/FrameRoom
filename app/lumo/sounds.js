@@ -1,13 +1,16 @@
 // One sound controller per unlocked identity. No microphone, media tracks,
 // downloads or signalling. Keep the call's audio graph completely separate.
-const {soundVoice,soundLeaveSelf,soundMention,soundChannelMessage,soundAction,soundInput,soundPresence,destroySounds}=(()=>{
+// Android may keep an active WebRTC connection and a running WebView during a screen share.
+const foregroundCues=()=>!window.frameRoomAndroid||window.FrameAndroid?.foreground===true;
+const {soundVoice,soundLeaveSelf,soundMention,soundChannelMessage,soundDirectMessage,soundAction,soundInput,soundPresence,destroySounds}=(()=>{
  const types={
   incoming:['Входящий звонок','PhoneIncoming'],
   outgoing:['Исходящий звонок','PhoneOutgoing'],
-  join:['Участник вошёл в разговор','UserRoundPlus'],
-  leave:['Участник вышел из разговора','LogOut'],
+  direct:['Личное сообщение','MessageCircleMore'],
+  message:['Сообщение в канале','MessageSquare'],
   mention:['Вас упомянули','AtSign'],
-  message:['Сообщение в канале','MessageSquare']
+  join:['Вход в разговор','UserRoundPlus'],
+  leave:['Выход из разговора','LogOut']
  };
  let normalized,closed=false,dirty=false,deaf=false;
  S.sounds={};
@@ -21,43 +24,6 @@ const {soundVoice,soundLeaveSelf,soundMention,soundChannelMessage,soundAction,so
  function flush(){
   if(!dirty)return;
   dirty=false;saveAppearance();
- }
- // A brief, continuous frequency sweep with a soft attack and release.
- // Render only the sounding part. The zero-filled tail sets the ring period.
- function waveform(ctx,kind,loop){
-  if(kind==='message'){
-   // A soft, unpitched tap. Filter a short deterministic noise burst so
-   // repeated previews have the same level, independent of sample rate.
-   const hz=ctx.sampleRate,n=Math.ceil(.082*hz),buffer=ctx.createBuffer(1,n,hz);
-   const samples=buffer.getChannelData(0),hi=1-Math.exp(-2*Math.PI*1850/hz),lo=1-Math.exp(-2*Math.PI*320/hz);
-   let seed=47,top=0,bottom=0;
-   for(let i=1;i<n-1;i++){
-    seed=(Math.imul(seed,1664525)+1013904223)>>>0;
-    top+=hi*(seed/2147483648-1-top);
-    bottom+=lo*(top-bottom);
-    samples[i]=.325*(top-bottom)*Math.min(1,i/(hz*.003))*(1-i/(n-1))**3;
-   }
-   return buffer;
-  }
-  const shapes={
-   incoming:[[0,.18,485,875],[.23,.21,550,965]],
-   outgoing:[[0,.36,405,470]],
-   join:[[0,.16,415,885]],
-   leave:[[0,.18,735,345]],
-   mention:[[0,.13,1080,795],[.10,.19,820,940]]
-  };
-  const pulses=shapes[kind],last=pulses.at(-1),hz=ctx.sampleRate;
-  const seconds=loop?(kind==='incoming'?2.65:3.18):last[0]+last[1]+.01;
-  const buffer=ctx.createBuffer(1,Math.ceil(seconds*hz),hz),samples=buffer.getChannelData(0);
-  for(const [offset,length,from,to] of pulses){
-   const start=Math.round(offset*hz),count=Math.floor(length*hz);
-   for(let i=0;i<count;i++){
-    const t=i/hz,x=i/count,phase=2*Math.PI*t*(from+(to-from)*x*.5);
-    const envelope=Math.min(1,t/.012)*(1-x)**2;
-    samples[start+i]+=.44*envelope*(Math.sin(phase)+.12*Math.sin(2.03*phase));
-   }
-  }
-  return buffer;
  }
  const playing=new Map();
  let context,output,idle;
@@ -74,6 +40,7 @@ const {soundVoice,soundLeaveSelf,soundMention,soundChannelMessage,soundAction,so
    try{record.node.stop();}catch{}
    record.node.disconnect();
   }
+  record.ended?.();
   if(!playing.size&&context)idle=setTimeout(release,2600);
  }
  function silence(key){
@@ -85,7 +52,7 @@ const {soundVoice,soundLeaveSelf,soundMention,soundChannelMessage,soundAction,so
  function allowed(kind,preview=false,k){
   const p=preferences();
   return !closed&&!host.hidden&&!deaf&&p.enabled&&p.volume>0&&
-   (preview||p[kind]&&people[SELF]?.presence!=='dnd'&&!mutedChannel(k));
+   (preview||foregroundCues()&&p[kind]&&people[SELF]?.presence!=='dnd'&&!mutedChannel(k));
  }
  function soundPresence(){
   const quiet=people[SELF]?.presence==='dnd';
@@ -99,14 +66,21 @@ const {soundVoice,soundLeaveSelf,soundMention,soundChannelMessage,soundAction,so
  function wake(){
   if(context?.state==='suspended'&&playing.size)context.resume().catch(()=>{});
  }
+ if(window.frameRoomAndroid){
+  // Discard pending alerts as well as active rings. Do not stop call audio.
+  const suspend=()=>{if(!foregroundCues())silence();};
+  listen(window,'frameroomactivity',suspend);
+  listen(document,'visibilitychange',suspend);
+  listen(window,'blur',()=>silence());
+ }
  listen(root,'pointerdown',wake,true);
  listen(root,'keydown',wake,true);
- function play(kind,slot,channel){
+ function play(kind,slot,channel,choice,ended){
   const preview=slot==='preview',loop=slot==='ring';
-  if(!allowed(kind,preview,channel))return;
+  if(!allowed(kind,preview,channel)){ended?.();return;}
   stop(slot);clearTimeout(idle);
   const duration=loop?32000:800;
-  const r={kind,channel,deadline:Date.now()+duration};
+  const r={kind,channel,ended,deadline:Date.now()+duration};
   playing.set(slot,r);
   const failed=()=>{
    if(playing.get(slot)!==r)return;
@@ -125,7 +99,7 @@ const {soundVoice,soundLeaveSelf,soundMention,soundChannelMessage,soundAction,so
     if(left<=0||!allowed(kind,preview,channel)){stop(slot);return;}
     clearTimeout(r.timer);
     const src=r.node=ctx.createBufferSource();
-    src.buffer=waveform(ctx,kind,loop);src.loop=loop;src.connect(output);
+    src.buffer=cueBuffer(ctx,kind,loop,choice);src.loop=loop;src.connect(output);
     src.onended=()=>{if(playing.get(slot)===r)stop(slot);};
     src.start();
     // Web Audio keeps the cadence when UI timers are throttled in the tray.
@@ -143,7 +117,7 @@ const {soundVoice,soundLeaveSelf,soundMention,soundChannelMessage,soundAction,so
  }
  let ready=false,sid='',ring='',ownExit='',connected=false,voiceChannel='';
  const members=new Set(),notified=new Set();
- let previousMention=-Infinity,previousMessage=-Infinity,pendingMessage=null;
+ let previousDirect=-Infinity,previousMention=-Infinity,previousMessage=-Infinity,pendingMessage=null;
  function soundLeaveSelf(){
   ownExit=sid;stop('ring');stop('party');
  }
@@ -211,6 +185,10 @@ const {soundVoice,soundLeaveSelf,soundMention,soundChannelMessage,soundAction,so
   if(upgrade)pendingMessage.batch.delete(id);
   if(!ready||!allowed(kind,false,k))return;
   const now=performance.now();
+  if(kind==='direct'){
+   if(now-previousDirect<900||now-previousMention<950)return;
+   previousDirect=now;cancelMessage();play(kind,'chat');return;
+  }
   if(priority){
    cancelMessage();
    if(now-previousMention<450)return;
@@ -222,7 +200,7 @@ const {soundVoice,soundLeaveSelf,soundMention,soundChannelMessage,soundAction,so
    if(pendingMessage.batch.size<256)pendingMessage.batch.set(id,k);
    return;
   }
-  if(now-previousMention<950||now-previousMessage<1250)return;
+  if(now-previousMention<950||now-previousMessage<1250||now-previousDirect<900)return;
   pendingMessage={batch:new Map([[id,k]]),timer:setTimeout(()=>{
    const {batch}=pendingMessage;
    pendingMessage=null;
@@ -235,11 +213,12 @@ const {soundVoice,soundLeaveSelf,soundMention,soundChannelMessage,soundAction,so
   },90)};
  }
  const soundMention=(id,k)=>notifyChat(id,'mention',k);
+ const soundDirectMessage=id=>notifyChat(id,'direct');
  const soundChannelMessage=(id,k)=>notifyChat(id,'message',k);
  function switchRow(kind,label,symbol){
   const checked=preferences()[kind];
   return `<button class="choice" role="switch" aria-checked="${checked}" ${act('uiSoundToggle',kind)}>
-   ${icon(symbol,19)}<span class="friend-info"><b>${label}</b></span>
+   ${icon(symbol,19)}<span class="friend-info"><b>${label}</b>${kind==='enabled'?'':'<small>'+cueLabel(cueChoices.get(kind))+'</small>'}</span>
    <span class="toggle ${checked?'on':''}"><i></i></span></button>`;
  }
  function updateControls(){
@@ -251,7 +230,8 @@ const {soundVoice,soundLeaveSelf,soundMention,soundChannelMessage,soundAction,so
   for(const button of $$('[data-do="uiSoundPreview"]',dialog))button.disabled=!allowed('mention',true);
   $('#uiSoundHint',dialog).textContent=deaf?'Звук разговора выключен. Сигналы на паузе.':
    !p.enabled||!p.volume?'Для прослушивания включите сигналы и поднимите громкость.':
-   'Сигналы звучат через системное устройство вывода. Уведомления Windows настраиваются отдельно.';
+   window.frameRoomAndroid?'Пока FrameRoom открыт, работают эти звуки. Звук в фоне выбирается в настройках Android.':
+   'Эти звуки работают и в трее. Системные уведомления Windows настраиваются отдельно.';
  }
  function openSounds(){
   const p=preferences();
@@ -259,18 +239,35 @@ const {soundVoice,soundLeaveSelf,soundMention,soundChannelMessage,soundAction,so
    <div class="ui-sounds-level">${switchRow('enabled','Включить звуки','Volume2')}
     <output id="uiSoundLevel" for="uiSoundVolume"></output>
     <input id="uiSoundVolume" aria-label="Громкость звуков уведомлений" type="range" min="0" max="100" step="1" value="${p.volume}"></div>
-   <div class="ui-sounds-list">${Object.entries(types).map(([kind,[label,symbol]])=>
-    `<div class="ui-sound">${switchRow(kind,label,symbol)}${ib('uiSoundPreview','Play','Прослушать · '+label,kind,'',16)}</div>`).join('')}</div>
+   <div class="ui-sounds-list"><p class="cue-tip">Выберите сигнал или обрежьте свою запись</p>${Object.entries(types).map(([kind,[label,symbol]])=>
+    `<div class="ui-sound">${switchRow(kind,label,symbol)}${ib('uiSoundEdit','Pencil','Изменить звук · '+label,kind,'',16)}${ib('uiSoundPreview','Play','Прослушать · '+label,kind,'',16)}</div>`).join('')}</div>
    <p id="uiSoundHint"></p></div>`,
    `<button class="btn primary" ${act('close')}>Готово</button>`,'ui-sounds-sheet','settings');
+  soundEditorExit=()=>stop('preview');
   updateControls();
  }
  function soundAction(action,kind,button){
   if(closed)return false;
   if(action==='uiSounds'){openSounds();return true;}
   if(S.dialog!=='uiSounds')return false;
+  if(action==='uiSoundEdit'&&Object.hasOwn(types,kind)){
+   openCueEditor(kind,types[kind][0],{
+    stop:()=>stop('preview'),allowed:()=>allowed(kind,true),
+    play:(choice,ended)=>play(kind,'preview',null,choice,ended),done:openSounds
+   });
+   return true;
+  }
   if(action==='uiSoundPreview'&&Object.hasOwn(types,kind)){
-   play(kind,'preview');return true;
+   if(playing.get('preview')?.kind===kind){stop('preview');return true;}
+   const label=button.getAttribute?.('aria-label');
+   if(label){
+    button.innerHTML=icon('Pause',16);button.setAttribute('aria-label','Стоп');
+    button.dataset.tip='Стоп';
+   }
+   play(kind,'preview',null,undefined,()=>{
+    if(label){button.innerHTML=icon('Play',16);button.setAttribute('aria-label',label);button.dataset.tip=label;}
+   });
+   return true;
   }
   if(action!=='uiSoundToggle'||kind!=='enabled'&&!Object.hasOwn(types,kind))return false;
   const p=preferences();p[kind]=!p[kind];
@@ -291,7 +288,7 @@ const {soundVoice,soundLeaveSelf,soundMention,soundChannelMessage,soundAction,so
  listen(root,'change',e=>{if(e.target.id==='uiSoundVolume')flush();});
  function destroySounds(){
   if(closed)return;
-  closed=true;silence();release();members.clear();notified.clear();flush();
+  closed=true;cueChoices.clear();silence();release();members.clear();notified.clear();flush();
  }
- return {soundVoice,soundLeaveSelf,soundMention,soundChannelMessage,soundAction,soundInput,soundPresence,destroySounds};
+ return {soundVoice,soundLeaveSelf,soundMention,soundChannelMessage,soundDirectMessage,soundAction,soundInput,soundPresence,destroySounds};
 })();

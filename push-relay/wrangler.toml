@@ -1,0 +1,39 @@
+name = "frameroom-push"
+main = "worker.mjs"
+compatibility_date = "2026-05-01"
+workers_dev = true
+preview_urls = false
+
+[observability]
+enabled = false
+
+[vars]
+# Optional enrollment deadline, Unix milliseconds. "0" closes new registrations.
+# Existing owners can still refresh tokens and grants.
+# BIND_UNTIL = "0"
+# For a private group replace "*" with comma-separated SHA256(owner) digests.
+TARGET_ALLOWLIST = "*"
+
+[triggers]
+crons = ["*/15 * * * *"]
+
+[[ratelimits]]
+name = "IP_LIMIT"
+namespace_id = "41931"
+[ratelimits.simple]
+limit = 300
+period = 60
+
+[[ratelimits]]
+name = "BIND_LIMIT"
+namespace_id = "41932"
+[ratelimits.simple]
+limit = 15
+period = 60
+
+[[ratelimits]]
+name = "PUSH_LIMIT"
+namespace_id = "41933"
+[ratelimits.simple]
+limit = 90
+period = 60

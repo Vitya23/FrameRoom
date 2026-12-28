@@ -1,0 +1,38 @@
+plugins {
+    id 'com.android.application'
+    id 'com.google.gms.google-services'
+}
+
+android {
+    namespace 'app.frameroom.companion'
+    compileSdk 35
+    buildToolsVersion '35.0.0'
+    defaultConfig {
+        applicationId 'app.frameroom.companion'
+        minSdk 29
+        targetSdk 35
+    }
+    sourceSets {
+        main.assets.srcDirs = ['../assets']
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_11
+        targetCompatibility JavaVersion.VERSION_11
+    }
+    buildTypes {
+        release {
+            minifyEnabled false
+        }
+    }
+    lint {
+        checkReleaseBuilds false
+    }
+    dependenciesInfo {
+        includeInApk false
+    }
+}
+
+dependencies {
+    implementation files('core-3.5.3.jar')
+    implementation 'com.google.firebase:firebase-messaging:25.1.3'
+}

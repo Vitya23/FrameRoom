@@ -7,11 +7,132 @@
 }
 .share-video,.fr-preview{background:#070809;pointer-events:none}
 .channel-row .channel-watch{color:var(--accent)}
-.call-offer{display:flex;align-items:center;gap:12px;padding:9px 12px;flex:none;min-width:0;
- border:1px solid #ffffff17;background:#a597ff16;color:white;border-radius:14px}
-.call-offer>.icon{color:#b5a6ff;flex:none}
-.call-offer .btn{height:34px;padding:0 14px;flex:none}
-.call-offer .quiet{color:white;background:#ffffff15}
+.call-body:has(.call-offer){container-type:size}
+.video-grid.with-screens{max-width:100%;gap:12px;grid-auto-rows:minmax(116px,1fr);overflow:auto}
+.video-grid.with-screens.count-3{grid-template-columns:minmax(0,1.9fr) minmax(0,1fr)}
+.video-grid.with-screens.count-3>.call-offer{grid-row:span 2}
+.call-offer{position:relative;isolation:isolate;min-width:0;min-height:0;border-radius:20px;overflow:hidden;container-type:size}
+.strip .call-offer{min-height:112px;max-height:210px;flex:1}
+.screen-card{
+ position:absolute;inset:0;width:100%;height:100%;border-radius:inherit;overflow:hidden;color:white;
+ background:radial-gradient(ellipse at 65% 8%,#4b4180,transparent 70%),linear-gradient(140deg,#35305d,#202842 65%,#202038)
+}
+.screen-card:before{
+ content:"";position:absolute;inset:-10%;background:var(--screen-wash,none) center/cover;
+ filter:blur(24px);opacity:.5;pointer-events:none
+}
+.screen-card img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;pointer-events:none}
+.screen-card:after{
+ content:"";position:absolute;inset:0;border-radius:inherit;box-shadow:inset 0 0 0 1px #ffffff26;
+ background:linear-gradient(#0a0a1c42,transparent 35%,transparent 67%,#09091d96)
+}
+.screen-card:is(:hover,:focus-visible):after{box-shadow:inset 0 0 0 3px #ad9dff}
+.screen-card:focus-visible{outline-offset:-4px}
+.offer-state,.offer-play,.offer-author{position:absolute;z-index:1;display:flex;align-items:center;gap:7px}
+.offer-state,.offer-author,.call-offer>.ib{
+ background:#121222cc;color:#fff;backdrop-filter:blur(10px);border-radius:10px;font-size:13px;left:14px;padding:8px 11px
+}
+.offer-author{bottom:14px;max-width:calc(100% - 28px)}
+.offer-author b{font-weight:550}
+.offer-state{top:14px;font-weight:640;font-size:12px}
+.offer-state:before{content:"";width:8px;height:8px;border-radius:50%;background:#ff5a73}
+.offer-state.idle:before{background:#ffca7f}
+.offer-play{
+ position:relative;gap:9px;justify-content:center;padding:0 21px;height:46px;border-radius:24px;
+ background:#f7f5ff;color:#251d55;box-shadow:0 4px 20px #0e092458;font-weight:650;font-size:15px
+}
+.offer-play svg{fill:currentColor}
+.screen-card:is(:hover,:focus-visible) .offer-play{background:#d7d1ff}
+.call-offer>.ib{position:absolute;z-index:2;top:13px;left:auto;right:13px}
+@container (max-aspect-ratio:6/5){
+ .video-grid.with-screens{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+ .video-grid.with-screens.count-3{grid-template-columns:repeat(2,minmax(0,1fr));grid-template-rows:minmax(134px,1.15fr) minmax(98px,1fr)}
+ .video-grid.with-screens.count-3>.call-offer{grid-column:span 2;grid-row:span 1}
+}
+@container (max-width:235px) or (max-height:180px){
+ .offer-state,.offer-author{gap:5px;font-size:11px;left:7px;padding:4px 7px;border-radius:7px}
+ .offer-state{top:7px}
+ .offer-author{bottom:7px;max-width:calc(100% - 14px)}
+ .offer-author svg{width:14px;height:14px}
+ .offer-play{height:34px;font-size:12px;gap:4px;padding-inline:10px}
+ .offer-play svg{width:15px}
+ .call-offer>.ib{right:5px;top:5px;width:28px;height:28px}
+}
+@container (max-height:107px){.offer-state{display:none}.offer-play{margin-bottom:17px}}
+.fr-player,.fr-mini,#app.focus .fr-player{
+ background:radial-gradient(ellipse at 55% 10%,#312d4b,transparent 78%),linear-gradient(140deg,#191a30,#211f36)
+}
+.fr-player .share-video,.fr-mini .share-video{
+ inset:50% auto auto 50%;translate:-50% -50%;width:var(--video-w,100%);height:var(--video-h,100%)
+}
+.player-cluster{
+ display:flex;align-items:center;gap:2px;padding:2px 4px;border-radius:13px;
+ background:#0c0d1ad1;backdrop-filter:blur(14px);box-shadow:inset 0 0 0 1px #ffffff1a
+}
+.player-cluster .bars{color:#c9c1ff}
+.fr-player .player-controls{pointer-events:auto}
+.fr-player:not(.fr-quiet) .player-cluster{pointer-events:auto}
+.fr-player .onair{gap:0;border-radius:9px;background:#101121b8}
+.fr-player .timer{background:none}
+.watch-end{
+ display:inline-flex;align-items:center;justify-content:center;gap:8px;height:42px;white-space:nowrap;flex:none;
+ padding-inline:15px;border-radius:13px;color:var(--selected-name,var(--accent));background:var(--accent-bg);font-size:13px;font-weight:620
+}
+.watch-end:hover{background:var(--accent);color:var(--ink)}
+.dock .watch-end{background:#bba8ff26;color:#ebe7ff;border:1px solid #c6b6ff4a;white-space:normal}
+.dock .watch-end span{width:70px;line-height:1.2}
+.dock .watch-end:hover{background:#6751d1;color:#fff}
+#app:not(.focus) .dock-wrap:has(.watch-end){container:watch-dock / inline-size}
+@container watch-dock (max-width:765px){
+ .dock:has(.watch-end){gap:5px;justify-content:space-evenly;max-width:100%;width:100%}
+ .dock:has(.watch-end) .dock-key{width:auto;flex:1;min-width:0;font-size:10px}
+ .dock:has(.watch-end) .dock-key span{width:min(100%,43px)}
+ .dock:has(.watch-end) i{display:none}
+ .dock .watch-end{padding-inline:6px;gap:4px;font-size:12px}
+}
+@container watch-dock (max-width:558px){
+ .dock:has(.watch-end){flex-wrap:wrap;row-gap:7px}
+ .dock .watch-end{order:-1;flex-basis:100%;height:36px}
+ .dock .watch-end span{width:auto}
+}
+@container watch-dock (max-width:420px){
+ .dock:has(.watch-end) .dock-key{font-size:0;gap:0}
+}
+.shared-wrap.playing .shared-box{display:flex;flex-direction:column;height:100%;max-width:none;min-height:245px}
+.shared-wrap.playing .shared-frame{min-height:135px}
+.shared-wrap.playing .shared-controls{flex-wrap:wrap}
+.shared-wrap.playing .stream-info{flex:none}
+.shared-wrap.playing :is(.stream-info,.shared-controls){max-width:100%;min-width:0}
+.shared-wrap.playing .identity{min-width:0}
+#app.focus .watch-end{
+ position:fixed;z-index:26;bottom:16px;left:50%;translate:-50% 0;color:#fff;background:#16132deb;
+ height:40px;border:1px solid #ffffff47;white-space:nowrap;transition:opacity .16s
+}
+#app.focus .watch-end span{width:auto}
+#app.focus .watch-end:hover{background:#5742c7}
+#app.focus:has(.fr-quiet) .watch-end{opacity:0;pointer-events:none}
+.fr-mini .watch-end{position:absolute;right:9px;bottom:8px;height:35px;font-size:12px;padding-inline:10px;background:#18152fe6;color:#fff}
+.fr-mini .return-pip svg{opacity:1;position:absolute;top:8px;left:8px;padding:6px;width:31px;height:31px;border-radius:9px;background:#16132de8}
+.fr-mini:has(.watch-end) .return-pip svg{left:auto;right:8px}
+.fr-mini:has(.watch-end) b{top:9px;bottom:auto;left:10px;max-width:calc(100% - 59px);background:#0b0b1ec4;padding:4px 8px;border-radius:8px}
+@media(max-width:1020px){
+ #app.focus .watch-end{bottom:68px}
+}
+@media(max-width:600px){
+ .fr-mini{right:10px;bottom:78px;max-width:calc(100vw - 20px)}
+ .shared-wrap.playing{padding:12px}
+ .shared-wrap.playing .watchers{display:none}
+ .shared-wrap.playing .shared-controls .watch-end{flex-basis:100%;order:-1}
+ .shared-wrap.playing .shared-controls .grow{display:none}
+ .shared-wrap.playing .shared-controls .identity{font-size:12px}
+}
+@media(max-height:500px) and (orientation:landscape){
+ #app:not(.focus) .call-body.on-air{display:grid;grid-template-columns:minmax(0,1fr) 115px;grid-template-rows:auto minmax(0,1fr);row-gap:0}
+ .call-body.on-air .screen-switcher{grid-column:1/-1;justify-self:center}
+ .call-body.on-air .shared-frame,.call-body.on-air .filmstrip{grid-row:2}
+ .call-body.on-air .filmstrip{height:100%;min-height:0;flex-direction:column;gap:5px;overflow:auto;justify-content:safe center}
+ .call-body.on-air .filmstrip .tile{min-height:65px;max-height:100px}
+}
 .fr-player .paused-overlay{color:white;padding:14px;text-align:center}
 .fr-player .paused-overlay .btn{background:#ffffff1c;color:white}
 .fr-player .player-controls,.fr-player .views,.fr-player .onair,.fr-player .shade{transition:opacity .16s}
@@ -169,7 +290,10 @@
    subtraction cannot account for wrapping, a stream selector or chat. */
 @supports (height:1cqh){
  #app:not(.focus) .shared-frame{container-type:size}
- #app:not(.focus) .shared-frame .stage-media{max-width:calc(100cqh * 16 / 9)}
+ #app:not(.focus) .shared-frame .stage-media{
+  aspect-ratio:var(--stage-ratio,1.777778);max-height:100cqh;
+  max-width:max(280px,calc(100cqh * var(--stage-ratio,1.777778)))
+ }
 }
 
 .phone-picker{display:grid;grid-template-columns:auto 1fr;align-items:center;gap:16px 14px;

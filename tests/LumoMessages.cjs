@@ -3,17 +3,19 @@
 const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
 const crypto=require('node:crypto').webcrypto;
 const read=file=>fs.readFileSync(path.join(__dirname,'../app/lumo',file+'.js'),'utf8');
-const source=['data','app','conversations','messages','mentions','messenger','channels','channel-alerts'].map(read).join('\n');
+const source=['data','app','conversations','messages','push','mentions','messenger','channels','channel-alerts'].map(read).join('\n');
 // Only the simulated clients see this clock. The runner, queue and
 // IndexedDB mock retain their real timers.
 class ClientDate extends Date {static now(){return this.instant??Date.now();}}
 const create=new Function('api','indexedDB','crypto','document','window','innerWidth','root','navigator','MediaRecorder','Date',[
  "const signal=new AbortController().signal,render=()=>{},toast=api.toast,ICONS={},ASSETS={};",
  'const applyStyles=()=>{},personAvatar=()=>"",soundMention=api.mention,soundChannelMessage=api.message;',
- 'const listen=()=>{},roomOpen=()=>false,stream=()=>null,inCall=()=>false,voiceUids=()=>[];',
+ 'const listen=()=>{},roomOpen=()=>false,stream=()=>null,inCall=()=>false,joinWithMic=()=>true,voiceUids=()=>[];',
+ // These fixtures exercise full desktop chats. Compact contacts use a different transport.
+ 'const meshOnly=false,meshRoom=()=>false,meshPerson=()=>false,foregroundCues=()=>true;',
  'function promote(k){const i=recent.indexOf(k);if(i>=0)recent.splice(i,1);recent.unshift(k);}',
 ].join('\n')+'\n'+source+'\n'+
- 'return {updateContacts,S,rooms,groups,uid:byUid,dm,addGroupChat,markRead,initMessages,chatOnline,destroyMessages,receiveChat,chatStore,chatAddress,chatLookup,syncGroup,updateMembersForChat,canManageGroup,recent,chatPanel,beginRecording,resetRecording,finishRecording,mentions,mentionBadge,people,saveDraft,extraAction,updateCategory,moveChannel,toggleCategory,channelSections};');
+ 'return {backgroundDelivery,messageStatus,updateContacts,S,rooms,groups,uid:byUid,dm,addGroupChat,markRead,initMessages,chatOnline,destroyMessages,receiveChat,chatStore,chatAddress,chatLookup,syncGroup,updateMembersForChat,canManageGroup,recent,chatPanel,beginRecording,resetRecording,finishRecording,mentions,mentionBadge,people,saveDraft,extraAction,updateCategory,moveChannel,toggleCategory,channelSections};');
 const dbs=new Map(),clients=new Map(),ids=['a','b','c','d'].map(x=>x.repeat(32));
 const [a,b,c,d]=ids;
 const secrets=new Map(ids.map(id=>[id,crypto.getRandomValues(new Uint8Array(32))]));
@@ -380,7 +382,79 @@ async function checkGroupAlerts(A,B,addr){
  assert.equal(remote.groupMuteUntil(peer.id),remoteDeadline);assert.equal(local.groupMuteUntil(g.id),-1);
  return alertCounts();
 }
+async function checkPushStatus(){
+ // Keep a direct link reporting success while the other device sleeps.
+ // Hold both acknowledgements so the simulated clock can advance past retry.
+ clients.set(b,{receiveChat(){},destroyMessages(){}});
+ ClientDate.instant=Date.now();
+ const offers=new Map(),forgotten=[];
+ let A,k;
+ async function start(){
+  A=await make(a);k=A.dm(A.uid.get(b));
+  A.backgroundDelivery.offer=q=>offers.set(q.tag,q);
+  A.backgroundDelivery.forget=tag=>{forgotten.push(tag);offers.delete(tag);};
+ }
+ const message=()=>last(A,k),status=()=>A.messageStatus(message(),0);
+ const first=()=>[...offers.values()][0];
+ const begins=tag=>packets.filter(p=>p.data.tag===tag&&p.data.op==='begin').length;
+ async function sent(){
+  await wait(()=>first()&&begins(first().tag)===1);
+  return first();
+ }
+ async function directRetry(q){
+  const n=begins(q.tag);
+  ClientDate.instant+=5000;A.chatOnline();
+  await wait(()=>begins(q.tag)>n);
+ }
+ await start();
+ assert(await post(A,k,'Отложенное подтверждение'));
+ let q=await sent();
+ A.chatStore.pushSending(q,true);
+ await directRetry(q);assert.doesNotMatch(status(),/retry-message/);
+ A.chatStore.pushSending(q,false);assert.match(status(),/retry-message/);
+ A.chatStore.pushSending(q,true);assert.doesNotMatch(status(),/retry-message/);
+ A.chatStore.pushed(q);
+ A.chatStore.pushSending(q,false);
+ assert.match(status(),/msg-state sent/);assert(!message().delivered.length);
+ assert(!message().failed&&!message().delayed);
+ A.chatStore.retry(k,0); // A click already queued by the old UI.
+ assert(!forgotten.length&&A.chatStore.stillPending(q));
+ await A.destroyMessages();offers.clear();packets.length=0;
+ await start();q=await sent();await directRetry(q);
+ assert.match(status(),/msg-state sent/);assert(!message().delayed);
+ assert.equal(A.chatStore.queued(b),1);
+ // A real peer rejection remains actionable. A late response for that
+ // old tag cannot affect the new attempt for the same message ID.
+ A.receiveChat(b,{op:'reject',tag:q.tag});
+ assert.match(status(),/retry-message/);assert(message().failed);
+ assert.equal(A.chatStore.queued(b),0);assert(forgotten.includes(q.tag));
+ A.chatStore.pushed(q);assert(message().failed);
+ A.chatStore.retry(k,0);
+ const retry=await sent();assert.notEqual(q.tag,retry.tag);assert.equal(q.body.id,retry.body.id);
+ A.chatStore.pushedAck(q);assert(!message().delivered.length);
+ A.chatStore.pushedAck(retry);assert.match(status(),/msg-state delivered/);
+ assert.equal(A.chatStore.queued(b),0);
+ assert(await post(A,k,'Прямое подтверждение'));
+ q=await sent();await directRetry(q);assert.match(status(),/retry-message/);
+ A.chatStore.pushed(q);assert(!message().delayed);
+ assert.match(status(),/msg-state sent/);
+ A.receiveChat(b,{op:'ack',tag:q.tag});A.chatStore.pushed(q);
+ assert.match(status(),/msg-state delivered/);
+ assert(await post(A,k,'Квитанция до подтверждения'));
+ q=await sent();A.chatStore.pushed(q);
+ for(const level of ['delivered','read']){
+  await A.receiveChat(b,{op:'begin',tag:A.chatStore.nonce(),
+   body:{kind:'receipt',a:'',author:b,targets:[a],id:q.body.id,level}});
+  assert.match(status(),new RegExp('msg-state '+level));
+ }
+ assert.equal(A.chatStore.queued(b),0);
+ A.receiveChat(b,{op:'reject',tag:q.tag});assert.match(status(),/msg-state read/);
+ await A.destroyMessages();
+ dbs.delete(a);clients.clear();packets.length=0;dropped=false;delete ClientDate.instant;
+ console.log('PASS push in flight, exhaustion, pending, direct retry, restart, peer rejection, stale tag, saved ACK and receipts');
+}
 async function main(){
+ await checkPushStatus();
  const A=await make(a),B=await make(b),C=await make(c),D=await make(d);
  const ab=A.dm(A.uid.get(b)),ba=B.dm(B.uid.get(a));
  assert.notEqual(ab,ba);

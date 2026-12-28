@@ -101,6 +101,8 @@ async function run(){
     await p.route('**/*',r=>{
       const u=new URL(r.request().url());
       if(u.origin!==site)return r.abort();
+      // This suite drives the media engine directly through its standalone fixture.
+      if(u.pathname==='/stream/lumo-v3.js')return r.fulfill({contentType:'text/javascript',body:''});
       if(u.pathname==='/stream/vdoninja-sdk.js')return r.fulfill({
         contentType:'text/javascript',body:'window.VDONinjaSDK='+Discovery.toString()+';'
       });
@@ -236,15 +238,14 @@ async function run(){
 
     for(const [p,name] of [[helper,'Helper'],[leaf,'Leaf']]){
       step='request entry and check disclosure '+name;
-      await p.click('.cover[data-op=join]');await p.waitForSelector('#relayNotice');
-      assert.equal(await p.isVisible('#relayJoinChoice'),!direct&&p===helper);
-      assert.match(await p.textContent('#relayJoinPrivacy'),/IP/);
-      await p.click('#relayJoinAccept');
-      await host.waitForSelector('#audienceBtn.request');
-      assert(await p.isHidden('#watchSlot'),'no media before host approval');
-      await host.click('#audienceBtn');
-      await host.click('#audienceList .safeItem:has-text("'+name+'") .admit');
-      await host.click('#safeClose');
+      await p.click('.cover[data-op=join]');
+      if(!direct){
+        await p.waitForSelector('#relayNotice');
+        assert.equal(await p.isVisible('#relayJoinChoice'),p===helper);
+        assert.match(await p.textContent('#relayJoinPrivacy'),/IP/);
+        await p.click('#relayJoinAccept');
+      }else assert(await p.isHidden('#relayNotice'));
+      assert(await host.isHidden('#audienceBtn.request'));
       step='render actual '+name+' stream';
       await p.waitForFunction(()=>{
         const v=document.getElementById('roomWatch').shadowRoot.getElementById('film');
@@ -443,7 +444,7 @@ async function run(){
     assert.deepEqual(errors,[]);
     console.log(direct?
       'Live 4.3 to 6.8 Mbit/s change, encoder statistics, two direct 720p viewers with audio, no forwarding, removal and shutdown OK':
-      'Three real isolated profiles, consent, approval, indirect 720p playback, helper removal, recovery and shutdown OK');
+      'Three real isolated profiles, consent, scoped admission, indirect 720p playback, helper removal, recovery and shutdown OK');
   }catch(e){
     console.error('RelayRoom failed at',step,errors);
     for(const [name,p] of pages)console.error(name,await p.evaluate(()=>({

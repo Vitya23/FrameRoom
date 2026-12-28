@@ -71,11 +71,11 @@ function channelAlertMenu(k){
   '<button type="button" role="menuitemradio" aria-checked="'+(v===mode)+'" class="popup-row" '+act('setChannelAlerts',v)+'>'+
    icon(symbol,17)+title+(v==='silent'?'<small>Навсегда</small>':'')+(mode===v?'<span class="check">'+icon('Check',17)+'</span>':'')+'</button>').join('');
  const pause=mode==='silent'&&until!==-1?'':alertPause('snoozeChannel',until);
- let note='Настройка действует только у вас.';
+ let note=window.frameRoomAndroid?'Уведомления только в открытом приложении.':'Уведомления только в сети. Пропущенные сообщения придут без звука.';
  if(parent)note='Вся группа «'+esc(groups[r.g].name)+'» заглушена. Настройка канала вступит в силу после включения группы.';
  else if(mode==='silent')note='Непрочитанные и отметки @ останутся видны.';
  else if(until)note='После паузы вернётся режим «'+channelAlertTypes[mode][0]+'».';
- else if(mode==='mentions')note='Уведомления только при упоминании через @.';
+ else if(mode==='mentions')note=window.frameRoomAndroid?'Упоминания @ только в открытом приложении.':'Упоминания @ только в сети. Пропущенные сообщения придут без звука.';
  const pin=r.pinnedChannel;
  return '<section class="channel-alerts" data-channel="'+esc(k)+'" role="menu" aria-label="Уведомления · '+name+'">'+
   '<header><small>Канал · '+esc(groups[r.g].name)+'</small><b class="truncate">'+name+'</b></header>'+items+pause+alertHint(note)+

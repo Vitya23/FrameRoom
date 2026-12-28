@@ -20,7 +20,7 @@ const controls={
   mic(on){effects.push({mic:on});}
 };
 const page={
-  soundVoice(){},soundLeaveSelf(){},
+  meshOnly:false,soundVoice(){},soundLeaveSelf(){},listen(){},document:{},window:{},
   S,people:[self,friend],rooms,friends:[1],byUid:new Map([[A,0],[B,1]]),SELF:0,dialog,
   signal:{aborted:false},online:i=>i===1,personIndex:()=>1,chatAddress:()=>'',dm:()=>S.room,
   api:{voice:()=>({}),log:()=>history,saveLog:data=>{history=data;}},
@@ -68,12 +68,22 @@ async function main(){
   el.onloadeddata();assert(!confirm.disabled);
   run("voiceAction('startVideo')");
   assert.equal(el.srcObject,null);
-  assert.deepEqual(effects.splice(0),[{video:true,uid:B},{stream:local,sid:'live'}]);
+  assert.deepEqual(effects.splice(0),[{video:true,uid:B},{mic:true},{stream:local,sid:'live'}]);
   // Incoming video is passive until the recipient independently opts in.
   run("voiceModel={call:null,incoming:{sid:'ring',name:'B',video:true}};dialPreview('dm1','in',voiceModel.incoming)");
   assert.equal(requests.length,0);
   run("voiceAction('accept')");
-  assert.deepEqual(effects.splice(0),['accept']);
+  assert.deepEqual(effects.splice(0),['accept',{mic:true}]);
+  // A muted preview also applies to the Android notification action.
+  run("window.frameRoomAndroid=true;voiceModel={call:null,incoming:{sid:'ring',name:'B'}};dialPreview('dm1','in',voiceModel.incoming);voiceAction('previewMic')");
+  run("phoneCallAction('stale','answer')");
+  assert.equal(effects.length,0);
+  run("phoneCallAction('ring','answer')");
+  assert.deepEqual(effects.splice(0),['accept']);assert.equal(S.initialMute,true);
+  run("voiceModel={call:null,incoming:null};requestCall('dm1')");
+  assert.deepEqual(effects.splice(0),[{video:false,uid:B}]);
+  run("voiceModel={call:null,incoming:{sid:'ring',name:'B'}};dialPreview('dm1','in',voiceModel.incoming);voiceAction('previewMic');phoneCallAction('ring','answer')");
+  assert.deepEqual(effects.splice(0),['accept',{mic:true}]);assert.equal(S.initialMute,false);
   run("dialPreview('dm1','current');voiceAction('previewCam')");
   const disabled=trackStream();requests.shift().resolve(disabled);await tick();
   assert.equal(disabled.track.readyState,'ended');
@@ -90,6 +100,13 @@ async function main(){
   run("recordCall({key:'dm1',video:true,type:'missed'})");
   assert.deepEqual(Object.keys(history[0]).sort(),['address','at','seconds','type','uid','video']);
   assert.equal(history[0].uid,B);assert.equal(run('voiceHistory()[0].key'),'dm1');
+  run("recordCall({key:'dm1',video:true,type:'out'})");
+  assert.equal(history[0].type,'cancelled','Ringing stopped before an answer');
+  run("recordCall({key:'dm1',video:true,type:'out',answered:true})");
+  assert.equal(history[0].type,'out','An accepted call must not be marked cancelled during setup');
+  assert.equal(history[0].seconds,0,'No invented media duration during setup');
+  run("recordCall({key:'dm1',video:true,type:'out',answered:true,start:Date.now()})");
+  assert.equal(history[0].seconds,1,'Short established calls show at least one second');
   run("dialPreview('dm1','current');voiceDispose()");
   const late=trackStream();requests.shift().resolve(late);await tick();
   assert.equal(late.track.readyState,'ended');assert.equal(effects.length,0);

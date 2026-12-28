@@ -13,6 +13,7 @@
 .ring-tools .ib{background:var(--accent);color:#fff}
 .ring-tools .off{background:var(--hover);color:var(--text)}
 .camera-device{justify-content:space-between;margin:8px 0 14px;font-size:14px}
+.camera-device.requested-device{color:var(--accent);font-weight:600}
 .camera-device select{max-width:65%;min-width:0;text-overflow:ellipsis}
 .camera-device[hidden]{display:none}
 .voice-person{cursor:default}

@@ -51,7 +51,7 @@ function participantContents(m,s){
  }
  if(self&&active)html+=button('mic',s.mic?'Выключить микрофон':'Включить микрофон',s.mic?'MicOff':'Mic')+
    button('ears',s.ears?'Выключить звук разговора':'Включить звук разговора',s.ears?'HeadphoneOff':'Headphones')+
-   button('settings','Голос и устройства','Settings')+'<hr>';
+   (meshCall()?'':button('settings','Голос и устройства','Settings'))+'<hr>';
  if(pin)html+=button('pin',pinned?'Открепить':'Закрепить',pinned?'PinOff':'Pin');
  if(relation==='friend')html+=button('message','Написать сообщение','MessageCircleMore');
  else if(relation==='incoming')html+=button('accept','Принять заявку','UserRoundCheck');

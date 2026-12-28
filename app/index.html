@@ -29,6 +29,12 @@
   <script defer src="stream/voice.js"></script>
   <script defer src="stream/desk.js"></script>
   <script defer src="stream/lumo-v3.js"></script>
+  <script defer src="stream/profile-backup.js"></script>
+  <script defer src="stream/profile.js"></script>
+  <script defer src="stream/device-link.js"></script>
+  <script defer src="stream/linked-devices.js"></script>
+  <script defer src="stream/friend-network.js"></script>
+  <script defer src="stream/friend-paths.js"></script>
   <script defer src="stream/circle.js"></script>
   <script defer src="stream/watch.js?v=8"></script>
   <link rel="stylesheet" href="stream/updates.css">
@@ -37,6 +43,12 @@
   <script defer src="stream/gallery.js"></script>
   <script defer src="stream/native-preview.js"></script>
   <script defer src="stream/qrcode.js"></script>
+  <script defer src="stream/mesh-routes.js"></script>
+  <script defer src="stream/mesh-vdo.js"></script>
+  <script defer src="stream/mesh-meet.js"></script>
+  <script defer src="stream/connect-audio.js"></script>
+  <script defer src="stream/connect.js"></script>
+  <script defer src="stream/connect-ui.js"></script>
   <script defer src="stream/phone.js"></script>
   <script defer src="stream/panel.js?v=8"></script>
   <link rel="stylesheet" href="stream/desk.css">
@@ -1010,7 +1022,6 @@
     </div>
     <section id="protection">
       <label class="choice"><span><b>Приватный режим</b><small>Только комнаты. Создание ссылок на эфир отключено.</small></span><input type="checkbox" role="switch" id="privateOnly" checked></label>
-      <label class="choice"><span><b>Подтверждать вход</b><small>Впускайте каждого зрителя лично, даже если отправили приглашение.</small></span><input type="checkbox" role="switch" id="askFirst" checked></label>
       <label class="choice"><span><b>Скрывать IP от участников</b><small>Только через TURN, включая сеть друзей. Задержка может вырасти. Сервер видит ваш IP.</small></span><input type="checkbox" role="switch" id="relayOnly"></label>
       <p id="safeHint" role="status"></p>
       <div class="pinRow"><span><b>PIN-код профиля</b><small id="pinLabel"></small></span>

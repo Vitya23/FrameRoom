@@ -1,5 +1,8 @@
 // Only the contact channel delivers envelopes here. Local person numbers,
 // blob URLs, signing credentials and the profile data never travel on it.
+function historyCipher(uid,id,iv){
+ return {name:'AES-GCM',iv,additionalData:new TextEncoder().encode('FrameRoom/chat/v1/'+uid+'/'+id)};
+}
 const chatStore=(()=>{
  const uid=i=>people[i]?.uid, self=()=>uid(SELF);
  const valid=s=>typeof s==='string'&&/^[a-f0-9]{32}$/.test(s);
@@ -17,6 +20,7 @@ const chatStore=(()=>{
  const lookup=a=>typeof a==='string'&&a&&Object.keys(rooms).find(k=>address(k)===a)||'';
  const canManage=r=>!!r&&!own(r)?.retired&&(!owner(r)||owner(r)===self());
  const writable=r=>!!r&&ready&&!damaged&&!dead&&!r.retired&&
+   (!meshOnly||r.kind==='direct'&&meshPerson(r.dm))&&
    (r.kind==='direct'?friend(uid(r.dm)):!!own(r)?.gid&&!own(r).retired&&(owner(r)===self()||friend(owner(r))));
  const keyOf=r=>Object.keys(rooms).find(k=>rooms[k]===r);
  const profile=i=>({id:uid(i),name:clean(people[i]?.display||people[i]?.name,48)||'Участник',face:Number.isInteger(people[i]?.face)?people[i].face:0});
@@ -74,31 +78,54 @@ const chatStore=(()=>{
  };
  const pending=new Map(),unsaved=new Map(),saved=new Set(),seen=new Set(),rx=new Map(),jobs=new Map();
  // A restored outbox preserves the message and badge, never a live alert.
- const liveMessages=new WeakSet();
+ const liveMessages=new WeakSet(),pushing=new WeakSet();
  const links=new Set();
  let db,key,ready=false,dead=false,damaged=false,writing=null,dirty=false,timer,reminder,previous='',repaintTimer;
  const utf8=new TextEncoder();
  const path=s=>self()+'/'+s;
- const aad=s=>utf8.encode('FrameRoom/chat/v1/'+path(s));
+ // Restored profiles keep their history alongside 'self' so the whole
+ // restore fits in one transaction. Existing profiles keep the original DB.
+ const inProfile=api.historyInProfile===true;
+ const store=inProfile?'identity':'records';
  function open(){
   return new Promise((ok,no)=>{
-   const q=indexedDB.open('frameroom-conversations',1);
-   q.onupgradeneeded=()=>q.result.createObjectStore('records');
+   const q=indexedDB.open(inProfile?'screen-friends-4':'frameroom-conversations',1);
+   q.onupgradeneeded=()=>q.result.createObjectStore(store);
    q.onerror=()=>no(q.error);q.onsuccess=()=>ok(q.result);
   });
  }
  async function seal(id,bytes){
   const iv=crypto.getRandomValues(new Uint8Array(12));
-  const data=await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:aad(id)},key,bytes);
+  const data=await crypto.subtle.encrypt(historyCipher(self(),id,iv),key,bytes);
   return [path(id),{iv,data}];
  }
- async function get(id){
-  const record=await new Promise((ok,no)=>{
-   const q=db.transaction('records').objectStore('records').get(path(id));
+ function readRecord(id){
+  return new Promise((ok,no)=>{
+   const q=db.transaction(store).objectStore(store).get(path(id));
    q.onsuccess=()=>ok(q.result);q.onerror=()=>no(q.error);
   });
+ }
+ async function get(id){
+  const record=await readRecord(id);
   if(!record)return null;
-  return new Uint8Array(await crypto.subtle.decrypt({name:'AES-GCM',iv:record.iv,additionalData:aad(id)},key,record.data));
+  return new Uint8Array(await crypto.subtle.decrypt(historyCipher(self(),id,record.iv),key,record.data));
+ }
+ // Local UI clips use a separate namespace, outside history, attachments and outbox.
+ async function localCue(kind,bytes){
+  if(!ready||damaged||dead||!/^(incoming|outgoing|join|leave|mention|direct|message)$/.test(kind))throw Error('Unavailable');
+  return localData('cue:'+kind,bytes);
+ }
+ async function localData(id,bytes){
+  if(!ready||damaged||dead)throw Error('Unavailable');
+  if(bytes===undefined)return get(id);
+  if(bytes!==null&&(!(bytes instanceof Uint8Array)||bytes.length>960002))throw Error('Invalid clip');
+  const entry=bytes&&await seal(id,bytes);
+  if(dead)throw Error('Closed');
+  await new Promise((ok,no)=>{
+   const tx=db.transaction(store,'readwrite'),records=tx.objectStore(store);
+   tx.oncomplete=ok;tx.onabort=tx.onerror=()=>no(tx.error);
+   if(entry)records.put(entry[1],entry[0]);else records.delete(path(id));
+  });
  }
  function snapshot(){
   const histories=[];
@@ -111,13 +138,14 @@ const chatStore=(()=>{
      const {local,show,...data}=m;return data;
     })});
   }
-  return JSON.stringify({version:1,people:people.map((_,i)=>profile(i)),histories,
+  return JSON.stringify({version:1,importedMobile:importedMobile||undefined,people:people.map((_,i)=>profile(i)),histories,
    groups:groups.map(({id,name,members,channels,owner,gid,version,retired,audience,categories,collapsed,muteUntil})=>
     ({id,name,members,channels,owner,gid,version,retired,audience,categories,collapsed,muteUntil:muteTime(muteUntil)||undefined})),
    recent,active:S.activeThread,seen:[...seen],pending:[...pending.values()]});
  }
  function restore(data){
   if(data.version!==1||data.people[SELF].id!==self())throw Error('Wrong profile');
+  importedMobile=data.importedMobile===true;
   const indices=data.people.map(remember),remap=i=>indices[i],renamed=new Map();
   for(const g of data.groups)groups.push({...g,members:(g.members||[]).map(remap)});
   for(const entry of data.histories){
@@ -127,6 +155,9 @@ const chatStore=(()=>{
    const k=r.dm!=null?'dm'+r.dm:old;
    for(const m of r.messages){
     m.user=remap(m.user);
+    if(m.user===SELF&&m.targets.length&&m.delivered.length>=m.targets.length){
+     m.sent=true;m.failed=m.delayed=false;
+    }
     if(m.unread)mentions.count(k,m,1);
    }
    rooms[k]=r;renamed.set(old,k);
@@ -155,21 +186,37 @@ const chatStore=(()=>{
      const batch=[await seal('catalog',utf8.encode(snapshot()))];
      for(const [id,data] of parts)batch.push(await seal(id,data));
      await new Promise((ok,no)=>{
-      const tx=db.transaction('records','readwrite');
+      const tx=db.transaction(store,'readwrite');
       tx.oncomplete=ok;tx.onabort=()=>no(tx.error);
-      const table=tx.objectStore('records');
+      const table=tx.objectStore(store);
       for(const [id,data] of batch)table.put(data,id);
      });
      for(const [id] of parts)unsaved.delete(id);
      for(const tag of tags)if(pending.has(tag))saved.add(tag);
     }
-    damaged=false;wake();return true;
+    damaged=false;wake();api.devices?.changed();return true;
    }catch{
     if(!dead&&!damaged)toast('История не сохранена. Проверьте свободное место и повторите попытку.');
     damaged=true;return false;
    }finally{writing=null;}
   })();
   return writing;
+ }
+ function settled(){
+  return !damaged&&!dirty&&!timer&&!writing&&!unsaved.size&&
+   ![...rx.values()].some(j=>Date.now()-j.at<=60000);
+ }
+ async function backup(){
+  if(!ready||dead||!valid(self())||!await commit())throw Error('History unavailable');
+  if(!settled()||posting.size||recording||Object.keys(S.pendingFile).length){
+   const userMessage='Завершите запись и передачу файлов. Отправьте или уберите вложения из черновиков.';
+   throw Object.assign(Error(userMessage),{userMessage});
+  }
+  // Attachments are immutable. Read just those referenced by the committed
+  // catalog, even if a newer message arrives while collecting the files.
+  const result=await readBackupHistory(self(),key,readRecord);
+  if(dead)throw Error('History closed');
+  return result.records;
  }
  function schedule(){
   if(!ready||dead)return;
@@ -180,6 +227,38 @@ const chatStore=(()=>{
   if(bottom){clearTimeout(repaintTimer);repaintTimer=null;render({bottom:true});}
   else if(!repaintTimer)repaintTimer=setTimeout(()=>{repaintTimer=null;if(!dead)render();},90);
  }
+ // 0.3.x stored direct messages inside its sealed address book. Commit the
+ // Lumo catalog first. A crash between the two writes must not duplicate
+ // messages or requeue entries that have already been acknowledged.
+ async function importMobile(old){
+  if(!old)return;
+  const ids=new Set();
+  for(const [id,history] of Object.entries(old.threads)){
+   if(!valid(id)||id===self()||!Array.isArray(history))continue;
+   const i=remember({id,face:0,name:'Контакт '+id.slice(-8)}),k=dm(i),r=rooms[k];
+   for(const m of r.messages)ids.add(id+'/'+m.id);
+   for(const row of history){
+    if(!valid(row?.id)||!Number.isSafeInteger(row.at)||!clean(row.text,3000)||ids.has(id+'/'+row.id))continue;
+    const mine=row.mine===true,delivered=['delivered','read'].includes(row.status);
+    r.messages.push({id:row.id,user:mine?SELF:i,text:clean(row.text,3000),at:row.at,time:time(row.at),
+     targets:[mine?id:self()],delivered:mine&&delivered?[id]:[],read:mine&&row.status==='read'?[id]:[],
+     sent:mine&&(delivered||row.status==='sent'),failed:mine&&row.status==='failed',
+     reactions:{},unread:!mine&&!!row.unread});
+    ids.add(id+'/'+row.id);
+   }
+   S.unread[k]=r.messages.filter(m=>m.unread).length;
+   if(r.messages.length&&!recent.includes(k))promote(k);
+  }
+  for(const q of old.outbox){
+   if(!friend(q.to)||!valid(q.tag)||!valid(q.body?.id)||pending.has(q.tag)||!ids.has(q.to+'/'+q.body.id))continue;
+   if(!['message','receipt'].includes(q.body.kind))continue;
+   pending.set(q.tag,{tag:q.tag,to:q.to,fileId:'',body:{...q.body,a:'',author:self(),targets:[q.to],quiet:true}});
+  }
+  importedMobile=true;
+  if(!await commit())throw Error('Could not save Android history');
+  await old.done();
+ }
+ let importedMobile=false;
  async function init(){
   if(ready||dead||!valid(self()))return;
   try{
@@ -191,6 +270,7 @@ const chatStore=(()=>{
    if(dead){db.close();return;}
    if(data)restore(JSON.parse(new TextDecoder().decode(data)));
    ready=true;
+   if(!importedMobile)await importMobile(api.mobileHistory);
    document.addEventListener('visibilitychange',()=>{
     if(document.hidden){
      if(S.writing){resetRecording();renderSoon();}
@@ -239,8 +319,9 @@ const chatStore=(()=>{
  }
  function remove(tag){
   const q=pending.get(tag);
+  if(q)pushing.delete(q);
   if(q&&jobs.get(q.to)?.tag===tag)jobs.delete(q.to);
-  saved.delete(tag);pending.delete(tag);
+  saved.delete(tag);pending.delete(tag);backgroundDelivery.forget(tag);
  }
  function entity(id){
   return groups.find(g=>g.gid===id)||Object.values(rooms).find(r=>r.gid===id&&r.kind==='group');
@@ -399,6 +480,17 @@ const chatStore=(()=>{
   if(target===self()||!writable(r)||!members(r).includes(target))return;
   route(r,{kind:'receipt',a:address(keyOf(r)),id:m.id,author:self(),targets:[target],level});
  }
+ function outgoing(q){
+  const {body:b,to}=q;
+  if(b.kind!=='message'||b.author!==self())return;
+  const k=b.a?lookup(b.a):'dm'+index(to);
+  return rooms[k]?.messages.find(m=>m.id===b.id&&m.user===SELF);
+ }
+ function delivered(m,id){
+  if(!m.delivered.includes(id))m.delivered.push(id);
+  m.sent=true;
+  if(m.delivered.length>=m.targets.length)m.failed=m.delayed=false;
+ }
  function changeReaction(m,by,emoji,on){
   const r=m.reactions[emoji]??={people:[]};
   r.people=r.people.filter(id=>id!==by);
@@ -407,7 +499,7 @@ const chatStore=(()=>{
  }
  function react(k,i,emoji){
   const r=rooms[k],m=r?.messages[i];
-  if(!m||!writable(r)||!symbols.includes(emoji))return;
+  if(!m||!writable(r)||meshRoom(k)||!symbols.includes(emoji))return;
   const on=!m.reactions[emoji]?.mine,targets=[uid(m.user),...m.targets].filter(id=>id!==self()&&members(r).includes(id));
   changeReaction(m,self(),emoji,on);
   route(r,{kind:'react',a:address(k),id:m.id,author:self(),targets,emoji,on});
@@ -453,8 +545,15 @@ const chatStore=(()=>{
   if(!m||!m.targets.includes(b.author)&&uid(m.user)!==b.author)return true;
   if(b.kind==='receipt'&&b.targets.length===1&&b.targets[0]===uid(m.user)&&['read','delivered'].includes(b.level)){
    if(m.user===SELF){
-    if(!m.delivered.includes(b.author))m.delivered.push(b.author);
+    delivered(m,b.author);
     if(b.level==='read'&&!m.read.includes(b.author))m.read.push(b.author);
+    // The receipt may win the race with the transport ACK, even if
+    // the recipient saved the message through the background queue.
+    if(r.kind==='direct')for(const q of pending.values()){
+     if(q.to===from&&q.body.kind==='message'&&q.body.a===''&&q.body.id===m.id&&q.body.author===self()){
+      remove(q.tag);break;
+     }
+    }
    }else if(relay)route(r,{kind:'receipt',id:b.id,a:b.a,author:b.author,targets:b.targets,level:b.level});
    return true;
   }
@@ -470,9 +569,10 @@ const chatStore=(()=>{
  async function post(k,text,attachment,details={}){
   const r=rooms[k];
   if(!writable(r)){toast('Переписка недоступна. Текст остался в черновике.');return false;}
+  if(attachment&&meshRoom(k)){toast('В Mesh пока можно отправлять только текст.');return false;}
   const b={kind:'message',id:nonce(),a:address(k),at:Date.now(),author:self(),text:clean(text,3000),
-    targets:r.people.map(uid),reply:r.messages[S.replies[k]]?.id};
-  if(!details.voice)mentions.attach(r,b,mentions.outgoing(k,text));
+    targets:r.people.map(uid),reply:details.companion?undefined:r.messages[S.replies[k]]?.id};
+  if(!details.voice&&!details.companion)mentions.attach(r,b,mentions.outgoing(k,text));
   let raw,fileId='';
   if(attachment){
    b.file=asFile(attachment);
@@ -502,6 +602,11 @@ const chatStore=(()=>{
   reminder=null;
   if(!ready||dead||damaged)return;
   const busy=new Set();
+  // A pending receipt or a group transfer cannot block personal delivery.
+  for(const q of pending.values()){
+   if(saved.has(q.tag)&&friend(q.to)&&q.body.kind==='message'&&q.body.a===''&&!q.fileId)
+    backgroundDelivery.offer(q,reachable(index(q.to)));
+  }
   for(const q of pending.values()){
    if(busy.has(q.to))continue;
    busy.add(q.to);
@@ -538,30 +643,60 @@ const chatStore=(()=>{
    j.offset=end;
    if(end<j.bytes.length){j.due=Date.now()+12;return;}
   }
-  if(body.kind==='message'&&body.author===self()){
-   const k=body.a?lookup(body.a):'dm'+index(to);
-   const m=rooms[k]?.messages.find(v=>v.id===body.id);
-   if(m&&(!m.sent||j.attempts===1)){m.sent=true;m.delayed=j.attempts>0;schedule();renderSoon();}
+  // Direct retries still carry a queued message to a reconnecting peer,
+  // but cannot undo the relay's acceptance of this particular outbox tag.
+  if(!q.pushAccepted){
+   const m=outgoing(q);
+   if(m&&(!m.sent||j.attempts===1)&&m.delivered.length<m.targets.length){
+    m.sent=true;m.delayed=j.attempts>0&&!pushing.has(q);schedule();renderSoon();
+   }
   }
   j.offset=-1;j.bytes=null;
   j.due=Date.now()+Math.min(60000,4500*2**Math.min(j.attempts++,4));
  }
- function notify(k,m){
+ // A live transport is marked by the local receiver, never by an envelope.
+ // History, retries and offline copies do not inherit this flag.
+ const liveChannel=from=>online(SELF)&&reachable(index(from));
+ function messagePreview(m){
+  const preview=typeof m.text==='string'?m.text.trim().slice(0,320):'';
+  return preview||(m.voice?'Голосовое сообщение':m.file?'Вложение':'Новое сообщение');
+ }
+ function notify(k,m,from,peerLive,wasForeground){
   if(m.user===SELF||people[SELF]?.presence==='dnd')return;
   const mention=mentions.mine(m),id=uid(m.user)+m.id;
-  if(rooms[k]?.g==null){
-   if(mention)soundMention(id);
+  const room=rooms[k];
+  if(room?.kind==='direct'){
+   if(window.frameRoomAndroid&&room.dm===m.user&&uid(m.user)===from&&m.unread&&friend(from)&&
+      m.targets?.length===1&&m.targets[0]===self()){
+    api.notifyDirect?.(from,messagePreview(m),m.id);
+   }
+   if(wasForeground&&foregroundCues()){
+    if(mention)soundMention(id);
+    else if(m.unread&&friend(from)&&uid(m.user)===from&&room.dm===m.user)soundDirectMessage(id);
+   }
+   return;
+  }
+  if(!liveChannel(from))return;
+  if(room?.g==null){
+   if(mention&&wasForeground&&foregroundCues())soundMention(id);
    return;
   }
   const mode=alertMode(k);
   if(!channel(k)||alertsMuted(k)||!mention&&mode!=='all')return;
   // mark() may already have read this message during a foreground render.
   if(!m.unread)return;
-  if(document.hidden||!document.hasFocus())api.notifyChannel?.(k);
+  if(window.frameRoomAndroid&&(!wasForeground||!foregroundCues())){
+   // Only a message arriving directly from its author can notify Android.
+   // A forwarded copy, even from the room owner, still updates the chat.
+   if(!wasForeground&&!foregroundCues()&&peerLive&&uid(m.user)===from&&friend(from)&&
+      m.targets?.includes(self()))api.notifyLiveChannel?.(from,k,room.name,messagePreview(m));
+   return;
+  }
+  if(!window.frameRoomAndroid&&(document.hidden||!document.hasFocus()))api.notifyChannel?.(k);
   if(mention)soundMention(id,k);else soundChannelMessage(id,k);
  }
  const pendingAcks=new Set();
- async function accept(from,tag,body,raw){
+ async function accept(from,tag,body,raw,peerLive=false){
   const token=from+':'+tag;
   if(pendingAcks.has(token))return;
   pendingAcks.add(token);
@@ -575,43 +710,47 @@ const chatStore=(()=>{
     seen.add(token);if(seen.size>4096)seen.delete(seen.values().next().value);
     // Only a newly appended, addressed message can notify. An ACK retry
     // with a new tag, receipts, history restoration and relays cannot.
-    const incoming=typeof result==='string'&&fresh(body)?rooms[result].messages.at(-1):null;
+    const wasForeground=foregroundCues();
+    const incoming=typeof result==='string'&&fresh(body)&&
+      (rooms[result].kind==='direct'||liveChannel(from))?rooms[result].messages.at(-1):null;
     const tail=$('.history'),bottom=result===S.room&&(!tail||tail.scrollHeight-tail.scrollTop-tail.clientHeight<90);
     renderSoon(bottom);
     if(!await commit())return;
+    if(peerLive&&body?.kind==='message'&&body.a===''&&body.author===from)backgroundDelivery.seen(from,body.id);
     if(incoming&&!dead&&!signal.aborted){
      // Never let platform notifications or a missing audio device block the ACK.
-     try{notify(result,incoming);}catch{}
+     try{notify(result,incoming,from,peerLive,wasForeground);}catch{}
     }
    }else if(damaged&&!await commit())return;
    emit(from,{op:'ack',tag});
+   return !dead;
   }finally{pendingAcks.delete(token);}
  }
- function receive(from,b){
+ function receive(from,b,peerLive=false){
   if(!ready||dead||!friend(from)||!valid(b?.tag))return;
   const {op,tag,body}=b;
   if(op==='ack'||op==='reject'){
    const q=pending.get(tag);
-   if(q?.to!==from||jobs.get(from)?.tag!==tag)return;
+   if(q?.to!==from||jobs.get(from)?.tag!==tag&&!(op==='ack'&&q.pushAccepted))return;
    remove(tag);
    if(op==='ack'&&q.body.kind==='group')renderSoon();
-   if(op==='reject'&&q.body.kind==='message'&&q.body.author===self()){
-    const k=q.body.a?lookup(q.body.a):'dm'+index(from);
-    const m=rooms[k]?.messages.find(v=>v.id===q.body.id);
-    if(m){m.failed=true;renderSoon();}
-   }
+   const m=outgoing(q);
+   // A direct ACK follows the peer's local commit. A group owner's ACK
+   // says nothing about delivery to the remaining group members.
+   if(m&&op==='ack'&&q.body.a===''){delivered(m,from);renderSoon();}
+   if(m&&op==='reject'&&m.delivered.length<m.targets.length){m.failed=true;renderSoon();}
    schedule();wake();return;
   }
   if(op==='begin'){
    rx.delete(from);
    if(!body||typeof body!=='object')return;
-   if(!body.file||seen.has(from+':'+tag))return accept(from,tag,body);
+   if(!body.file||seen.has(from+':'+tag))return accept(from,tag,body,null,peerLive);
    if(body.kind!=='message'||!valid(body.id)||!asFile(body.file)||!resolve(from,body)){
     emit(from,{op:'reject',tag});return;
    }
    for(const [id,j] of rx)if(Date.now()-j.at>60000)rx.delete(id);
    if([...rx.values()].reduce((s,j)=>s+j.bytes.length,body.file.size)>4*fileLimit)return;
-   rx.set(from,{tag,body,bytes:new Uint8Array(body.file.size),at:Date.now(),offset:0});
+   rx.set(from,{tag,body,peerLive,bytes:new Uint8Array(body.file.size),at:Date.now(),offset:0});
   }else if(op==='part'){
    const j=rx.get(from);
    if(!j||j.tag!==tag||b.offset!==j.offset||typeof b.data!=='string'||b.data.length>11000)return;
@@ -619,8 +758,17 @@ const chatStore=(()=>{
    if(data.length!==Math.min(chunk,j.bytes.length-j.offset))return;
    for(let i=0;i<data.length;i++)j.bytes[j.offset++]=data.charCodeAt(i);
    j.at=Date.now();
-   if(j.offset===j.bytes.length){rx.delete(from);return accept(from,tag,j.body,j.bytes);}
+   if(j.offset===j.bytes.length){rx.delete(from);return accept(from,tag,j.body,j.bytes,j.peerLive&&peerLive);}
   }
+ }
+ function readFromPhone(k,id){
+  const r=rooms[k];
+  if(dead||!ready||r?.kind!=='direct'||!writable(r))return;
+  const m=r.messages.slice(-40).find(row=>row.id===id&&row.unread&&row.user===r.dm);
+  if(!m)return;
+  m.unread=false;mentions.count(k,m,-1);receipt(r,m,'read');
+  S.unread[k]=r.messages.filter(row=>row.unread).length;
+  commit();renderSoon();
  }
  function mark(){
   if(dead||!ready)return;
@@ -629,7 +777,7 @@ const chatStore=(()=>{
   if(S.writing&&(!$('.record-length')||recording?.key!==S.room||!writable(rooms[S.room])))resetRecording();
   if(S.activeThread!==previous){previous=S.activeThread;schedule();}
   const k=S.room,r=rooms[k],node=$('.history');
-  if(!r||!node||document.hidden||!document.hasFocus()||!node.getClientRects().length||dialog.open)return;
+  if(!r||!node||!foregroundCues()||document.hidden||!document.hasFocus()||!node.getClientRects().length||dialog.open)return;
   if(!node.dataset.receipts){
    node.dataset.receipts='1';node.addEventListener('scroll',()=>{if(node=== $('.history'))mark();},{passive:true});
   }
@@ -649,30 +797,76 @@ const chatStore=(()=>{
   }
  }
  function retry(k,i){
-  const r=rooms[k],m=r?.messages[i];if(!m)return;
+  const r=rooms[k],m=r?.messages[i];
+  if(!m||m.user!==SELF||!m.failed&&!m.delayed)return;
   if(!writable(r))return toast('Ожидаем доступ к переписке.');
   const targets=m.targets.filter(id=>!m.delivered.includes(id)&&members(r).includes(id));
   if(!targets.length)return;
-  if(!pending.size||![...pending.values()].some(q=>q.body.id===m.id)){
-   route(r,{kind:'message',a:address(k),id:m.id,at:m.at,text:m.text,author:self(),targets:m.targets,
+  const a=address(k),copies=[...pending.values()].filter(q=>q.body.a===a&&q.body.kind==='message'&&q.body.author===self()&&q.body.id===m.id);
+  if(copies.some(q=>q.pushAccepted||pushing.has(q)))return;
+  if(!copies.length){
+   route(r,{kind:'message',a,id:m.id,at:m.at,text:m.text,author:self(),targets:m.targets,
     file:m.file,voice:m.voice,levels:m.levels,transcript:m.transcript,reply:r.messages[m.reply]?.id,
     mentions:m.mentions,quiet:true},m.fileId);
   }
-  for(const q of pending.values())if(q.body.id===m.id)jobs.delete(q.to);
+  for(const q of copies){
+   if(jobs.get(q.to)?.tag===q.tag)jobs.delete(q.to);
+   backgroundDelivery.forget(q.tag);
+  }
   m.failed=m.delayed=false;commit();render();
  }
- return {init,receive,mark,destroy,alertMode,setAlertMode,snoozeUntil,snooze,groupMuteUntil,muteGroup,alertsMuted,pinChannel,
+ function pushMessage(q){
+  if(dead||pending.get(q.tag)!==q||!friend(q.to)||q.body.a!==''||q.fileId||q.body.file)return;
+  return outgoing(q);
+ }
+ // A live send is transient. After a restart only actual acceptance
+ // survives and the restored outbox can start a fresh delivery attempt.
+ function pushSending(q,on){
+  const m=pushMessage(q);if(!m||q.pushAccepted)return;
+  if(on){
+   pushing.add(q);
+   if(!m.delayed)return;
+   m.delayed=false;
+  }else{
+   if(!pushing.delete(q))return;
+   m.delayed=true;
+  }
+  schedule();renderSoon();
+ }
+ function pushed(q){
+  const m=pushMessage(q);if(!m)return;
+  pushing.delete(q);
+  // Persist acceptance on the local queue entry, never in the envelope.
+  // A later explicit direct rejection removes that entry and permits retry.
+  q.pushAccepted=true;
+  m.sent=true;m.failed=m.delayed=false;
+  schedule();renderSoon();
+ }
+ function pushedAck(q){
+  const m=pushMessage(q);if(!m)return;
+  delivered(m,q.to);
+  remove(q.tag);schedule();renderSoon();wake();
+ }
+ return {init,receive,mark,readFromPhone,destroy,localCue,
+   pushData:bytes=>localData('private-delivery-v1',bytes),pushedAck,
+   receiveQueued(from,tag,b){
+    if(ready&&!dead&&friend(from)&&valid(tag)&&b.a===''&&!b.file&&b.kind==='message')
+     return accept(from,tag,{...b,quiet:true},null,false);
+   },
+   pushed,pushSending,
+   stillPending:q=>pending.get(q.tag)===q&&saved.has(q.tag)&&friend(q.to)&&!dead,
+   alertMode,setAlertMode,snoozeUntil,snooze,groupMuteUntil,muteGroup,alertsMuted,pinChannel,
    onlineChanged,schedule,commit,post,react,retry,sync,address,lookup,
+   queued:id=>id?[...pending.values()].filter(q=>q.to===id&&q.body.kind==='message').length:0,
    waitingGroup:(to,gid)=>{
     for(const q of pending.values())if(q.to===to&&q.body.kind==='group'&&q.body.gid===gid)return true;
     return false;
    },
    needsRepair:()=>damaged&&ready,
-   canRestart:()=>!ready||!damaged&&!dirty&&!timer&&!writing&&!unsaved.size&&
-    ![...rx.values()].some(j=>Date.now()-j.at<=60000),
+   canRestart:()=>!ready||settled(),backup,asFile,voiceTypes,validCategories,
    canManage,writable,nonce,file,fileLimit,images,photo,objectUrl,forgetUrl,maxMembers,categoryLimit,clean};
 })();
-const initMessages=()=>chatStore.init(),receiveChat=(uid,body)=>chatStore.receive(uid,body);
+const initMessages=()=>chatStore.init(),receiveChat=(uid,body,peerLive)=>chatStore.receive(uid,body,peerLive);
 const markRead=()=>chatStore.mark(),destroyMessages=()=>chatStore.destroy(),chatOnline=()=>chatStore.onlineChanged();
 const syncGroup=g=>chatStore.sync(groups[g]),canManageGroup=g=>!!groups[g]&&!groups[g].retired&&(!groups[g].owner||groups[g].owner===people[SELF].uid);
 const chatAddress=k=>chatStore.address(k),chatLookup=a=>chatStore.lookup(a);

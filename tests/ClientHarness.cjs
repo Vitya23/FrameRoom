@@ -2,7 +2,8 @@
 const {chromium}=require(process.env.FR_PW||'playwright-core');
 const path=require('node:path');
 const assert=require('node:assert/strict');
-const app=path.resolve(__dirname,'../app');
+// Optionally pair a new Android APK with the desktop assets from an earlier build.
+const app=process.env.FR_DESKTOP_WEB?path.resolve(process.env.FR_DESKTOP_WEB):path.resolve(__dirname,'../app');
 
 // Replace VDO.Ninja discovery only. Node exchanges the initial offer/answer.
 // The friend channel, its profile authentication and all subsequent admission
@@ -12,11 +13,14 @@ class Discovery extends EventTarget {
     super();
     if(options.forceTURN)throw Error('This offline fixture has no TURN service');
     this.connections=new Map();
-    window.discovery=this;
+    window.discoveries??=new Map();
   }
   async connect(){}
   async publish(stream,{streamID}){
     this.name=streamID;
+    window.discoveries.set(streamID,this);
+    // Older friend tests use this alias. Device publication is a separate SDK.
+    if(streamID.startsWith('pf4'))window.discovery=this;
     await window.registerProfile(streamID);
   }
   async describe(pc){
@@ -38,7 +42,19 @@ class Discovery extends EventTarget {
       if(dc.readyState==='open')open();
       else dc.addEventListener('open',open,{once:true});
     };
-    if(type==='viewer')register(pc.createDataChannel('friends'));
+    if(streamID.startsWith('frd')){
+      // The real SDK creates its ordered control channel at the publisher.
+      if(type==='publisher')register(pc.createDataChannel('control',{ordered:true}));
+      else{
+        // Include SCTP in the fixture's initial viewer offer without using
+        // this negotiated channel for any application packets.
+        pc.createDataChannel('offer',{negotiated:true,id:100});
+        pc.ondatachannel=e=>{
+          window.fixture.deviceChannel?.(e.channel);
+          register(e.channel);
+        };
+      }
+    }else if(type==='viewer')register(pc.createDataChannel('friends'));
     else pc.ondatachannel=e=>register(e.channel);
     return pc;
   }
@@ -53,6 +69,7 @@ class Discovery extends EventTarget {
     return this.describe(pc);
   }
   async disconnect(){
+    if(window.discoveries.get(this.name)===this)window.discoveries.delete(this.name);
     for(const pair of this.connections.values())for(const c of Object.values(pair))c.pc.close();
   }
 }
@@ -125,11 +142,17 @@ function fixtures(internet){
         (f.cameras??=[]).push(track);
         const timer=setInterval(()=>{
           if(track.readyState==='ended'){clearInterval(timer);return;}
+          if(f.qr){
+            context.fillStyle='#fff';context.fillRect(0,0,640,360);
+            context.putImageData(f.qr,Math.floor((640-f.qr.width)/2),Math.floor((360-f.qr.height)/2));
+            return;
+          }
           context.fillStyle='#4434ad';context.fillRect(0,0,640,360);
           context.fillStyle='#ffd375';context.fillRect(Date.now()/8%620,40,40,280);
         },42);return stream;
       }
       if(!options?.audio||options.video)throw Error('Expected an audio-only call');
+      if(f.denyMic)throw new DOMException('Synthetic denial','NotAllowedError');
       const ctx=new AudioContext({sampleRate:48000});
       const dst=ctx.createMediaStreamDestination(),src=ctx.createBufferSource();
       const buffer=ctx.createBuffer(1,48000,48000),samples=buffer.getChannelData(0);
@@ -138,11 +161,11 @@ function fixtures(internet){
         seed=(Math.imul(seed,1664525)+1013904223)>>>0;
         samples[i]=(seed/4294967296-.5)*.35;
       }
-      src.buffer=buffer;src.loop=true;src.connect(dst);src.start();
+      src.testMicSource=true;src.buffer=buffer;src.loop=true;src.connect(dst);src.start();
       f.noise.push({ctx,src,track:dst.stream.getAudioTracks()[0]});
       await ctx.resume();return dst.stream;
     }},
-    getDisplayMedia:{value:async({video})=>{
+    getDisplayMedia:{value:async({video,audio})=>{
       if(!['browser','window','monitor'].includes(video?.displaySurface))throw Error('Expected synthetic display selection');
       const canvas=document.createElement('canvas'),ctx=canvas.getContext('2d');
       canvas.width=1280;canvas.height=720;
@@ -150,6 +173,12 @@ function fixtures(internet){
       const read=track.getSettings.bind(track);
       track.getSettings=()=>({...read(),displaySurface:video.displaySurface});
       f.displays.push(track);
+      if(f.tabSound&&video.displaySurface==='browser'&&audio){
+        const ctx=new AudioContext(),source=ctx.createOscillator(),gain=ctx.createGain();
+        const out=ctx.createMediaStreamDestination();
+        gain.gain.value=.08;source.connect(gain).connect(out);source.start();await ctx.resume();
+        f.tabTrack=out.stream.getAudioTracks()[0];stream.addTrack(f.tabTrack);
+      }
       let x=0;
       const draw=()=>{
         if(track.readyState==='ended'){clearInterval(timer);return;}
@@ -188,17 +217,47 @@ async function openClients(lumo=true,internet=false){
   const site='http://127.0.0.1:'+server.address().port;
   const pages=new Map(),profiles=new Map(),errors=[];
 
-  async function participant(name){
-    const ctx=await browser.newContext({viewport:{width:1440,height:900},serviceWorkers:'block',permissions:[]});
+  async function participant(name,{mobileWeb,androidWeb,hybrid=false,friends=false}={}){
+    const handheld=!!(androidWeb||mobileWeb);
+    if(mobileWeb&&!hybrid)assert(!internet,'Mobile fixture must use offline discovery');
+    const viewport=handheld?{width:390,height:844}:{width:1440,height:900};
+    const ctx=await browser.newContext({viewport,isMobile:handheld,hasTouch:handheld,serviceWorkers:'block',permissions:[]});
     if(!internet)await ctx.routeWebSocket('**/*',s=>s.close());
     await ctx.route('**/*',r=>{
       const u=new URL(r.request().url());
       if(internet&&u.origin==='https://turnservers.vdo.ninja')return r.continue();
       if(u.origin!==site)return r.abort();
-      if(worklets.has(u.pathname))return r.continue();
-      if(!internet&&u.pathname==='/stream/vdoninja-sdk.js')return r.fulfill({
+      if(!internet&&u.pathname===(mobileWeb?'/vdoninja-sdk.js':'/stream/vdoninja-sdk.js'))return r.fulfill({
         contentType:'text/javascript',body:'window.VDONinjaSDK='+Discovery.toString()+';'
       });
+      if(androidWeb){
+        // This test uses the desktop loopback origin for worklets. Android's
+        // real HTTPS asset origin never enables the Windows host endpoints.
+        if(u.pathname==='/session'||u.pathname==='/hotkeys')return r.fulfill({status:204});
+        if(u.pathname==='/version'||u.pathname==='/check')return r.fulfill({json:{supported:false,available:false}});
+        if(worklets.has(u.pathname))return r.continue();
+        const file=u.pathname==='/'?'/index.html':u.pathname;
+        if(file==='/android-port.js'){
+          const body=require('node:fs').readFileSync(path.join(androidWeb,file),'utf8')
+           .replace("'https://appassets.androidplatform.net/'", "location.origin+'/'");
+          return r.fulfill({contentType:'text/javascript',body});
+        }
+        if(!/^\/(?:stream\/(?:assets\/)?)?[\w-][\w.-]*\.(?:html|js|css|svg|woff2|png|webp)$/.test(file))return r.fulfill({status:403});
+        return r.fulfill({path:path.join(androidWeb,file)});
+      }
+      if(hybrid&&u.pathname==='/'){
+        const prefix=mobileWeb?'':'stream/';
+        const html=require('node:fs').readFileSync(path.join(mobileWeb||app,'index.html'),'utf8');
+        const tag='<script defer src="'+prefix+'mesh-meet.js"></script>';
+        assert(html.includes(tag));
+        return r.fulfill({contentType:'text/html',body:html.includes('mesh-vdo.js')?html:html.replace(tag,'<script defer src="'+prefix+'mesh-vdo.js"></script>'+tag)});
+      }
+      if(mobileWeb){
+        const file=u.pathname==='/'?'/index.html':u.pathname;
+        if(!/^\/(?:assets\/)?[\w-][\w.-]*\.(?:html|js|css|svg|woff2|png|webp)$/.test(file))return r.abort();
+        return r.fulfill({path:path.join(mobileWeb,file)});
+      }
+      if(worklets.has(u.pathname))return r.continue();
       if(!lumo&&u.pathname==='/stream/lumo-v3.js')return r.fulfill({contentType:'text/javascript',body:''});
       if(u.pathname==='/')return r.fulfill({path:path.join(app,'index.html')});
       if(/^\/stream\/(assets\/)?[\w.-]+\.(js|css|svg|woff2|webp)$/.test(u.pathname))
@@ -212,6 +271,7 @@ async function openClients(lumo=true,internet=false){
     p.on('requestfailed',r=>{if(r.url().includes('voice'))console.error(r.url(),r.failure());});
     p.on('console',m=>{if(!internet&&m.type()==='error')console.error(name,m.text().slice(0,440));});
     await p.addInitScript(fixtures,internet);
+    if(hybrid)await p.addInitScript(()=>{window.frameRoomHybrid=true;});
     if(internet){
       // Use the production SDK, fresh profiles and an actual relay. The only
       // remaining fixture supplies synthetic devices and observes statistics.
@@ -219,11 +279,18 @@ async function openClients(lumo=true,internet=false){
       await p.goto(site+'/');
       return p;
     }
-    await p.exposeFunction('registerProfile',id=>{profiles.set(id,p);});
+    await p.exposeFunction('registerProfile',id=>{
+      assert(!mobileWeb||hybrid,'The phone must never publish a stream');
+      profiles.set(id,p);
+    });
     await p.exposeFunction('dialProfile',async(id,from,offer)=>{
       const other=profiles.get(id);
-      assert(other&&other!==p&&profiles.get(from)===p);
-      return other.evaluate(({from,offer})=>discovery.accept(from,offer),{from,offer});
+      assert(other&&other!==p);
+      if(friends&&/^pf4[0-9a-f]{32}$/.test(id))assert(profiles.get(from)===p);
+      else if(hybrid)assert(!from&&/^frm[0-9a-f]{40}$/.test(id),'Unexpected rendezvous');
+      else if(mobileWeb)assert(!from&&/^frd[0-9a-f]{32}$/.test(id),'Phone may only view a device stream');
+      else assert(profiles.get(from)===p);
+      return other.evaluate(({id,from,offer})=>window.discoveries.get(id).accept(from||id,offer),{id,from,offer});
     });
     await p.goto(site+'/');
     return p;

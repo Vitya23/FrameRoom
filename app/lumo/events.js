@@ -2,8 +2,15 @@ function dispatch(button){
  const {do:a,val:v=''}=button.dataset,n=+v;
  if(popup.contains(button))closePopup();
  hideTip();
- if(soundAction(a,v,button))return;
+ if(deviceAction(a,v,button)||backupAction(a,button)||soundAction(a,v,button))return;
  if(!people[SELF].uid&&['addfriend','composeChat','newgroup','newCall','copyCode','soundSettings','alerts'].includes(a))return editIdentity();
+ if(meshOnly&&a==='composeChat'){
+  if(!friends.length){dismiss();openMeshTalk();}
+  else navigate('friends');
+  return;
+ }
+ if(a==='makeThread'&&S.selected.size>1&&[...S.selected].some(meshPerson))
+  return toast('С участником Mesh пока доступен только личный чат.');
  if(channelAction(a,v,button)||voiceAction(a,v,button)||shareAction(a,v,button)||conversationAction(a,v,button)||extraAction(a,v,button))return;
  switch(a){
  case 'close':dismiss();break;
@@ -20,27 +27,72 @@ function dispatch(button){
  }
  case 'toggleChat':if(here()?.guest)break;resetRecording();if(surfaceCall())S.callChat=!S.callChat;else S.chat=!S.chat;render({bottom:true});break;
  case 'settings':settings();break;
+ case 'mobileUpdates':mobileUpdates?.open();break;
+ case 'mobileUpdate':mobileUpdates?.request(v);break;
+ case 'linkedDesktop':
+  if(!window.frameRoomAndroid||api.voice()?.busy()||recording||S.writing||api.state().phase!=='idle'||api.state().watching)
+    return toast('Сначала завершите разговор, запись или показ.');
+  dismiss();
+  if(!canRestartLumo())return toast('Дождитесь сохранения переписки и попробуйте ещё раз.');
+  window.MeshAndroid.postMessage(JSON.stringify({op:'switchAccount',linked:true}));break;
+ case 'developer':showTransportSettings();break;
+ case 'refreshPaths':api.testLink();refreshPaths();break;
+ case 'testNotice':if(api.state().alerts)window.FrameAndroid?.testNotice?.();break;
+ case 'meshTalk':dismiss();openMeshTalk(n);break;
+ case 'switchMesh':switchMesh();break;
  case 'soundSettings':dismiss();voiceSettings();break;
  case 'setup':editIdentity();break;
  case 'avatar':selectAvatar(n);break;
  case 'pickAvatar':$('#avatarFile').click();break;
  case 'clearAvatar':selectAvatar(editFace);break;
+ case 'cropReset':avatarCrop?.reset();break;
+ case 'cropCancel':finishAvatarCrop(false);break;
+ case 'cropUse':finishAvatarCrop(true);break;
  case 'saveIdentity':saveIdentity();break;
  case 'copyCode':copyCode();break;
  case 'approveFriend':api.accept(people[n].uid);break;
  case 'rejectFriend':api.reject(people[n].uid);break;
  case 'removeFriend':dismiss();api.remove(people[n].uid);break;
  case 'friendInbox':requests();break;
+ case 'callSettings':window.FrameAndroid?.callSettings?.(v||'full');break;
+ case 'callGuide':showCallGuide(true);break;
+ case 'guideEnable':enableGuidedAlerts();break;
+ case 'pushToggle':backgroundDelivery.toggle();break;
+ case 'guideXiaomi':guideFlag('xiaomi',true);showCallGuide();break;
+ case 'guideDone':guideFlag('done',true);dismiss();break;
+ case 'phoneCaller':case 'phoneChannels':case 'phonePreview':{
+  const on=!api.state()[a];
+  api[a](on);button.setAttribute('aria-checked',on);$('.toggle',button)?.classList.toggle('on',on);
+  if(a==='phonePreview'&&$('.lock-preview',dialog)){
+   $('.lock-preview',dialog).hidden=!on;$('#lockPreview',dialog).value=api.state().phoneLock;
+  }
+  break;
+ }
  case 'alerts':dismiss();document.getElementById('notifyMe').click();break;
  case 'legacy':
-  if(['desktopTray','safeBtn','prefsBtn','updatesButton','showPhone'].includes(v)){
+  if(['desktopTray','updatesButton','showPhone'].includes(v)){
    dismiss();document.getElementById(v).click();
   }
   break;
- case 'classic':dismiss();switchPanel(true);break;
+ case 'access':openAccess();break;
+ case 'accessHistory':openAccessHistory();break;
+ case 'accessClear':api.security.clear();openAccessHistory();break;
+ case 'accessPin':api.security.editPin();break;
+ case 'accessLock':api.security.lock();break;
+ case 'accessRelay':{
+  const next=!api.security.snapshot().relay;api.security.relay(next);openAccess();
+  if(api.security.snapshot().relay!==next)toast('Не удалось изменить режим соединения.');
+  break;
+ }
+ case 'distribution':distributionSettings();break;
+ case 'accessHelp':document.getElementById('relayHelp').click();distributionSettings();break;
  case 'search':present('search','Поиск',queryField('Чат, друг или канал')+'<div id="results" class="picker-list scroll">'+searchAll()+'</div>','','picker');break;
  case 'channels':present('list',groupName(n),'<div class="picker-list scroll">'+channelResults('','room',n)+'</div>',`<button class="btn quiet" ${act('newchannel',n)}>${icon('Plus',17)}Новый канал</button>`,'picker');break;
- case 'newgroup':case 'newchannel':case 'addfriend':editName(a,n);break;
+ case 'addfriend':
+  if(meshOnly&&meshAvailable()){dismiss();openMeshTalk(0,true);}
+  else editName(a,n);
+  break;
+ case 'newgroup':case 'newchannel':editName(a,n);break;
  case 'saveName':create();break;
  case 'select':S.selected.has(n)?S.selected.delete(n):S.selected.add(n);$('.checkbox',button).outerHTML=selectLine(n,S.selected.has(n));selectionCount();break;
 
@@ -70,7 +122,16 @@ listen(root,'contextmenu',e=>{
 listen(root,'dblclick',e=>{
  if(!e.button&&e.target.closest('.fr-player')&&!e.target.closest('button,input,.player-controls,.onair,.paused-overlay'))toggleFull();
 });
-dialog.addEventListener('cancel',e=>{e.preventDefault();dismiss()});
+dialog.addEventListener('cancel',e=>{
+ e.preventDefault();
+ if(window.frameRoomAndroid&&S.dialog==='incoming'&&dialog.classList.contains('personal-incoming'))return;
+ dismiss();
+});
+// An encrypted draft normally waits for a pause in typing. Start its write
+// as soon as the user leaves the editor, before navigation or a reload.
+listen(root,'focusout',e=>{
+ if(e.target.id==='compose'&&!chatStore.canRestart())chatStore.commit();
+});
 listen(root,'paste',e=>{
  if(e.target.id!=='compose'||dialog.open||host.hidden||!e.clipboardData)return;
  const image=Array.from(e.clipboardData.files).find(file=>chatStore.images.includes(file.type));
@@ -93,11 +154,12 @@ listen(root,'input',e=>{
 listen(root,'change',e=>{
  const t=e.target;
  if(t.id==='avatarFile')return readAvatar(t);
+ if(t.id==='lockPreview'&&S.dialog==='settings')return api.phoneLock(t.value);
  if(t.id==='defaultQuality'){S.defaultQuality=+t.value;saveAppearance();return}
  if(!voiceInput(t))shareInput(t);
 });
 listen(window,'keydown',e=>{
- if(host.hidden||document.querySelector('dialog[open]')||e.defaultPrevented||e.isComposing)return;
+ if(host.hidden||document.querySelector('#frame-connect')?.shadowRoot?.querySelector('dialog[open]')||document.querySelector('dialog[open]')||e.defaultPrevented||e.isComposing)return;
  if(e.key==='F11'){
   if(!dialog.open&&!e.repeat&&!e.ctrlKey&&!e.altKey&&!e.shiftKey&&!e.metaKey&&
     (S.focus||roomOpen()&&(activeShow(stream())||surfaceCall()))){

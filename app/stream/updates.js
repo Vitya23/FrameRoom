@@ -6,6 +6,7 @@ window.setupUpdates = function({idle, inCall=()=>false, notify, snapshot, interr
   const install = $('installButton'), check = $('checkButton'), close = $('updateClose');
   const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
   let current = '', offer = null, checking = false, installing = false, told = '', error = '';
+  let installedNotes='';
   let preparing=false,cancelled=false,restoring=false;
   // This tab holds only a version and a status. The signed package remains
   // in the host's memory. A call never creates a session recovery payload.
@@ -64,7 +65,7 @@ window.setupUpdates = function({idle, inCall=()=>false, notify, snapshot, interr
       (afterCall.busy?'Дождёмся закрытия других окон FrameRoom. ':'')+
       'FrameRoom перезапустится после звонка, показа и сохранения данных чата.');
     else if(checking)status('loading','Проверяем обновления','Ищем последний выпуск на GitHub…');
-    else if(error)status('error',error==='restart'?'Перезапустите приложение':'Не удалось обновить',messages[error]||messages.network);
+    else if(error)status('error',error==='restart'?'Перезапустите приложение':'Не удалось обновить',messages[error]||messages.network,installedNotes);
     else if(offer)status('available','Доступна версия '+offer.latest,voice?
       'Скачаем обновление и проверим подпись во время разговора. После завершения звонка и показа FrameRoom перезапустится. До установки можно отменить обновление.':free?
       'Проверим подпись и перезапустим панель. Друзья и комнаты сохранятся.':
@@ -73,7 +74,7 @@ window.setupUpdates = function({idle, inCall=()=>false, notify, snapshot, interr
         (session.media.audio.type==='manual'?' Звук из микшера потребуется выбрать заново.':''):
       session?.role==='manual'?(session.link?'После перезапуска потребуется новая ссылка.':'После перезапуска потребуется заново подключить телефон или разрешить доступ к источнику.'):
       'Завершите выбор источника или запись и дождитесь сохранения данных.',offer.notes);
-    else if(current)status('current','У вас последняя версия','Следующая проверка пройдёт автоматически.');
+    else if(current)status('current','У вас последняя версия','Следующая проверка пройдёт автоматически.',installedNotes);
   }
   function announce() {
     if(!offer || told===offer.latest || installing || checking || preparing || afterCall || restoring || !idle() || document.querySelector('dialog[open]'))return;
@@ -223,6 +224,7 @@ window.setupUpdates = function({idle, inCall=()=>false, notify, snapshot, interr
     try{
       const info=await request('version');
       current=info.current;
+      installedNotes=info.notes||'';
       if(info.recoverable){
         const saved=await request('recover',current);
         if(saved.state)await resume(JSON.parse(saved.state));

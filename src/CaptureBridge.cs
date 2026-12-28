@@ -3,9 +3,51 @@
 // a camera, window or monitor. Each mapping belongs to one top-level document.
 using System;
 using System.Collections.Generic;
+using System.Drawing;
+using System.Drawing.Drawing2D;
 using System.Globalization;
 using System.Windows.Forms;
 using Microsoft.Web.WebView2.Core;
+
+// Shared by the two DXGI child windows. WebView content is behind them,
+// so expose just the rounded control islands instead of clipping whole rows.
+internal static class VideoPlacement {
+    // x y w h top bottom [right [x y w h radius]...], in device pixels.
+    // Legacy six- and seven-value placements remain valid.
+    internal static Region Read(string[] words,Rectangle client,out Rectangle bounds){
+        bounds=Rectangle.Empty;
+        int count=words.Length-3;
+        if(count!=6&&(count<7||count>37||(count-7)%5!=0))return null;
+        var v=new int[Math.Max(7,count)];
+        for(int i=0;i<count;i++){
+            if(words[3+i].Length>9||!Int32.TryParse(words[3+i],NumberStyles.AllowLeadingSign,
+               CultureInfo.InvariantCulture,out v[i])||v[i]<(i<2?-32768:0)||v[i]>32768)return null;
+        }
+        int x=v[0],y=v[1],w=v[2],h=v[3],top=v[4],bottom=v[5],right=v[6];
+        if(w<2||h<2||w>16384||h>16384||top+bottom>=h||right>=w)return null;
+        var clip=Rectangle.Intersect(client,new Rectangle(x,y+top,w-right,h-top-bottom));
+        if(clip.Width<=0||clip.Height<=0)return null;
+        clip.Offset(-x,-y);
+        bounds=new Rectangle(x,y,w,h);
+        var region=new Region(clip);
+        try{
+            for(int i=7;i<count;i+=5){
+                int a=v[i],b=v[i+1],width=v[i+2],height=v[i+3];
+                if(width==0||height==0||a>=w||b>=h)continue;
+                int d=Math.Min(Math.Min(width,height),2*v[i+4]);
+                if(d<2){region.Exclude(new Rectangle(a,b,width,height));continue;}
+                using(var path=new GraphicsPath()){
+                    path.AddArc(a,b,d,d,180,90);
+                    path.AddArc(a+width-d,b,d,d,270,90);
+                    path.AddArc(a+width-d,b+height-d,d,d,0,90);
+                    path.AddArc(a,b+height-d,d,d,90,90);
+                    path.CloseFigure();region.Exclude(path);
+                }
+            }
+            return region;
+        }catch{region.Dispose();throw;}
+    }
+}
 
 internal sealed class CaptureBridge : IDisposable {
     const int Stride=2560*1440*3/2;

@@ -1,0 +1,53 @@
+.sheet.device-sheet{width:560px}
+.device-sheet .sheet-content,#deviceBody,.device-steps{display:flex;flex-direction:column;gap:16px}
+.device-sheet .sheet-content>*{flex:none}
+.device-sheet .inputwrap{margin:0;gap:7px;min-width:0}
+.device-sheet .field:focus-within{border-color:var(--accent)}
+.device-profile,.device-row,.device-request,.device-timer,.device-note{display:flex;align-items:center;gap:12px}
+.device-profile,.device-request{padding:14px 16px;background:var(--ctrl);border-radius:16px}
+.device-profile>.icon{color:var(--muted)}
+.device-name{display:flex;flex-direction:column;gap:3px;min-width:0;flex:auto}
+.device-name bdi{font-size:15px;font-weight:600}
+.device-profile bdi,.device-request bdi{font-size:16px;font-weight:620}
+.device-sheet h3{font-size:16px;line-height:1.4}
+#deviceList{margin-top:5px}
+.device-row{padding:10px 0}
+.device-row+.device-row{border-top:1px solid var(--outline)}
+.device-row:last-child{padding-bottom:0}
+.device-icon{display:grid;place-items:center;width:39px;height:39px;flex:none;background:var(--accent-bg);color:var(--accent);border-radius:13px}
+.device-online,.device-request>.icon,.device-note>.icon{color:var(--accent)}
+.device-remove,.device-steps button{font-size:13px;font-weight:590;gap:6px;min-height:30px}
+.device-remove{color:var(--danger);padding:0 9px;border-radius:9px}
+.device-remove:hover{background:var(--hover)}
+.device-note{color:var(--muted);font-size:13px;line-height:1.45;gap:9px}
+.device-scan{display:grid;grid-template-columns:205px minmax(0,1fr);gap:22px;align-items:center}
+.device-qr{overflow:hidden;border-radius:15px;box-shadow:0 0 0 1px var(--outline)}
+#deviceQr{display:block;width:100%;height:auto;image-rendering:pixelated}
+.device-steps{gap:9px}
+.device-scan>.device-steps:only-child{grid-column:1/-1}
+.device-steps button{align-self:flex-start;color:var(--accent)}
+.device-steps button:hover{text-decoration:underline}
+#deviceToken{width:100%;height:42px;background:var(--ctrl);border:1px solid var(--outline);border-radius:12px;padding:0 13px;font:600 14px/1.5 Consolas,monospace;user-select:text}
+.device-timer{gap:7px;color:var(--body);font-variant-numeric:tabular-nums;font-weight:560;margin-right:auto}
+.device-request bdi{overflow-wrap:anywhere}
+#deviceDigits{font:650 40px/1.4 Onest,"Segoe UI",sans-serif;font-variant-numeric:tabular-nums;letter-spacing:.2em;padding:14px 0 14px .2em;text-align:center;color:var(--accent);background:var(--accent-bg);border-radius:16px}
+#deviceError,#deviceNotice{overflow-wrap:anywhere;color:var(--danger);font-size:14px}
+#deviceNotice{color:var(--accent)}
+#deviceError:empty,#deviceNotice:empty{display:none}
+@media(max-height:680px){
+ .device-sheet .sheet-heading,.device-sheet .sheet-foot{padding-block:13px;min-height:0}
+ .device-sheet .sheet-content{padding-bottom:14px}
+ .device-sheet .sheet-content,#deviceBody{gap:12px}
+ .device-sheet .hint{line-height:1.45;font-size:13px}
+}
+@media(max-width:550px){
+ .device-scan{grid-template-columns:minmax(0,1fr);gap:16px}
+ .device-qr{width:min(205px,100%);justify-self:center}
+ .device-sheet .sheet-heading h2{font-size:19px}
+ .device-sheet .sheet-content,.device-sheet .sheet-heading,.device-sheet .sheet-foot{padding-inline:16px}
+ .device-sheet .sheet-foot{flex-wrap:wrap}
+ .device-sheet .btn{padding-inline:11px}
+ #deviceDigits{font-size:32px}
+ .device-row{gap:7px}
+ .device-name small{font-size:12px}
+}

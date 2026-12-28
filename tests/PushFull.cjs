@@ -1,0 +1,401 @@
+'use strict';
+// Run with FR_FULL_WEB pointing to the actual StageFull.ps1 output. Android's
+// WebMessagePort, Firebase transport and Firestore are simulated. The WebView,
+// both profiles, encrypted queues, relay policy, signatures and WebRTC are real.
+const assert=require('node:assert/strict');
+const {createHash,randomBytes,webcrypto:{subtle}}=require('node:crypto');
+const {setTimeout:delay}=require('node:timers/promises');
+const {openClients}=require('./ClientHarness.cjs');
+const site=process.env.FR_FULL_WEB;
+const random=()=>randomBytes(32).toString('hex');
+const hash=x=>createHash('sha256').update(x).digest('hex');
+const endpoint='https://frameroom.invalid';
+const q=(p,sel)=>p.locator('#frameLumo '+sel).first();
+const click=(p,sel)=>q(p,sel).click();
+const act=(p,a)=>click(p,'[data-do="'+a+'"]:visible');
+const modal=(p,a)=>click(p,'#dialog[open] [data-do="'+a+'"]:visible');
+async function verifyAudio(pages){
+ const pending=new Set(pages);
+ const until=Date.now()+28000;
+ while(pending.size&&Date.now()<until){
+  // A private call can reserve a second transceiver for a camera. Inspect
+  // actual inbound media on both clients, including the negotiated transport.
+  for(const p of pending)if(await p.evaluate(async()=>{
+   for(const pc of fixture.pcs){
+    if(pc.connectionState!=='connected')continue;
+    const audio=await fixture.report(pc);
+    if(!audio)continue;
+    const transport=(await pc.getStats()).get(audio.transportId);
+    if(transport?.dtlsState==='connected'&&transport.srtpCipher)return true;
+   }
+   return false;
+  })===true)pending.delete(p);
+  if(pending.size)await delay(200);
+ }
+ assert.equal(pending.size,0,'No active two-way Opus audio');
+}
+const wait=async(reason,fn,ms=11000)=>{
+ const end=Date.now()+ms;
+ while(!fn()&&Date.now()<end)await delay(60);
+ assert(fn(),reason);
+};
+
+function guest({phone,endpoint}){
+ if(location.protocol==='about:')return;
+ window.frameRoomFriends=window.frameRoomFullMedia=true;
+ localStorage.setItem('frameroom.calls.setup.1.done','1');
+ const channel=new MessageChannel(),send=m=>channel.port1.postMessage(JSON.stringify(m));
+ const recv=async raw=>{
+  if(typeof raw!=='string'||raw[0]!=='{')return;
+  const m=JSON.parse(raw);
+  const reply=e=>setTimeout(()=>phone?send({sid:m.sid,...e}):FrameConnectEvent({sid:m.sid,...e}),5);
+  switch(m.op){
+   case 'roomInit':return reply({type:'init',network:phone?'mobile':'ethernet',dialVpn:!phone,mobileState:'ready',
+      meetVersion:1,resumeVersion:1,resumeList:'',addresses:[],canJoin:true,canListen:true});
+   case 'roomMeetStart':if(m.resume)reply({type:'meetReady',list:''});return;
+   case 'mediaRequest':return reply({type:'mediaReady',id:m.id,ok:true});
+   case 'roomMic':return reply({type:'mic',ok:true});
+   case 'requestAlerts':return reply({type:'alertsPermission',ok:true});
+  }
+  if(phone&&m.op?.startsWith('push')){
+   const result=await nativePhone(m);
+   send({type:'pushResult',rid:m.rid,...result});
+   if(m.op==='pushEnable'||m.op==='pushDisable')send(await nativePhone({op:'capabilities'}));
+  }
+ };
+ // Observe consent on the authenticated peer channel, without bypassing the
+ // actual friend handshake or injecting credentials into application state.
+ window.observed={routes:0,off:0,voice:[],probes:0,swallowProbe:false};
+ const original=RTCDataChannel.prototype.send;
+ RTCDataChannel.prototype.send=function(data){
+  if(typeof data==='string'&&data[0]==='{'){
+   const payload=Object.values(JSON.parse(data).pipe||{})[0]?.p;
+   if(payload?.op==='pushRoute'){
+    if(payload.wakeCheck){
+     observed.probes++;
+     if(observed.swallowProbe)return;
+    }else if(!payload.wakeReply)observed[payload.off?'off':'routes']++;
+   }
+   if(payload?.op==='voice')observed.voice.push([payload.type,payload.sid]);
+  }
+  return original.call(this,data);
+ };
+ if(phone){
+  window.deliverTestAction=send;
+  channel.port1.onmessage=e=>recv(e.data);
+  addEventListener('load',async()=>{
+   postMessage('FrameRoomCompanion/1',location.origin,[channel.port2]);
+   send({type:'callCapabilities',allowed:true,calls:true,notifications:true,xiaomi:false});
+   send(await nativePhone({op:'capabilities'}));
+   const open=await nativePhone({op:'action'});
+   if(open)send(open);
+  });
+ }else{
+  window.frameRoomConnect=true;
+  window.chrome.webview={postMessage:recv,addEventListener(){}};
+  window.FramePush={endpoint,request:r=>desktopRelay(r)};
+ }
+}
+async function run(){
+ assert(site,'Set FR_FULL_WEB to the staged Android client');
+ const {handle}=await import('../push-relay/relay.mjs');
+ const {participant,browser,server,errors}=await openClients(true,false);
+ let stage='initialize',pc,phone,profile='',peers=[],nextOpen=null,box=null,version=0;
+ const owner=random(),target=hash(owner),token='synthetic-push:'+random();
+ const notices=[],outgoing=[],events=[],failures=[];
+ const storage={
+  async read(id){
+   assert.equal(id,target);
+   return {target,value:structuredClone(box),version:box?version:null};
+  },
+  async write(id,expected,value){
+   assert.equal(id,target);
+   if(expected!==(box?version:null))return false;
+   box=structuredClone(value);version++;return true;
+  }
+ };
+ const notify=async(dest,data)=>{
+  assert.equal(dest,token);assert.deepEqual(Object.keys(data).sort(),['grantHash','id','kind','until']);
+  notices.push(data);return true;
+ };
+ const relay=async r=>({ok:true,...await handle(r,storage,notify)});
+ let failMessage=true,loseCallReply=true,pendingClaim=null,claimed=0;
+ const send=async r=>{
+  assert(['send','status','cancel'].includes(r.op));outgoing.push(r);
+  if(r.op==='send'&&r.kind==='message'&&failMessage){
+   failMessage=false;return {ok:false,error:'network',retryable:true};
+  }
+  const response=await relay(r);
+  if(r.op==='send'&&r.kind==='call'&&loseCallReply){
+   loseCallReply=false;return {ok:false,error:'timeout',retryable:true};
+  }
+  return response;
+ };
+ async function android(m){
+  if(m.op==='capabilities')return {type:'pushCapabilities',profile,target:profile?target:'',endpoint,openAck:true,openTrace:true,claim:true};
+  if(m.op==='action'){const open=nextOpen;nextOpen=null;return open;}
+  assert.match(m.rid,/^[a-f0-9]{32}$/);events.push(m.op);
+  if(m.op==='pushOut')return send(m.request);
+  if(m.op==='pushEnable'){
+   if(events.filter(e=>e==='pushEnable').length===1)return {ok:false,error:'http429'};
+   assert.match(m.profile,/^[a-f0-9]{32}$/);profile=m.profile;
+   await relay({op:'bind',owner,token,grants:[]});return {ok:true,target};
+  }
+  if(m.op==='pushOpenStage')return {ok:true};
+  if(m.op==='pushClaim'){
+   const ok=pendingClaim&&pendingClaim.id===m.id&&m.profile===profile&&pendingClaim.grantHash===m.grantHash&&pendingClaim.until>Date.now()+500;
+   if(ok){pendingClaim=null;claimed++;}
+   return {ok:!!ok};
+  }
+  if(m.op==='pushOpenAck'){
+   assert.match(m.id,/^[a-f0-9]{32}$/);assert.match(m.grantHash,/^[a-f0-9]{64}$/);return {ok:true};
+  }
+  assert.equal(m.profile,profile);
+  switch(m.op){
+   case 'pushSync':
+    for(const p of m.peers){
+     assert.match(p.grantHash,/^[a-f0-9]{64}$/);assert.match(p.key,/^[a-f0-9]{64}$/);
+    }
+    peers=m.peers;return relay({op:'bind',owner,token,grants:peers.map(p=>p.grantHash)});
+   case 'pushPull':return relay({op:'pull',owner});
+
+   case 'pushSeen':return {ok:true};
+   case 'pushAck':return relay({op:'ack',owner,id:m.id,grantHash:m.grantHash});
+   case 'pushDisable':profile='';peers=[];return relay({op:'unbind',owner});
+   default:throw Error('Unexpected native operation '+m.op);
+  }
+ }
+ const safe=fn=>async m=>{
+  try{return await fn(m);}
+  catch(e){failures.push([m.op,e.name,e.code||e.reason||'error']);return {ok:false};}
+ };
+ const open=async note=>{
+  const {grantHash,id,kind}=note,until=Number(note.until);
+  const {item}=await relay({op:'check',owner,grantHash,id});
+  assert(item&&item.kind===kind&&item.until===until);
+  const peer=peers.find(p=>p.grantHash===grantHash);
+  const key=await subtle.importKey('raw',Buffer.from(peer.key,'hex'),'AES-GCM',false,['decrypt']);
+  const raw=Buffer.from(item.body,'base64url');
+  const aad=Buffer.from(['fr1',kind,id,grantHash,until].join(':'));
+  const payload=JSON.parse(Buffer.from(await subtle.decrypt({name:'AES-GCM',iv:raw.subarray(0,12),
+    additionalData:aad},key,raw.subarray(12))).toString('utf8'));
+  nextOpen={type:'pushOpen',kind,id,grantHash,until,delivery:random().slice(0,32),profile};
+  return payload;
+ };
+ const start=async (mobile,name)=>{
+  const p=await participant(name,{hybrid:true,friends:true,androidWeb:mobile?site:undefined});
+  p.setDefaultTimeout(11000);
+  await p.exposeFunction(mobile?'nativePhone':'desktopRelay',safe(mobile?android:send));
+  await p.addInitScript(guest,{phone:mobile,endpoint});await p.reload();
+  await act(p,'setup');await p.fill('#nickname',name);await modal(p,'saveIdentity');
+  await q(p,'.my-face .online').waitFor();await click(p,'.navlist [data-val=friends]');
+  return p;
+ };
+ // A document-initiated blank navigation inherits its local secure origin.
+ // Browser-initiated navigation strips MediaDevices from the shared fixture.
+ const shut=async p=>{
+  await Promise.all([p.waitForURL('about:blank'),p.evaluate(()=>location.replace('about:blank'))]);
+  assert.equal(await p.locator('#frameLumo').count(),0);
+ };
+ const restore=async(p,url)=>{await p.goto(url);await q(p,'.my-face .online').waitFor();};
+ const dm=async p=>{
+  await click(p,'.navlist [data-val=friends]');await click(p,'[data-val=all]');await click(p,'.friend-row [data-do=dm]');
+ };
+ const text=async(p,m)=>{await p.fill('#compose',m);await p.press('#compose','Enter');};
+ try{
+  phone=await start(true,'Мобильный');pc=await start(false,'Компьютер');
+  const url=pc.url();
+  stage='friend handshake';
+  await act(phone,'addfriend');await phone.fill('#newName',await pc.textContent('#codeText'));await modal(phone,'saveName');
+  await click(pc,'[data-val=sent]');await act(pc,'approveFriend');
+  for(const p of [phone,pc]){
+   await click(p,'[data-val=all]');await q(p,'.friend-row .status.online').waitFor();
+   await click(p,'.friend-row [data-do=dm]');
+  }
+  assert.equal(box,null);assert.equal(notices.length,0);
+  stage='enable';
+  await act(phone,'settings');await modal(phone,'alerts');
+  await q(phone,'#dialog[open]').waitFor({state:'hidden'});await act(phone,'settings');
+  await modal(phone,'pushToggle');
+  await q(phone,'#pushStatus:has-text("Подождите минуту")').waitFor();
+  const toggle=q(phone,'[data-do=pushToggle]');
+  assert.equal(await toggle.getAttribute('aria-checked'),'false');
+  assert(await toggle.isEnabled());assert.equal(box,null);
+  await modal(phone,'pushToggle');
+  await wait('native registration did not receive a confirmed friend',()=>box?.grants?.length===1);
+  await phone.waitForFunction(()=>observed.routes>0);
+  assert.equal(await toggle.getAttribute('aria-checked'),'true');
+  assert.equal(await q(phone,'#pushStatus').textContent(),'');
+  await modal(phone,'close');
+  assert.equal(peers[0].name,'Компьютер');
+  await text(pc,'Проверка прямого соединения');
+  await q(phone,'.entry:has-text("Проверка прямого соединения")').waitFor();
+  await q(pc,'.msg-state.read').waitFor();
+  assert(!outgoing.length&&!notices.length);
+  console.log('PASS opt-in, verified friend capability, direct message bypasses relay');
+  stage='offline private message';
+  await shut(phone);
+  const sample='Синтетическая проверка 🔔';
+  await text(pc,sample);
+  await wait('no FCM wake for the offline phone',()=>notices.some(n=>n.kind==='message'));
+  const dmNotice=notices.find(n=>n.kind==='message');
+  const packets=outgoing.filter(r=>r.kind==='message');
+  assert.equal(packets.length,2);assert.deepEqual(packets[0],packets[1],'Retry changed the sealed text');
+  const packet=packets[0];
+  const pendingText='#frameLumo .entry:has-text("'+sample+'")';
+  await pc.locator(pendingText+' .msg-state.sent').waitFor();
+  assert.equal(await pc.locator(pendingText+' .retry-message').count(),0);
+  assert.equal(await pc.locator(pendingText+' .msg-state.delivered').count(),0);
+  assert(packet&&hash(packet.grant)===peers[0].grantHash);
+  for(const v of [notices,box,outgoing])for(const secret of [sample,peers[0].key,'Компьютер','Мобильный'])
+   assert(!JSON.stringify(v).includes(secret),'Plaintext or key escaped the clients');
+  assert(!JSON.stringify(box).includes(packet.grant));
+  assert.equal(box.events.length,1);
+  const body=await open(dmNotice);
+  assert.equal(body.preview,sample);assert.equal(body.packet.body.text,sample);
+  assert.equal(body.packet.body.a,'');assert.equal(body.packet.body.id,packet.id);
+  await shut(pc);
+  stage='cold start without sender';
+  await restore(phone,url);
+  const entry='#frameLumo .entry:has-text("'+sample+'")';
+  await phone.locator(entry).first().waitFor();
+  await wait('queue not acknowledged after commit',()=>box.ack[dmNotice.grantHash]?.[packet.id]>0);
+  assert.equal(box.events.length,0);
+  assert.equal(await phone.locator(entry).count(),1);
+  await shut(phone);await restore(phone,url);await dm(phone);
+  assert.equal(await phone.locator(entry).count(),1,'Message not durable after second launch');
+  await restore(pc,url);
+  await q(phone,'.my-face .online').waitFor();
+  await dm(pc);
+  await pc.locator(entry+' .msg-state.read').waitFor();
+  assert.equal(await pc.locator(entry+' .retry-message').count(),0);
+  await phone.waitForTimeout(1200);
+  assert.equal(await phone.locator(entry).count(),1,'Direct replay duplicated queued message');
+  assert.equal(notices.filter(n=>n.kind==='message').length,1);
+  console.log('PASS cold encrypted DM after network failure, native preview, sender offline, durable ACK, restart and no duplicate');
+  stage='offline call';
+  await shut(phone);
+  await click(pc,'.navlist [data-val=friends]');await click(pc,'[data-val=all]');
+  await q(pc,'.friend-row .status.online').waitFor({state:'hidden',timeout:24000});
+  await click(pc,'.friend-row [data-do=dm]');await click(pc,'.dial-tools [data-do=join]');
+  await wait('offline call missing',()=>notices.some(n=>n.kind==='call'));
+  const call=notices.find(n=>n.kind==='call');
+  assert(Number(call.until)>Date.now()&&Number(call.until)<=Date.now()+32000);
+  assert.deepEqual(await open(call),{call:true});
+  stage='lost HTTP response and delayed answer from Android';
+  await wait('Call did not recover from lost HTTP reply',()=>outgoing.filter(r=>r.kind==='call').length===2);
+  const attempts=outgoing.filter(r=>r.kind==='call');
+  assert.deepEqual(attempts[0],attempts[1]);assert.equal(notices.filter(n=>n.kind==='call').length,1);
+  const delayedAnswer=nextOpen;nextOpen=null;
+  await restore(phone,url);
+  await q(phone,'#dialog.personal-incoming[open]').waitFor();
+  // The real phone can receive a direct ring before focus and pushOpen.
+  // Premature FCM cancellation would revoke the existing native answer.
+  await phone.waitForTimeout(400);
+  assert(!outgoing.some(r=>r.op==='cancel'&&r.id===call.id),'Caller revoked the native answer before accept');
+  const consumed=events.filter(op=>op==='pushOpenAck').length;
+  await phone.evaluate(action=>{deliverTestAction(action);deliverTestAction(action);},delayedAnswer);
+  await wait('Native answer not acknowledged',()=>events.filter(op=>op==='pushOpenAck').length>consumed);
+  await verifyAudio([pc,phone]);
+  await wait('call did not leave relay',()=>notices.some(n=>n.kind==='cancel'&&n.id===call.id));
+  assert(await pc.evaluate(id=>observed.voice.some(([type,sid])=>type==='ring'&&sid===id),call.id));
+  assert(await phone.evaluate(id=>observed.voice.some(([type,sid])=>type==='accept'&&sid===id),call.id));
+  await click(phone,'.dock [data-do=leave]');
+  await q(pc,'.dock').waitFor({state:'hidden'});
+  console.log('PASS lost HTTP reply, delayed native answer, exact ring/accept ID, live two-way Opus and cancellation');
+  stage='nonmatching call action';
+  // Even a valid grant cannot authorize answering an unrelated call.
+  await pc.waitForTimeout(2650);
+  await phone.evaluate(({grantHash,profile})=>deliverTestAction({type:'pushOpen',kind:'call',id:crypto.randomUUID().replaceAll('-',''),
+   delivery:crypto.randomUUID().replaceAll('-',''),profile,grantHash,until:Date.now()+25000}),{grantHash:call.grantHash,profile});
+  await click(pc,'.dial-tools [data-do=join]');
+  await q(phone,'#dialog.personal-incoming[open]').waitFor();
+  await phone.waitForTimeout(450);
+  assert(await q(phone,'#dialog.personal-incoming[open]').isVisible());
+  assert(await phone.evaluate(()=>fixture.noise.every(n=>n.track.readyState==='ended')));
+  await modal(phone,'decline');
+  console.log('PASS mismatched wake ID leaves the direct call unanswered and microphone closed');
+  // Preserve an authenticated but stale "online" route. Only the liveness
+  // probe is lost; any accidental ring on this route remains observable.
+  stage='stale presence and cancellation';
+  const ringCount=()=>pc.evaluate(()=>observed.voice.filter(([type])=>type==='ring').length);
+  const probeCount=()=>pc.evaluate(()=>observed.probes);
+  const sentCalls=()=>[...new Map(outgoing.filter(r=>r.op==='send'&&r.kind==='call').map(r=>[r.id,r])).values()];
+  assert.equal(sentCalls().length,1,'A responsive peer must not receive a push');
+  assert(await probeCount()>0,'Expected a successful live peer check before direct dial');
+  const originalRings=await ringCount(),previousChecks=await probeCount(),beforeCancel=outgoing.length;
+  await pc.waitForTimeout(2650);
+  await pc.evaluate(()=>observed.swallowProbe=true);
+  await click(pc,'.dial-tools [data-do=join]');
+  await pc.waitForFunction(n=>observed.probes>n,previousChecks);
+  await modal(pc,'close');
+  await pc.waitForTimeout(1850);
+  assert.equal(outgoing.length,beforeCancel,'Cancel during a probe must not contact the relay');
+  assert.equal(await ringCount(),originalRings);
+  stage='stale presence fallback';
+  await click(pc,'.dial-tools [data-do=join]');
+  await wait('stale online friend did not get a push',()=>notices.filter(n=>n.kind==='call').length===2);
+  const stale=notices.filter(n=>n.kind==='call')[1];
+  assert.equal(sentCalls().length,2);
+  assert.equal(stale.id,sentCalls()[1].id);
+  await pc.waitForTimeout(300);
+  assert.equal(await ringCount(),originalRings,'A stale online state must not trigger a parallel ring');
+  assert(await pc.evaluate(()=>fixture.noise.every(n=>n.track.readyState==='ended')));
+  await shut(phone);
+  assert.deepEqual(await open(stale),{call:true});
+  // Cold Android launch with a verified answer still held by native code.
+  // No JS open event is delivered before the real matching direct ring.
+  pendingClaim=nextOpen;nextOpen=null;
+  await pc.evaluate(()=>observed.swallowProbe=false);
+  await restore(phone,url);
+  await wait('Active direct ring was not claimed by Android',()=>claimed>0,22000);
+  await verifyAudio([pc,phone]);
+  assert.equal(claimed,1,'Expected exactly one native claim for the matching call');
+  await wait('stale wake was not retired',()=>notices.some(n=>n.kind==='cancel'&&n.id===stale.id));
+  assert.equal(await ringCount(),originalRings+1);
+  assert.equal(await pc.evaluate(id=>observed.voice.filter(([type,sid])=>type==='ring'&&sid===id).length,stale.id),1);
+  assert.equal(await phone.evaluate(id=>observed.voice.filter(([type,sid])=>type==='accept'&&sid===id).length,stale.id),1);
+  assert.equal(sentCalls().length,2,'A lost probe must not enqueue a second wake');
+  await click(phone,'.dock [data-do=leave]');
+  await q(pc,'.dock').waitFor({state:'hidden'});
+  console.log('PASS stale presence, early cancellation, one FCM wake, native claim, matching direct ring and two-way audio');
+  stage='channel without cloud';
+  await phone.setViewportSize({width:1100,height:690});
+  const channel='.channels-tree .channel-row[data-channel-key]:has-text("Общий")';
+  for(const p of [pc,phone])await click(p,'.navlist [data-val=channels]');
+  await act(pc,'newgroup');await pc.fill('#newName','Без облака');await modal(pc,'saveName');
+  await act(pc,'more');await act(pc,'addMembers');await click(pc,'#dialog [data-do=select]:has-text("Мобильный")');
+  await modal(pc,'saveMembers');await q(phone,channel).waitFor();
+  await click(pc,channel+' .jump');
+  const sends=()=>outgoing.filter(r=>r.op==='send').length,before=sends(),beforeFCM=notices.length;
+  await shut(phone);
+  await text(pc,'Канал остаётся локальным');
+  await q(pc,'.entry:has-text("Канал остаётся локальным")').waitFor();
+  // Include the longest fallback delay even if peer disconnect is delayed.
+  await pc.waitForTimeout(5700);
+  assert.equal(sends(),before,'Channel caused a queue write');
+  assert.equal(notices.length,beforeFCM,'Channel caused a push');
+  assert(!box.events.some(e=>e.kind==='message'));
+  await restore(phone,url);await click(phone,'.navlist [data-val=channels]');
+  await click(phone,channel+' .jump');
+  await q(phone,'.entry:has-text("Канал остаётся локальным")').waitFor({timeout:26000});
+  assert.equal(sends(),before);
+  console.log('PASS channel remains direct-only, including messages sent with the phone closed');
+  stage='revoke';
+  await act(phone,'settings');await modal(phone,'pushToggle');
+  await wait('Unbind missing',()=>events.includes('pushDisable')&&box===null);
+  await phone.waitForFunction(()=>observed.off>0);
+  assert.deepEqual(errors,[]);assert.deepEqual(failures,[]);
+  console.log('PASS local opt-out removes the mailbox and revokes the friend capability');
+ }catch(e){
+  console.error('PushFull failed at',stage,'native operations',events.slice(-16),'signals',notices.map(n=>n.kind),'failures',failures);
+  for(const p of [pc,phone])if(p)console.error(await p.evaluate(()=>{
+   const root=document.querySelector('#frameLumo')?.shadowRoot;
+   return {online:!!root?.querySelector('.friend-row .status.online'),dialog:root?.querySelector('dialog[open]')?.className,
+    routes:window.observed?.routes,discovery:!!window.discovery,calls:window.fixture?.calls().length,
+    phases:window.observed?.voice?.map(v=>v[0]).slice(-12),media:window.fixture?.pcs?.filter(pc=>pc.getTransceivers().length).map(pc=>[pc.connectionState,pc.getTransceivers().map(t=>[t.receiver.track.kind,t.currentDirection])])};
+  }).catch(()=>null));
+  throw e;
+ }finally{await browser.close();server.close();}
+}
+run().catch(e=>{console.error(e.stack);process.exitCode=1;});

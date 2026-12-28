@@ -123,6 +123,12 @@ async function run(){
   await click(a,channel+' .jump');await visible(a,'.dock');await hidden(a,'.rail-chat');
   await visible(a,'.sidebar .channel-section.voice');
   await click(a,text+' .jump');await visible(a,'.session-strip');await visible(a,'.main-chat');
+  await visible(a,'.rail-profile [data-do=mic]');
+  assert(await loc(a,'.channel-session').evaluate(strip=>{
+   const root=strip.getRootNode(),panel=root.querySelector('.rail-profile').getBoundingClientRect();
+   const row=strip.getBoundingClientRect(),list=root.querySelector('.channels-tree').getBoundingClientRect();
+   return row.top>=list.bottom-1&&Math.abs(row.bottom-panel.top)<1&&Math.abs(row.left-panel.left)<1;
+  }),'The return-to-channel row must sit between the scrollable list and profile');
   assert.equal(await loc(a,'.dial-tools').count(),0);
   await a.fill('#compose','@Бо');await visible(a,'#mentionList [aria-selected=true]');
   await shot(a,'mention-picker','#app');
@@ -176,7 +182,13 @@ async function run(){
   await click(a,'.dock [data-do=share]');await visible(a,'#dialog .destination:has-text("Борис")');
   await click(a,'#dialog [data-do=systemSource]');await visible(a,'.fr-preview');
   await click(a,'#dialog [data-do=start]');await visible(a,'.fr-player');
-  await click(b,'.call-body [data-do=watchShare]');
+  await visible(b,'.video-grid .call-offer [data-do=watchShare]');
+  await b.waitForFunction(()=>document.getElementById('frameLumo').shadowRoot.querySelector('.call-offer img')?.naturalWidth>0);
+  assert(await loc(b,'.call-offer img').first().evaluate(img=>img.naturalWidth<=320&&img.naturalHeight<=180));
+  assert(!await b.evaluate(()=>!!fixture.film()?.srcObject),'Poster must not open the player');
+  await click(b,'.call-offer [data-do=watchShare]');
+  await visible(b,'.dock [data-do=leaveShare]');
+  assert.equal(await loc(b,'.fr-player [data-do=leaveShare]').count(),0);
   // In-call screens are available to verified participants with no separate
   // friend invite or relay prompt. The viewer still opts in explicitly.
   assert.equal(await loc(a,'.fr-request').count(),0);
@@ -201,19 +213,29 @@ async function run(){
   phase='voice channel fullscreen button and Escape';
   await loc(b,'.fr-player').hover();await click(b,'.player-controls [data-do=focus]');await full();
   // Cursor parked over the controls must not leave permanent black bars.
-  await loc(b,'.player-controls').hover();
+  await loc(b,'.player-controls .playback').hover();
   await visible(b,'.fr-player.fr-quiet');
   await b.waitForFunction(()=>getComputedStyle(document.querySelector('#frameLumo').shadowRoot.querySelector('.player-controls')).opacity==='0');
-  assert.deepEqual(await b.evaluate(()=>fixture.videoProjection.viewport('watch')),[0,0,1440,900,0,0]);
+  const quiet=await b.evaluate(()=>fixture.videoProjection.viewport('watch'));
+  assert.deepEqual(quiet.slice(4),[0,0]);
+  assert(Math.abs(quiet[2]/quiet[3]-16/9)<.01&&Math.abs(quiet[2]-1440)<1);
+  assert(Math.abs(quiet[1]*2+quiet[3]-900)<1,'Center the whole 16:9 frame in a 16:10 window');
   await shot(b,'channel-fullscreen','.fr-player');
   await b.mouse.move(612,410);await visible(b,'.fr-player:not(.fr-quiet)');
-  assert(await b.evaluate(()=>fixture.videoProjection.viewport('watch').slice(4).every(n=>n>0)));
+  const overlay=await b.evaluate(()=>fixture.videoProjection.viewport('watch'));
+  assert.deepEqual(overlay.slice(0,6),quiet,'Controls must not crop or resize the picture');
+  assert(overlay.length>=12&&(overlay.length-7)%5===0,'Only cut out individual controls from the native surface');
   await b.keyboard.press('Escape');await normal();await playing();
   phase='voice channel fullscreen shortcuts';
   await b.keyboard.press('f');await full();await b.keyboard.press('f');await normal();
   await b.keyboard.press('F11');await full();await b.keyboard.press('F11');await normal();
   await loc(b,'.fr-player').dblclick();await full();
   await b.evaluate(()=>document.exitFullscreen());await normal();
+  phase='end viewing in fullscreen, keep voice and the broadcast';
+  await b.keyboard.press('f');await full();
+  await click(b,'.dock [data-do=leaveShare]');await normal();await hidden(b,'.fr-player');
+  await visible(a,'.dock [data-do=stop]');await sameVoice();
+  await click(b,'.call-offer [data-do=watchShare]');await playing();
   phase='stop screen while voice channel is fullscreen';
   await b.keyboard.press('f');await full();
   await click(a,'.dock [data-do=stop]');await click(a,'#dialog [data-do=endshare]');
@@ -231,7 +253,7 @@ async function run(){
   await visible(c,channel+' .access-badge:has-text("Закрытый")');
   await visible(c,channel+' .channel-person:has-text("Борис")');await click(c,channel+' [data-do=join]');
   await connected(b,1);await connected(c,1);
-  await click(c,'.dock [data-do=mic]');await b.waitForFunction(async()=>{
+  await visible(c,'.dock [data-do=mic]:not(.off)');await b.waitForFunction(async()=>{
    for(const pc of fixture.pcs)if(pc.connectionState==='connected'&&await fixture.report(pc))return true;
    return false;
   });

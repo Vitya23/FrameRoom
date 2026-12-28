@@ -75,7 +75,7 @@ async function transcribeNote(){
  }catch{if(recording===p)toast('Для расшифровки нужна локальная поддержка русского языка.');}
 }
 async function beginRecording(){
- if(recording||!chatStore.writable(here())||posting.has(S.room))return;
+ if(meshRoom(S.room)||recording||!chatStore.writable(here())||posting.has(S.room))return;
  const p=recording={key:S.room,chunks:[],samples:[]};
  S.writing=Date.now();stopAudio();
  try{
@@ -131,11 +131,11 @@ function soundWave(m){
 }
 function messageStatus(m,i){
  const n=m.targets.length;
- const state=m.failed?'failed':!n?'local':m.read.length>=n?'read':m.delivered.length>=n?'delivered':m.sent?'sent':'queued';
+ const state=!n?'local':m.read.length>=n?'read':m.delivered.length>=n?'delivered':m.failed?'failed':m.sent?'sent':'queued';
  const label={failed:'Ошибка отправки. Повторить',local:'Сохранено у вас',read:'Прочитано',delivered:'Доставлено',sent:'Отправлено',queued:'Ожидает подключения'}[state];
  const tip=label+(n>1?' · доставлено '+m.delivered.length+' из '+n+', прочитано '+m.read.length:'');
- if(m.failed)return ib('retryMessage','RotateCw',tip,i,'retry-message',15);
- if(m.delayed&&m.delivered.length<n)return ib('retryMessage','RotateCw','Нет подтверждения доставки. Повторить сейчас',i,'retry-message',15);
+ if(state==='failed')return ib('retryMessage','RotateCw',tip,i,'retry-message',15);
+ if(m.delayed&&(state==='sent'||state==='queued'))return ib('retryMessage','RotateCw','Нет подтверждения доставки. Повторить сейчас',i,'retry-message',15);
  return '<span class="msg-state '+state+'" data-tip="'+esc(tip)+'" aria-label="'+esc(tip)+'">'+
    icon(state==='read'||state==='delivered'?'CheckCheck':state==='queued'?'Clock3':'Check',15)+'</span>';
 }
@@ -166,13 +166,13 @@ function message(m,i,compact){
  ${picture?`<button class="picture" ${act('zoom',i,'Посмотреть фото')}><img loading="lazy" src="${picture}" alt="${esc(file?.name||'Фото из переписки')}"></button>`:''}
  ${line}
  <div class="text-row">${!m.voice&&text?`<span class="body-text">${mentions.html(m)}</span>`:''}<time>${esc(time)}${mine?messageStatus(m,i):''}</time></div>
- ${Object.values(reactions).some(r=>r.count)?`<div class="message-reactions">${Object.entries(reactions).filter(([,r])=>r.count).map(([e,r])=>`<button class="r-chip ${r.mine?'applied':''}" ${act('react',i+'|'+e)} aria-pressed="${r.mine}"><span>${e}</span>${r.count}</button>`).join('')}</div>`:''}
- <div class="actions-msg">${ib('smile','SmilePlus','Добавить реакцию',i,'',16)}${ib('reply','Reply','Ответить',i,'',17)}</div>
+ ${!meshRoom(S.room)&&Object.values(reactions).some(r=>r.count)?`<div class="message-reactions">${Object.entries(reactions).filter(([,r])=>r.count).map(([e,r])=>`<button class="r-chip ${r.mine?'applied':''}" ${act('react',i+'|'+e)} aria-pressed="${r.mine}"><span>${e}</span>${r.count}</button>`).join('')}</div>`:''}
+ ${meshRoom(S.room)?'':`<div class="actions-msg">${ib('smile','SmilePlus','Добавить реакцию',i,'',16)}${ib('reply','Reply','Ответить',i,'',17)}</div>`}
  </div></article>`
 }
 function chatPanel(compact){
- const r=here(),ms=r.messages,reply=ms[S.replies[S.room]],file=S.pendingFile[S.room];
- const placeholder=compact?'Сообщение…':r.kind==='text'?'Написать в #'+r.name:'Написать сообщение…';
+ const r=here(),ms=r.messages,reply=ms[S.replies[S.room]],file=S.pendingFile[S.room],mesh=meshRoom(S.room);
+ const placeholder=mesh&&!reachable(r.dm)?'Отправим при подключении…':compact?'Сообщение…':r.kind==='text'?'Написать в #'+r.name:'Написать сообщение…';
  return `<section class="conversation ${compact?'rail-chat':'main-chat'}" aria-label="Переписка">
  ${compact?`<header class="conversation-head"><h2>${r.g!=null?'Чат канала':'Чат'}</h2><span class="grow"></span>${ib('findText','Search','Найти сообщение','','',18)}${ib('toggleChat','X','Скрыть чат','','',19)}</header>`:''}
  <div class="history scroll"><div class="entries">
@@ -184,13 +184,13 @@ function chatPanel(compact){
  ${!chatStore.writable(r)?`<div class="chat-readonly">${chatStore.needsRepair()?option('retrySave','Повторить сохранение','RotateCw'):r.retired?'Доступ к группе закрыт':'Переписка недоступна'}</div>`:`
  ${reply?`<div class="reply-preview">${icon('Reply',18)}<span class="friend-info"><b>Ответ · ${nameOf(reply.user)}</b><small class="truncate">${esc(reply.text||reply.file?.name)}</small></span>${ib('cancelReply','X','Отменить ответ','','',17)}</div>`:''}
  ${file?`<div class="reply-preview">${file.local?`<img src="${file.local}" width="54" height="38">`:icon('FileText')}<span class="truncate">${esc(file.file.name)}</span><span class="grow"></span>${ib('removeFile','X','Убрать вложение')}</div>`:''}
- ${S.writing?`<div class="compose-line">${ib('discard','Trash2','Удалить запись','','red')}<i class="hot"></i><b class="record-length">${recording?.start?duration((Date.now()-recording.start)/1000):'0:00'}</b><small>${recording?.start?'Запись':'Ожидаем разрешения…'}</small>${recording?.start?ib('recognizeNote','TextCursorInput','Приложить локальную расшифровку'):''}<span class="grow"></span>${ib('sendNote','ArrowUp','Отправить голосовое','','send-action',21)}</div>`:`<div class="compose-line">${ib('attach','Plus','Добавить вложение','','plus-btn',23)}<textarea id="compose" rows="1" aria-label="Сообщение" placeholder="${esc(placeholder)}" maxlength="3000">${esc(S.drafts[S.room]||'')}</textarea>${ib('smile','Smile','Эмодзи','compose','emoji-button',23)}${ib('record','Mic','Голосовое сообщение','','send-action',21)}</div>`}
+ ${S.writing?`<div class="compose-line">${ib('discard','Trash2','Удалить запись','','red')}<i class="hot"></i><b class="record-length">${recording?.start?duration((Date.now()-recording.start)/1000):'0:00'}</b><small>${recording?.start?'Запись':'Ожидаем разрешения…'}</small>${recording?.start?ib('recognizeNote','TextCursorInput','Приложить локальную расшифровку'):''}<span class="grow"></span>${ib('sendNote','ArrowUp','Отправить голосовое','','send-action',21)}</div>`:`<div class="compose-line">${mesh?'':ib('attach','Plus','Добавить вложение','','plus-btn',23)}<textarea id="compose" rows="1" aria-label="Сообщение" placeholder="${esc(placeholder)}" maxlength="3000">${esc(S.drafts[S.room]||'')}</textarea>${ib('smile','Smile','Эмодзи','compose','emoji-button',23)}${mesh?ib('send','ArrowUp','Отправить сообщение','','send-action',21):ib('record','Mic','Голосовое сообщение','','send-action',21)}</div>`}
  `}
  </div></div></section>`
 }
 function updateSend(){
  const b=$('.composer .send-action');if(!b||!$('#compose'))return;
- const send=!!($('#compose').value.trim()||S.pendingFile[S.room]);const act=send?'send':'record';
+ const send=meshRoom(S.room)||!!($('#compose').value.trim()||S.pendingFile[S.room]);const act=send?'send':'record';
  if(b.dataset.do===act)return;
  b.dataset.do=act;b.dataset.tip=b.ariaLabel=send?'Отправить сообщение':'Голосовое сообщение';b.innerHTML=icon(send?'ArrowUp':'Mic',22)
 }
@@ -222,6 +222,7 @@ function removeAttachment(k){
  delete S.pendingFile[k];
 }
 function attachFile(key,file,photos){
+ if(meshRoom(key))return toast('В Mesh пока можно отправлять только текст.');
  if(!file||signal.aborted||!chatStore.writable(rooms[key])||posting.has(key)||S.writing)return;
  const pic=chatStore.images.includes(file.type);
  if(photos&&!pic){toast('Выберите изображение PNG, JPEG, WebP или GIF.');return;}
@@ -239,12 +240,13 @@ function pickFile(photos){
 // must never move the picture to another chat or replace a newer selection.
 let screenshotRequest=0;
 async function pasteScreenshot(image){
+ if(meshRoom(S.room))return toast('В Mesh пока можно отправлять только текст.');
  const key=S.room,previous=S.pendingFile[key],request=++screenshotRequest;
  const active=()=>request===screenshotRequest&&!signal.aborted&&roomOpen()&&S.room===key&&
    S.pendingFile[key]===previous&&!dialog.open&&!S.writing&&!!$('#compose');
  if(!active())return;
  if(previous)return toast('Сначала отправьте или удалите текущее вложение.');
- const hint=()=>{if(active()){toast('Сделайте снимок через Win + Shift + S и вставьте в чат Ctrl + V.');$('#compose').focus();}};
+ const hint=()=>{if(active()){toast(window.frameRoomAndroid?'Прикрепите снимок экрана через «Файл».':'Сделайте снимок через Win + Shift + S и вставьте в чат Ctrl + V.');$('#compose').focus();}};
  if(!image){
   try{
    const items=await navigator.clipboard.read();
@@ -281,7 +283,8 @@ async function downloadMessage(m){
  if(!m?.file)return;
  try{
   const name=m.file.name;
-  if(window.showSaveFilePicker){
+  if(window.FrameAndroid)await FrameAndroid.save(await chatStore.file(m),name);
+  else if(window.showSaveFilePicker){
    const handle=await window.showSaveFilePicker({suggestedName:name});
    const blob=await chatStore.file(m);
    const writer=await handle.createWritable();

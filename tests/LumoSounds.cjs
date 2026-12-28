@@ -2,7 +2,7 @@
 // No browser, audio hardware, real clocks, profile or network.
 const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
 const read=file=>fs.readFileSync(path.join(__dirname,'../app/lumo',file+'.js'),'utf8');
-const src=read('sounds'),session=read('session');
+const src=read('sound-editor')+'\n'+read('sounds'),session=read('session');
 const save=session.slice(session.indexOf('const appearance='),session.indexOf('function requests()'));
 const ring=sid=>({incoming:{sid}});
 const call=(sid,phase,peers,extra={})=>({

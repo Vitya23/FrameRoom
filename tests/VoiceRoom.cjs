@@ -110,7 +110,7 @@ async function run(){
         return v?.videoWidth>0&&!v.paused&&v.currentTime>0&&fixture.calls().length>0;
       });
     }
-    const progress=p=>p.evaluate(async()=>{
+    const progress=(p,check='opus')=>p.evaluate(async check=>{
       const v=fixture.film(),before=v.currentTime;
       const frames=await new Promise((resolve,reject)=>{
         const t=setTimeout(()=>reject(Error('video did not advance')),5500);
@@ -122,8 +122,8 @@ async function run(){
           v.requestVideoFrameCallback(frame);
         });
       });
-      return {fps:+frames.toFixed(1),advanced:v.currentTime>before,opus:await fixture.opus()};
-    });
+      return {fps:+frames.toFixed(1),advanced:v.currentTime>before,opus:await fixture[check]()};
+    },check);
     await share(a);await watch(b,'Alpha');
     const parallel=await progress(b);
     assert(parallel.advanced&&parallel.opus);
@@ -200,6 +200,35 @@ async function run(){
     await leaveChannel();
     await Promise.all(guests.map(noNewContacts));
     step='standalone cinema admission and synthetic 720p60 playback';
+    // Bravo saved Alpha at 200%. Chromium may report zero audioLevel and
+    // totalAudioEnergy when a remote track is played through a Web Audio
+    // gain stage. Verify live Opus packets and measure the actual post-
+    // limiter signal feeding the playing sink in this case.
+    await b.evaluate(()=>{
+      const original=FrameVoiceAudio.prototype.applyVolume;
+      const meters=new WeakMap();
+      FrameVoiceAudio.prototype.applyVolume=function(p){
+        original.call(this,p);
+        if(!p.boost||meters.get(p.track)?.boost===p.boost)return;
+        const analyser=this.context.createAnalyser();
+        p.boost.limiter.connect(analyser);
+        meters.set(p.track,{p,analyser,boost:p.boost});
+      };
+      fixture.amplifiedOpus=async()=>{
+        const [pc]=fixture.calls();
+        if(!pc)return false;
+        const track=pc.getReceivers()[0].track,m=meters.get(track);
+        if(!m||m.p.boost!==m.boost||track.muted||track.readyState!=='live')return false;
+        const {audio}=m.p,{boost}=m;
+        if(audio.muted||audio.paused||audio.volume<=0||!boost.track.enabled||
+          audio.srcObject!==boost.out.stream||boost.gain.gain.value!==2)return false;
+        const stats=await pc.getStats(),buf=new Float32Array(m.analyser.fftSize);
+        m.analyser.getFloatTimeDomainData(buf);
+        return buf.some(x=>Math.abs(x)>.05)&&[...stats.values()].some(x=>
+          x.type==='inbound-rtp'&&x.kind==='audio'&&x.packetsReceived>=10&&
+          x.totalSamplesReceived>0&&/^audio\/opus$/i.test(stats.get(x.codecId)?.mimeType));
+      };
+    });
     await a.click('#tabCast');await b.click('#tabCast');
     await a.evaluate(()=>fixture.fps=60);
     await a.click('#showDisplay');await a.click('#choices .choiceLine:has-text("Bravo")');
@@ -207,10 +236,8 @@ async function run(){
     await a.click('#primary');await a.waitForSelector('body[data-state=ready] #primary:enabled');
     await a.click('#primary');await a.waitForSelector('body[data-state=live]');
     await b.click('.cover[data-op=join]');
-    if(await Promise.race([b.waitForSelector('#relayNotice').then(()=>true),
-       a.waitForSelector('#audienceBtn.request').then(()=>false)]))await b.click('#relayJoinAccept');
-    await a.click('#audienceBtn.request');
-    await a.click('#audienceList .safeItem:has-text("Bravo") .admit');await a.click('#safeClose');
+    if(await b.isVisible('#relayNotice'))await b.click('#relayJoinAccept');
+    assert(!await a.isVisible('#audienceBtn.request'));
     await b.waitForFunction(()=>fixture.film()?.currentTime>.5);
     const videoOnly=await progress(b);
     step='voice during standalone playback';
@@ -218,9 +245,9 @@ async function run(){
     await a.click('#voiceDial');await b.click('#voiceAccept');
     await Promise.all([connected(a,1),connected(b,1)]);
     await a.click('#voiceMic');await b.click('#voiceMic');
-    await Promise.all([a,b].map(p=>waitAudio(p)));
+    await Promise.all([waitAudio(a),waitAudio(b,'amplifiedOpus')]);
     await a.click('#voiceMinimize');await b.click('#voiceMinimize');
-    const withCall=await progress(b);
+    const withCall=await progress(b,'amplifiedOpus');
     assert(withCall.opus&&withCall.advanced&&videoOnly.advanced);
     await a.click('#voiceMiniHangup');await Promise.all([inactive(a),inactive(b)]);
     const afterCall=await progress(b);
@@ -276,7 +303,7 @@ async function run(){
     step='Alpha invites Charlie from the screen sidebar during playback';
     await guestInvite(true);await c.click('#voiceAccept');
     await connected(c,2);await muted(c);await watch(c,'Bravo');
-    const viewers=await Promise.all([a,c].map(progress));
+    const viewers=await Promise.all([a,c].map(p=>progress(p)));
     assert(viewers.every(result=>result.advanced));
     assert(!await b.isVisible('#audienceBtn.request'));
     await b.click('#voiceScreenShare');

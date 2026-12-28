@@ -1,0 +1,454 @@
+'use strict';
+const assert=require('node:assert/strict');
+const path=require('node:path');
+const {openClients}=require('./ClientHarness.cjs');
+const site=process.env.FR_FULL_WEB,live=process.env.FR_TEST_INTERNET==='1';
+const q=(p,sel)=>p.locator('#frameLumo '+sel).first();
+const click=(p,sel)=>q(p,sel).click();
+const action=(p,a,scope='')=>click(p,scope+'[data-do='+a+']:visible');
+const show=(p,sel)=>q(p,sel).waitFor();
+const modal=(p,a)=>action(p,a,'#dialog[open] ');
+const dock=(p,a)=>action(p,a,'.dock ');
+const shot=async(p,file)=>{
+ if(process.env.FR_ANDROID_SHOTS)await p.screenshot({path:path.join(process.env.FR_ANDROID_SHOTS,file+'.png'),animations:'disabled'});
+};
+// Only the Android OS endpoints and private WebMessagePort are simulated.
+// A moving test card goes through the production frame decoder, capture track,
+// authenticated show, peer connection, RTP decoder and the regular player.
+function guest(phone){
+ window.frameRoomFriends=true;window.frameRoomFullMedia=true;
+ const c=new MessageChannel(),send=m=>c.port1.postMessage(JSON.stringify(m));
+ const handle=raw=>{
+  if(typeof raw!=='string'||!raw.startsWith('{'))return;
+  const m=JSON.parse(raw);
+  const reply=e=>setTimeout(()=>phone?send({sid:m.sid,...e}):FrameConnectEvent({sid:m.sid,...e}),4);
+  if(phone&&m.op==='callSettings'){
+   window.testAlerts.page=m.page;return;
+  }
+  if(phone&&m.op==='requestAlerts'){
+   window.testAlerts.requests++;reply({type:'alertsPermission',ok:window.testAlerts.grant});return;
+  }
+  if(phone&&m.op==='privateNotice'){
+   const keys={call:'kind,name,op,remaining,token',message:'kind,name,op,text,token',channel:'kind,name,op,text,token',clearChannel:'kind,op',endCall:'kind,op,token',clear:'kind,op'};
+   if(m.kind==='message'&&['sender','text'].includes(m.lock))keys.message='kind,lock,name,op,text,token';
+   const ok=Object.keys(m).sort().join(',')===keys[m.kind]&&
+    (!['message','channel'].includes(m.kind)||/^[0-9a-f-]{36}$/.test(m.token)&&Array.from(m.text).length<=160&&!/[\r\n\u202e]/.test(m.text))&&
+    (m.kind!=='call'||m.remaining>0&&m.remaining<=32000&&/^[0-9a-f-]{36}$/.test(m.token));
+   window.testAlerts.notes.push(ok?m.kind:'unexpected payload');
+   window.testAlerts.events.push(m);return;
+  }
+  if(m.op==='roomInit')reply({type:'init',network:phone?'mobile':'ethernet',dialVpn:!phone,mobileState:'ready',
+   meetVersion:1,resumeVersion:1,resumeList:'',addresses:[],canJoin:true,canListen:true});
+  if(m.op==='roomMeetStart'&&m.resume)reply({type:'meetReady',list:''});
+  if(m.op==='roomMic')reply({type:'mic',ok:true});
+  if(phone&&m.op==='testNotice'){reply({type:'noticeResult',ok:true});return;}
+  if(phone&&m.op==='micStatus'){window.testAlerts.mic=m.stage;return;}
+  if(m.op==='mediaRequest')reply({type:'mediaReady',id:m.id,ok:!window.deny,reason:window.deny?'permission':''});
+  if(m.op==='saveFile'){
+   window.writeResult={bytes:0,ok:true,size:m.size};reply({type:'fileNext',id:m.id});
+  }
+  if(m.op==='fileChunk'){
+   const r=window.writeResult,v=atob(m.chunk);
+   r.ok&&=r.bytes===m.offset&&v.length<=24576&&/^X+$/.test(v);
+   r.bytes+=v.length;
+   reply({type:r.bytes>=r.size?'saved':'fileNext',id:m.id,ok:r.ok});
+  }
+  if(m.op==='requestDisplay'){
+   if(window.deny)return reply({type:'displayEnd',id:m.id});
+   window.displayID=m.id;
+   window.osStop=()=>{window.displayID=0;reply({type:'displayEnd',id:m.id});};
+  }
+  if(m.op==='endDisplay')window.displayID=0;
+  if(['displayConsumed','requestDisplay'].includes(m.op))setTimeout(()=>{
+   if(!window.displayID||m.id!==window.displayID)return;
+   const cv=document.createElement('canvas');cv.width=360;cv.height=640;
+   const g=cv.getContext('2d');g.fillStyle='#16408d';g.fillRect(0,0,360,640);
+   g.fillStyle='#64ffc4';g.fillRect(Date.now()/6%322,68,39,505);
+   send({type:'displayFrame',id:m.id,image:cv.toDataURL('image/jpeg',.8).split(',')[1]});
+  },63);
+ };
+ if(phone){
+  window.testAlerts={caps:state=>send({type:'callCapabilities',...state}),grant:false,requests:0,notes:[],events:[],open:(token,kind)=>send({type:'openNotice',token,kind}),respond:(token,action)=>send({type:'callAction',token,action}),lifecycle:fg=>send({type:fg?'foreground':'background'})};
+  c.port1.onmessage=e=>handle(e.data);
+  addEventListener('load',()=>postMessage('FrameRoomCompanion/1',location.origin,[c.port2]));
+ }else{
+  window.frameRoomConnect=true;
+  window.chrome.webview={postMessage:handle,addEventListener(){}};
+ }
+ addEventListener('DOMContentLoaded',()=>{
+  const routes=FrameFriendPaths;
+  window.FrameFriendPaths={...routes,create(o){
+   const r=routes.create(o);window.routes=r;window.book=o.book;return r;
+  }};
+ });
+}
+async function received(p,audio,video){
+ return p.waitForFunction(async({audio,video,live})=>{
+  const rows=[];
+  for(const pc of fixture.pcs){
+   if(pc.connectionState!=='connected')continue;
+   const s=await pc.getStats();
+   for(const row of s.values()){
+    if(row.type!=='inbound-rtp')continue;
+    const t=s.get(row.transportId);
+    if(t?.dtlsState!=='connected'||!t.srtpCipher)continue;
+    if(live&&s.get(s.get(t.selectedCandidatePairId)?.localCandidateId)?.candidateType!=='relay')continue;
+    if(row.kind==='video'&&row.framesDecoded>=3)rows.push('video');
+    if(row.kind==='audio'&&row.totalAudioEnergy>0&&/^audio\/opus$/i.test(s.get(row.codecId)?.mimeType))rows.push('audio');
+   }
+  }
+  return rows.filter(v=>v==='audio').length>=audio&&rows.filter(v=>v==='video').length>=video;
+ },{audio,video,live});
+}
+// Exercise the full Android WebView code with a simulated lifecycle and a
+// private OS port. No profiles, OS permissions or real contacts are used.
+async function checkAlerts(phone,pc){
+ const notes=()=>phone.evaluate(()=>window.testAlerts.notes);
+ const focus=async fg=>{
+  await phone.evaluate(fg=>window.testAlerts.lifecycle(fg),fg);
+  await phone.waitForFunction(fg=>FrameAndroid.foreground===fg,fg);
+ };
+ const toggle=async ok=>{
+  const requests=await phone.evaluate(ok=>{
+   testAlerts.grant=ok;return testAlerts.requests;
+  },ok);
+  await action(phone,'settings');await modal(phone,'alerts');
+  if(ok!=null)await phone.waitForFunction(n=>testAlerts.requests===n+1,requests);
+  await phone.waitForFunction(value=>!!book().phoneAlerts===value,!!ok);
+  await phone.evaluate(()=>{document.getElementById('flash').hidden=true;});
+ };
+ const message=async text=>{
+  await pc.fill('#compose',text);await pc.press('#compose','Enter');
+  await show(phone,'.entry:has-text("'+text+'")');
+ };
+ await action(phone,'settings');await modal(phone,'soundSettings');
+ await show(phone,'#voiceMicVolume');
+ assert.equal(await q(phone,'#dialog [data-do=voice-ptt]').count(),0,'No desktop keyboard-only audio mode');
+ const micStage=stage=>phone.waitForFunction(stage=>testAlerts.mic===stage,stage);
+ const mics=()=>phone.evaluate(()=>fixture.noise.filter(t=>t.track.readyState==='live').length);
+ assert.equal(await mics(),0);
+ await phone.evaluate(()=>window.deny=true);await modal(phone,'testMic');await micStage('failed');
+ assert.match(await q(phone,'#micCheckHint').textContent(),/Разрешения/);
+ assert.equal(await mics(),0,'No microphone on denial');
+ await phone.evaluate(()=>window.deny=false);
+ await modal(phone,'testMic');await micStage('listening');
+ await shot(phone,'mic-check');
+ await micStage('signal');assert.equal(await mics(),0,'Stops after signal');
+ await phone.evaluate(()=>{window.originalNode=window.AudioWorkletNode;
+  window.AudioWorkletNode=class{constructor(){throw Error('WebView worklet unavailable');}};
+ });
+ await modal(phone,'testMic');await micStage('listening');await micStage('signal');
+ await phone.evaluate(()=>window.AudioWorkletNode=window.originalNode);
+ assert.equal(await mics(),0,'WebView fallback releases synthetic input');
+ await modal(phone,'testMic');await micStage('listening');await focus(false);
+ await micStage('stopped');assert.equal(await mics(),0,'Background releases input');await focus(true);
+ console.log('PASS microphone denial, retry, synthetic signal, WebView fallback, timeout and background cleanup');
+ await modal(phone,'close');
+ await action(phone,'more','.topbar ');
+ await show(phone,'[data-do=share]:visible');
+ assert.equal(await q(phone,'[data-do=site]:visible').count(),0,'No desktop site capture on phone');
+ await phone.keyboard.press('Escape');
+ await toggle(false);
+ await focus(false);await message('Без разрешения');
+ await phone.waitForTimeout(360);assert.deepEqual(await notes(),[]);
+ await focus(true);await toggle(true);
+ const cap=state=>phone.evaluate(state=>testAlerts.caps({notifications:true,calls:true,xiaomi:true,allowed:false,...state}),state);
+ await cap({});
+ await show(phone,'#dialog.call-guide[open]');
+ await shot(phone,'call-setup');
+ assert.equal(await phone.evaluate(()=>testAlerts.page),undefined,'No settings navigation without tap');
+ await click(phone,'#dialog [data-do=callSettings][data-val=device]');
+ await phone.waitForFunction(()=>testAlerts.page==='device');
+ await modal(phone,'guideXiaomi');await cap({calls:false});
+ await click(phone,'#dialog [data-do=callSettings][data-val=calls]');
+ await phone.waitForFunction(()=>testAlerts.page==='calls');
+ await cap({});await click(phone,'#dialog [data-do=callSettings][data-val=full]');
+ await phone.waitForFunction(()=>testAlerts.page==='full');
+ await cap({allowed:true});await show(phone,'[data-do=guideDone]:has-text("Готово")');
+ await modal(phone,'guideDone');await cap({allowed:true});
+ await action(phone,'settings');await modal(phone,'callGuide');
+ await show(phone,'[data-do=guideDone]:has-text("Готово")');
+ await modal(phone,'close');
+ // Simulate an upgrade from the first Xiaomi guide. No grant was stored.
+ await phone.evaluate(()=>{localStorage.removeItem('frameroom.calls.setup.1.full');testAlerts.page=null;});
+ await cap({allowed:false});
+ await show(phone,'#dialog.call-guide[open] .call-intro:has-text("Открыть доступ")');
+ assert.equal(await phone.evaluate(()=>testAlerts.page),null,'Settings never open automatically');
+ await shot(phone,'restore-calls');
+ await modal(phone,'guideDone');await cap({allowed:false});
+ await phone.waitForTimeout(160);
+ assert.equal(await q(phone,'#dialog.call-guide[open]').count(),0,'Do not nag after deferral');
+ await cap({allowed:true});await focus(false);
+ await cap({allowed:false});await phone.waitForTimeout(160);
+ assert.equal(await q(phone,'#dialog.call-guide[open]').count(),0,'Background stays undisturbed');
+ await focus(true);await phone.evaluate(()=>window.dispatchEvent(new Event('focus')));
+ await show(phone,'#dialog.call-guide[open] .call-intro:has-text("Открыть доступ")');
+ await cap({allowed:true});await show(phone,'[data-do=guideDone]:has-text("Готово")');
+ await modal(phone,'guideDone');
+ console.log('PASS Android guide, Xiaomi manual check, channel priority, recheck on return and grant loss');
+ await action(phone,'settings');await modal(phone,'developer');await modal(phone,'testNotice');
+ await show(phone,'#noticeResult:has-text("шторку")');await modal(phone,'close');
+ await message('В открытом приложении');
+ await phone.waitForTimeout(360);assert.deepEqual(await notes(),[]);
+ await focus(false);await message('Только адресату');
+ await phone.waitForFunction(()=>testAlerts.notes.includes('message'));
+ assert.deepEqual(await notes(),['message']);
+ const packet=()=>phone.evaluate(()=>testAlerts.events.at(-1));
+ const first=await packet();
+ assert.deepEqual(first,{op:'privateNotice',kind:'message',name:'Компьютер',text:'Только адресату',token:first.token});
+ await focus(true);
+ await click(phone,'.navlist [data-val=friends]');
+ await phone.evaluate(()=>testAlerts.open(crypto.randomUUID(),'message'));
+ await show(phone,'.friend-row');
+ await phone.evaluate(key=>testAlerts.open(key,'message'),first.token);
+ await show(phone,'.entry:has-text("Только адресату")');
+ await pc.waitForTimeout(750);
+ await focus(false);await action(pc,'video','.topbar ');await modal(pc,'startVideo');
+ await phone.waitForFunction(()=>testAlerts.notes.includes('call'));
+ const current=await packet();
+ assert.equal(current.name,'Компьютер');
+ const wrong=()=>phone.evaluate(()=>testAlerts.respond(crypto.randomUUID(),'decline'));
+ await wrong();await phone.waitForTimeout(120);
+ assert.deepEqual(await notes(),['message','call']);
+ await focus(true);
+ const area=await q(phone,'#dialog.personal-incoming[open]').boundingBox();
+ assert(area&&area.height>=phone.viewportSize().height-2&&area.width>=phone.viewportSize().width-2,'Full-screen call');
+ await shot(phone,'incoming');
+ assert.equal(await q(phone,'#dialog .close-dialog:visible').count(),0,'Only explicit call actions');
+ assert.equal(await phone.evaluate(()=>FrameRoomBack()),true);
+ await show(phone,'#dialog.personal-incoming[open]');
+ await phone.evaluate(key=>testAlerts.respond(key,'answer'),current.token);
+ await phone.waitForFunction(()=>testAlerts.notes.includes('endCall'));
+ await dock(phone,'leave');
+ await pc.waitForFunction(()=>!document.querySelector('#frameLumo').shadowRoot.querySelector('.dock'));
+ assert.deepEqual(await notes(),['message','call','endCall']);
+ // Use a landscape tablet layout so the channel tree and its unread counter stay visible.
+ await phone.setViewportSize({width:1100,height:690});
+ const channel='.channels-tree .channel-row[data-channel-key]:has-text("Общий")';
+ for(const p of [phone,pc])await click(p,'.navlist [data-val=channels]');
+ await action(pc,'newgroup');await pc.fill('#newName','Без облака');await modal(pc,'saveName');
+ await action(pc,'more');await action(pc,'addMembers');await click(pc,'#dialog [data-do=select]:has-text("Мобильный")');
+ await modal(pc,'saveMembers');await show(phone,channel);
+ await click(pc,channel+' .jump');
+ await click(phone,channel+' [data-do=channelAlerts]');
+ await click(phone,'#popup [data-do=setChannelAlerts][data-val=all]');
+ await phone.evaluate(()=>{
+  const start=AudioBufferSourceNode.prototype.start;
+  window.testAlerts.cues=[];
+  AudioBufferSourceNode.prototype.start=function(...args){
+   if(this.buffer&&!this.testMicSource)testAlerts.cues.push(Math.round(this.buffer.duration*1000));
+   return start.apply(this,args);
+  };
+ });
+ await focus(false);
+ await pc.fill('#compose','Прямая доставка');await pc.press('#compose','Enter');
+ await show(phone,channel+' .channel-unread');
+ await phone.waitForFunction(()=>testAlerts.notes.at(-1)==='channel');
+ const post=await packet();assert.equal(post.text,'Прямая доставка');
+ assert.match(post.name,/Компьютер.*Общий/);
+ await pc.fill('#compose','@Мо');await click(pc,'#mentionList [data-do=mention]:has-text("Мобильный")');
+ await pc.keyboard.insertText('ты тут?');await pc.press('#compose','Enter');
+ await show(phone,channel+' .mention-badge');
+ await phone.waitForFunction(()=>testAlerts.notes.filter(k=>k==='channel').length===2);
+ const mention=await packet();
+ await focus(true);await phone.waitForTimeout(1250);
+ assert.deepEqual(await phone.evaluate(()=>testAlerts.cues),[],'No background or catch-up channel cue');
+ const expected=['message','call','endCall','channel','channel'];
+ assert.deepEqual(await notes(),expected,'One Android alert per fresh channel event');
+ await pc.fill('#compose','Снова на связи');await pc.press('#compose','Enter');
+ await phone.waitForFunction(()=>testAlerts.cues.includes(82));
+ await phone.evaluate(key=>testAlerts.open(key,'channel'),mention.token);
+ await show(phone,'.entry:has-text("Прямая доставка")');
+ await show(phone,'.entry:has-text("Снова на связи")');
+ assert.deepEqual(await notes(),expected);
+ await click(phone,channel+' [data-do=channelAlerts]');
+ await click(phone,'#popup [data-do=setChannelAlerts][data-val=mentions]');
+ await focus(false);await message('Без упоминания');
+ await phone.waitForTimeout(400);assert.deepEqual(await notes(),expected);
+ await focus(true);await click(phone,channel+' [data-do=channelAlerts]');
+ await click(phone,'#popup [data-do=setChannelAlerts][data-val=all]');
+ await pc.evaluate(()=>{
+  const p=FrameFriendNetwork.prototype,send=p.send;
+  p.send=function(id,envelope){
+   if(envelope.op==='chat'&&envelope.body?.body?.text==='Из очереди')
+    envelope={...envelope,body:{...envelope.body,body:{...envelope.body.body,quiet:true}}};
+   return send.call(this,id,envelope);
+  };
+ });
+ await focus(false);await message('Из очереди');
+ await phone.waitForTimeout(480);assert.deepEqual(await notes(),expected,'No alert for a replay');
+ await focus(true);await action(phone,'settings');await modal(phone,'phoneChannels');await modal(phone,'close');
+ await phone.waitForFunction(()=>testAlerts.notes.at(-1)==='clearChannel');
+ await focus(false);await message('Каналы выключены');
+ await phone.waitForTimeout(420);assert.deepEqual(await notes(),[...expected,'clearChannel']);
+ await focus(true);
+ // Rejected and cancelled calls must not answer later rings.
+ await pc.waitForTimeout(2700);
+ for(const p of [phone,pc])await click(p,'.navlist [data-val=friends]');
+ for(const p of [phone,pc]){await click(p,'[data-val=all]');await click(p,'.friend-row [data-do=dm]');}
+ for(const mode of ['sender','text']){
+  await action(phone,'settings');await q(phone,'#lockPreview').selectOption(mode);
+  if(mode==='sender'){
+   await phone.setViewportSize({width:390,height:844});
+   await q(phone,'#lockPreview').evaluate(node=>node.scrollIntoView({block:'center'}));
+   await shot(phone,'lock-options');
+  }
+  await modal(phone,'close');
+  await phone.setViewportSize({width:1100,height:690});await focus(false);await message(mode==='sender'?'Проверка имени':'Проверка текста');
+  await phone.waitForFunction(mode=>testAlerts.events.at(-1)?.lock===mode,mode);
+  assert.equal((await packet()).name,'Компьютер');
+  await focus(true);
+ }
+ await action(phone,'settings');await modal(phone,'phonePreview');
+ assert(await q(phone,'#lockPreview').isHidden());
+ assert.equal(await phone.evaluate(()=>book().phoneLock),'hidden');
+ assert.equal(await q(phone,'#dialog [data-do=phoneCaller]').getAttribute('aria-checked'),'true');
+ await modal(phone,'phoneCaller');await modal(phone,'close');
+ await focus(false);
+ await message('Скрытый текст');
+ await phone.waitForFunction(()=>testAlerts.notes.at(-1)==='message');
+ assert.deepEqual(await packet(),{op:'privateNotice',kind:'message',name:'',text:'',token:(await packet()).token});
+ await action(pc,'video','.topbar ');await modal(pc,'startVideo');
+ await phone.waitForFunction(()=>testAlerts.notes.at(-1)==='call');
+ const next=await packet();assert.equal(next.name,'');assert.notEqual(next.token,current.token);
+ await phone.evaluate(key=>testAlerts.respond(key,'answer'),current.token);
+ await phone.waitForTimeout(100);assert.equal((await packet()).kind,'call');
+ await phone.evaluate(key=>testAlerts.respond(key,'decline'),next.token);
+ await phone.waitForFunction(()=>testAlerts.notes.at(-1)==='endCall');
+ assert.equal((await packet()).token,next.token);
+ await focus(true);
+ await phone.waitForFunction(()=>!document.querySelector('#frameLumo').shadowRoot.querySelector('#dialog.personal-incoming[open],.dock'));
+ await toggle(null);
+ await phone.waitForFunction(()=>testAlerts.notes.at(-1)==='clear');
+ assert.equal(await phone.evaluate(()=>testAlerts.requests),2);
+ console.log('PASS Android permission, personal previews and redaction, full screen, scoped accept/decline, direct channel, quiet replays, tap navigation, online cues, disable');
+}
+async function run(){
+ assert(site,'Set FR_FULL_WEB to the staged mobile-android/StageFull.ps1 directory');
+ const {participant,browser,server,errors}=await openClients(true,live);
+ let step='launch',a,b;
+ try{
+  async function start(phone,name){
+   const p=await participant(name,{hybrid:true,friends:true,androidWeb:phone?site:undefined});
+   if(phone)a=p;else b=p;
+   p.setDefaultTimeout(live?46000:11000);
+   await p.addInitScript(guest,phone);await p.reload();
+   await show(p,'[data-do=setup]');
+   if(phone)await shot(p,'start');
+   await action(p,'setup');await p.fill('#nickname',name);await modal(p,'saveIdentity');
+   await show(p,'.my-face .online');await click(p,'.navlist [data-val=friends]');
+   assert.equal(await q(p,'[data-do=meshTalk]:visible').count(),0);
+   await p.waitForFunction(()=>!!window.routes);
+   if(phone)assert(await p.evaluate(()=>!!window.FrameAndroid&&!!window.frameRoomAndroid));
+   return p;
+  }
+  if(!live){
+   step='legacy profile and chat';
+   const p=await participant('Upgrade',{hybrid:true,friends:true,androidWeb:site});
+   await show(p,'[data-do=setup]');
+   const id=await p.evaluate(async()=>{
+    const {profile,random,saveProfile}=createFrameProfiles();
+    const {identity,book}=await profile('Профиль телефона',6,null,true);
+    const friend=random(16),at=Date.now()-10000;
+    book.contacts[friend]={state:'friend',name:'Архив',face:2,at};
+    book.directHistory={[friend]:[
+      {id:random(16),at,mine:true,text:'Перенесённое сообщение',status:'read'},
+      {id:random(16),at:at+1,mine:false,text:'Ответ друга',unread:true}
+    ]};
+    book.mobileOutbox=[];
+    await saveProfile(identity,JSON.stringify(book));
+    return identity.id;
+   });
+   await p.addInitScript(guest,true);
+   for(let pass=0;pass<2;pass++){
+    await p.reload();await show(p,'.my-face .online');
+    await click(p,'.navlist [data-val=friends]');
+    await click(p,'.friend-row [data-do=dm]');
+    await show(p,'.entry:has-text("Перенесённое сообщение")');await show(p,'.entry:has-text("Ответ друга")');
+    assert.equal(await p.locator('#frameLumo .entry:has-text("Ответ друга")').count(),1);
+    await p.waitForFunction(()=>window.book?.().mobileImported===true);
+    assert(await p.evaluate(async id=>(await createFrameProfiles().profile()).identity.id===id,id));
+    await action(p,'settings');await show(p,'#dialog [data-do=developer]');await shot(p,'settings');
+    assert.deepEqual(await p.evaluate(()=>[FrameRoomBack(),FrameRoomBack(),FrameRoomBack()]),[true,true,false],
+     'Back dismisses settings, opens chat list, then hands control to Android');
+   }
+   await p.close();console.log('PASS compact profile and history imported once, same identity after reload');
+  }
+  await start(true,'Мобильный');await start(false,'Компьютер');
+  step='friends';await shot(a,'friends');
+  await action(a,'addfriend');await a.fill('#newName',await b.textContent('#codeText'));await modal(a,'saveName');
+  await click(b,'[data-val=sent]');await action(b,'approveFriend');
+  for(const p of [a,b]){
+   await click(p,'[data-val=all]');await show(p,'.friend-row .status.online');
+   await click(p,'.friend-row [data-do=dm]');
+  }
+  step='chat';await a.fill('#compose','Проверка двух профилей');await a.press('#compose','Enter');
+  await show(b,'.entry:has-text("Проверка двух профилей")');await show(a,'.msg-state.read');await shot(a,'message');
+  console.log('PASS ordinary friends, Android chat and read receipt');
+  if(!live&&process.env.FR_PRIVATE_ALERTS==='1'){
+   step='personal notification policy';
+   await checkAlerts(a,b);assert.deepEqual(errors,[]);return;
+  }
+  if(!live){
+   step='file';
+   for(const [from,to] of [[a,b],[b,a]]){
+    await action(from,'attach');
+    const select=from.waitForEvent('filechooser');await action(from,'attachFile');
+    await (await select).setFiles({name:'attachment.txt',mimeType:'text/plain',buffer:Buffer.alloc(34200,88)});
+    await action(from,'send');await show(to,'.entry:not(.mine) .sent-file:has-text("attachment.txt")');
+   }
+   await click(a,'.entry:not(.mine) .sent-file:has-text("attachment.txt")');
+   await a.waitForFunction(()=>window.writeResult?.bytes===34200&&writeResult.ok);
+   step='note';await action(a,'record');await show(a,'.record-length:has-text("0:01")');
+   await action(a,'sendNote');await show(b,'.entry .note-voice');
+   console.log('PASS file in both directions, chunked Android save and voice message');
+  }
+  step='voice';await action(a,'join','.topbar ');await modal(b,'accept');
+  // The two deliberate call actions start voice, without a second mic tap.
+  await Promise.all([a,b].map(p=>show(p,'.dock [data-do=mic]:not(.off)')));
+  await Promise.all([a,b].map(p=>received(p,1,0)));
+  console.log('PASS Android initiated, two-way Opus over DTLS-SRTP');
+  step='camera';await dock(a,'cam');await show(a,'[data-local-camera]');await shot(a,'camera');await modal(a,'startVideo');
+  await received(b,1,1);await shot(a,'call');
+  for(const [width,height] of [[320,650],[820,390],[390,844]]){
+   await a.setViewportSize({width,height});
+   await a.waitForTimeout(120);
+   assert(await q(a,'.dock').evaluate(el=>[...el.querySelectorAll('button')].every(b=>{
+    const r=b.getBoundingClientRect();return r.width>0&&r.x>=-1&&r.right<=innerWidth+1&&r.bottom<=innerHeight+1;
+   })),'Hidden call controls');
+  }console.log('PASS camera preview then decoded video added to voice');
+  step='share';await dock(a,'share');await shot(a,'picker');
+  await a.evaluate(()=>window.deny=true);await modal(a,'systemSource');await show(a,'#shareWarning:not([hidden])');
+  assert.equal(await q(b,'[data-do=watchShare]:visible').count(),0);
+  await a.evaluate(()=>window.deny=false);await modal(a,'systemSource');await show(a,'.fr-preview');await shot(a,'preview');
+  assert.equal(await q(b,'[data-do=watchShare]:visible').count(),0);
+  await modal(a,'start');await show(a,'.dock [data-do=stop]');
+  step='play';
+  await show(b,'.call-offer img[data-screen]:visible');await shot(b,'pc-poster');
+  await action(b,'watchShare','.call-body ');await b.waitForFunction(()=>fixture.film()?.videoWidth>0&&fixture.film().currentTime>.25);
+  await received(b,1,2);await received(a,1,0);await shot(a,'sharing');
+  console.log('PASS system cancel, retry, private preview, camera + screen + audio, remote playback');
+  step='system stop';await a.evaluate(()=>window.osStop());await show(a,'.dock [data-do=share]');
+  await b.waitForFunction(()=>!fixture.film()?.srcObject);
+  await received(b,1,1);await dock(a,'leave');
+  await a.waitForFunction(()=>fixture.cameras.every(t=>t.readyState==='ended')&&!window.displayID);
+  console.log('PASS system stop keeps call, hangup releases phone camera');
+  step='return';await b.waitForTimeout(2850);
+  await action(b,'video','.topbar ');await modal(b,'startVideo');await modal(a,'accept');
+  await Promise.all([received(a,1,1),received(b,1,0)]);await shot(a,'inbound');
+  await dock(b,'share');await modal(b,'systemSource');await show(b,'.fr-preview');await modal(b,'start');
+  await show(a,'.call-offer img[data-screen]:visible');await shot(a,'phone-poster');
+  await action(a,'watchShare','.call-body ');await a.waitForFunction(()=>fixture.film()?.videoWidth>0&&fixture.film().currentTime>.25);
+  await shot(a,'watch');await dock(b,'stop');await modal(b,'endshare');await dock(b,'leave');
+  console.log('PASS Windows calls Android, phone decodes camera and watches desktop');
+  assert.deepEqual(errors,[]);
+ }catch(err){
+  console.error('FAILED at',step,err.message.slice(0,260));
+  for(const [p,label] of [[a,'phone'],[b,'pc']])if(p){
+   await shot(p,'error-'+label).catch(()=>{});
+   console.error(label,await p.evaluate(()=>[...document.getElementById('frameLumo')?.shadowRoot.querySelectorAll('#dialog[open] [data-do],.dock [data-do],.topbar [data-do]')||[]].map(x=>x.dataset.do).join(' ')).catch(()=>'-'));
+  }
+  process.exitCode=1;
+ }finally{await browser.close();server.close();}
+}
+run().catch(()=>{console.error('Unable to run mobile fixture');process.exitCode=1;});

@@ -1,0 +1,99 @@
+// Prototype duplex voice. The session owns the transport. These callbacks
+// handle PCM samples only after microphone consent.
+(()=>{
+ 'use strict';
+ const rate=16000, block=512;
+ window.FrameConnectAudio=({permit,release,send,ended})=>{
+  let ctx,stream,source,processor,output,level=1,deadline=0,closed=false,enabled=false,muted=false;
+  let pending=new Int16Array(block),used=0,revision=0;
+  function capture(event){
+   event.outputBuffer.getChannelData(0).fill(0);
+   if(!enabled||muted||closed)return;
+   const input=event.inputBuffer.getChannelData(0);
+   // Some WebViews ignore the requested sample rate.
+   const step=ctx.sampleRate/rate;
+   for(let i=0;i<input.length;i+=step){
+    const a=Math.floor(i),b=Math.min(input.length,Math.max(a+1,Math.floor(i+step)));
+    let v=0;
+    for(let j=a;j<b;j++)v+=input[j];
+    pending[used++]=Math.max(-32768,Math.min(32767,Math.round(v*32768/(b-a))));
+    if(used===block){
+     used=0;
+     send(btoa(String.fromCharCode(...new Uint8Array(pending.buffer))));
+    }
+   }
+  }
+  async function start(withInput=true){
+   ctx=new AudioContext({sampleRate:rate,latencyHint:'interactive'});
+   output=ctx.createGain();
+   output.gain.value=level;
+   output.connect(ctx.destination);
+   const running=ctx.resume().then(()=>true,()=>false);
+   if(withInput)await input();
+   if(!await running||closed)throw Error('interrupted');
+  }
+  async function input(){
+   if(closed||!ctx)throw Error('closed');
+   if(stream?.getAudioTracks()[0]?.readyState==='live')return;
+   const token=++revision;
+   const permission=permit();
+   // Preserve the original click on WebView2. Android first needs the
+   // one-shot grant from its foreground activity.
+   if(permission!==true&&!await permission||closed||token!==revision)throw Error('permission');
+   const media=await navigator.mediaDevices.getUserMedia({
+    audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true,channelCount:1},video:false
+   });
+   if(closed||token!==revision){media.getTracks().forEach(t=>t.stop());return;}
+   stream=media;
+   const track=media.getAudioTracks()[0];
+   if(!track||track.readyState!=='live')throw Error('no input');
+   track.enabled=!muted;
+   track.onended=()=>{if(!closed&&revision===token)ended();};
+   source=ctx.createMediaStreamSource(media);
+   // ScriptProcessor is still available in both target WebViews. Keep the
+   // render graph silent locally. The remote side alone plays these samples.
+   processor=ctx.createScriptProcessor(ctx.sampleRate===rate?block:1024,1,1);
+   processor.onaudioprocess=capture;
+   source.connect(processor);
+   processor.connect(ctx.destination);
+  }
+  function play(bytes){
+   if(!enabled||closed||typeof bytes!=='string'||bytes.length!==1368||deadline>ctx.currentTime+.26)return;
+   const raw=atob(bytes);
+   if(raw.length!==block*2)return;
+   const input=new Int16Array(Uint8Array.from(raw,c=>c.charCodeAt(0)).buffer);
+   const buffer=ctx.createBuffer(1,block,rate),samples=buffer.getChannelData(0);
+   for(let i=0;i<block;i++)samples[i]=input[i]/32768;
+   const node=ctx.createBufferSource();
+   node.buffer=buffer;
+   node.connect(output);
+   node.onended=()=>node.disconnect();
+   if(deadline<ctx.currentTime+.006)deadline=ctx.currentTime+.065;
+   node.start(deadline);
+   deadline+=buffer.duration;
+   return true;
+  }
+  function dropInput(){
+   revision++;used=0;pending.fill(0);
+   stream?.getTracks().forEach(track=>{track.onended=null;track.stop();});
+   if(processor){processor.onaudioprocess=null;processor.disconnect();}
+   source?.disconnect();
+   stream=processor=source=null;
+   release();
+  }
+  function stop(){
+   if(closed)return;
+   closed=true;dropInput();
+   ctx?.close().catch(()=>{});
+  }
+  function mute(value){
+   used=0;muted=value;
+   stream?.getAudioTracks().forEach(t=>{t.enabled=!muted;});
+  }
+  function volume(value){
+   level=value;
+   if(output&&!closed)output.gain.value=value;
+  }
+  return {start,input,dropInput,stop,play,mute,volume,enable(){enabled=true;}};
+ };
+})();
