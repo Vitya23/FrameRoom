@@ -151,16 +151,15 @@ const {deviceAction,clearDevices,openAccountLogin}=(()=>{
   }else if(phase==='transfer'){
    view.body.innerHTML='<p role="status">Переносим профиль и историю…</p><p class="hint">Оставьте оба приложения открытыми.</p>';
   }else if(phase==='pin'){
-   view.body.innerHTML='<p role="status">Задайте PIN на новом устройстве и нажмите «Войти».</p><p class="hint">Оставьте оба приложения открытыми. До завершения входа текущая привязка сохранится.</p>';
+   view.body.innerHTML='<p role="status">Нажмите «Войти» на новом устройстве.</p><p class="hint">Оставьте оба приложения открытыми. До завершения входа текущая привязка сохранится.</p>';
   }else if(phase==='install'){
    const {name,friends,messages}=state.info;
    view.title.textContent='Завершите вход';
    view.body.innerHTML=`<div class="device-profile">${icon('UserRound',24)}<div class="device-name"><bdi class="truncate">${esc(name)}</bdi>
     <small>Друзей ${friends} · Сообщений ${messages}</small></div></div>
-    <p class="hint">Придумайте PIN для входа на этом устройстве. На другом устройстве PIN останется прежним.</p>
-    <div class="backup-pins">${backupField('newLoginPin','Новый PIN','6–12 цифр',true)}${backupField('repeatLoginPin','Повторите PIN','Ещё раз',true)}</div>`;
+    ${optionalProfilePin('newLoginPin','repeatLoginPin')}`;
    view.foot.innerHTML=cancel+btn('installLogin','Войти');
-   $('#newLoginPin',dialog).focus();
+   bindProfilePin();
   }else if(phase==='sent'){
    view.title.textContent='Вход подтверждён';
    view.body.innerHTML='<p>Теперь ваш аккаунт открыт на ПК и телефоне.</p>';
@@ -184,13 +183,14 @@ const {deviceAction,clearDevices,openAccountLogin}=(()=>{
  async function install(view){
   if(view.busy||view.step?.phase!=='install')return;
   const pin=$('#newLoginPin',dialog),again=$('#repeatLoginPin',dialog);
-  if(!/^\d{6,12}$/.test(pin.value))return deviceError('Нужен PIN от 6 до 12 цифр.');
-  if(pin.value!==again.value)return deviceError('PIN-коды не совпадают.');
+  const protect=$('#useProfilePin',dialog).checked;
+  if(protect&&!/^\d{6,12}$/.test(pin.value))return deviceError('Нужен PIN от 6 до 12 цифр.');
+  if(protect&&pin.value!==again.value)return deviceError('PIN-коды не совпадают.');
   view.busy=true;deviceError('');
   const submit=$('[data-do=installLogin]',dialog);
   submit.disabled=true;
   try{
-   const value=pin.value;pin.value=again.value='';
+   const value=protect?pin.value:'';pin.value=again.value='';
    await view.step.info.install(value);
   }catch(e){
    if(flow===view)deviceError(e?.userMessage||'Вход не завершён. Проверьте свободное место и повторите попытку.');

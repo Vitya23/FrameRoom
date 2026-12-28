@@ -93,7 +93,9 @@ async function toPin(owner,fresh,newPhone){
  assert(/^\d{6}$/.test(digits)&&digits===await ui(fresh,'#deviceDigits').textContent(),'Pairing digits disagree');
  assert(await ui(owner,'[data-do=approveLogin]').isDisabled());
  await sheet(fresh,'matchLogin');await sheet(owner,'approveLogin');
- await ui(fresh,'#newLoginPin').waitFor({timeout:18000});
+ await ui(fresh,'#useProfilePin').waitFor({timeout:18000});
+ assert(!await ui(fresh,'#useProfilePin').isChecked());
+ assert(!await ui(fresh,'#newLoginPin').isVisible());
 }
 async function dismiss(p){
  if(await dialog(p).isVisible())await ui(p,'#dialog[open] .close-dialog').click();
@@ -101,14 +103,18 @@ async function dismiss(p){
 }
 async function cancel(owner,fresh,newPhone){
  await toPin(owner,fresh,newPhone);
+ await ui(fresh,'#useProfilePin').check();
  await ui(fresh,'#newLoginPin').fill(pin);
  await ui(fresh,'#dialog .sheet-foot [data-do=close]').click();
  await dismiss(owner);await home(fresh).waitFor();
  await fresh.reload();await home(fresh).waitFor();
 }
-async function install(owner,fresh,newPhone){
+async function install(owner,fresh,newPhone,protect=true){
  await toPin(owner,fresh,newPhone);
- await ui(fresh,'#newLoginPin').fill(pin);await ui(fresh,'#repeatLoginPin').fill(pin);
+ if(protect){
+  await ui(fresh,'#useProfilePin').check();
+  await ui(fresh,'#newLoginPin').fill(pin);await ui(fresh,'#repeatLoginPin').fill(pin);
+ }
  await sheet(fresh,'installLogin');await signed(fresh).waitFor({timeout:18000});
  await dismiss(owner);await signed(owner).waitFor();
  const expected=await owner.textContent('#codeText');
@@ -131,6 +137,26 @@ async function unlock(p){
  await p.locator('#pinSave').click();
 }
 
+async function checkLocalPin(p){
+ const next='792431',code=await p.textContent('#codeText');
+ const edit=async()=>{
+  await ui(p,'.rail-profile [data-do=settings]').click();
+  await sheet(p,'access');await sheet(p,'accessPin');
+ };
+ const save=async value=>{
+  await p.fill('#pinNew',value);await p.fill('#pinRepeat',value);
+  await p.click('#pinSave');await p.locator('#pinBox').waitFor({state:'hidden'});
+ };
+ await edit();await save(pin);await p.reload();await unlock(p);await signed(p).waitFor();
+ await edit();await p.fill('#pinOld',pin);await save(next);await p.reload();
+ await unlock(p);await p.waitForSelector('#pinError:not(:empty)');
+ await p.fill('#pinOld',next);await p.click('#pinSave');await signed(p).waitFor();
+ await edit();await p.fill('#pinOld',pin);await p.click('#pinRemove');await p.waitForSelector('#pinError:not(:empty)');
+ await p.fill('#pinOld',next);await p.click('#pinRemove');await p.locator('#pinBox').waitFor({state:'hidden'});
+ await p.reload();await signed(p).waitFor();
+ assert(!await p.locator('#pinOld').isVisible());assert.equal(await p.textContent('#codeText'),code);
+ console.log('PASS optional local PIN enable, change, wrong PIN rejection, removal and identity after restart');
+}
 async function run(){
  assert(full,'Set FR_FULL_WEB to the staged Android WebView assets');
  const {participant,browser,server,errors}=await openClients(true,false);
@@ -139,7 +165,10 @@ async function run(){
   const nextPhone=await participant('Телефон 2',{androidWeb:full}),nextPC=await participant('ПК 2');
   await Promise.all([start(pc,false),start(phone,true),start(nextPhone,true),start(nextPC,false)]);
   await seed(pc);
-  await install(pc,phone,true);
+  await install(pc,phone,true,false);
+  await phone.reload();await signed(phone).waitFor();
+  assert(!await phone.locator('#pinOld').isVisible());
+  await checkLocalPin(phone);
   await message(pc,phone,'Первая пара');
   console.log('PASS initial PC and phone share a live account');
 
@@ -177,4 +206,5 @@ async function run(){
   console.log('PASS fresh QR restores the first phone, offline phone is revoked after PC restart and unlock');
  }finally{await browser.close();server.close();}
 }
-run().catch(e=>{console.error(e.message.split('\n')[0]);process.exitCode=1;});
+module.exports={toPin,dismiss};
+if(require.main===module)run().catch(e=>{console.error(e.message.split('\n')[0]);process.exitCode=1;});

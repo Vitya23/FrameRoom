@@ -119,6 +119,7 @@ async function pair({pc,phone,name}){
  for(const p of [pc,phone])await ui(p,'#deviceDigits').waitFor();
  assert(await ui(pc,'#deviceDigits').textContent()===await ui(phone,'#deviceDigits').textContent());
  await sheet(phone,'matchLogin');await sheet(pc,'approveLogin');
+ await ui(phone,'#useProfilePin').check();
  for(const field of ['#newLoginPin','#repeatLoginPin'])await ui(phone,field).fill('839125');
  await sheet(phone,'installLogin');await chat(phone,name);await close(pc);
  await settings(phone);await sheet(phone,'alerts');await phone.waitForFunction(()=>window.asked);

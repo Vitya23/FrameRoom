@@ -99,7 +99,7 @@ async function run(){
   await reject(c,attachment,code);
   await reject(c,archive.subarray(0,-1),code);
   await reject(c,Buffer.concat([archive,Buffer.from([1])]),code);
-  await inspect(c,archive,code);await show(c,'#restorePin');
+  await inspect(c,archive,code);await el(c,'#useProfilePin').check();await show(c,'#restorePin');
   assert.equal(await stored(c),'empty','Preview must not create a profile');
   await c.fill('#restorePin',newPin);await c.fill('#repeatPin',oldPin);await act(c,'applyBackup');
   await show(c,'#backupError:not(:empty)');assert.equal(await stored(c),'empty');
@@ -134,7 +134,7 @@ async function run(){
   const second=await download(c,'[data-do=saveBackup]','.frbackup');
   profiles.delete(await c.evaluate(()=>discovery.name));await c.context().close();
   const d=await participant('Третий ПК');
-  await inspect(d,second,secondKey);await show(d,'#restorePin');
+  await inspect(d,second,secondKey);await el(d,'#useProfilePin').check();await show(d,'#restorePin');
   await d.fill('#restorePin',newPin);await d.fill('#repeatPin',newPin);await act(d,'applyBackup');
   await d.waitForSelector('#pinOld');await b.reload();await online(b);
   await d.fill('#pinOld',newPin);await d.click('#pinSave');await online(d);
@@ -146,7 +146,7 @@ async function run(){
 
   // A competing creation between preview and commit must abort ALL rows.
   const conflict=await participant('Занято');
-  await inspect(conflict,archive,code);await show(conflict,'#restorePin');
+  await inspect(conflict,archive,code);await el(conflict,'#useProfilePin').check();await show(conflict,'#restorePin');
   await conflict.evaluate(async()=>{
    const db=await new Promise(resolve=>{const q=indexedDB.open('screen-friends-4');q.onsuccess=()=>resolve(q.result);});
    const tx=db.transaction('identity','readwrite');
@@ -175,8 +175,10 @@ async function run(){
   await el(e,'#backupFile').setInputFiles({name:'light.frbackup',mimeType:'application/octet-stream',buffer:light});
   await codeField(e,'#restoreKey',shortKey);await act(e,'readBackup');
   await show(e,'.backup-summary:has-text("Без истории")');
-  await e.fill('#restorePin',oldPin);await e.fill('#repeatPin',oldPin);await act(e,'applyBackup');
-  await e.waitForSelector('#pinOld');await e.fill('#pinOld',oldPin);await e.click('#pinSave');await online(e);
+  assert(!await el(e,'#useProfilePin').isChecked());
+  await act(e,'applyBackup');await online(e);
+  await e.reload();await online(e);
+  assert(!await e.locator('#pinOld').isVisible());
   await show(e,'.my-face b:has-text("Борис")');await click(e,'.navlist [data-val=friends]');
   await show(e,'.friend-row .status.online');await click(e,'.friend-row [data-do=dm]');
   assert.equal(await el(e,'.history .entry').count(),0);

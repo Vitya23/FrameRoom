@@ -107,3 +107,8 @@
  :host([data-android]) .dock-key{font-size:0;gap:0}
  :host([data-android]) .video-grid.count-2{grid-template-columns:repeat(2,minmax(0,1fr))}
 }
+:host([data-android]) .call-heading .route-loud{background:#6553c9;color:white}
+:host([data-android]) .route-item{display:flex;width:100%;align-items:center;gap:14px;text-align:left;padding:15px 14px;border-radius:13px;font-size:15px;color:var(--body)}
+:host([data-android]) .route-item[aria-checked=true]{background:var(--accent-bg);color:var(--accent);font-weight:600}
+:host([data-android]) #routeStatus{margin-top:12px}
+@media(max-width:375px){:host([data-android]) .call-heading{gap:3px;padding-inline:5px}}

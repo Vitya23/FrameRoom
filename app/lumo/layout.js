@@ -166,6 +166,16 @@ function topbar(){
  </header>`;
 }
 function sessionStrip(){
+ const other=voiceModel?.elsewhere;
+ if(other&&!S.call){
+  const phone=!!window.frameRoomAndroid;
+  const label=phone?'Перейти на этот телефон':'Перейти на этот ПК';
+  return `<div class="session-strip device-call" role="status"><span class="session-context">
+   <small>${other.channel?'Канал':'Звонок'} ${phone?'на ПК':'на телефоне'}</small>
+   <b class="truncate">${esc(other.label||'Разговор')}</b></span>
+   <button class="btn primary" ${act('takeCall',other.sid)} ${voiceModel.taking||!other.available?'disabled':''}>
+   ${voiceModel.taking?'Подключение…':other.available?label:'Переход недоступен'}</button></div>`;
+ }
  const call=railAct(),share=S.share&&(!roomOpen()||S.share.room!==S.room);
  if(!call&&!share)return '';
  const channel=call&&rooms[S.call.key]?.kind==='voice';

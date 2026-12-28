@@ -11,6 +11,21 @@ function backupField(id,label,placeholder,pin=false){
   '<input type="password" autocomplete="off" spellcheck="false" id="'+id+'" placeholder="'+placeholder+'" '+
   (pin?'inputmode="numeric" maxlength="12"':'maxlength="110"')+'></span></label>';
 }
+// This is a new local profile, never a request to remove an existing PIN.
+function optionalProfilePin(id,repeat){
+ return '<label class="backup-history"><input id="useProfilePin" type="checkbox" aria-controls="profilePinFields">Запрашивать PIN при входе</label>'+
+  '<p class="hint">Только на этом устройстве. Изменить можно в настройках «Безопасность и доступ».</p>'+
+  '<div id="profilePinFields" class="backup-pins" hidden>'+backupField(id,'Новый PIN','6–12 цифр',true)+
+  backupField(repeat,'Повторите PIN','Ещё раз',true)+'</div>';
+}
+function bindProfilePin(){
+ const box=$('#useProfilePin',dialog),fields=$('#profilePinFields',dialog);
+ box.onchange=()=>{
+  fields.hidden=!box.checked;
+  if(box.checked)$('input',fields).focus();
+  else for(const input of $$('input',fields))input.value='';
+ };
+}
 function backupDialog(title,body,action,label,back=''){
  present('backup',title,body+'<div id="backupError" role="alert"></div><div id="backupProgress" role="status"></div>',
   actions(action,label),'backup-sheet',back);
@@ -72,10 +87,10 @@ function previewBackup(info){
  }
  backupDialog('Восстановить профиль?',details+
   '<p class="hint">Код друга сохранится. Закройте FrameRoom на прежнем устройстве. На ПК выберите «Выйти» в трее. Не используйте обе копии одновременно.</p>'+
-  '<div class="backup-pins">'+backupField('restorePin','Новый PIN','6–12 цифр',true)+
-  backupField('repeatPin','Повторите PIN','Ещё раз',true)+'</div>'+
-  '<p class="hint">После перезапуска введите новый PIN.'+(info.withHistory?' Сообщения из очереди повторно не отправятся.':'')+'</p>',
+  optionalProfilePin('restorePin','repeatPin')+
+  (info.withHistory?'<p class="hint">Сообщения из очереди повторно не отправятся.</p>':''),
   'applyBackup','Восстановить','restoreBackup');
+ bindProfilePin();
  backupFlow.install=info.install;
 }
 async function downloadBackup(blob){
@@ -99,10 +114,11 @@ async function runBackup(action){
  if(!flow||flow.pending)return;
  const save=action==='saveBackup',install=action==='applyBackup';
  const input=id=>$('#'+id,dialog)?.value||'';
- const pin=input(save?'backupPin':'restorePin'),code=input('restoreKey'),file=$('#backupFile',dialog)?.files[0];
+ const protect=install&&$('#useProfilePin',dialog)?.checked;
+ const pin=save?input('backupPin'):protect?input('restorePin'):'',code=input('restoreKey'),file=$('#backupFile',dialog)?.files[0];
  if(save&&api.backup.normalize(input('confirmKey'))!==api.backup.normalize(flow.code))return backupError('Вставьте ключ, показанный выше, полностью.');
- if((install||save&&api.backup.pin())&&!/^\d{6,12}$/.test(pin))return backupError('Нужен PIN от 6 до 12 цифр.');
- if(install&&pin!==input('repeatPin'))return backupError('PIN-коды не совпадают.');
+ if((protect||save&&api.backup.pin())&&!/^\d{6,12}$/.test(pin))return backupError('Нужен PIN от 6 до 12 цифр.');
+ if(protect&&pin!==input('repeatPin'))return backupError('PIN-коды не совпадают.');
  if(!save&&!install&&!file)return backupError('Сначала выберите файл .frbackup.');
  if(install&&!flow.install)return;
  const progress=$('#backupProgress',dialog);

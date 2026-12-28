@@ -43,7 +43,7 @@ function receivePresence(from,b){
   if(viaGroup.get(key)?.sid===b.sid&&viaGroup.get(key)?.id===b.host)viaGroup.delete(key);
  }else{
   const occupants=Array.isArray(b.occupants)&&b.occupants.length===b.count?b.occupants.map(p=>({
-   id:voiceUids(key).includes(p?.id)?p.id:'',name:chatStore.clean(p?.name,32)||'Участник',
+   id:p?.id===people[SELF]?.uid||voiceUids(key).includes(p?.id)?p.id:'',name:chatStore.clean(p?.name,32)||'Участник',
    face:Number.isInteger(p?.face)&&p.face>=0&&p.face<16?p.face:3
   })):undefined;
   viaGroup.set(key,{owner:from,id:b.host,sid:b.sid,roomKey:b.a,title:r.name,via:true,occupants,
@@ -84,11 +84,17 @@ function rosterFor(key,entry=findChannel(key)){
 }
 function directoryPeople(key,entry){
  if(!entry)return [];
- const members=key?voiceUids(key):[];
- return (entry.occupants||[entry]).map((p,n)=>{
-  const i=byUid.get(!n?entry.id:members.includes(p.id)?p.id:'');
-  return {i,name:people[i]?.display||p.name||'Участник',face:p.face};
- });
+ const members=new Set(key?[people[SELF]?.uid,...voiceUids(key)]:[]);
+ const seen=new Set(),result=[];
+ for(const [n,p] of (entry.occupants||[entry]).entries()){
+  const uid=!n?entry.id:p.id;
+  // Anonymous guests can have identical names. Only merge known IDs.
+  if(uid&&seen.has(uid))continue;
+  if(uid)seen.add(uid);
+  const i=!n||members.has(uid)?byUid.get(uid):undefined;
+  result.push({i,name:people[i]?.display||p.name||'Участник',face:p.face});
+ }
+ return result;
 }
 function channelFace(p,size){
  return p.i!=null?ava(p.i,size):'<span class="avatar" style="--size:'+size+'px"><img alt="" src="'+esc(ASSETS['face-'+(p.face??3)])+'"></span>';

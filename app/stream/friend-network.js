@@ -13,7 +13,7 @@ class Network {
     this.online=false;this.connecting=false;this.destroyed=false;
     // Private transport builds must never start legacy discovery, including retries.
     if(hooks.standalone)return;
-    this.recover=()=>this.wake(false);
+    this.recover=()=>this.wake(true);
     this.visible=()=>{if(!document.hidden&&window.FrameAndroid?.foreground!==false)this.wake(false);};
     window.addEventListener('online',this.recover);
     window.addEventListener('frameroomactivity',this.visible);
@@ -51,11 +51,27 @@ class Network {
     clearTimeout(this.waking);
     this.waking=setTimeout(()=>{
       const moved=this.changed;this.changed=false;
+      // An SCTP channel can still report "open" after Android changed
+      // networks. Probe it before retiring it, including a call on standby.
+      if(moved)for(const l of [...this.links.values(),...this.standby.values()])this.probe(l);
       // Never replace an SDK carrying a live authenticated data channel.
       if(!this.links.size&&(moved||!this.online&&!this.connecting)){
         this.retire();this.boot();
       }else if(this.online){this.nextTry.clear();this.refresh();}
     },350);
+  }
+  probe(l){
+    if(!l||l.probe||this.destroyed)return;
+    const serial=l.received;
+    // Congestion can itself be a symptom of an obsolete network path.
+    // Even if the probe cannot be queued, allow inbound traffic to prove life.
+    l.send?.({op:'heartbeat',probe:true});
+    l.probe=setTimeout(()=>{
+      l.probe=0;
+      if(this.destroyed||l.received!==serial)return;
+      l.drop();
+      if(!this.links.size)this.wake(true);
+    },6000);
   }
   watch(s){
     clearTimeout(this.timeout);
@@ -96,12 +112,18 @@ class Network {
     this.connecting=false;this.status(false,'retry');
     this.retry=setTimeout(()=>this.boot(),8000);
   }
-  dial(id,immediate=false){
-    if(!valid(id)||id===this.me.id||(!this.cb.paths&&this.book.contacts[id]?.mesh)||!this.online||this.links.has(id))return;
+  link(id,secondary){
+    const main=this.links.get(id),extra=this.standby.get(id);
+    if(secondary===undefined||main?.secondary===secondary)return main;
+    if(extra?.secondary===secondary)return extra;
+  }
+  dial(id,immediate=false,slot){
+    if(!valid(id)||id===this.me.id||(!this.cb.paths&&this.book.contacts[id]?.mesh)||!this.online||this.link(id,slot))return;
     const until=this.nextTry.get(id)||0;
     if(until>Date.now()&&!immediate)return;
     this.nextTry.set(id,Date.now()+27000+Math.random()*4200);
     const view=secondary=>this.s.view(streamCode(id,secondary),{audio:false,video:false,downloads:false}).catch(()=>{});
+    if(slot!==undefined){view(slot);return true;}
     view(false);
     // Phones also dial out. Look up the extra slot for new requests, known
     // two-device friends and phone-to-phone recovery without a running PC.
@@ -140,7 +162,9 @@ class Network {
     for(const [id,r] of Object.entries(this.book.contacts)){
       if(!this.cb.paths&&r.mesh||r.state==='blocked'||r.state==='declined')continue;
       if(!this.links.has(id)){
-        if(r.state==='sent'||r.state==='friend'||r.state==='incoming')this.dial(id);
+        // The call retries its exact installation in a deterministic order.
+        // A generic parallel dial could replace the channel mid-offer.
+        if(!this.cb.recovering?.(id)&&(r.state==='sent'||r.state==='friend'||r.state==='incoming'))this.dial(id);
       }else if(r.state==='sent'&&now-(r.requestAt||0)>45000)this.cb.ready(id);
     }
   }
@@ -174,12 +198,14 @@ class Network {
       try{dc.send(JSON.stringify({pipe:{[tag]:data}}));return true;}catch{return false;}
     };
     const drop=()=>{
-      if(dead)return;dead=true;clearTimeout(deadline);
-      if(this.standby.get(peer)===l)this.standby.delete(peer);
+      if(dead)return;dead=true;clearTimeout(deadline);clearTimeout(l.probe);
+      const selected=this.links.get(peer)===l,backup=this.standby.get(peer)===l;
+      if(backup)this.standby.delete(peer);
+      if((selected||backup)&&!this.destroyed)this.cb.lost?.(peer,l.secondary);
       if(peer&&this.links.get(peer)===l){
         this.links.delete(peer);this.nextTry.delete(peer);
         const next=this.standby.get(peer);
-        if(next&&!this.destroyed&&this.book.contacts[peer]?.state==='friend'&&next.dc.readyState==='open'){
+        if(next&&!this.destroyed&&(this.book.contacts[peer]?.state==='friend'||this.cb.pending?.(peer))&&next.dc.readyState==='open'){
           this.activate(peer,next);
           next.send({op:'resumeFriend'});
         }else this.cb.gone(peer);
@@ -187,7 +213,7 @@ class Network {
       if(dc.readyState==='open')dc.close();
       if(pc.connectionState!=='closed')pc.close();
     };
-    const l={dc,pc,at:Date.now(),lastBeat:Date.now(),send:p=>ok&&emit({t:'msg',p}),drop};
+    const l={dc,pc,received:0,at:Date.now(),lastBeat:Date.now(),send:p=>ok&&emit({t:'msg',p}),drop};
     const deadline=setTimeout(()=>{if(!ok)drop();},18000);
     const bytes=(...a)=>encoder.encode(JSON.stringify([tag,...a]));
     const process=async a=>{
@@ -218,10 +244,11 @@ class Network {
         if(same&&same.dc!==dc&&same.dc.readyState==='open'&&!preferred)return drop();
         this.nextTry.delete(peer);l.send({op:'hello'});
         if(prev&&prev.secondary!==l.secondary){
-          if(spare)spare.drop();
+          if(spare){this.standby.delete(peer);spare.drop();}
           if(!l.secondary&&!this.cb.busy?.())this.activate(peer,l);
           else{
             this.standby.set(peer,l);
+            this.cb.extraReady?.(peer);
             this.cb.presence(peer);
             this.cb.shareRoute?.(peer);
           }
@@ -234,15 +261,19 @@ class Network {
       }else if(ok&&a.t==='msg'&&a.p){
         const p=a.p;
         if(this.links.get(peer)!==l&&this.standby.get(peer)!==l)return;
-        l.at=Date.now();
+        l.at=Date.now();l.received++;
+        if(l.probe){clearTimeout(l.probe);l.probe=0;}
         if(p.op==='heartbeat'){if(p.probe===true)l.send({op:'heartbeat'});return;}
         if(this.book.contacts[peer]?.state==='blocked')return drop();
         if(this.standby.get(peer)===l){
           // A reply or an outgoing call can originate on either installation.
           // Only the selected installation can receive a new incoming ring.
-          if(p.op==='voice'&&p.type==='ring'&&!this.cb.busy?.())this.activate(peer,l);
+          if(p.op==='voice'&&(p.type==='ring'&&!this.cb.busy?.()||
+             ['join','joinGroup','redeem'].includes(p.type)&&!this.cb.pending?.(peer)))this.activate(peer,l);
+          else if(p.op==='voice'&&p.type!=='ring')return this.cb.voice?.(peer,p,l.secondary);
           else if(!['chat','pushRoute','remove'].includes(p.op))return;
         }
+        if(p.op==='voice'&&this.cb.voice)return this.cb.voice(peer,p,l.secondary);
         if(p.op==='resumeFriend')this.cb.ready(peer);
         else if(p.op==='friendRoute')this.cb.paths?.receive(peer,p);
         else if(p.op==='chat'&&p.body?.op==='channelFile'){

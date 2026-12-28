@@ -23,6 +23,7 @@
 .backup-summary p+p{margin-top:6px}
 .backup-summary p b{color:var(--body);font-weight:540;text-align:right}
 .backup-pins{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.backup-pins[hidden]{display:none}
 .backup-file{position:relative;padding:21px;border-radius:16px;background:var(--accent-bg);color:var(--accent);border:1px dashed var(--accent);cursor:pointer}
 .backup-file:focus-within,.backup-file:hover{outline:2px solid var(--accent);outline-offset:2px}
 .backup-file input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}

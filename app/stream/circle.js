@@ -313,9 +313,12 @@ window.setupCircle=function(opts){
       status:(on,stage)=>{enabled=on;discovery=stage;window.FrameAndroid?.connectionStatus?.(stage);draw();},
       alert:()=>warning('Профиль не прошёл проверку'),
       failed:()=>warning('Связь через TURN не установлена. Прямое соединение отключено.'),
+      voice:(id,m,slot)=>voice?.receive(id,m,slot),pending:id=>voice?.pending(id),
+      lost:(id,slot)=>voice?.lost(id,slot),extraReady:id=>voice?.linkReady(id),
+      recovering:id=>voice?.recovering(id),
       receive,presence:sendPresence,shareRoute:id=>surface?.pushHello?.(id),ready:id=>{greet(id);voice?.linkReady(id);draw();},
       gone:id=>{
-        if(!routes?.online(id)||voice?.legacyBusy())voice?.gone(id);revoke(id,'lost');forget(id);draw();
+        if(!routes?.online(id)||voice?.legacyBusy())voice?.gone(id,true);revoke(id,'lost');forget(id);draw();
       }
     });
     routes?.start();
@@ -400,8 +403,8 @@ window.setupCircle=function(opts){
   function sendMedia(id,sid,packet){
     return sid?voice?.screen(sid,id,packet)===true:anyone(id)&&send(id,packet);
   }
-  function transport(id,session,token,sid){
-    const link=net?.links.get(id);
+  function transport(id,session,token,sid,slot){
+    const link=net?.link(id,slot);
     if(!link)throw new Error('Offline');
     const config=link.pc.getConfiguration();
     const forceRelay=prefs.relayOnly||routes?.mode==='turn';
@@ -1175,17 +1178,23 @@ window.setupCircle=function(opts){
       online,mesh:meshLink,personalPath:id=>routes?.current(id),strictPath:id=>routes?.mode==='udp'||!!routes?.known(id)&&routes.mode!=='auto',permitted:id=>!['blocked','declined'].includes(book.contacts[id]?.state),
       // The same identity proof is required for a guest as for a friend.
       // A call never writes the guest's ID into the address book.
-      dial:id=>net?.dial(id,true),receiveScreen,
+      account:data=>account?.control(data),
+      transferable:()=>!busy()&&!watching&&!grant&&!opts.busy()&&routes?.mode!=='udp',
+      ownSlot:()=>!!net?.cb.secondary,
+      slot:id=>net?.links.get(id)?.secondary,
+      control:(id,slot)=>net?.link(id,slot)?.dc,
+      probe:(id,slot)=>net?.probe(net.link(id,slot)),
+      dial:(id,slot)=>net?.dial(id,true,slot),receiveScreen,
       release:id=>{
         const link=net?.links.get(id);
         if(link&&!book.contacts[id])queueMicrotask(()=>{
           if(!book.contacts[id]&&!voice?.pending(id)&&net?.links.get(id)===link)link.drop();
         });
       },
-      config:id=>transport(id).configuration,
-      send:(id,msg)=>{
-        const link=net?.links.get(id);
-        if(send(id,{...msg,op:'voice'}))return true;
+      config:(id,slot)=>transport(id,null,null,null,slot).configuration,
+      send:(id,msg,slot)=>{
+        const link=net?.link(id,slot);
+        if(link?.send({...msg,op:'voice'}))return true;
         // An undeliverable roster could leave a stale screen grant on a
         // remote guest. Closing this link makes both ends retire it.
         if(link&&['members','sync','handoff','end','leave'].includes(msg.type))queueMicrotask(()=>link.drop());
@@ -1319,11 +1328,12 @@ window.setupCircle=function(opts){
     if(me)return info;
     info.install=async (pin,confirmLogin)=>{
       requireIdle();
-      if(me||!/^\d{6,12}$/.test(pin))archives.fail('Проверьте профиль и новый PIN.');
+      if(me||typeof pin!=='string'||pin!==''&&!/^\d{6,12}$/.test(pin))archives.fail('Проверьте профиль и новый PIN.');
       loading=true;
       try{
-        const pinSalt=crypto.getRandomValues(new Uint8Array(16));
-        const storageKey=await FrameSafety.pinKey(pin,pinSalt);
+        const pinSalt=pin?crypto.getRandomValues(new Uint8Array(16)):null;
+        const storageKey=pinSalt?await FrameSafety.pinKey(pin,pinSalt):
+          await crypto.subtle.generateKey({name:'AES-GCM',length:256},false,['encrypt','decrypt']);
         // Keep restored data together. Avoid enabling direct connections
         // on a device that had a stricter privacy setting.
         delete copy.companion;delete copy.accountDevice;delete copy.accountVersions;delete copy.accountRetired;delete copy.accountNext;
@@ -1406,6 +1416,7 @@ window.setupCircle=function(opts){
     if(standalone||!book?.accountDevice||!surface)return;
     account=FrameAccountLink.sync({book,uid:me.id,phone:!!window.frameRoomAndroid,relay:()=>prefs.relayOnly,
       save,validAvatar,history:surface.accountHistory,logout:replaced,
+      voice:data=>voice?.deviceMessage(data),voiceStatus:on=>voice?.deviceStatus(on),
       remove:id=>{routes?.forget(id);net?.forget(id);voice?.gone(id);forget(id);},
       update:()=>{
         avatarVersion++;draw();surface?.pushChanged?.();

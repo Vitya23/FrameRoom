@@ -33,6 +33,7 @@ function guest(phone){
     {state:'error',version,reason:'blocked'}});
    return;
   }
+  if(phone&&window.testCallDevice?.(m,reply))return;
   if(phone&&m.op==='callSettings'){
    window.testAlerts.page=m.page;return;
   }
@@ -638,4 +639,5 @@ async function run(){
   process.exitCode=1;
  }finally{await browser.close();server.close();}
 }
-run().catch(()=>{console.error('Unable to run mobile fixture');process.exitCode=1;});
+module.exports={guest,received};
+if(require.main===module)run().catch(()=>{console.error('Unable to run mobile fixture');process.exitCode=1;});

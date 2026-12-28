@@ -636,7 +636,10 @@ async function run(){
   }
   assert.deepEqual(errors,[]);
   async function finish(fresh,owner,name){
-   await ui(fresh,'#newLoginPin').waitFor();
+   await ui(fresh,'#useProfilePin').waitFor();
+   assert(!await ui(fresh,'#useProfilePin').isChecked());
+   assert(!await ui(fresh,'#newLoginPin').isVisible());
+   await ui(fresh,'#useProfilePin').check();
    await ui(fresh,'#newLoginPin').fill('839125');await ui(fresh,'#repeatLoginPin').fill('839124');
    await sheet(fresh,'installLogin');await ui(fresh,'#deviceError:not(:empty)').waitFor();
    await ui(fresh,'#repeatLoginPin').fill('839125');await sheet(fresh,'installLogin');

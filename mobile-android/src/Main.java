@@ -31,6 +31,7 @@ public final class Main extends Activity {
     private static final int SCAN=81,ROOM_SCAN=83,MIC=84;
     private RoomTransport rooms;
     private FullMedia media;
+    private CallAudioRoutes callRoutes;
     private PrivateAlerts privateAlerts;
     private PushPort push;
     private String pushGate="none";
@@ -101,6 +102,7 @@ public final class Main extends Activity {
         catch(IOException compact){full=false;}
         if(full){
             media=new FullMedia(this,this::signal);
+            callRoutes=new CallAudioRoutes(this,this::signal);
             privateAlerts=new PrivateAlerts(this);
             push=PushPort.get(this);
             linkedView=getSharedPreferences("client",MODE_PRIVATE).getBoolean("linkedView",false);
@@ -310,6 +312,7 @@ public final class Main extends Activity {
         discovery=micCheck="idle";
         if(push!=null)push.detach(this);
         if(privateAlerts!=null)privateAlerts.reset();
+        if(callRoutes!=null)callRoutes.reset();
         if(media!=null){media.reset();web.setKeepScreenOn(false);}
         clearMic();
         pendingListen=null;
@@ -432,9 +435,19 @@ public final class Main extends Activity {
                 if(push==null||!push.duplicate(message))privateAlerts.show(message,background&&!resumed);
                 return;
             }
+            if("callRoutes".equals(op)){
+                if(message.has("watch")){
+                    callRoutes.watch(interactive()&&message.optBoolean("watch",false));return;
+                }
+                Object id=message.opt("id");
+                if(id instanceof String&&((String)id).length()<=40)
+                    gesture(ok->{if(ok&&!linkedView)callRoutes.choose((String)id,message.optBoolean("save",false));});
+                return;
+            }
             if("callActive".equals(op)){
                 boolean active=message.optBoolean("active",false);
                 web.setKeepScreenOn(active);
+                callRoutes.call(active);
                 if(active){
                     pauseUpdate();
                     installer.interruptForCall();

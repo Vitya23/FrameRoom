@@ -311,6 +311,10 @@
 .dock-key.danger:hover span,.hang:hover{background:#ff6073}
 .session-strip{background:#262440;min-height:51px;flex:none;color:white;padding:6px 17px;gap:13px;position:relative;z-index:3}
 .compact-tools{gap:6px}
+.device-call .session-context{display:grid;gap:2px;flex:1;min-width:54px}
+.device-call small{color:#ccc9ea;font-size:12px}
+.device-call .btn{font-size:13px;padding-inline:12px}
+@media(max-width:420px){.session-strip.device-call{padding-inline:9px;gap:6px}.device-call .btn{min-height:40px}}
 .session-strip .ib{background:#ffffff12;color:#fff}.session-strip .hang,.session-strip .red{background:#de435c}
 .back-call{min-width:0;flex-shrink:1;gap:9px}
 .back-call b{font-size:13px}.back-call time{color:#e3ddff}.back-call .speaking{color:#5eecc0}

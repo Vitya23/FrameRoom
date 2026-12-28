@@ -324,7 +324,11 @@ async function run(){
       await c.click(listing);await Promise.all([a,b,c].map(p=>connected(p,2)));
       await Promise.all(guests.map(p=>p.click('#voiceMic')));
       await rememberPair();
+      // Keep the creator offline through the grace period. A transient
+      // disconnect alone now recovers the original three-member session.
+      profiles.delete(await a.evaluate(()=>discovery.name));
       const dropped=await a.evaluate(()=>{
+        discovery.view=async()=>{};
         let count=0;
         for(const pair of discovery.connections.values())for(const {dataChannel:dc} of Object.values(pair)){
           if(dc.readyState==='open'){dc.close();count++;}
@@ -333,7 +337,7 @@ async function run(){
       });
       assert(dropped>=2);
       await continues();
-      await Promise.all(guests.map(p=>p.waitForSelector('#voiceGrid[data-count="2"]')));
+      await Promise.all(guests.map(p=>p.waitForSelector('#voiceGrid[data-count="2"]',{timeout:42000})));
       await continues();
       await leaveChannel();
       console.log('Guests retained their original Opus connection after discovery loss');

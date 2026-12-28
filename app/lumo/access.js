@@ -10,8 +10,8 @@ function openAccess(page='protection'){
  const text=s.relay?'Только через TURN. Сервер видит ваш IP.':'При прямом соединении участники могут видеть ваш IP.';
  let body=compactRadio('ShieldCheck','Скрывать IP от участников',text,s.relay,'accessRelay');
  if(s.profile){
-  body+=row('accessPin',s.pin?'Изменить PIN':'Задать PIN','LockKeyhole',
-   s.pin?'Профиль защищён кодом':'Запрашивать код при открытии профиля',s.canEdit);
+  body+=row('accessPin','PIN при входе','LockKeyhole',
+   s.pin?'Включён на этом устройстве · Изменить или отключить':'Выключен · Задать PIN для этого устройства',s.canEdit);
   if(s.pin)body+=row('accessLock','Заблокировать профиль','Lock','Для входа понадобится PIN',s.canEdit);
  }
  if(!s.canEdit)body+='<p class="hint">Изменения доступны после завершения звонка, показа или просмотра.</p>';

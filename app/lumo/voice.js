@@ -94,6 +94,7 @@ function callHeading(){
  <button class="call-context" ${act('callList')}><b class="truncate">${r.kind==='direct'&&S.call.others.length>1?'Групповой звонок':esc(r.name)}</b><span><i></i>${S.call.connected?`<time data-start="${S.call.start}">${formatTime(S.call.start)}</time>`:'Подключение…'}</span></button><span class="grow"></span>
  <button ${act('callList','','Участники разговора')} class="party">${icon('UsersRound',18)} ${S.call.channel?rosterFor(S.call.key).length:1+S.call.others.filter(i=>voicePeer(i)?.phase==='active').length}</button>
  ${!activeShow(stream())&&listeners().length>1?ib('layout',S.spot!=null?'Grid2X2':'LayoutPanelTop',S.spot!=null?'Показать сетку':'Выделить участника') :''}
+ ${window.FrameAndroid?.watchRoutes?ib('routeCall','Volume2','Вывод звука'):''}
  ${channelAlertButton(S.room)}
  ${meshCall()?ib('voicePrivacy',voiceModel.call.privacy.secure?'ShieldCheck':'Shield',window.frameRoomFriends?'Проверить соединение':'Защита звонка Mesh · Проверить соединение'):
   ib('voicePrivacy','Shield','Защита звонка')+ib('voiceSettings','Settings','Настройки звонка')}
@@ -304,6 +305,7 @@ function voiceConfirm(){
  if(ok&&call&&p.direction!=='current'&&p.micChanged)S.initialMute=!p.mic;
 }
 function voiceDismiss(){
+ if(S.dialog==='voiceSettings'||S.dialog==='routeCall')window.FrameAndroid?.watchRoutes?.(false);
  if(voiceMeter){clearTimeout(voiceMeter.timer);voiceMeter=null;}
  stopMicCheck();
  if(S.dialog==='voicePrivacy')window.FrameVoicePrivacy.clear($('.voice-privacy',dialog));
@@ -340,6 +342,9 @@ function requestCall(key,video=false,selected=null,callback=null){
  if(!voiceRoom(r)||r.retired)return;
  if(meshOnly&&!meshRoom(key))return toast('В этой сборке доступны личные звонки Mesh.');
  if(!voiceActions||!api.voice()){toast('Откройте профиль для звонка');return;}
+ if(voiceModel?.elsewhere){
+  toast(voiceModel.taking?'Подключение…':'Чтобы продолжить разговор здесь, нажмите «Перейти» вверху.');return;
+ }
  if(inCall(key)){room(key);return;}
  if(video&&meshRoom(key))return toast('В Mesh доступен только голосовой звонок.');
  if(r.kind==='voice'&&voiceOpenChannel(key)?.count>=6){toast('Канал заполнен. В разговоре уже 6 человек.');return;}
@@ -452,6 +457,7 @@ function releaseFeed(i,v){
 }
 function renderVoice(){
  if(voiceDestroyed)return;
+ drawRoutes();
  distributePresence();
  updateVoicePrivacy();
  const keep=new Set();
@@ -473,7 +479,7 @@ function renderVoice(){
  for(const [i,v] of voiceFeeds)if(!keep.has(i))releaseFeed(i,v);
  paintSpeakers();
  const call=voiceModel?.call;
- if(call?.channel&&call.owner&&call.roomKey&&S.call){
+ if(call?.channel&&call.owner&&call.roomKey&&S.call&&!rooms[S.call.key]?.guest){
   const key=S.call.key;
   const ids=rooms[key]&&chatAddress(key)===call.roomKey?voiceUids(key):[];
   const open=rooms[key]?.friendsOpen===true&&chatAddress(key)===call.roomKey;
@@ -509,6 +515,7 @@ function voiceUpdate(model,control,command=''){
  const previous=voiceModel;
  voiceModel=model;voiceActions=control;
  const {call,incoming}=model;
+ if(model.taking!==previous?.taking||model.elsewhere!==previous?.elsewhere)queueVoiceRender();
  backgroundDelivery.voiceState(call);
  soundVoice(backgroundDelivery.approved(incoming)?{...model,incoming:null}:model);
  if(call||incoming)stopMicCheck();
@@ -541,7 +548,7 @@ function voiceUpdate(model,control,command=''){
  }
  if(!call&&S.call){
   const prev=S.call;
-  if(!incoming?.redirected)recordCall({key:prev.key,sid:prev.sid,type:prev.direction,answered:prev.answered,start:prev.connected?prev.start:0,video:prev.video});
+  if(!incoming?.redirected&&!model.transferred)recordCall({key:prev.key,sid:prev.sid,type:prev.direction,answered:prev.answered,start:prev.connected?prev.start:0,video:prev.video});
   S.call=null;S.mic=false;S.cam=false;S.ears=true;S.spot=null;
   if(draft?.callSid===prev.sid){
    qualityEditor=null;dismiss();
@@ -552,7 +559,7 @@ function voiceUpdate(model,control,command=''){
    delete rooms[prev.key];
   }
   S.miniCall=false;S.callChat=false;S.focus=false;voiceRoster='';voiceAudience='';voicePeers.clear();
-  if(['outgoing','callList','voiceInvite','switchCall','voicePrivacy'].includes(S.dialog)||voicePreview?.direction==='current'){
+  if(['outgoing','callList','voiceInvite','switchCall','voicePrivacy','routeCall'].includes(S.dialog)||voicePreview?.direction==='current'){
    discardCamera(voicePreview);voicePreview=null;voiceSwitch=null;voiceCloseDialog();
   }
   for(const [i,v] of voiceFeeds)releaseFeed(i,v);
@@ -566,9 +573,15 @@ function voiceUpdate(model,control,command=''){
  if(fresh){
   const contact=call.peers[0];
   const target=call.roomKey&&chatLookup(call.roomKey);
-  const key=voiceIntent?.key||(voiceRoom(rooms[target])&&target)||(contact?dm(personIndex(contact)):S.room);
+  let key=voiceIntent?.key||(voiceRoom(rooms[target])&&target);
+  if(!key&&call.moved&&call.channel){
+   key='guest'+call.sid;
+   rooms[key]={name:call.title||'Голосовой канал',kind:'voice',people:call.peers.map(personIndex),
+    messages:[],guest:{id:call.host,sid:call.sid}};
+  }
+  if(!key)key=contact?dm(personIndex(contact)):S.room;
   if(!rooms[key])return;
-  S.call={sid:call.sid,key,start:Date.now(),connected:false,direction:voiceIntent?.direction||'out',
+  S.call={sid:call.sid,key,start:Date.now(),connected:false,direction:voiceIntent?.direction||(call.moved&&!call.owner?'in':'out'),
    video:!!voiceIntent?.video||call.video,others:[],channel:call.channel};
   S.miniCall=false;S.spot=null;
   S.callChat=rooms[key].kind==='group'&&innerWidth>=1270&&(!stream(key)||innerWidth>=1400);
@@ -809,6 +822,60 @@ async function testMic(button){
 }
 listen(document,'visibilitychange',()=>{if(document.hidden)stopMicCheck();});
 listen(window,'frameroomactivity',()=>{if(!window.FrameAndroid?.foreground)stopMicCheck();});
+const routeNames={phone:'Телефон',speaker:'Громкая связь',wired:'Проводные наушники',
+ usb:'Гарнитура USB',bluetooth:'Bluetooth',aid:'Слуховой аппарат',other:'Аудиоустройство'};
+function routeChoices(data){
+ const devices=data?.devices||[],seen={};
+ return [{id:'',name:'Автоматически',type:'auto'},...devices.map(({id,type})=>{
+  const n=seen[type]=(seen[type]||0)+1;
+  return {id,type,name:(routeNames[type]||routeNames.other)+(devices.filter(d=>d.type===type).length>1?' '+n:'')};
+ })];
+}
+function drawRoutes(event){
+ const data=window.FrameAndroid?.routes;
+ if(!data)return;
+ const items=routeChoices(data);
+ const actual=items.find(item=>item.id&&item.id===data.current);
+ const problem=data.error==='removed'?'Устройство отключено. Выход выбирает Android.':
+  data.error?'Android не смог переключить звук. Проверьте доступные устройства.':'';
+ if(event&&problem)toast(problem);
+ const quick=$('[data-do=routeCall]');
+ if(quick){
+  quick.setAttribute('aria-label','Вывод звука'+(actual?' · '+actual.name:''));
+  quick.classList.toggle('route-loud',actual?.type==='speaker');
+ }
+ if(S.dialog==='voiceSettings'&&voiceOptions){
+  const select=$('#voiceOut',dialog);
+  if(!select)return;
+  const key=voiceOptions.route??data.saved;
+  select.replaceChildren(...items.map(item=>new Option(item.name,item.id)));
+  select.value=items.some(item=>item.id===key)?key:'';
+  if(voiceOptions.route!==undefined)voiceOptions.route=select.value;
+  select.disabled=items.length===1;
+  select.onchange=()=>{voiceOptions.route=select.value;};
+  $('#routeNote',dialog).textContent=key&&!select.value?'Сохранённый выход недоступен. Звук выберет Android.':
+   'Для звонков и голосовых каналов на этом телефоне.';
+ }
+ if(S.dialog!=='routeCall')return;
+ const list=$('#routeList',dialog);
+ if(!list)return;
+ list.innerHTML=items.map(({id,name,type})=>{
+  const on=data.selected===id;
+  return '<button class="route-item" role="radio" aria-checked="'+on+'" '+act('selectRoute',id)+'>'+
+   icon(type==='phone'?'Smartphone':type==='speaker'?'Volume2':type==='auto'?'AudioLines':'Headphones',21)+
+   '<span class="grow">'+esc(name)+'</span>'+(on?icon('Check',18):'')+'</button>';
+ }).join('');
+ $('#routeStatus',dialog).textContent=problem||(data.pending?'Переключаем звук…':actual?'Сейчас звучит · '+actual.name:
+  'Устройство выбирает Android.');
+}
+function openRoutes(){
+ if(!S.call||!window.FrameAndroid?.watchRoutes)return;
+ present('routeCall','Вывод звука','<div id="routeList" role="radiogroup" aria-label="Устройство вывода"></div>'+
+  '<p class="hint" id="routeStatus" role="status">Проверяем доступные устройства…</p>'+
+  '<p class="hint">Выбор действует до конца разговора.</p>','','form-sheet');
+ drawRoutes();window.FrameAndroid.watchRoutes(true);
+}
+listen(window,'frameroomroutes',drawRoutes);
 async function voiceSettings(deviceId=''){
  stopMicCheck();
  if(!voiceActions||!voiceModel)return toast('Откройте профиль для настройки звука');
@@ -848,6 +915,7 @@ async function voiceSettings(deviceId=''){
   </section>
   <section class="mic-side">
    ${device('voiceOut','Вывод звука')}
+   ${window.FrameAndroid?.watchRoutes?'<small class="hint" id="routeNote"></small>':''}
    <div class="voice-switches">${switches.map(([key,sym,name,note])=>{
     if(actual&&key!=='ptt'&&actual[key]!==options[key]){
      note=actual[key]==null?'Устройство не сообщает состояние':actual[key]?'Сейчас включено':'Сейчас выключено';
@@ -860,6 +928,9 @@ async function voiceSettings(deviceId=''){
   </section>
   <small id="voiceSettingsError" class="danger-text audio-notice" role="alert" hidden></small></div>`,
   actions('voiceSave','Сохранить'),'form-sheet voice-sheet');
+ if(window.FrameAndroid?.watchRoutes){
+  options.output='';drawRoutes();window.FrameAndroid.watchRoutes(true);
+ }
  mountMicLevel(options);
  const volume=$('#voiceMicVolume',dialog);
  voiceInput(volume);
@@ -868,6 +939,7 @@ async function voiceSettings(deviceId=''){
   const list=await voiceActions.devices();
   if(voiceOptions!==options||S.dialog!=='voiceSettings')return;
   for(const [selector,items,key] of [['#voiceIn',list.inputs,'input'],['#voiceOut',list.outputs,'output']]){
+   if(key==='output'&&window.FrameAndroid?.watchRoutes)continue;
    const select=$(selector,dialog);
    select.replaceChildren(new Option('По умолчанию',''));
    for(const item of items)if(item.deviceId)select.add(new Option(item.label||'Устройство '+select.options.length,item.deviceId));
@@ -891,6 +963,8 @@ async function saveVoiceSettings(button){
  try{
   const ok=await voiceActions.configure(options);
   if(voiceOptions!==options||S.dialog!=='voiceSettings')return;
+  if(ok&&options.route!==undefined&&!window.FrameAndroid?.chooseRoute(options.route,true))
+   return voiceSettingsError('Выход недоступен. Выберите устройство ещё раз.');
   if(ok){dismiss();toast('Настройки звука сохранены');}
   else voiceSettingsError(voiceModel.error||'Не удалось применить настройки звука. Проверьте выбранные устройства.');
  }catch{if(voiceOptions===options)voiceSettingsError('Не удалось применить настройки звука. Повторите попытку.');}
@@ -910,6 +984,9 @@ function voiceAction(a,v,button){
   }
   break;
  }
+ case 'takeCall':
+  if(recording||S.writing||S.share){toast('Сначала завершите запись или показ.');break;}
+  stopMicCheck();voiceActions.take(v);break;
  case 'join':requestCall(v);break;
  case 'video':requestCall(v,true);break;
  case 'cam':toggleVideo();break;
@@ -941,6 +1018,13 @@ function voiceAction(a,v,button){
  case 'historyCalls':historyCalls();break;
  case 'accept':if(S.dialog!=='incoming')return false;voiceConfirm();break;
  case 'decline':if(S.dialog!=='incoming')return false;dismiss();break;
+ case 'routeCall':openRoutes();break;
+ case 'selectRoute':
+  if(S.dialog==='routeCall'&&S.call){
+   if(window.FrameAndroid?.chooseRoute(v||''))dismiss();
+   else toast('Выход недоступен. Выберите устройство ещё раз.');
+  }
+  break;
  case 'voiceSettings':voiceSettings(v);break;
  case 'testMic':testMic(button);break;
  case 'voicePrivacy':

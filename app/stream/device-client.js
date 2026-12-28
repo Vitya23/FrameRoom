@@ -29,10 +29,11 @@ function authenticate(link,host,secret,context,ready){
  link.receive=p=>{
   check(p.t==='accountHello');
   confirmInstall=p.confirmInstall===1;
-  if(!host)check(link.send({t:'accountHello',n:mine,confirmInstall:1}));
+  link.voice=p.voice===1;
+  if(!host)check(link.send({t:'accountHello',n:mine,confirmInstall:1,voice:1}));
   return answer(p.n);
  };
- if(host)link.send({t:'accountHello',n:mine,confirmInstall:1});
+ if(host)link.send({t:'accountHello',n:mine,confirmInstall:1,voice:1});
 }
 // Bounded ordered transfers. Flow control keeps files off the SDK signalling
 // path and leaves room on the data channel for the existing heartbeat.
@@ -192,7 +193,7 @@ function pair({phone,owner,relay,token,change,share,inspect}){
  return {match,approve,expire,close};
 }
 
-function connect({device,uid,phone,relay,snapshot,merge,status,logout,retiring,pending}){
+function connect({device,uid,phone,relay,snapshot,merge,status,logout,retiring,pending,voice}){
  if(!valid(device)||!L.valid(uid))return;
  let service,active,timer,scheduled,closed=false,dirty=false,sending=false,attempt=0;
  // A retired route can only request logout and receive its receipt. It
@@ -239,6 +240,12 @@ function connect({device,uid,phone,relay,snapshot,merge,status,logout,retiring,p
        check(!closed&&active===link&&p.address===device.address&&p.phone===phone);
        return logout(device,()=>link.send({t:'signedOut',address:device.address,phone}));
       }
+      // Ephemeral control is independent of the history reader, also
+      // between two chunks. A retired or obsolete link has no authority.
+      if(p.t==='voice'){
+       if(link.voice&&active===link&&!closed&&!retiring)voice?.(p.data);
+       return;
+      }
       if(p.t!=='saved')return read(p);
       const stored=link.receipts.get(p.id);
       link.receipts.delete(p.id);
@@ -283,7 +290,12 @@ function connect({device,uid,phone,relay,snapshot,merge,status,logout,retiring,p
  }
  window.addEventListener('online',wake);
  window.addEventListener('frameroomactivity',wake);
- start();return {changed,close,retire};
+ function control(data){
+  if(closed||retiring||pending||!active?.voice)return false;
+  const packet={t:'voice',data};
+  return JSON.stringify({pipe:{frDevice1:packet}}).length<=16000&&active.send(packet);
+ }
+ start();return {changed,close,retire,control};
 }
 // Only profile fields with explicit merge rules leave the local book.
 // Grants, signing keys, private settings and network state are device-local.
@@ -319,7 +331,7 @@ function mergeCallLog(local,remote){
  for(const key of upgraded)entries.delete(key);
  return [...entries.values()].sort((a,b)=>b.at-a.at||String(a.sid||'').localeCompare(b.sid||'')).slice(0,100);
 }
-function sync({book,uid,phone,relay,save,validAvatar,history,remove,update,logout}){
+function sync({book,uid,phone,relay,save,validAvatar,history,remove,update,logout,voice,voiceStatus}){
  const versions=book.accountVersions??={},previous=new Map();
  let channel,online=false,closed=false,lastLink,lastData;
  const fields=()=>['profile','presence',...new Set([...Object.keys(book.contacts),...Object.keys(versions).filter(L.valid)])];
@@ -411,13 +423,15 @@ function sync({book,uid,phone,relay,save,validAvatar,history,remove,update,logou
   if(previous)route.retire(done);
  }
  function stop(){
-  channel?.close();online=false;
+  channel?.close();online=false;voiceStatus?.(false);
   for(const route of notices.values())route.close();
   notices.clear();
  }
  function bind(){
   lastLink=null;lastData=null;online=false;
-  channel=connect({device:book.accountDevice,uid,phone,relay:relay(),snapshot,merge,logout,status:on=>{online=on;}});
+  const current=channel=connect({device:book.accountDevice,uid,phone,relay:relay(),snapshot,merge,logout,
+   voice:data=>{if(!closed&&current===channel)voice?.(data);},
+   status:on=>{if(!closed&&current===channel){online=on;voiceStatus?.(on);}}});
  }
  function restart(){
   stop();bind();
@@ -425,10 +439,10 @@ function sync({book,uid,phone,relay,save,validAvatar,history,remove,update,logou
  }
  function replace(old){
   const previous=channel;
-  bind();notifyOld(old,previous);
+  voiceStatus?.(false);bind();notifyOld(old,previous);
  }
  restart();
- return {restart,replace,stamp,changed:()=>channel?.changed(),online:()=>online,close(){closed=true;stop();}};
+ return {restart,replace,stamp,control:data=>channel?.control(data),changed:()=>channel?.changed(),online:()=>online,close(){closed=true;stop();}};
 }
 function waitForLogin(device,uid,phone,relay,pending){
  return connect({device,uid,phone,relay,pending});

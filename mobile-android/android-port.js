@@ -4,7 +4,13 @@
  'use strict';
  if(window!==top||location.href!=='https://appassets.androidplatform.net/')return;
  let port,generation=0,pending,display,exporting,roomLease=0,serial=0;
- let background=false,permissionRequest=null,updateStatus=null;
+ let background=false,permissionRequest=null,updateStatus=null,routes=null;
+ function watchRoutes(watch){send({op:'callRoutes',watch:!!watch});}
+ function chooseRoute(id,save=false){
+  if(!port||!foreground()||!gesture()||typeof id!=='string'||
+     id&&!routes?.devices?.some(d=>d.id===id))return false;
+  return send({op:'callRoutes',id,save:!!save});
+ }
  function updateApp(command){
   if(!['check','download','cancel'].includes(command)||!port||!foreground()||!gesture())return false;
   send({op:'appUpdate',command});
@@ -394,6 +400,14 @@
  }
  function deliver(m){
   switch(m.type){
+   case 'callRoutes':{
+    const devices=(Array.isArray(m.devices)?m.devices:[]).slice(0,32)
+     .filter(d=>typeof d?.id==='string'&&/^[a-z]+(?:\.\d+)?$/.test(d.id)&&typeof d.type==='string')
+     .map(d=>Object.freeze({type:d.type,id:d.id}));
+    routes=Object.freeze({devices:Object.freeze(devices),active:!!m.active,current:m.current,saved:m.saved||'',
+     selected:m.selected||'',pending:m.pending,error:m.error});
+    window.dispatchEvent(new Event('frameroomroutes'));return;
+   }
    case 'accountScan':accountScan?.(m.ticket);return;
    case 'mediaReady':
     if(pending?.id===m.id){
@@ -477,6 +491,7 @@
  window.addEventListener('message',attach);
  window.addEventListener('pagehide',()=>{if(download)stopDownload(download);stopInputs();endScreen(display);});
  Object.defineProperty(window,'FrameAndroid',{value:Object.freeze({
+  get routes(){return routes;},watchRoutes,chooseRoute,
   get foreground(){return foreground();},get visible(){return visible();},
   get appVersion(){return window.frameRoomApkVersion;},get updateStatus(){return updateStatus;},updateApp,
   push,get pushCapabilities(){return pushCapabilities;},
