@@ -97,10 +97,15 @@ async function run(){
 
   await tap('check');await report({state:'current'});
   assert.match(await p.locator('#mobileUpdateTitle').textContent(),/последняя версия/);
-  for(const reason of ['network','timeout','missing','invalid','busy','unavailable','permission','<unexpected>']){
+  for(const reason of ['network','timeout','missing','invalid','busy','unavailable','permission','blocked','<unexpected>']){
    await report({state:'error',reason});
    const info=await p.locator('#mobileUpdateInfo').textContent();
    assert(info&&!info.includes(reason),'unexpected error output for '+reason);
+   if(reason==='blocked'){
+    assert.match(info,/заблокировал установку/);
+    assert.match(info,/Не отключайте защиту/);
+    assert.doesNotMatch(info,/подтвердите разрешение|повторите попытку/i);
+   }
    assert.equal(await btn.getAttribute('data-val'),'check');
   }
   await tap('check');await report({state:'available',version:'0.4.16'});

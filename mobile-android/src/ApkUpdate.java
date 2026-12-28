@@ -235,7 +235,7 @@ public final class ApkUpdate {
             }
             target.finish(status==PackageInstaller.STATUS_SUCCESS?"installed":
                 status==PackageInstaller.STATUS_FAILURE_ABORTED?"cancelled":
-                status==PackageInstaller.STATUS_FAILURE_BLOCKED?"permission":"unavailable");
+                status==PackageInstaller.STATUS_FAILURE_BLOCKED?"blocked":"unavailable");
         }
     }
 
