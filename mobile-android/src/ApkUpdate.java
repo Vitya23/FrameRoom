@@ -31,7 +31,7 @@ public final class ApkUpdate {
     private static final String ACTION="app.frameroom.companion.INSTALL.";
     private static WeakReference<ApkUpdate> receiving=new WeakReference<>(null);
     private final Activity owner;
-    private final BooleanSupplier interactive;
+    private final BooleanSupplier interactive,fullScreen;
     private final PackageManager packages;
     private Job job;
     private Runnable next;
@@ -44,14 +44,15 @@ public final class ApkUpdate {
         final Consumer<String> done;
         String version,action;
         boolean settings;
-        int session=-1;
+        UpdateSession session;
         PendingIntent callback;
         Job(File file,long size,String sha,Consumer<String> done){
             this.file=file;this.size=size;this.sha=sha;this.done=done;
         }
     }
 
-    ApkUpdate(Activity activity,BooleanSupplier interactive){
+    ApkUpdate(Activity activity,BooleanSupplier interactive,BooleanSupplier fullScreen){
+        this.fullScreen=fullScreen;
         owner=activity;this.interactive=interactive;packages=activity.getPackageManager();
     }
     boolean busy(){return job!=null;}
@@ -135,10 +136,12 @@ public final class ApkUpdate {
     }
     private void prompt(Job j){
         boolean allowed=packages.canRequestPackageInstalls();
+        boolean keepCalls=allowed&&UpdateSession.canKeepCalls(fullScreen);
         String text="FrameRoom Mobile · "+j.version+"\n\nПодпись совпадает с установленным приложением. "+
             (allowed?"Android запросит подтверждение. При обновлении приложение закроется.":
                 "Для обновления разрешите FrameRoom устанавливать приложения из этого источника. "+
                 "Затем вернитесь и подтвердите обновление.");
+        if(keepCalls)text+="\n\nПопросим Android сохранить включённые полноэкранные звонки.";
         dialog=new AlertDialog.Builder(owner)
             .setTitle(allowed?"Обновить FrameRoom?":"Разрешить установку?")
             .setMessage(text)
@@ -147,7 +150,7 @@ public final class ApkUpdate {
             .setPositiveButton(allowed?"Обновить":"Открыть настройки",(d,w)->{
                 if(job!=j)return;
                 dialog=null;
-                if(allowed){prepare(j);return;}
+                if(allowed){prepare(j,keepCalls);return;}
                 try{
                     j.settings=true;
                     owner.startActivityForResult(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
@@ -168,27 +171,22 @@ public final class ApkUpdate {
         return true;
     }
 
-    private void prepare(Job j){
+    private void prepare(Job j,boolean keepCalls){
         new Thread(()->{
             int id=-1;
             try{
                 PackageInstaller installer=packages.getPackageInstaller();
-                PackageInstaller.SessionParams params=new PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL);
-                params.setAppPackageName(owner.getPackageName());
-                params.setSize(j.size);
-                if(Build.VERSION.SDK_INT>=31)
-                    params.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_REQUIRED);
-                id=installer.createSession(params);
+                UpdateSession update=UpdateSession.create(installer,owner.getPackageName(),j.size,keepCalls,fullScreen);
+                id=update.id;
                 try(PackageInstaller.Session session=installer.openSession(id);
                     OutputStream out=session.openWrite("base.apk",0,j.size)){
                     checkBytes(j,out);
                     session.fsync(out);
                 }
                 j.file.delete();
-                int ready=id;
                 owner.runOnUiThread(()->{
-                    if(job!=j){abandon(owner,ready);return;}
-                    j.session=ready;
+                    if(job!=j){abandon(owner,update.id);return;}
+                    j.session=update;
                     foreground(()->commit(j));
                 });
             }catch(Exception failed){
@@ -199,14 +197,15 @@ public final class ApkUpdate {
     }
     private void commit(Job j){
         if(!packages.canRequestPackageInstalls()){finish("permission");return;}
+        if(!j.session.stillAllowed()){finish("cancelled");return;}
         j.action=ACTION+UUID.randomUUID();
         Intent address=new Intent(owner,Result.class).setAction(j.action);
         // PackageInstaller supplies status and the confirmation Intent. Android 15
         // rejects immutable receivers. Limit the capability to this private component.
         int flags=PendingIntent.FLAG_CANCEL_CURRENT|(Build.VERSION.SDK_INT>=31?PendingIntent.FLAG_MUTABLE:0);
-        j.callback=PendingIntent.getBroadcast(owner,j.session,address,flags);
+        j.callback=PendingIntent.getBroadcast(owner,j.session.id,address,flags);
         receiving=new WeakReference<>(this);
-        try(PackageInstaller.Session session=packages.getPackageInstaller().openSession(j.session)){
+        try(PackageInstaller.Session session=packages.getPackageInstaller().openSession(j.session.id)){
             session.commit(j.callback.getIntentSender());
         }catch(Exception failure){finish("unavailable");}
     }
@@ -219,7 +218,7 @@ public final class ApkUpdate {
             int status=event.getIntExtra(PackageInstaller.EXTRA_STATUS,PackageInstaller.STATUS_FAILURE);
             ApkUpdate target=receiving.get();
             Job j=target==null?null:target.job;
-            if(id<0||j==null||j.session!=id||!action.equals(j.action)){
+            if(id<0||j==null||j.session==null||j.session.id!=id||!action.equals(j.action)){
                 // The process or original page disappeared. Never open an installer
                 // from the background or after an unrelated activity relaunch.
                 if(id>=0&&status==PackageInstaller.STATUS_PENDING_USER_ACTION)abandon(context,id);
@@ -227,6 +226,7 @@ public final class ApkUpdate {
             }
             if(status==PackageInstaller.STATUS_PENDING_USER_ACTION){
                 target.foreground(()->{
+                    if(!j.session.stillAllowed()){target.finish("cancelled");return;}
                     Intent confirm=event.getParcelableExtra(Intent.EXTRA_INTENT);
                     if(confirm==null){target.finish("unavailable");return;}
                     target.owner.startActivity(confirm);
@@ -255,7 +255,7 @@ public final class ApkUpdate {
         if(receiving.get()==this)receiving.clear();
         if(dialog!=null){dialog.dismiss();dialog=null;}
         if(j.callback!=null)j.callback.cancel();
-        if(j.session>=0&&!"installed".equals(status))abandon(owner,j.session);
+        if(j.session!=null&&!"installed".equals(status))abandon(owner,j.session.id);
         j.file.delete();
         if(status!=null)j.done.accept(status);
     }

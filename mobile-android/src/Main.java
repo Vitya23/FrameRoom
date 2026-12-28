@@ -108,7 +108,7 @@ public final class Main extends Activity {
         boolean hybrid=marker("frameRoomHybrid");
         external=!marker("frameRoomMeshOnly");
         rooms=new RoomTransport(this,this::deliver,!external||hybrid,hybrid);
-        installer=new ApkUpdate(this,this::interactive);
+        installer=new ApkUpdate(this,this::interactive,()->privateAlerts!=null&&privateAlerts.fullScreen());
         download=new ApkTransfer(this,installer,sid->interactive()&&rooms.connected(sid)&&!micSession&&
             scanning<0&&!micPending&&prompt<0,this::signal);
         if(full)updates=new GithubUpdate(this,installer,this::updateReady,
