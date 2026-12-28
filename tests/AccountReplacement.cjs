@@ -1,0 +1,180 @@
+'use strict';
+// Four disposable contexts with local discovery, synthetic native bridges and
+// real account/QR/WebRTC code. No cloud, genuine devices, or real profiles.
+const assert=require('node:assert/strict');
+const jsQR=require('../app/mobile/vendor/jsQR.js');
+const {openClients}=require('./ClientHarness.cjs');
+const full=process.env.FR_FULL_WEB;
+const ui=(p,selector)=>p.locator('#frameLumo '+selector).first();
+const sheet=(p,action)=>ui(p,'#dialog[open] [data-do="'+action+'"]').click();
+const home=p=>ui(p,'.welcome [data-do=linkedDesktop]');
+const signed=p=>ui(p,'.my-face:has-text("Проверка замены")');
+const dialog=p=>ui(p,'#dialog[open]');
+const pin='839125';
+
+function init(phone){
+ if(location.protocol==='about:')return;
+ window.frameRoomFriends=window.frameRoomFullMedia=window.frameRoomHybrid=true;
+ localStorage.setItem('frameroom.calls.setup.1.done','1');
+ function native(m,emit){
+  if(m.op==='roomInit')emit({type:'init',network:phone?'mobile':'ethernet',dialVpn:!phone,mobileState:'ready',
+   meetVersion:1,resumeVersion:1,resumeList:'',addresses:[],canJoin:true,canListen:true});
+  if(m.op==='roomMeetStart'&&m.resume)emit({type:'meetReady',list:''});
+  if(m.op==='scanAccount'){
+   emit({type:'accountScan',ticket:window.testQR||''});window.testQR='';
+  }
+ }
+ if(phone){
+  Object.defineProperty(navigator,'userAgent',{value:'Android FrameRoomCompanion/1'});
+  const channel=new MessageChannel();
+  channel.port1.onmessage=({data})=>native(JSON.parse(data),m=>channel.port1.postMessage(JSON.stringify(m)));
+  addEventListener('load',()=>postMessage('FrameRoomCompanion/1',location.origin,[channel.port2]));
+ }else{
+  window.frameRoomConnect=true;
+  window.chrome.webview={addEventListener(){},postMessage(raw){
+   if(typeof raw!=='string'||raw[0]!=='{')return;
+   const packet=JSON.parse(raw);
+   native(packet,e=>setTimeout(()=>FrameConnectEvent({sid:packet.sid,...e}),5));
+  }};
+ }
+}
+
+async function start(p,phone){
+ await p.addInitScript(init,phone);
+ await p.reload();await home(p).waitFor();
+}
+async function seed(pc){
+ // A synthetic offline contact gives both installations a chat in which to
+ // verify a *new* message after cancellation, not just the imported snapshot.
+ await pc.evaluate(async()=>{
+  const {profile,random,saveProfile}=createFrameProfiles();
+  const {identity,book}=await profile('Проверка замены',6,null,true);
+  book.contacts[random(16)]={state:'friend',name:'Локальный стенд',face:2,at:Date.now()};
+  await saveProfile(identity,JSON.stringify(book));
+ });
+ await pc.reload();await signed(pc).waitFor();
+}
+async function openChat(p){
+ await signed(p).waitFor();
+ if(!await ui(p,'#compose').isVisible()){
+  await ui(p,'.navlist [data-val=friends]').click();
+  await ui(p,'[data-val=all]').click();
+  await ui(p,'.friend-row [data-do=dm]').click();
+ }
+ await ui(p,'#compose').waitFor();
+}
+async function message(from,to,text){
+ await openChat(from);await openChat(to);
+ await ui(from,'#compose').fill(text);await ui(from,'#compose').press('Enter');
+ const entry='.history .entry:has-text("'+text+'")';
+ await ui(from,entry).waitFor();
+ try{await ui(to,entry).waitFor({timeout:14000});}
+ catch{throw Error('Live account sync failed: '+text);}
+}
+async function scan(pc,phone){
+ const ticket=await ui(pc,'#deviceQr').evaluate(c=>({w:c.width,h:c.height,
+  data:[...c.getContext('2d').getImageData(0,0,c.width,c.height).data]}));
+ const text=jsQR(Uint8ClampedArray.from(ticket.data),ticket.w,ticket.h)?.data;
+ assert(text&&/^FR[34]-[\w-]{43}$/.test(text),'Expected a temporary account QR');
+ await phone.evaluate(v=>{window.testQR=v;},text);
+ await sheet(phone,'scanLogin');
+}
+// Only scan input is simulated. Both users confirm the displayed digits.
+async function toPin(owner,fresh,newPhone){
+ await ui(owner,'.rail-profile [data-do=settings]').click();
+ await sheet(owner,'devices');await ui(owner,'#deviceList').waitFor({state:'attached'});
+ const currentPin=ui(owner,'#devicePin');
+ if(await currentPin.isVisible())await currentPin.fill(pin);
+ if(newPhone)await sheet(owner,'showLogin');
+ await home(fresh).click();
+ await scan(newPhone?owner:fresh,newPhone?fresh:owner);
+ for(const p of [owner,fresh])await ui(p,'#deviceDigits').waitFor();
+ const digits=await ui(owner,'#deviceDigits').textContent();
+ assert(/^\d{6}$/.test(digits)&&digits===await ui(fresh,'#deviceDigits').textContent(),'Pairing digits disagree');
+ assert(await ui(owner,'[data-do=approveLogin]').isDisabled());
+ await sheet(fresh,'matchLogin');await sheet(owner,'approveLogin');
+ await ui(fresh,'#newLoginPin').waitFor({timeout:18000});
+}
+async function dismiss(p){
+ if(await dialog(p).isVisible())await ui(p,'#dialog[open] .close-dialog').click();
+ await dialog(p).waitFor({state:'hidden'});
+}
+async function cancel(owner,fresh,newPhone){
+ await toPin(owner,fresh,newPhone);
+ await ui(fresh,'#newLoginPin').fill(pin);
+ await ui(fresh,'#dialog .sheet-foot [data-do=close]').click();
+ await dismiss(owner);await home(fresh).waitFor();
+ await fresh.reload();await home(fresh).waitFor();
+}
+async function install(owner,fresh,newPhone){
+ await toPin(owner,fresh,newPhone);
+ await ui(fresh,'#newLoginPin').fill(pin);await ui(fresh,'#repeatLoginPin').fill(pin);
+ await sheet(fresh,'installLogin');await signed(fresh).waitFor({timeout:18000});
+ await dismiss(owner);await signed(owner).waitFor();
+ const expected=await owner.textContent('#codeText');
+ assert(expected?.trim()&&expected===await fresh.textContent('#codeText'),'Account identity changed');
+}
+async function loggedOut(old,role){
+ // Revocation may navigate the page. Wait for the new document, then check
+ // a second cold start with no scan or PIN entry to detect silent re-login.
+ try{await home(old).waitFor({timeout:14000});}
+ catch{await old.reload();}
+ for(let attempt=0;attempt<2;attempt++){
+  if(attempt)await old.reload();
+  try{await home(old).waitFor();}
+  catch{throw Error('Displaced '+role+' did not return to account login');}
+  assert(!await signed(old).isVisible()&&!await old.locator('#pinOld').isVisible(),'Old account remains accessible');
+ }
+}
+async function unlock(p){
+ await p.locator('#pinOld').fill(pin);
+ await p.locator('#pinSave').click();
+}
+
+async function run(){
+ assert(full,'Set FR_FULL_WEB to the staged Android WebView assets');
+ const {participant,browser,server,errors}=await openClients(true,false);
+ try{
+  const pc=await participant('ПК 1'),phone=await participant('Телефон 1',{androidWeb:full});
+  const nextPhone=await participant('Телефон 2',{androidWeb:full}),nextPC=await participant('ПК 2');
+  await Promise.all([start(pc,false),start(phone,true),start(nextPhone,true),start(nextPC,false)]);
+  await seed(pc);
+  await install(pc,phone,true);
+  await message(pc,phone,'Первая пара');
+  console.log('PASS initial PC and phone share a live account');
+
+  await cancel(pc,nextPhone,true);
+  await message(phone,pc,'Отмена замены телефона');
+  console.log('PASS cancelled phone PIN leaves the original pair connected');
+  await install(pc,nextPhone,true);
+  await loggedOut(phone,'phone');
+  await message(pc,nextPhone,'Второй телефон');
+  console.log('PASS replacement phone takes over, previous phone stays logged out after reload');
+
+  await cancel(nextPhone,nextPC,false);
+  await message(pc,nextPhone,'Отмена замены ПК');
+  console.log('PASS cancelled PC PIN leaves the current phone and PC connected');
+  await install(nextPhone,nextPC,false);
+  await loggedOut(pc,'PC');
+  await message(nextPhone,nextPC,'Второй компьютер');
+  await message(nextPC,nextPhone,'Ответ с нового ПК');
+  assert(await home(phone).isVisible(),'First phone must stay signed out');
+  console.log('PASS replacement PC takes over, previous PC stays logged out and new pair syncs both ways');
+
+  // The displaced phone can return only with a fresh invitation. Keep the
+  // current phone entirely offline until the authorizing PC has restarted.
+  const url=nextPhone.url();
+  await Promise.all([nextPhone.waitForURL('about:blank'),nextPhone.evaluate(()=>location.replace('about:blank'))]);
+  await install(nextPC,phone,true);
+  await message(phone,nextPC,'Возврат по новому QR');
+  await nextPC.reload();await unlock(nextPC);await signed(nextPC).waitFor();
+  await nextPhone.goto(url);await unlock(nextPhone);
+  await home(nextPhone).waitFor({timeout:30000});
+  await loggedOut(nextPhone,'offline phone');
+  await message(nextPC,phone,'Связь после отзыва старого телефона');
+  assert(await home(pc).isVisible(),'Old PC unexpectedly signed in again');
+  assert.deepEqual(errors,[]);
+  console.log('PASS fresh QR restores the first phone, offline phone is revoked after PC restart and unlock');
+ }finally{await browser.close();server.close();}
+}
+run().catch(e=>{console.error(e.message.split('\n')[0]);process.exitCode=1;});

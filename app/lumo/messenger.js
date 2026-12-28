@@ -152,6 +152,16 @@ function messageDates(ms,compact){
 function voiceNote(m,i){
  return `<div class="note-voice" data-id="${i}"><button ${act('playNote',i,'Воспроизвести')} data-state="Play">${icon('Play',17)}</button>${soundWave(m)}<span class="voice-time">${duration(m.voice)}</span>${m.transcript?ib('transcript','TextCursorInput',m.show?'Скрыть расшифровку':'Прочитать расшифровку',i,'',16):''}</div>${m.show?`<div class="transcript">${esc(m.transcript)}</div>`:''}`
 }
+function channelFileCard(m,i){
+ const transfer=chatStore.channelFiles;
+ const action=m.user===SELF?(transfer.sharing(m)?['channelStop','Закрыть доступ']:null):
+  transfer.downloading(m)?['channelCancel','Отменить']:['channelDownload','Скачать'];
+ return `<div class="channel-file">
+  <div class="channel-file-title">${icon('FileText',21)}<bdi>${esc(m.offer.name)}</bdi></div>
+  <small>${transfer.size(m.offer.size)} · ${esc(transfer.status(m))}</small>
+  ${action?`<button ${act(action[0],i)}>${icon(action[0]==='channelDownload'?'ArrowDownToLine':'X',15)}${action[1]}</button>`:''}
+ </div>`;
+}
 function message(m,i,compact){
  const {user,time,text,reactions,reply,file}=m,ref=here().messages[reply];
  const mine=user===SELF,group=here().kind!=='direct',author=!mine&&group;
@@ -164,8 +174,8 @@ function message(m,i,compact){
  ${author?`<button class="author" ${act('profile',user)}>${nameOf(user)}</button>`:''}
  ${ref?`<button class="quote" ${act('jumpMessage',reply)}><b>${nameOf(ref.user)}</b><span class="truncate">${esc(ref.text||ref.file?.name||'Фото')}</span></button>`:''}
  ${picture?`<button class="picture" ${act('zoom',i,'Посмотреть фото')}><img loading="lazy" src="${picture}" alt="${esc(file?.name||'Фото из переписки')}"></button>`:''}
- ${line}
- <div class="text-row">${!m.voice&&text?`<span class="body-text">${mentions.html(m)}</span>`:''}<time>${esc(time)}${mine?messageStatus(m,i):''}</time></div>
+ ${m.offer?channelFileCard(m,i):line}
+ <div class="text-row">${!m.voice&&text&&text!==m.offer?.name?`<span class="body-text">${mentions.html(m)}</span>`:''}<time>${esc(time)}${mine?messageStatus(m,i):''}</time></div>
  ${!meshRoom(S.room)&&Object.values(reactions).some(r=>r.count)?`<div class="message-reactions">${Object.entries(reactions).filter(([,r])=>r.count).map(([e,r])=>`<button class="r-chip ${r.mine?'applied':''}" ${act('react',i+'|'+e)} aria-pressed="${r.mine}"><span>${e}</span>${r.count}</button>`).join('')}</div>`:''}
  ${meshRoom(S.room)?'':`<div class="actions-msg">${ib('smile','SmilePlus','Добавить реакцию',i,'',16)}${ib('reply','Reply','Ответить',i,'',17)}</div>`}
  </div></article>`
@@ -183,7 +193,7 @@ function chatPanel(compact){
  <div class="composer">
  ${!chatStore.writable(r)?`<div class="chat-readonly">${chatStore.needsRepair()?option('retrySave','Повторить сохранение','RotateCw'):r.retired?'Доступ к группе закрыт':'Переписка недоступна'}</div>`:`
  ${reply?`<div class="reply-preview">${icon('Reply',18)}<span class="friend-info"><b>Ответ · ${nameOf(reply.user)}</b><small class="truncate">${esc(reply.text||reply.file?.name)}</small></span>${ib('cancelReply','X','Отменить ответ','','',17)}</div>`:''}
- ${file?`<div class="reply-preview">${file.local?`<img src="${file.local}" width="54" height="38">`:icon('FileText')}<span class="truncate">${esc(file.file.name)}</span><span class="grow"></span>${ib('removeFile','X','Убрать вложение')}</div>`:''}
+ ${file?`<div class="reply-preview">${file.local?`<img src="${file.local}" width="54" height="38">`:icon('FileText')}${r.g!=null&&!file.voice?`<span class="friend-info"><b class="truncate">${esc(file.file.name)}</b><small>${chatStore.channelFiles.size(file.file.size)} · Оставьте приложение открытым</small></span>`:`<span class="truncate">${esc(file.file.name)}</span>`}<span class="grow"></span>${ib('removeFile','X','Убрать вложение')}</div>`:''}
  ${S.writing?`<div class="compose-line">${ib('discard','Trash2','Удалить запись','','red')}<i class="hot"></i><b class="record-length">${recording?.start?duration((Date.now()-recording.start)/1000):'0:00'}</b><small>${recording?.start?'Запись':'Ожидаем разрешения…'}</small>${recording?.start?ib('recognizeNote','TextCursorInput','Приложить локальную расшифровку'):''}<span class="grow"></span>${ib('sendNote','ArrowUp','Отправить голосовое','','send-action',21)}</div>`:`<div class="compose-line">${mesh?'':ib('attach','Plus','Добавить вложение','','plus-btn',23)}<textarea id="compose" rows="1" aria-label="Сообщение" placeholder="${esc(placeholder)}" maxlength="3000">${esc(S.drafts[S.room]||'')}</textarea>${ib('smile','Smile','Эмодзи','compose','emoji-button',23)}${mesh?ib('send','ArrowUp','Отправить сообщение','','send-action',21):ib('record','Mic','Голосовое сообщение','','send-action',21)}</div>`}
  `}
  </div></div></section>`
@@ -233,11 +243,12 @@ function attachFile(key,file,photos){
  const pic=chatStore.images.includes(file.type);
  if(photos&&!pic){toast('Выберите изображение PNG, JPEG, WebP или GIF.');return;}
  const resize=photos&&rooms[key]?.kind==='direct'&&['image/jpeg','image/png','image/webp'].includes(file.type);
- if(!file.size||file.size>(resize?32*1024*1024:chatStore.fileLimit)){
-  toast(resize?'Выберите непустое фото до 32 МБ.':'Выберите непустой файл до 8 МБ.');return;
+ const channel=rooms[key]?.g!=null;
+ if(!file.size||file.size>(channel?chatStore.channelFiles.limit:resize?32*1024*1024:chatStore.fileLimit)){
+  toast(channel?'Выберите непустой файл до 8 ГиБ.':resize?'Выберите непустое фото до 32 МБ.':'Выберите непустой файл до 8 МБ.');return;
  }
  removeAttachment(key);
- S.pendingFile[key]={file,photo:!!photos,local:pic?chatStore.objectUrl(file):''};
+ S.pendingFile[key]={file,photo:!!photos,local:pic&&file.size<=chatStore.fileLimit?chatStore.objectUrl(file):''};
  if(roomOpen()&&S.room===key){render({bottom:true});$('#compose')?.focus();}
 }
 function pickFile(photos){
@@ -268,7 +279,7 @@ async function pasteScreenshot(image){
  if(!active())return;
  if(!image||!chatStore.images.includes(image.type))return hint();
  try{
-  if(image.size>chatStore.fileLimit){
+  if(rooms[key]?.g==null&&image.size>chatStore.fileLimit){
    // A full-resolution 4K PNG can exceed the attachment limit.
    if(image.size>48*1024*1024)throw Error();
    const bitmap=await createImageBitmap(image);
@@ -324,7 +335,7 @@ function extraAction(a,v,b){
  case 'info':if(hasSideChat()){if(r.kind==='direct')showProfile(r.dm);else conversationAction('members','',b)}else{S.info=!S.info;render()}break;
  case 'more':menu(b,option('info',r.kind==='direct'?'Профиль':r.g!=null?'О канале':'О группе',r.kind==='direct'?'UserRound':'UsersRound')+memberControls(r)+(isPrivate()?option('pinThread',S.pins.has(S.room)?'Открепить чат':'Закрепить чат',S.pins.has(S.room)?'PinOff':'Pin'):manageChat(r)?option('newchannel','Создать канал','Plus',r.g):'')+(canPresentTo(S.room)?'<hr>'+shareMenu():''));break;
  case 'pinThread':if(S.pins.has(S.room))S.pins.delete(S.room);else S.pins.add(S.room);chatStore.schedule();render({reveal:true});break;
- case 'attach':menu(b,option('attachPhoto','Фото','Image')+option('pasteShot','Скриншот <kbd>Ctrl V</kbd>','ImagePlus')+option('attachFile',here().kind==='direct'?'Файл · без сжатия':'Файл','Paperclip'));break;
+ case 'attach':menu(b,option('attachPhoto','Фото','Image')+option('pasteShot','Скриншот <kbd>Ctrl V</kbd>','ImagePlus')+option('attachFile',here().kind==='direct'?'Файл · без сжатия':here().g!=null?'Файл · до 8 ГиБ':'Файл','Paperclip'));break;
  case 'pasteShot':pasteScreenshot();break;
  case 'attachPhoto':case 'attachFile':pickFile(a==='attachPhoto');break;
  case 'removeFile':removeAttachment(S.room);render();break;
@@ -334,6 +345,9 @@ function extraAction(a,v,b){
     '<button class="btn quiet" '+act('download',i)+'>'+icon('ArrowDownToLine',17)+'Сохранить</button>','photo-sheet');break;
  }
  case 'download':downloadMessage(r.messages[i]);break;
+ case 'channelDownload':chatStore.channelFiles.download(S.room,r.messages[i]);break;
+ case 'channelCancel':chatStore.channelFiles.cancel(r.messages[i]);break;
+ case 'channelStop':chatStore.channelFiles.stop(r.messages[i]);break;
  case 'playNote':togglePlayback(i);break;
  case 'transcript':r.messages[i].show=!r.messages[i].show;render();break;
  case 'record':beginRecording();break;

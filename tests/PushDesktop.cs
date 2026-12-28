@@ -12,6 +12,9 @@ using System.Web.Script.Serialization;
 
 internal static class PushConfig {
     internal const string Endpoint="https://frameroom.invalid";
+#if FR_DIRECT_MEDIA
+    internal const string MediaProject="frameroom-offline-test";
+#endif
 }
 internal static class PushDesktop {
     static readonly JavaScriptSerializer Json=new JavaScriptSerializer();
@@ -35,6 +38,7 @@ internal static class PushDesktop {
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage m,CancellationToken token){
             Interlocked.Increment(ref calls);
             Check(m.Method==HttpMethod.Post&&m.RequestUri.AbsoluteUri==PushConfig.Endpoint+"/v1","HTTP request target");
+            Check(m.Headers.ConnectionClose==true,"close each relay connection after one POST");
             Check(!m.Headers.Contains("Cookie")&&!m.Headers.Contains("Origin")&&!m.Headers.Contains("Sec-Fetch-Site")
                 &&m.Headers.ExpectContinue==false&&m.Content.Headers.ContentType.MediaType=="application/json","HTTP headers");
             var body=await m.Content.ReadAsStringAsync();
@@ -242,13 +246,142 @@ internal static class PushDesktop {
             f.code=403;Check(await post(commit)=="http403","revoked attachment");
         }
     }
+#if FR_DIRECT_MEDIA
+    const string root="projects/"+PushConfig.MediaProject+"/databases/(default)/documents";
+    const string host="https://firestore.googleapis.com/v1/";
+    const string part="63ba7a37-f861-45c1-8eb0-e2b404badb75_15";
+    const string name=root+"/frMediaPartsV1/"+part;
+    const string bearer="eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJmaXh0dXJlIn0.YWJj";
+    const string stamp="2026-12-28T12:00:00Z";
+    sealed class DirectServer : HttpMessageHandler {
+        internal string workerBody,workerReply,googleBody,googleReply;
+        internal int worker,google,code=200;
+        internal bool invalid;
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage m,CancellationToken token){
+            bool relay=m.RequestUri.AbsoluteUri==PushConfig.Endpoint+"/v1",put=googleBody!=null;
+            string body=m.Content==null?null:await m.Content.ReadAsStringAsync();
+            invalid|=m.Headers.ConnectionClose!=true||m.Headers.ExpectContinue!=false||!token.CanBeCanceled||
+                m.Headers.Contains("Cookie")||m.Headers.Contains("Origin")||m.Headers.Contains("Sec-Fetch-Site")||
+                body!=null&&m.Content.Headers.ContentType.MediaType!="application/json";
+            if(relay){
+                worker++;
+                invalid|=m.Method!=HttpMethod.Post||m.Headers.Authorization!=null||body!=workerBody;
+            }else{
+                google++;
+                invalid|=m.RequestUri.AbsoluteUri!=host+(put?root+":commit":name)||
+                    m.Method!=(put?HttpMethod.Post:HttpMethod.Get)||body!=googleBody||
+                    m.Headers.Authorization==null||m.Headers.Authorization.ToString()!="Bearer "+bearer;
+            }
+            return new HttpResponseMessage((HttpStatusCode)(relay?200:code)){
+                Content=new StringContent(relay?workerReply:googleReply,Encoding.UTF8,"application/json")
+            };
+        }
+    }
+    static string Ticket(int bytes,bool last){
+        return Json.Serialize(new {ok=true,firestore=new {project=PushConfig.MediaProject,part,token=bearer,bytes,last}});
+    }
+    static string Document(string encoded){
+        return Json.Serialize(new {name,fields=new {ciphertext=new {bytesValue=encoded}},createTime=stamp,updateTime=stamp});
+    }
+    static string Commit(string encoded){
+        return Json.Serialize(new {writes=new object[]{
+            new {update=new {name,fields=new {ciphertext=new {bytesValue=encoded}}},currentDocument=new {exists=false}},
+            new {update=new {name=root+"/frMediaV1/"+id,fields=new {cursor=new {integerValue="16"}}},
+                 updateMask=new {fieldPaths=new[]{"cursor"}},currentDocument=new {exists=true}}
+        }});
+    }
+    static async Task DirectMedia(){
+        var f=new DirectServer();
+        const string put="mediaPut",get="mediaGet";
+        string secret=new string('d',64);
+        const int index=15;
+        string download=Json.Serialize(new {op=get,id,secret,index});
+        string read=Json.Serialize(new {op=get,id,secret,index,direct=true});
+        string write=Json.Serialize(new {op=put,id,secret,index,direct=true});
+        string committed=Json.Serialize(new {commitTime=stamp,writeResults=new[]{new {updateTime=stamp},new {updateTime=stamp}}});
+        using(var files=new HttpClient(f){MaxResponseContentBufferSize=704*1024}){
+            Func<string,Task<string>> post=request=>PushBridge.Dispatch(files,request,null,files);
+            Check(await post(read)=="invalid"&&await post(write)=="invalid"&&f.worker==0,"page cannot request credentials");
+            foreach(int bytes in new[]{29,31,524316}){
+                var raw=new byte[bytes];
+                for(int i=0;i<raw.Length;i++)raw[i]=(byte)(255-i%8);
+                string encoded=Convert.ToBase64String(raw),body=encoded.TrimEnd('=').Replace('+','-').Replace('/','_');
+                bool last=bytes!=524316;
+                int before=f.google,submitted=f.worker;
+                f.workerBody=write;f.workerReply=Ticket(bytes,last);
+                f.googleBody=Commit(encoded);f.googleReply=committed;
+                var upload=Json.Serialize(new {op=put,id,secret,index,body});
+                Check(await post(upload)==Json.Serialize(new {ok=true,state=last?"ready":"pending"}),"atomic upload");
+                f.workerBody=read;f.googleBody=null;f.googleReply=Document(encoded);
+                Check(await post(download)==Json.Serialize(new {ok=true,body}),"exact download");
+                Check(!f.invalid&&f.worker==submitted+2&&f.google==before+2,"one relay and one Firestore request per part");
+            }
+            string small=new string('A',39),standard=small+"=";
+            string send=Json.Serialize(new {op=put,id,secret,index,body=small});
+            int prior=f.google;
+            f.workerBody=write;
+            foreach(string state in new[]{"pending","ready","ack"}){
+                f.workerReply=Json.Serialize(new {ok=true,state});
+                Check(await post(send)==f.workerReply,"already committed part");
+            }
+            f.workerReply=Ticket(30,true);
+            Check(await post(send)=="relay","wrong upload length");
+            f.workerBody=read;
+            f.workerReply=Json.Serialize(new {ok=true,state="limited",level=4});
+            Check(await post(download)==f.workerReply,"limited download");
+            string ticket=Ticket(29,true);
+            foreach(var bad in new[]{
+                ticket.Replace(PushConfig.MediaProject,"other-project"),ticket.Replace(part,part.Replace("_15","_14")),
+                ticket.Replace(part,part.ToUpperInvariant()),ticket.Replace("-45c1-","-35c1-"),
+                ticket.Replace("-8eb0-","-7eb0-"),ticket.Replace(part,"../"+part),
+                ticket.Replace(bearer,"a.b"),ticket.Replace(bearer,"a.b.c.d"),ticket.Replace(bearer,"a.b.c="),
+                ticket.Replace(bearer,"a.b."+new string('x',4093)),ticket.Replace("29","29.5"),
+                Ticket(28,true),Ticket(524317,true),Ticket(29,false),
+                ticket.Replace("\"last\":true","\"last\":1"),ticket.Replace("\"ok\":true","\"ok\":false"),
+                ticket.Replace("\"last\":true","\"last\":true,\"extra\":0"),
+                ticket.Replace("\"ok\":true","\"ok\":true,\"extra\":0"),
+                Json.Serialize(new {ok=true,body=small}),Json.Serialize(new {ok=true,state="pending"})
+            }){
+                f.workerReply=bad;Check(await post(download)=="relay","invalid grant must stay native");
+            }
+            Check(f.google==prior&&!f.invalid,"untrusted grant cannot contact Firestore");
+            f.workerReply=ticket;
+            foreach(var bad in new[]{Document(standard).Replace(part,part+"_other"),Document(small),
+                Document(small+"A"),Document(new string('A',38)+"B="),Document(small+"!"),
+                Document(standard).Replace("bytesValue","stringValue"),Document(standard).Replace("ciphertext","other")}){
+                f.googleReply=bad;Check(await post(download)=="relay","malformed document");
+            }
+            f.googleReply=Document(standard)+new string(' ',704*1024);
+            var oversized=await post(download);
+            Check(oversized=="network"||oversized=="relay","enforce 704 KiB response cap");
+            f.workerBody=write;f.googleBody=Commit(standard);
+            foreach(var bad in new[]{"{}",Json.Serialize(new {commitTime=stamp,writeResults=new[]{new {updateTime=stamp}}}),
+                Json.Serialize(new {writeResults=new object[]{new {},new {}}}),
+                Json.Serialize(new {commitTime=stamp,writeResults=new[]{1,2}})}){
+                f.googleReply=bad;Check(await post(send)=="relay","unconfirmed writes cannot advance cursor");
+            }
+            f.googleReply=committed;
+            foreach(int code in new[]{401,403,409,307,503}){
+                prior=f.google;int issued=f.worker;
+                f.code=code;
+                Check(await post(send)==(code==307||code==503?"http"+code:"network"),"Firestore response status");
+                Check(!f.invalid&&f.google==prior+1&&f.worker==issued+1,"no retries or fallback");
+            }
+        }
+    }
+#endif
     public static void Main(string[] args){
+#if FR_DIRECT_MEDIA
+        DirectMedia().GetAwaiter().GetResult();
+        Console.WriteLine("PASS direct Firestore uploads and downloads, pinned target, private credentials, limits and no fallback");
+#else
         Media().GetAwaiter().GetResult();
         Test().GetAwaiter().GetResult();
         History().GetAwaiter().GetResult();
-        File.WriteAllText(args[0],PushBridge.Startup("http://127.0.0.1:57861/test/"));
-        Console.WriteLine("PASS Windows push transport, delayed reply, expiry, one request per attempt, error codes and privacy");
+        Console.WriteLine("PASS Windows push transport, Connection: close, delayed reply, expiry, one request per attempt, error codes and privacy");
         Console.WriteLine("PASS desktop history, bounded page, grant binding, strict response and batched acknowledgements");
         Console.WriteLine("PASS media operations, 8 MiB attachment cap, 72 hour expiry, chunk limits and strict replies");
+#endif
+        File.WriteAllText(args[0],PushBridge.Startup("http://127.0.0.1:57861/test/"));
     }
 }

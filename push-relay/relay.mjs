@@ -20,7 +20,8 @@ const fields={
 const full=()=>{throw new Failure(409,'full');};
 function validate(m){
   if(!m||typeof m!=='object'||Array.isArray(m)||typeof m.op!=='string'||!Object.hasOwn(fields,m.op))invalid();
-  const required=fields[m.op].split(' ');
+  const direct=m.op==='mediaPut'||m.op==='mediaGet';
+  const required=direct&&Object.hasOwn(m,'direct')?['id','secret','index','direct']:fields[m.op].split(' ');
   if(m.op==='mediaStart'&&Object.hasOwn(m,'resume'))required.push('resume');
   if(required.length+1!==Object.keys(m).length)invalid();
   for(const key of required){
@@ -33,7 +34,7 @@ function validate(m){
         if(!Array.isArray(v)||v.length<1||v.length>3||new Set(v).size!==v.length||
            v.some(h=>typeof h!=='string'||!HEX.test(h)))invalid();break;
       case 'size':if(!Number.isInteger(v)||v<1||v>8388608)invalid();break;
-      case 'resume':if(v!==true)invalid();break;
+      case 'direct':case 'resume':if(v!==true)invalid();break;
       case 'index':if(!Number.isInteger(v)||v<0||v>=16)invalid();break;
       case 'id':if(typeof v!=='string'||!ID.test(v))invalid();break;
       case 'ids':

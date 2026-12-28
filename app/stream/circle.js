@@ -2,7 +2,7 @@
 (()=>{
 'use strict';
 const {random,to64,decode,encoder,EC,signature,digest,clean,valid,avatarSize,validAvatar,archives,credential,
-  database,storeProfile,seal,unseal,saveProfile,profile}=window.createFrameProfiles();
+  database,storeProfile,finishSession,seal,unseal,saveProfile,profile}=window.createFrameProfiles();
 const meshProfiles=(window.frameRoomMeshOnly===true||window.frameRoomHybrid===true);
 const integrated=window.frameRoomFriends===true;
 const standalone=meshProfiles&&!integrated;
@@ -23,6 +23,7 @@ const short=id=>formatCode(id).slice(-8);
 const pair=(id,r)=>({id,name:r.name||'Профиль '+short(id)});
 window.setupCircle=function(opts){
   let account=null,devices=null,voice=null,callTarget=null,previousTarget='',surface=null,shareDestination=null;
+  let loginProbe=null,probeTimer,probeExpiry,activating=null;
   const screenAudience=new Set();
   let me=null,book=null,net=null,room=null,screen='cast',editID='',timer,loading=false,enabled=false,discovery='',grant=null,watching=null;
   let phase='idle',count=0,isPaused=false,lastAd='';
@@ -73,7 +74,9 @@ window.setupCircle=function(opts){
       if(anyone(id)&&m.op==='chat'&&routes?.mode==='udp'&&!routes.online(id))return false;
       if(anyone(id)&&m.op==='chat'&&routes?.known(id)){
         const b=m.body?.body;
-        const text=m.body?.op!=='begin'||b?.a===''&&!b.file&&['message','receipt'].includes(b.kind);
+        // File requests follow the same route as their channel cards. A
+        // separate Mesh text link may point to the other installation.
+        const text=m.body?.op!=='channelFile'&&(m.body?.op!=='begin'||b?.a===''&&!b.file&&['message','receipt'].includes(b.kind));
         if(text&&routes.online(id)){
           // The message may have originated on the secondary installation
           // while Mesh is connected to the primary. ACKs carry only a tag.
@@ -156,8 +159,9 @@ window.setupCircle=function(opts){
     $('confirmYes').onclick=()=>{$('confirmSocial').close();fn();};
     $('confirmSocial').showModal();
   }
-  let writes=Promise.resolve(),saving=0;
+  let writes=Promise.resolve(),saving=0,signingOut=false;
   function save(){
+    if(signingOut)return Promise.resolve();
     account?.stamp();
     const json=JSON.stringify(book);
     saving++;
@@ -180,7 +184,7 @@ window.setupCircle=function(opts){
     const p=JSON.parse(localStorage.getItem(preferenceKey)||'{}');
     for(const k of Object.keys(prefs))if(typeof p[k]==='boolean')prefs[k]=p[k];
   }catch{prefs.relayOnly=true;}
-  const canEdit=()=>!voice?.busy()&&!loading&&!watching&&!grant&&!restoring&&!prepared&&!changingKey&&phase==='idle'&&!opts.busy();
+  const canEdit=()=>!signingOut&&!voice?.busy()&&!loading&&!watching&&!grant&&!restoring&&!prepared&&!changingKey&&phase==='idle'&&!opts.busy();
   const nameOf=id=>book?.contacts[id]?.name||voice?.profile(id)?.name||'Профиль';
   const who=id=>nameOf(id)+' · '+short(id);
   function history(){return book?(book.events??=[]):tempLog;}
@@ -214,7 +218,7 @@ window.setupCircle=function(opts){
     prefs=next;
     if(field==='relayOnly'){
       if(window.frameRoomHybrid)mesh?.close();
-      devices?.restart();account?.restart();
+      devices?.restart();account?.restart();watchLogin();
       if(me)connectFriends();
       record(on?'Только через TURN':'Прямое соединение разрешено');
     }
@@ -224,6 +228,7 @@ window.setupCircle=function(opts){
   async function lock(){
     if(!canEdit()||!me?.pinSalt)return;
     changingKey=true;
+    stopProbe();
     devices?.close();devices=null;account?.close();account=null;
     window.FrameAndroid?.privateNotice?.('clear');
     await surface?.destroy();surface=null;
@@ -285,6 +290,7 @@ window.setupCircle=function(opts){
           if(f.op==='begin'&&(b?.a!==''||b.file||!['message','receipt'].includes(b.kind)||
             b.author!==id||b.targets?.length!==1||b.targets[0]!==me.id))return;
         }
+        if(m.op==='chat'&&m.body?.op==='channelFile')return;
         receive(id,m);
       },
       change(id){if(profile!==book)return;voice?.meshChanged(id);draw();},
@@ -869,7 +875,7 @@ window.setupCircle=function(opts){
       case 'signal':if(outgoing||incoming)signal(id,m);break;
     }
   }
-  function receive(id,m){
+  function receive(id,m,reply){
     if(!m||typeof m.op!=='string')return;
     const r=book.contacts[id],name=clean(m.name,24);
     const face=Number.isInteger(m.face)&&m.face>=0&&m.face<16?m.face:undefined;
@@ -900,7 +906,7 @@ window.setupCircle=function(opts){
       case 'presence':receivePresence(id,m.presence);break;
       case 'pushRoute':surface?.pushRoute?.(id,m);break;
       case 'chat':
-        if(m.body&&typeof m.body==='object')surface?.receive(id,m.body,true);
+        if(m.body&&typeof m.body==='object')surface?.receive(id,m.body,true,reply);
         break;
       case 'friend':
         // Pre-2.3.4 peers did not include a status in the greeting.
@@ -1293,7 +1299,7 @@ window.setupCircle=function(opts){
       const records=history?await history():[];
       const copy=structuredClone(book);
       delete copy.signingTrail;
-      delete copy.companion;delete copy.accountDevice;delete copy.accountVersions;
+      delete copy.companion;delete copy.accountDevice;delete copy.accountVersions;delete copy.accountRetired;delete copy.accountNext;
       // The message catalog owns history. Never embed or replay the old mobile queue.
       delete copy.directHistory;delete copy.mobileOutbox;delete copy.mobileImported;
       for(const contact of Object.values(copy.contacts))delete contact.meshResume;
@@ -1311,7 +1317,7 @@ window.setupCircle=function(opts){
     const info={id:identity.id,name:copy.name,created,messages,files,withHistory:records.length>0,
       friends:Object.values(copy.contacts).filter(p=>p.state==='friend').length};
     if(me)return info;
-    info.install=async pin=>{
+    info.install=async (pin,confirmLogin)=>{
       requireIdle();
       if(me||!/^\d{6,12}$/.test(pin))archives.fail('Проверьте профиль и новый PIN.');
       loading=true;
@@ -1320,9 +1326,10 @@ window.setupCircle=function(opts){
         const storageKey=await FrameSafety.pinKey(pin,pinSalt);
         // Keep restored data together. Avoid enabling direct connections
         // on a device that had a stricter privacy setting.
-        delete copy.companion;delete copy.accountDevice;delete copy.accountVersions;
+        delete copy.companion;delete copy.accountDevice;delete copy.accountVersions;delete copy.accountRetired;delete copy.accountNext;
         if(device){
-          copy.accountDevice=device;
+          if(typeof confirmLogin!=='function')archives.fail('Подключение прервано. Повторите вход по QR-коду.');
+          copy.accountDevice={address:device.address,secret:device.secret};
           // Notification consent and the local PIN belong to this installation.
           delete copy.phoneAlerts;delete copy.alerts;
         }
@@ -1332,7 +1339,9 @@ window.setupCircle=function(opts){
         copy.signingTrail=identity.trail;
         copy.historyInProfile=true;
         copy.restorePrivacy={relayOnly};
-        const record=await seal({...identity,pinSalt,storageKey},JSON.stringify(copy));
+        const local={...identity,pinSalt,storageKey,session:random(16)};
+        const record=await seal(local,JSON.stringify(copy));
+        if(device)record.pendingLogin=true;
         await unseal({...record,storageKey});
         const db=await database();
         try{await storeProfile(db,record,true,history);}
@@ -1341,18 +1350,62 @@ window.setupCircle=function(opts){
           throw e;
         }finally{db.close();}
         if(device){
+          let activated;
+          try{
+            activated=await confirmLogin();
+            await finishSession(local,'activate');
+          }catch(e){
+            await finishSession(local,'abort').catch(()=>{});
+            throw e;
+          }
+          await activated();
           loading=false;
-          await open(null,null,null,{identity:{...identity,pinSalt,storageKey},book:copy});
+          await open(null,null,null,{identity:local,book:copy});
         }
       }finally{loading=false;}
     };
     return info;
   }
+  async function replaced(device,ack){
+    if(signingOut||!me||!book||book.accountDevice!==device)return;
+    signingOut=true;
+    stopProbe();
+    // Never send a blanket push-route removal to friends here. Their
+    // current route might already point to the newly enrolled phone.
+    const who=me.id,android=window.FrameAndroid;
+    document.body.inert=true;
+    document.body.style.visibility='hidden';
+    const disable=async()=>{
+      if(!android)return;
+      android.privateNotice?.('clear');
+      if(!android.pushCapabilities)await new Promise(resolve=>{
+        const done=()=>{window.removeEventListener('frameroompush',done);resolve();};
+        window.addEventListener('frameroompush',done);setTimeout(done,1500);
+      });
+      if(android.pushCapabilities?.profile===who)await android.push('pushDisable',{profile:who});
+    };
+    try{
+      const pending=disable().catch(()=>{});
+      devices?.close();devices=null;
+      net?.close();net=null;mesh?.close();
+      await surface?.destroy();surface=null;
+      voice?.destroy();voice=null;
+      await writes;
+      await finishSession(me,'logout');
+      await pending;
+      try{sessionStorage.setItem('fr-session-replaced','1');}catch{}
+      ack();
+      await new Promise(resolve=>setTimeout(resolve,200));
+    }finally{
+      account?.close();location.reload();
+    }
+  }
   function startAccount(){
     account?.close();
+    watchLogin();
     if(standalone||!book?.accountDevice||!surface)return;
     account=FrameAccountLink.sync({book,uid:me.id,phone:!!window.frameRoomAndroid,relay:()=>prefs.relayOnly,
-      save,validAvatar,history:surface.accountHistory,
+      save,validAvatar,history:surface.accountHistory,logout:replaced,
       remove:id=>{routes?.forget(id);net?.forget(id);voice?.gone(id);forget(id);},
       update:()=>{
         avatarVersion++;draw();surface?.pushChanged?.();
@@ -1360,10 +1413,49 @@ window.setupCircle=function(opts){
         net?.refresh();
       }});
   }
+  function stopProbe(){
+    clearTimeout(probeTimer);clearTimeout(probeExpiry);loginProbe?.close();loginProbe=null;
+  }
+  // Recover a lost final QR acknowledgement. Only an activated installation
+  // can open an authenticated sync channel. Pending imports never start one.
+  function watchLogin(){
+    stopProbe();
+    const next=book?.accountNext;
+    if(!next||standalone||signingOut)return;
+    const left=next.until-Date.now();
+    const expire=()=>{
+      if(next!==book.accountNext)return;
+      stopProbe();delete book.accountNext;save().catch(()=>{});
+    };
+    if(!(left>0&&left<=600000))return expire();
+    probeExpiry=setTimeout(expire,left);
+    probeTimer=setTimeout(()=>{
+      loginProbe=FrameAccountLink.waitForLogin(next.device,me.id,!!window.frameRoomAndroid,prefs.relayOnly,()=>activateLogin(next));
+    },2000);
+  }
+  async function activateLogin(next){
+    if(activating)return activating;
+    const old=book.accountDevice,device=next.device;
+    if(signingOut||book.accountNext!==next||next.until<=Date.now())throw Error('Login closed');
+    activating=(async()=>{
+      const retired=book.accountRetired||[];
+      if(old)book.accountRetired=[...retired,old];
+      delete book.accountNext;
+      book.accountDevice=device;
+      try{await save();}catch(e){
+        book.accountDevice=old;book.accountRetired=retired;book.accountNext=next;watchLogin();throw e;
+      }
+      stopProbe();
+      if(old&&account)account.replace(old);else startAccount();
+      surface?.pushChanged?.();
+      if(window.frameRoomAndroid&&!old&&canEdit())connectFriends();
+    })();
+    try{await activating;}finally{activating=null;}
+  }
   async function authorizeAccount(pin,history){
     requireIdle();
     if(!me||!book||standalone)throw Error('No profile');
-    const current=me;
+    const current=me,old=book.accountDevice;
     await verifyProfilePin(pin);requireIdle();
     return async live=>{
       if(current!==me||!live())throw Error('Login closed');
@@ -1371,12 +1463,16 @@ window.setupCircle=function(opts){
       const file=await exportProfile(pin,key,history);
       if(current!==me||!live())throw Error('Login closed');
       requireIdle();
-      const old=book.accountDevice;
-      book.accountDevice=device;
-      try{await save();}catch(e){book.accountDevice=old;throw e;}
-      startAccount();surface?.pushChanged?.();
-      if(window.frameRoomAndroid&&!old&&canEdit())connectFriends();
-      return {file,key,device};
+      const prepare=async()=>{
+        requireIdle();
+        if(current!==me||!live()||book.accountDevice!==old)throw Error('Login closed');
+        const next={device,until:Date.now()+600000};
+        book.accountNext=next;
+        try{await save();}catch(e){delete book.accountNext;throw e;}
+        watchLogin();
+        return ()=>activateLogin(next);
+      };
+      return {file,key,device,prepare};
     };
   }
   function surfaceApi(){
@@ -1424,7 +1520,7 @@ window.setupCircle=function(opts){
         contacts();
       },
       avatars,create:(name,face,avatar)=>open(clean(name,24),face,avatar),
-      historyInProfile:book?.historyInProfile===true,
+      historyInProfile:book?.historyInProfile===true,historySession:me?.session,
       mobileHistory:window.frameRoomAndroid&&book&&!book.mobileImported&&book.directHistory?
         {threads:book.directHistory,outbox:book.mobileOutbox||[],done:async()=>{
           book.mobileImported=true;
@@ -1510,6 +1606,7 @@ window.setupCircle=function(opts){
         validAvatar(avatar)?avatar:undefined);
       if(!p){await mountSurface();return;}
       me=p.identity;book=p.book;
+      try{sessionStorage.removeItem('fr-session-replaced');}catch{}
       if(book.restorePrivacy){
         prefs={privateOnly:true,relayOnly:prefs.relayOnly||book.restorePrivacy.relayOnly!==false};
         try{

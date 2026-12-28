@@ -3,6 +3,7 @@ const assert=require('node:assert/strict');
 const path=require('node:path');
 const {openClients}=require('./ClientHarness.cjs');
 const site=process.env.FR_FULL_WEB,live=process.env.FR_TEST_INTERNET==='1';
+const phonePhotos=process.env.FR_PHONE_CHANNEL_PHOTOS==='1';
 const q=(p,sel)=>p.locator('#frameLumo '+sel).first();
 const click=(p,sel)=>q(p,sel).click();
 const action=(p,a,scope='')=>click(p,scope+'[data-do='+a+']:visible');
@@ -21,7 +22,9 @@ function guest(phone){
  const handle=raw=>{
   if(typeof raw!=='string'||!raw.startsWith('{'))return;
   const m=JSON.parse(raw);
+  if(phone&&m.op?.startsWith('push'))window.testPushOps.push(m.op);
   const reply=e=>setTimeout(()=>phone?send({sid:m.sid,...e}):FrameConnectEvent({sid:m.sid,...e}),4);
+  if(phone&&window.testChannel?.port(m,reply))return;
   if(phone&&m.op==='appUpdate'){
    const cmds=window.testUpdates.commands;
    cmds.push(m.command);
@@ -77,6 +80,7 @@ function guest(phone){
  };
  if(phone){
   window.testUpdates={commands:[]};
+  window.testPushOps=[];
   window.testAlerts={caps:state=>send({type:'callCapabilities',...state}),grant:false,requests:0,notes:[],events:[],open:(token,kind)=>send({type:'openNotice',token,kind}),respond:(token,action)=>send({type:'callAction',token,action}),lifecycle:fg=>send({type:fg?'foreground':'background'})};
   c.port1.onmessage=e=>handle(e.data);
   addEventListener('load',()=>postMessage('FrameRoomCompanion/1',location.origin,[c.port2]));
@@ -332,15 +336,165 @@ async function checkAlerts(phone,pc){
  assert.equal(await phone.evaluate(()=>testAlerts.requests),2);
  console.log('PASS Android permission, personal previews and redaction, full screen, scoped accept/decline, direct channel, quiet replays, tap navigation, online cues, disable');
 }
+// Observe the real friend data channel. The only replacement for the download
+// path is the Android document picker and output stream on the native side.
+function channelSink(){
+ const log=window.testChannel={parts:0,legacy:0,saves:[],failure:''};
+ const send=RTCDataChannel.prototype.send;
+ RTCDataChannel.prototype.send=function(data){
+  if(typeof data==='string'&&data.startsWith('{')){
+   const p=JSON.parse(data).pipe?.['screen-friends-v4']?.p;
+   const packet=p?.op==='chat'?p.body:p;
+   if(packet?.op==='channelFile'&&packet.kind==='part')log.parts++;
+   if(packet?.op==='part'||packet?.op==='begin'&&packet.body?.file)log.legacy++;
+  }
+  return send.call(this,data);
+ };
+ log.port=(m,reply)=>{
+  if(m.op==='saveFile'||m.op==='fileChunk'){log.legacy++;return true;}
+  if(!['channelOpen','channelWrite','channelClose','channelAbort'].includes(m.op))return false;
+  let file=log.saves.at(-1);
+  const result=state=>reply({type:'channelSaved',state,id:m.id,offset:file?.offset||0});
+  if(m.op==='channelOpen'&&(!file||file.closed)){
+   file={name:m.name,id:m.id,size:m.size,offset:0,chunks:[],closed:false};
+   log.saves.push(file);result('opened');return true;
+  }
+  if(file&&!file.closed&&file.id===m.id&&file.offset===m.offset){
+   if(m.op==='channelWrite'){
+    const raw=atob(m.chunk);
+    if(raw.length&&raw.length<=12288&&file.offset+raw.length<=file.size){
+     file.chunks.push(Uint8Array.from(raw,c=>c.charCodeAt(0)));
+     file.offset+=raw.length;result('written');return true;
+    }
+   }
+   if(m.op==='channelClose'&&file.offset===file.size){
+    file.closed=true;result('closed');return true;
+   }
+  }
+  log.failure='Unexpected '+m.op+' at offset '+m.offset;
+  result(m.op==='channelAbort'?'aborted':'failed');return true;
+ };
+}
+async function phoneChannelPhotos(a,b,stage){
+ const phones=[a,b],both=fn=>Promise.all(phones.map(fn));
+ const external=[];
+ for(const p of phones)p.on('request',r=>{
+  const u=new URL(r.url());
+  if(/^https?:$/.test(u.protocol)&&u.hostname!=='127.0.0.1')external.push(u.hostname);
+ });
+ stage('two Androids, private call');
+ await action(a,'join','.topbar ');await modal(b,'accept');
+ await both(p=>received(p,1,0));await dock(a,'leave');
+ await both(p=>q(p,'.dock').waitFor({state:'hidden'}));
+ console.log('PASS Android to Android private Opus call and hangup');
+ stage('create group and voice channel');
+ await both(async p=>{
+  await p.setViewportSize({width:1100,height:690});
+  await click(p,'.navlist [data-val=channels]');
+ });
+ await action(a,'newgroup');await a.fill('#newName','Друзья');await modal(a,'saveName');
+ await action(a,'more');await action(a,'addMembers');
+ await click(a,'#dialog [data-do=select]:has-text("Второй")');await modal(a,'saveMembers');
+ await show(b,'.group-indent .channel-section.text');
+ await click(a,'.group-block [data-do=newchannel]');await click(a,'#dialog [data-do=kind][data-val=voice]');
+ await a.fill('#newName','Игровая');await modal(a,'saveName');await show(a,'.voice-lobby');
+ const channel='.group-indent .channel-item:has-text("Игровая")';
+ stage('join voice channel');
+ await click(a,channel+' .jump');await show(a,'.dock');
+ await show(b,channel+' .channel-person:has-text("Мобильный")');await click(b,channel+' [data-do=join]');
+ await both(p=>received(p,1,0));
+ console.log('PASS Android owner and guest, channel Opus in both directions');
+ stage('open channel chat');
+ await both(async p=>{
+  await p.setViewportSize({width:390,height:844});
+  await dock(p,'toggleChat');await show(p,'.rail-chat #compose');
+ });
+ const snapshot=()=>both(async p=>(await p.waitForFunction(async()=>{
+  for(const [id,pc] of fixture.pcs.entries()){
+   if(pc.connectionState!=='connected')continue;
+   const r=await fixture.report(pc);
+   if(r)return {id,packets:r.packetsReceived,energy:r.totalAudioEnergy};
+  }
+  return false;
+ })).jsonValue());
+ const activity=()=>both(p=>p.evaluate(()=>{
+  const {parts,legacy,saves,failure}=testChannel;
+  return {parts,legacy,saves:saves.length,failure};
+ }));
+ let before=await snapshot(),previous=await activity();
+ for(const [from,to,label,color] of [[a,b,'Owner.jpg','red'],[b,a,'Guest.jpg','blue'],[a,b,'Blocks.bin','']]){
+  stage('offer '+label);
+  const buffer=color?Buffer.from(await from.evaluate(color=>{
+   const canvas=document.createElement('canvas');canvas.width=640;canvas.height=360;
+   const ctx=canvas.getContext('2d');ctx.fillStyle=color;ctx.fillRect(0,0,640,360);
+   ctx.fillStyle='white';for(let i=80;i<640;i+=9)ctx.fillRect(i,0,3,360);
+   return canvas.toDataURL('image/jpeg',.9).split(',')[1];
+  },color),'base64'):require('node:crypto').randomBytes(8*1024*1024+1);
+  await action(from,'attach','.rail-chat ');
+  const [chooser]=await Promise.all([from.waitForEvent('filechooser'),action(from,color?'attachPhoto':'attachFile')]);
+  await chooser.setFiles({name:label,mimeType:color?'image/jpeg':'application/octet-stream',buffer});
+  await action(from,'send','.rail-chat ');
+  const row=q(to,'.rail-chat .entry:not(.mine):has(.channel-file:has-text("'+label+'"))');
+  const download=row.locator('[data-do=channelDownload]');
+  await download.waitFor();assert.equal((await download.innerText()).trim(),'Скачать');
+  const size=(await row.locator('.channel-file').innerText()).match(/(\d+(?:[.,]\d+)?)\s*(КиБ|МиБ)/);
+  const unit=buffer.length>=1024**2?['МиБ',1024**2]:['КиБ',1024];
+  assert(size&&size[2]===unit[0]&&Math.abs(Number(size[1].replace(',','.'))-buffer.length/unit[1])<.01,'Incorrect file size');
+  // Leave the card untouched for several transport ticks to catch eager downloads.
+  await to.waitForTimeout(350);
+  assert.equal(await row.locator('.picture img').count(),0);
+  assert.deepEqual(await activity(),previous,'File data or save request before download click');
+  if(!color)await shot(to,'channel-offer');
+  stage('download '+label);
+  await to.bringToFront();await download.click();
+  await to.waitForFunction(name=>testChannel.failure||testChannel.saves.some(f=>f.name===name&&f.closed),label,{timeout:45000});
+  const current=await activity(),tx=phones.indexOf(from),rx=phones.indexOf(to);
+  assert.equal(current[tx].parts-previous[tx].parts,Math.ceil(buffer.length/12288),'Incorrect number of direct channelFile parts');
+  for(const [i,record] of current.entries()){
+   assert.equal(record.failure,'');assert.equal(record.legacy,0);
+   assert.equal(record.saves,previous[i].saves+Number(i===rx));
+  }
+  previous=current;
+  if(!color)await shot(to,'channel-saved');
+  const saved=await to.evaluate(async photo=>{
+   const file=testChannel.saves.at(-1),blob=new Blob(file.chunks,{type:photo?'image/jpeg':'application/octet-stream'});
+   const result={name:file.name,size:file.size,bytes:blob.size,
+    hash:btoa(String.fromCharCode(...new Uint8Array(await crypto.subtle.digest('SHA-256',await blob.arrayBuffer()))))};
+   if(photo){
+    const img=await createImageBitmap(blob),ctx=document.createElement('canvas').getContext('2d');
+    ctx.drawImage(img,0,0);const [red,,blue]=ctx.getImageData(20,20,1,1).data;
+    result.photo=[img.width,img.height,red,blue];img.close();
+   }
+   return result;
+  },!!color);
+  assert.equal(saved.name,label);assert.equal(saved.size,buffer.length);assert.equal(saved.bytes,buffer.length);
+  assert.equal(saved.hash,require('node:crypto').createHash('sha256').update(buffer).digest('base64'));
+  if(color){
+   const [width,height,red,blue]=saved.photo;
+   assert.deepEqual([width,height],[640,360]);assert(color==='red'?red>blue+150:blue>red+150);
+  }
+  const after=await snapshot();
+  after.forEach((r,i)=>{
+   assert.equal(r.id,before[i].id);assert(r.packets>before[i].packets&&r.energy>before[i].energy);
+  });
+  before=after;
+  console.log('PASS '+label+' offer only, exact bytes saved after click, same two Opus streams still receiving audio');
+ }
+ for(const p of phones)assert.deepEqual(await p.evaluate(()=>testPushOps),[]);
+ assert.deepEqual(external,[]);
+ console.log('PASS zero native push operations and zero external HTTP requests');
+}
 async function run(){
+ if(phonePhotos)assert(!live,'Phone channel photo test is offline only');
  assert(site,'Set FR_FULL_WEB to the staged mobile-android/StageFull.ps1 directory');
  const {participant,browser,server,errors}=await openClients(true,live);
  let step='launch',a,b;
  try{
   async function start(phone,name){
    const p=await participant(name,{hybrid:true,friends:true,androidWeb:phone?site:undefined});
-   if(phone)a=p;else b=p;
+   if(phone&&(!phonePhotos||!a))a=p;else b=p;
    p.setDefaultTimeout(live?46000:11000);
+   if(phonePhotos)await p.addInitScript(channelSink);
    await p.addInitScript(guest,phone);await p.reload();
    await show(p,'[data-do=setup]');
    if(phone)await shot(p,'start');
@@ -351,7 +505,7 @@ async function run(){
    if(phone)assert(await p.evaluate(()=>!!window.FrameAndroid&&!!window.frameRoomAndroid));
    return p;
   }
-  if(!live){
+  if(!live&&!phonePhotos){
    step='legacy profile and chat';
    const p=await participant('Upgrade',{hybrid:true,friends:true,androidWeb:site});
    await show(p,'[data-do=setup]');
@@ -404,7 +558,7 @@ async function run(){
    }
    await p.close();console.log('PASS compact profile and history imported once, same identity after reload');
   }
-  await start(true,'Мобильный');await start(false,'Компьютер');
+  await start(true,'Мобильный');await start(phonePhotos,phonePhotos?'Второй':'Компьютер');
   step='friends';await shot(a,'friends');
   await action(a,'addfriend');await a.fill('#newName',await b.textContent('#codeText'));await modal(a,'saveName');
   await click(b,'[data-val=sent]');await action(b,'approveFriend');
@@ -415,6 +569,9 @@ async function run(){
   step='chat';await a.fill('#compose','Проверка двух профилей');await a.press('#compose','Enter');
   await show(b,'.entry:has-text("Проверка двух профилей")');await show(a,'.msg-state.read');await shot(a,'message');
   console.log('PASS ordinary friends, Android chat and read receipt');
+  if(phonePhotos){
+   await phoneChannelPhotos(a,b,s=>{step=s;});assert.deepEqual(errors,[]);return;
+  }
   if(!live&&process.env.FR_PRIVATE_ALERTS==='1'){
    step='personal notification policy';
    await checkAlerts(a,b);assert.deepEqual(errors,[]);return;

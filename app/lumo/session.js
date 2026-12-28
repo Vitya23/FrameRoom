@@ -171,6 +171,6 @@ try{
    if(channelKey)openChannelAlert(channelKey);
    else room(dm(i));
   },
-  receive:(id,b,peerLive=false)=>b?.op==='channelPresence'?receivePresence(id,b):receiveChat(id,b,peerLive===true),
+  receive:(id,b,peerLive=false,reply)=>b?.op==='channelPresence'?receivePresence(id,b):receiveChat(id,b,peerLive===true,reply),
   destroy,requests,friends:()=>navigate('friends')};
 }catch(error){destroy();throw error;}

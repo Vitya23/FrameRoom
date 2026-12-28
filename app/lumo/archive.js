@@ -18,7 +18,7 @@ function validateHistoryCatalog(data,uid){
  const person=schema('id name face');
  const group=schema('id name members channels owner gid version retired audience categories collapsed muteUntil');
  const room=schema('k name kind dm g owner gid cid version retired audience people friendsOpen category alertMode snoozeUntil pinnedChannel draft draftMentions reply pin messages');
- const message=schema('id user text time at reactions unread targets delivered read reply mentions file fileId voice levels transcript sent delayed failed');
+ const message=schema('id user text time at reactions unread targets delivered read reply mentions file fileId offer voice levels transcript sent delayed failed');
  const reaction=schema('people count mine'),mention=schema('id at n'),attachment=schema('name type size');
  const category=schema('id name');
  check(schema('version importedMobile people histories groups recent active seen pending')(data)&&data.version===1&&flag(data.importedMobile)&&
@@ -103,6 +103,7 @@ function validateHistoryCatalog(data,uid){
     check(symbols.includes(emoji)&&reaction(item)&&uids(item.people)&&item.count===item.people.length&&
      item.mine===item.people.includes(uid));
    }
+   if(m.offer!==undefined)check(r.g!==undefined&&m.file===undefined&&m.voice===undefined&&chatStore.channelFiles.validOffer(m.offer));
    if(m.file!==undefined){
     check(attachment(m.file)&&id(m.fileId)&&!files.has(m.fileId));
     const file=chatStore.asFile(m.file);

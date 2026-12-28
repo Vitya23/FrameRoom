@@ -1,6 +1,7 @@
 // Only the Worker holds Google credentials. Use Web Crypto for OAuth service
 // account assertions and send the resulting short-lived token to fixed hosts.
 import {nextExpiry} from './relay.mjs';
+import {directToken} from './direct-auth.mjs';
 const oauth='https://oauth2.googleapis.com/token';
 const scopes='https://www.googleapis.com/auth/datastore https://www.googleapis.com/auth/firebase.messaging';
 const encoder=new TextEncoder();
@@ -61,7 +62,14 @@ export function google(env,fetcher=fetch){
     return {target:d.name.split('/').pop(),version:d.updateTime,value:JSON.parse(d.fields.mailbox.stringValue)};
   }
   function parseMedia(d){
-    return {id:d.name.split('/').pop(),version:d.updateTime,value:JSON.parse(d.fields.data.stringValue)};
+    const value=JSON.parse(d.fields.data.stringValue);
+    // Direct commits only change cursor. Legacy documents have no projection.
+    if(d.fields.cursor){
+      const cursor=Number(d.fields.cursor.integerValue);
+      if(!value.generation||!Number.isInteger(cursor)||cursor<value.next||cursor>Math.ceil(value.size/524288))throw Error('media_cursor');
+      value.next=cursor;
+    }
+    return {id:d.name.split('/').pop(),version:d.updateTime,value};
   }
   async function get(path){
     const res=await request(base+path);
@@ -138,6 +146,11 @@ export function google(env,fetcher=fetch){
       const writes=changes.map(({id,version,value})=>{
         const fields=value&&{data:{stringValue:JSON.stringify(value)}};
         if(value?.expires)fields.gcAt={integerValue:String(value.expires)};
+        if(value?.generation&&!value.done){
+          fields.generation={stringValue:value.generation};
+          fields.cursor={integerValue:String(value.next)};
+          fields.readable={arrayValue:{values:value.readers.map((_,i)=>({booleanValue:!(value.acked&(1<<i))}))}};
+        }
         return change(root+manifest(id),version,fields);
       });
       if(put){
@@ -151,6 +164,11 @@ export function google(env,fetcher=fetch){
       return due(media,now,limit,parseMedia);
     }
   };
+  if(env.DIRECT_MEDIA_PROJECT===project&&env.FIREBASE_AUTH_API_KEY){
+    store.directTicket=async claims=>({
+      project,token:await directToken(account,env.FIREBASE_AUTH_API_KEY,claims,fetcher)
+    });
+  }
   async function notify(token,data,deadline){
     const res=await request('https://fcm.googleapis.com/v1/projects/'+project+'/messages:send',{
       message:{token,data,android:{priority:'HIGH',restricted_package_name:'app.frameroom.companion'}}

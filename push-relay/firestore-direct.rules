@@ -1,0 +1,69 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Only dedicated FrameRoom ID tokens, minted after the Worker verifies
+    // the mailbox and the per-file capability. No client may list documents.
+    function scope(t, mode) {
+      return t.firebase.sign_in_provider == 'custom'
+        && request.auth.uid == 'fr_' + t.frTarget
+        && t.frMode == mode
+        && t.frId.matches('^[a-f0-9]{32}$')
+        && t.frTarget.matches('^[a-f0-9]{64}$')
+        && t.frGrant.matches('^[a-f0-9]{64}$')
+        && t.frIndex is int && t.frIndex >= 0 && t.frIndex < 16
+        && t.frBytes is int && t.frBytes >= 29 && t.frBytes <= 524316
+        && t.frUntil is int && request.time.toMillis() < t.frUntil
+        && t.frUntil <= request.time.toMillis() + (mode == 'get' ? 20000 : 40000);
+    }
+    function enrolled(t) {
+      let access = get(/databases/$(database)/documents/frAndroidV1/$(t.frTarget)).data.access;
+      return access.active == true && access['g' + t.frGrant] == true;
+    }
+    function current(t, doc) {
+      return doc.gcAt > request.time.toMillis()
+        && t.frPart == doc.generation + '_' + string(t.frIndex);
+    }
+    function payload(t, data) {
+      return data.keys().hasOnly(['ciphertext'])
+        && data.ciphertext is bytes && data.ciphertext.size() == t.frBytes;
+    }
+    function readable(t) {
+      let doc = get(/databases/$(database)/documents/frMediaV1/$(t.frId)).data;
+      return current(t, doc) && doc.cursor > t.frIndex
+        && t.frReader is int && t.frReader >= 0 && t.frReader < 3
+        && doc.readable[t.frReader] == true;
+    }
+    function advances(t) {
+      let path = /databases/$(database)/documents/frMediaV1/$(t.frId);
+      let before = get(path).data;
+      return current(t, before) && before.cursor == t.frIndex
+        && getAfter(path).data.cursor == t.frIndex + 1;
+    }
+    match /frMediaPartsV1/{part} {
+      allow get: if request.auth != null && scope(request.auth.token,'get')
+        && request.auth.token.frPart == part
+        && payload(request.auth.token, resource.data)
+        && readable(request.auth.token) && enrolled(request.auth.token);
+      allow create: if request.auth != null && scope(request.auth.token,'put')
+        && request.auth.token.frReader == -1 && request.auth.token.frPart == part
+        && payload(request.auth.token, request.resource.data)
+        && advances(request.auth.token) && enrolled(request.auth.token);
+    }
+    match /frMediaV1/{id} {
+      // An updateMask limits the client to a single numeric field. A missing
+      // or invalid part aborts both writes in the same documents:commit.
+      allow update: if request.auth != null && scope(request.auth.token,'put')
+        && request.auth.token.frReader == -1 && request.auth.token.frId == id
+        && current(request.auth.token, resource.data)
+        && resource.data.cursor == request.auth.token.frIndex
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['cursor'])
+        && request.resource.data.cursor is int
+        && request.resource.data.cursor == resource.data.cursor + 1
+        && payload(request.auth.token, getAfter(/databases/$(database)/documents/frMediaPartsV1/$(request.auth.token.frPart)).data)
+        && enrolled(request.auth.token);
+    }
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

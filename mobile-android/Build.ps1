@@ -10,7 +10,8 @@ param(
     [string]$FirebaseConfig,
     [string]$PushEndpoint,
     [string]$FirebaseTools,
-    [switch]$FirebaseOffline
+    [switch]$FirebaseOffline,
+    [switch]$DirectMedia
 )
 $ErrorActionPreference='Stop'
 if($Compact -and ($MeshOnly -or $Hybrid)){throw 'Choose a single client.'}
@@ -19,7 +20,7 @@ $firebase=$PSBoundParameters.ContainsKey('FirebaseConfig') -or $PSBoundParameter
 if($firebase -and (!$FirebaseConfig -or !$PushEndpoint -or $MeshOnly -or $Hybrid -or $Compact)){
     throw 'Firebase needs both -FirebaseConfig and -PushEndpoint in a full Android build.'
 }
-if(!$firebase -and ($FirebaseOffline -or $FirebaseTools)){throw 'Specify -FirebaseConfig and -PushEndpoint to enable Firebase.'}
+if(!$firebase -and ($FirebaseOffline -or $FirebaseTools -or $DirectMedia)){throw 'Specify -FirebaseConfig and -PushEndpoint to enable Firebase.'}
 if(!$IsWindows){throw 'Local preview signing requires Windows DPAPI.'}
 $Sdk=(Resolve-Path -LiteralPath $Sdk).Path
 $WebRoot=(Resolve-Path -LiteralPath $WebRoot).Path
@@ -103,7 +104,7 @@ if($firebase){
     if((Test-WithinDirectory (Split-Path $PSScriptRoot -Parent) $toolsPath) -or (Test-WithinDirectory $WebRoot $toolsPath)){
         throw 'Keep the Gradle cache outside the checkout and web assets.'
     }
-    $options=@{Sdk=$Sdk;Stage=$stage;Tools=$toolsPath;Sources=$files;FirebaseConfig=$FirebaseConfig;PushEndpoint=$PushEndpoint;Offline=$FirebaseOffline}
+    $options=@{Sdk=$Sdk;Stage=$stage;Tools=$toolsPath;Sources=$files;FirebaseConfig=$FirebaseConfig;PushEndpoint=$PushEndpoint;Offline=$FirebaseOffline;DirectMedia=$DirectMedia}
     & "$PSScriptRoot/firebase-build/BuildFirebase.ps1" @options
 }else{
     Invoke-CompanionTool "$bt/aapt2.exe" compile --dir "$PSScriptRoot/res" -o "$stage/res.zip"
@@ -138,7 +139,7 @@ try{
 }
 Invoke-CompanionTool "$jdk/java.exe" -jar "$bt/lib/apksigner.jar" verify --verbose "$stage/signed.apk"
 Invoke-CompanionTool "$bt/zipalign.exe" -c 4 "$stage/signed.apk"
-if($firebase){& "$PSScriptRoot/firebase-build/Verify.ps1" -Sdk $Sdk -Apk "$stage/signed.apk"}
+if($firebase){& "$PSScriptRoot/firebase-build/Verify.ps1" -Sdk $Sdk -Apk "$stage/signed.apk" -DirectMedia:$DirectMedia}
 $archive=[IO.Compression.ZipFile]::OpenRead("$stage/signed.apk")
 try{
     foreach($asset in (Get-ChildItem -LiteralPath "$stage/assets" -File -Recurse)){

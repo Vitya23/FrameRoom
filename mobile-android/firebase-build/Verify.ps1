@@ -3,7 +3,8 @@
 param(
     [Parameter(Mandatory)][string]$Sdk,
     [Parameter(Mandatory)][string]$Apk,
-    [switch]$WithoutFirebase
+    [switch]$WithoutFirebase,
+    [switch]$DirectMedia
 )
 $ErrorActionPreference='Stop'
 $bt="$Sdk/tools/android-15"
@@ -11,6 +12,10 @@ $xml=(& "$bt/aapt2.exe" dump xmltree $Apk --file AndroidManifest.xml) -join [cha
 if($LASTEXITCODE){throw 'Cannot read the APK manifest.'}
 $values=(& "$bt/aapt2.exe" dump resources $Apk) -join [char]10
 if($LASTEXITCODE){throw 'Cannot read APK resources.'}
+if(($DirectMedia -and ($WithoutFirebase -or $values -cnotmatch 'string/push_media_project\b')) -or
+   ($WithoutFirebase -and $values -cmatch 'string/push_media_project\b')){
+    throw 'Check direct Firestore attachment build configuration.'
+}
 if($WithoutFirebase){
     if($xml -match 'com\.google\.firebase|firebase_messaging|\.PushService' -or $values -match 'string/(google_app_id|push_endpoint)'){
         throw 'Unexpected Firebase dependency in the standalone app.'

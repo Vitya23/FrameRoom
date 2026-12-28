@@ -23,6 +23,7 @@ const backgroundDelivery=(()=>{
  let pullRetry=0,pullFailures=0;
  let waiting=null,handoff=null,answer=null,openThread='',reload=false,needsSync=false,syncing=false,retry=0;
  const media=createMediaDelivery({request:q=>android?native('pushMedia',{request:q}):out(q),
+  onSharedReady:(peer,msg)=>history.sharedReady(peer,msg),
   sendReady:(peer,msg,id)=>friend(peer)&&api.send(peer,{op:'mediaReady',tag:msg,id}),
   sendReceipt:(peer,msg,id,reader)=>friend(peer)&&api.send(peer,{op:'mediaSaved',tag:msg,id,reader}),
   save,short,long,secret,hash,key,toHex,enc,life:messageLife,routeFor:(peer,role)=>role==='history'?history.access():route(peer),
@@ -163,7 +164,7 @@ const backgroundDelivery=(()=>{
   function due(item){
    if(!item.file)return exiting?0:item.time+(android?(api.account.online()?6000:1200):wait);
    const retry=fileRetry.get(item);
-   if(retry&&(!exiting||retry.tries))return retry.at;
+   if(retry&&(!exiting||retry.tries&&!retry.waitForPeer))return retry.at;
    if(exiting||item.media||media.ready(item.peer,item.id))return 0;
    if(android&&!android.visible)return api.account.online()?item.time+6000:0;
    // Only defer mirroring an attachment. First delivery to a friend,
@@ -180,6 +181,15 @@ const backgroundDelivery=(()=>{
   function uploadedFile(peer,id){
    if(!has(peer,id)||busy)return;
    clearTimeout(timer);timer=null;schedule();
+  }
+  function sharedReady(peer,id){
+   const item=queue.find(q=>q.file&&q.peer===peer&&q.id===id);
+   const retry=item&&fileRetry.get(item);
+   if(!(retry?.resumeAt||retry?.waitForPeer)||item.media||sending.has(item))return;
+   // Only reschedule an interrupted transfer. Preserve the grace period
+   // for a new file, and the attempt count for this one.
+   fileRetry.set(item,{tries:retry.tries,at:Date.now()});
+   if(!busy){clearTimeout(timer);timer=null;schedule();}
   }
   function background(){
    if(android.visible)return;
@@ -214,6 +224,8 @@ const backgroundDelivery=(()=>{
     const tries=(fileRetry.get(item)?.tries||0)+1;
     if(e.resumeAt&&tries<=5){
      fileRetry.set(item,{tries,at:e.resumeAt,resumeAt:e.resumeAt});
+    }else if(e.waitForPeer&&tries<=5&&!exiting){
+     fileRetry.set(item,{tries,at:Date.now()+12000,waitForPeer:true});
     }else if(e.directOnly||tries>5){
      if(!e.directOnly)toast('Вложение сохранено локально. Передадим при прямом подключении.');
      await clear(new Set([item])).catch(()=>{});
@@ -391,7 +403,7 @@ const backgroundDelivery=(()=>{
     });
    }
   }
-  return {access:()=>current(route)?route:null,data,load,enroll,offered,setRoute,peerMedia,has,receipt,changed,uploadedFile,owns,accept,open,prepareExit,start,schedule,clear:reset};
+  return {access:()=>current(route)?route:null,data,load,enroll,offered,setRoute,peerMedia,has,receipt,changed,uploadedFile,sharedReady,owns,accept,open,prepareExit,start,schedule,clear:reset};
  })();
  function save(){
   const bytes=enc.encode(JSON.stringify({inbound,routes,history:history.data(),media:media.data()}));

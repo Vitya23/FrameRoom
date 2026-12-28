@@ -162,10 +162,14 @@ async function run(){
  const run=(program,args)=>execFileSync(program,args,{cwd:root,windowsHide:true,stdio:'inherit',timeout:35000});
  try{
   fs.copyFileSync(process.env.FR_PUSH_WEBVIEW2||path.join(root,'dist','desktop','native',library),dll);
-  run(compiler,['/nologo','/optimize+','/warnaserror+','/platform:x64','/r:System.Net.Http.dll','/r:System.Web.Extensions.dll',
-   '/r:'+dll,'/out:'+exe,path.join(root,'src','PushBridge.cs'),path.join(__dirname,'PushDesktop.cs')]);
-  run(exe,[shim]);const source=fs.readFileSync(shim,'utf8');
+  function build(flags){
+   run(compiler,['/nologo','/optimize+','/warnaserror+','/platform:x64','/r:System.Net.Http.dll','/r:System.Web.Extensions.dll',
+    ...flags,'/r:'+dll,'/out:'+exe,path.join(root,'src','PushBridge.cs'),path.join(__dirname,'PushDesktop.cs')]);
+   run(exe,[shim]);return fs.readFileSync(shim,'utf8');
+  }
+  const source=build([]);
   await check(source);await history(source);await media(source);
+  assert.equal(build(['/define:FR_DIRECT_MEDIA']),source,'Firestore access must remain native');
  }finally{
   for(const file of [exe,shim,dll])if(fs.existsSync(file))fs.unlinkSync(file);
   fs.rmdirSync(dir);

@@ -24,12 +24,17 @@ try {
     }
 } finally { $zip.Dispose() }
 $opts = @($opts | Where-Object { $_ -ne '/platform:anycpu' })
-$opts += '/platform:x64','/define:DESKTOP','/unsafe+','src\DesktopWindow.cs','src\HevcBridge.cs','src\CaptureBridge.cs','src\DesktopRuntime.cs'
+$opts += '/platform:x64','/define:DESKTOP','/unsafe+','src\DesktopWindow.cs','src\HevcBridge.cs','src\CaptureBridge.cs','src\DesktopRuntime.cs','src\ChannelDownload.cs'
 $opts += 'src\WindowsIntegration.cs','/resource:src\FrameRoom.ico,FrameRoom.ico','/win32manifest:src\FrameRoom.manifest'
 if($pushOrigin){
-    # Only the prevalidated public origin enters the assembly.
+    # Pin the public origin and optional project at build time.
     $pushSource=Join-Path $folder 'PushConfig.cs'
-    [IO.File]::WriteAllText($pushSource,('internal static class PushConfig { internal const string Endpoint="'+$pushOrigin+'"; }'))
+    $mediaField=''
+    if($MediaProject){
+        $opts+='/define:FR_DIRECT_MEDIA'
+        $mediaField='internal const string MediaProject="'+$MediaProject+'";'
+    }
+    [IO.File]::WriteAllText($pushSource,('internal static class PushConfig { internal const string Endpoint="'+$pushOrigin+'"; '+$mediaField+' }'))
     $opts+='/define:FRAMEROOM_PUSH','/r:System.Net.Http.dll','src\PushBridge.cs',$pushSource
 }
 # Windows chooses a hardware encoder from the local Media Foundation catalog.

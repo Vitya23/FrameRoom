@@ -1,7 +1,7 @@
 #Requires -Version 7.2
 [CmdletBinding()]
 param([string]$PublishHash, [string]$Gh='gh.exe', [string]$CompanionFolder, [string]$Iscc='ISCC.exe',
-      [string]$PushEndpoint, [string]$MobileApk, [string]$MobileSdk)
+      [string]$PushEndpoint, [string]$MobileApk, [string]$MobileSdk, [string]$MediaProject)
 $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot
 Push-Location $root
@@ -21,6 +21,7 @@ try {
     if (!$PublishHash) {
         $options=@{}
         if($PushEndpoint){$options.PushEndpoint=$PushEndpoint}
+        if($MediaProject){$options.MediaProject=$MediaProject}
         if($MobileApk -and (!$MobileSdk -or !$PushEndpoint)){throw 'Mobile release requires MobileSdk and PushEndpoint'}
         & ./scripts/Build.ps1 -Desktop -Installer -Iscc $Iscc @options
         Copy-Item -LiteralPath 'dist/desktop/FrameRoom.exe' -Destination $binary -Force
@@ -54,7 +55,7 @@ try {
             if($LASTEXITCODE -or $signers.Count -ne 1 -or $signers[0] -cne 'Signer #1 certificate SHA-256 digest: 45883934afb15d5375c26f4e3ad048d8276fa5bd41ba5bac55e83cfa26342c84'){
                 throw 'Unexpected Android signing identity'
             }
-            & ./mobile-android/firebase-build/Verify.ps1 -Sdk $MobileSdk -Apk (Resolve-Path $apk).Path
+            & ./mobile-android/firebase-build/Verify.ps1 -Sdk $MobileSdk -Apk (Resolve-Path $apk).Path -DirectMedia:([bool]$MediaProject)
             [ordered]@{versionCode=$code;versionName=$label;size=$size;sha256=(Get-FileHash $apk).Hash.ToLowerInvariant()} |
                 ConvertTo-Json -Compress | Set-Content -Encoding utf8NoBOM -LiteralPath dist/FrameRoom-Mobile.json
             Copy-Item -LiteralPath 'mobile-android/FrameRoom-Mobile-Guide.md' -Destination dist -Force

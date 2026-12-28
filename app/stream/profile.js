@@ -42,20 +42,57 @@ const storeProfile=(db,value,create,history=[])=>new Promise((resolve,reject)=>{
   try{
     const table=tx.objectStore('identity');
     if(create)table.add(value,'self');
-    else table.put(value,'self');
+    else{
+      // A save started before a logout must never resurrect the profile or
+      // replace a later login for the same account. Legacy records have no nonce.
+      const current=table.get('self');
+      current.onsuccess=()=>{
+        const old=current.result;
+        if(!old||old.pendingLogin||old.id!==value.id||old.session!==value.session)return tx.abort();
+        table.put(value,'self');
+      };
+    }
     // An import never replaces an existing identity. Publish the profile,
     // catalog and all encrypted attachments in a single transaction.
-    for(const {id,data,iv} of history)table.add({data,iv},value.id+'/'+id);
+    for(const {id,data,iv} of history)table.add({data,iv},(value.session||value.id)+'/'+id);
   }catch(error){tx.abort();reject(error);}
 });
+// A pending QR import is durable but cannot sign in until its peer switches
+// the binding. A displaced installation loses its signing and storage keys.
+async function finishSession(identity,action){
+  const db=await database();
+  try{
+    return await new Promise((resolve,reject)=>{
+      const tx=db.transaction('identity','readwrite'),table=tx.objectStore('identity');
+      const read=table.get('self');
+      tx.oncomplete=resolve;tx.onabort=()=>reject(tx.error||Error('Session changed'));
+      read.onsuccess=()=>{
+        const old=read.result;
+        if(!old||old.id!==identity.id||old.session!==identity.session||
+            !!old.pendingLogin!==(action!=='logout'))return tx.abort();
+        if(action==='activate'){
+          delete old.pendingLogin;table.put(old,'self');
+        }else{
+          table.delete('self');
+          if(action==='abort'){
+            const prefix=old.session+'/';
+            table.delete(IDBKeyRange.bound(prefix,prefix+'\uffff'));
+          }else{
+            table.delete((old.session||old.id)+'/private-delivery-v1');
+          }
+        }
+      };
+    });
+  }finally{db.close();}
+}
 async function seal(identity,json){
   const iv=crypto.getRandomValues(new Uint8Array(12));
   const data=await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:encoder.encode(identity.id)},
     identity.storageKey,encoder.encode(json));
   // A PIN-derived key exists in memory only. The public recovery chain
   // belongs to the sealed book so a PIN change cannot drop it.
-  const {id,pub,key,storageKey,pinSalt}=identity;
-  return {id,pub,key,pinSalt,storageKey:pinSalt?'locked':storageKey,iv,data};
+  const {id,pub,key,storageKey,pinSalt,session}=identity;
+  return {id,pub,key,pinSalt,session,storageKey:pinSalt?'locked':storageKey,iv,data};
 }
 async function unseal(record){
   const plain=await crypto.subtle.decrypt({name:'AES-GCM',iv:record.iv,additionalData:encoder.encode(record.id)},
@@ -74,7 +111,11 @@ async function profile(newName,face,avatar,createOnly=false){
     req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error);
   });
   try{
-    const old=await read();
+    let old=await read();
+    if(old?.pendingLogin&&valid(old.session)){
+      await finishSession(old,'abort');
+      old=null;
+    }
     if(createOnly&&old)throw Error('Profile already exists');
     if(!old&&!newName)return null;
     let identity,book;
@@ -98,6 +139,7 @@ async function profile(newName,face,avatar,createOnly=false){
       await storeProfile(db,await seal(identity,json),true);
       if(JSON.stringify(await unseal(await read()))!==json)throw new Error('Could not confirm profile');
     }
+    if(old?.session)identity.session=old.session;
     if(book.signingTrail!==undefined){
       await archives.verifier(identity.id,identity.pub,book.signingTrail);
       identity.trail=book.signingTrail;
@@ -109,5 +151,5 @@ async function profile(newName,face,avatar,createOnly=false){
 // Connection code has no use for a profile's local storage or PIN metadata.
 function credential({id,pub,key,trail}){return {id,pub,key,trail};}
 return {random,to64,decode,encoder,EC,signature,digest,clean,valid,avatarSize,validAvatar,archives,credential,
-  database,storeProfile,seal,unseal,saveProfile,profile};
+  database,storeProfile,finishSession,seal,unseal,saveProfile,profile};
 };

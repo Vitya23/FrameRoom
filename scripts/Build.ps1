@@ -1,6 +1,6 @@
 #Requires -Version 7.2
 [CmdletBinding()]
-param([switch]$TestHost, [string]$TestVersion, [string]$TestPublicKey, [switch]$Desktop, [switch]$Installer, [string]$Iscc = 'ISCC.exe', [string]$PushEndpoint)
+param([switch]$TestHost, [string]$TestVersion, [string]$TestPublicKey, [switch]$Desktop, [switch]$Installer, [string]$Iscc = 'ISCC.exe', [string]$PushEndpoint, [string]$MediaProject)
 $ErrorActionPreference = 'Stop'
 $pushOrigin=$null
 if($PSBoundParameters.ContainsKey('PushEndpoint')){
@@ -13,6 +13,10 @@ if($PSBoundParameters.ContainsKey('PushEndpoint')){
         throw 'PushEndpoint must be a canonical HTTPS origin without /v1, credentials, query or fragment.'
     }
     $pushOrigin=$endpoint
+}
+if($PSBoundParameters.ContainsKey('MediaProject') -and
+   (!$pushOrigin -or $MediaProject -cnotmatch '\A[a-z][a-z0-9-]{4,28}[a-z0-9]\z')){
+    throw 'Direct attachment transfers require a pinned Firebase project ID and a push endpoint.'
 }
 $root = Split-Path $PSScriptRoot
 Push-Location $root

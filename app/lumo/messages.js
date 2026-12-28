@@ -76,13 +76,14 @@ const chatStore=(()=>{
   if(!f||!Number.isInteger(f.size)||f.size<=0||f.size>fileLimit)return null;
   return {name:safeName(f.name),size:f.size,type:[...images,...voiceTypes].includes(f.type)?f.type:'application/octet-stream'};
  };
+ const channelFiles=createChannelFiles({self,uid,valid,nonce,friend,safeName,channel,writable,owner,members,address,lookup,emit,renderSoon});
  const pending=new Map(),unsaved=new Map(),saved=new Set(),seen=new Set(),rx=new Map(),jobs=new Map();
  // A restored outbox preserves the message and badge, never a live alert.
  const liveMessages=new WeakSet(),pushing=new WeakSet();
  const links=new Set();
  let db,key,ready=false,dead=false,damaged=false,writing=null,dirty=false,timer,reminder,previous='',repaintTimer;
  const utf8=new TextEncoder();
- const path=s=>self()+'/'+s;
+ const path=s=>(api.historySession||self())+'/'+s;
  // Restored profiles keep their history alongside 'self' so the whole
  // restore fits in one transaction. Existing profiles keep the original DB.
  const inProfile=api.historyInProfile===true;
@@ -303,6 +304,7 @@ const chatStore=(()=>{
  }
  function destroy(){
   if(dead)return;
+  channelFiles.destroy();
   const flush=ready?commit():Promise.resolve();
   dead=true;ready=false;
   clearTimeout(reminder);clearTimeout(timer);clearTimeout(repaintTimer);
@@ -464,6 +466,7 @@ const chatStore=(()=>{
   const m={id:b.id,user:index(b.author),text:b.text,time:time(b.at),at:b.at,reactions:{},unread:b.author!==self(),
     targets:b.targets,delivered:[],read:[],reply:b.reply?r.messages.findIndex(v=>v.id===b.reply):undefined};
   if(b.mentions)m.mentions=b.mentions;
+  if(b.offer)m.offer=b.offer;
   if(raw){
    m.file=b.file;m.fileId=fileId;
    if(b.voice){m.voice=b.voice;m.levels=b.levels;}
@@ -526,6 +529,10 @@ const chatStore=(()=>{
    const msg={kind:'message',id:b.id,author:b.author,targets:b.targets,a:b.a,text:clean(b.text,3000),
     at:Number.isSafeInteger(b.at)&&b.at>0&&b.at<=Date.now()+60000?b.at:Date.now()};
    if(valid(b.reply))msg.reply=b.reply;
+   if(b.offer!==undefined){
+    if(raw||b.file||b.voice||!channel(k)||!channelFiles.validOffer(b.offer))return false;
+    msg.offer=b.offer;
+   }
    const fileId=raw?nonce():'';
    if(raw){
     msg.file=asFile(b.file);if(!msg.file||msg.file.size!==raw.length)return false;
@@ -575,7 +582,11 @@ const chatStore=(()=>{
     targets:r.people.map(uid),reply:details.companion?undefined:r.messages[S.replies[k]]?.id};
   if(!details.voice&&!details.companion)mentions.attach(r,b,mentions.outgoing(k,text));
   let raw,fileId='';
-  if(attachment){
+  if(attachment&&channel(k)&&!details.voice){
+   b.offer=channelFiles.describe(attachment);
+   if(!b.offer){toast('Выберите непустой файл до 8 ГиБ.');return false;}
+   if(!b.text)b.text=b.offer.name;
+  }else if(attachment){
    b.file=asFile(attachment);
    if(!b.file){toast('Выберите непустой файл до 8 МБ.');return false;}
    fileId=nonce();raw=new Uint8Array(await attachment.arrayBuffer());
@@ -583,6 +594,7 @@ const chatStore=(()=>{
    if(details.voice){b.voice=details.voice;b.transcript=clean(details.transcript,3000);b.levels=details.levels;}
   }else if(!b.text)return false;
   const msg=append(r,b,raw,fileId);
+  if(b.offer)channelFiles.share(msg,attachment);
   route(r,b,fileId);
   if(!(await commit())){
    // Keep the draft and make retry possible after a storage error.
@@ -748,9 +760,10 @@ const chatStore=(()=>{
    return !dead;
   }finally{pendingAcks.delete(token);}
  }
- function receive(from,b,peerLive=false){
+ function receive(from,b,peerLive=false,reply){
   if(!ready||dead||!friend(from)||!valid(b?.tag))return;
   const {op,tag,body}=b;
+  if(op==='channelFile')return channelFiles.receive(from,b,reply);
   if(op==='mediaReady')return backgroundDelivery.media.available(from,tag,b.id)?.catch(()=>{});
   if(op==='mediaSaved')return backgroundDelivery.media.saved(from,tag,b.id,b.reader).catch(()=>{});
   if(op==='ack'||op==='reject'){
@@ -774,7 +787,9 @@ const chatStore=(()=>{
    if(body.kind==='receipt'&&body.a===''&&body.author===from&&body.id===b.joined?.msg)
     backgroundDelivery.media.confirm(from,b.joined)?.catch(()=>{});
    if(!body.file||seen.has(from+':'+tag))return accept(from,tag,body,null,peerLive,null,b.share);
-   if(body.kind!=='message'||!valid(body.id)||!asFile(body.file)||!resolve(from,body)){
+   if(body.kind!=='message'||!valid(body.id)||!asFile(body.file)||!resolve(from,body)||
+      window.frameRoomAndroid&&body.a&&channel(lookup(body.a))&&
+       !(Number.isInteger(body.voice)&&body.voice>=1&&body.voice<=180&&voiceTypes.includes(body.file.type))){
     emit(from,{op:'reject',tag});return;
    }
    for(const [id,j] of rx)if(Date.now()-j.at>60000)rx.delete(id);
@@ -835,7 +850,7 @@ const chatStore=(()=>{
   if(copies.some(q=>q.pushAccepted||pushing.has(q)))return;
   if(!copies.length){
    route(r,{kind:'message',a,id:m.id,at:m.at,text:m.text,author:self(),targets:m.targets,
-    file:m.file,voice:m.voice,levels:m.levels,transcript:m.transcript,reply:r.messages[m.reply]?.id,
+    file:m.file,offer:m.offer,voice:m.voice,levels:m.levels,transcript:m.transcript,reply:r.messages[m.reply]?.id,
     mentions:m.mentions,quiet:true},m.fileId);
   }
   for(const q of copies){
@@ -1185,10 +1200,10 @@ const chatStore=(()=>{
     return false;
    },
    needsRepair:()=>damaged&&ready,
-   canRestart:()=>!ready||settled(),backup,asFile,voiceTypes,validCategories,
+   canRestart:()=>!ready||settled()&&!channelFiles.busy(),backup,asFile,channelFiles,voiceTypes,validCategories,
    canManage,writable,nonce,file,fileLimit,images,photo,objectUrl,forgetUrl,maxMembers,categoryLimit,clean};
 })();
-const initMessages=()=>chatStore.init(),receiveChat=(uid,body,peerLive)=>chatStore.receive(uid,body,peerLive);
+const initMessages=()=>chatStore.init(),receiveChat=(uid,body,peerLive,reply)=>chatStore.receive(uid,body,peerLive,reply);
 const markRead=()=>chatStore.mark(),destroyMessages=()=>chatStore.destroy(),chatOnline=()=>chatStore.onlineChanged();
 const syncGroup=g=>chatStore.sync(groups[g]),canManageGroup=g=>!!groups[g]&&!groups[g].retired&&(!groups[g].owner||groups[g].owner===people[SELF].uid);
 const chatAddress=k=>chatStore.address(k),chatLookup=a=>chatStore.lookup(a);

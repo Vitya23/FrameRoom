@@ -45,12 +45,14 @@ function compactRadio(iconName,title,sub,on,action){
 }
 function accountWelcome(){
  const phone=window.frameRoomAndroid;
+ let replaced=false;
+ try{replaced=sessionStorage.getItem('fr-session-replaced')==='1';}catch{}
  const choice=(action,symbol,title,detail)=>`<button class="account-option" ${act(action)}>
   <span class="device-icon">${icon(symbol,22)}</span><span class="friend-info"><b>${title}</b><small>${detail}</small></span>${icon('ChevronRight',17)}</button>`;
  return `<section class="welcome account-start"><div class="welcome-card">
   <img class="account-logo" src="${ASSETS.lumo}" width="56" height="56" alt="">
-  <h1>Добро пожаловать в FrameRoom</h1>
-  <p>Уже есть профиль?</p>
+  <h1>${replaced?'Сеанс завершён':'Добро пожаловать в FrameRoom'}</h1>
+  <p>${replaced?'Вы вошли на другом '+(phone?'телефоне':'ПК')+'. Для повторного входа подтвердите новый QR-код.':'Уже есть профиль?'}</p>
   ${choice('linkedDesktop','QrCode','Войти по QR-коду',phone?'Откройте свой аккаунт на ПК и отсканируйте код.':'Подтвердите вход на телефоне, где уже открыт ваш аккаунт.')}
   ${choice('restoreBackup','FolderOpen','Восстановить профиль','Перенести профиль на это устройство. Нужны файл .frbackup и ключ.')}
   <div class="account-divider">Впервые здесь?</div>

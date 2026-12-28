@@ -157,5 +157,31 @@ async function test(){
  assert(await target.ack(resumed));
  assert.equal(store.mediaChunks.size,0);
  console.log('PASS repeated body resets pause cloud reservations and reconnect resumes the original file');
+
+ // A peer hint can only expedite a scheduled check. A stale hint while
+ // the manifest is still pending must not override the upload cooldown.
+ const one=client(true,routes.history,raw,true),two=client(true,routes.friend,raw,true);
+ const key=nonce(),invite=await one.prepare(peer,key,raw,at);
+ await two.join(own,key,invite,raw,at);
+ await one.confirm(peer,two.joined(own,key));
+ const again=()=>one.upload(peer,key,'history',routes.history,until);
+ stall=true;
+ await assert.rejects(again(),e=>e.waitForPeer===true);
+ await assert.rejects(again(),e=>e.resumeAt>Date.now());
+ const checks=starts.length,attempts=puts.length;
+ await one.available(peer,key,invite.id);
+ await assert.rejects(again(),e=>e.resumeAt>Date.now());
+ await one.available(peer,key,invite.id);
+ await assert.rejects(again(),e=>e.resumeAt>Date.now());
+ assert.equal(starts.length,checks+1);assert.equal(puts.length,attempts);
+ assert.equal(one.ready(peer,key),false);
+ stall=false;
+ const finished=await two.upload(own,key,'history',routes.friend,until);
+ one.resetTransport();
+ const verified=await again();
+ assert.equal(finished.id,verified.id);
+ assert(await target.ack(verified));assert(await target.ack(finished));
+ assert.equal(store.mediaChunks.size,0);
+ console.log('PASS false and repeated readiness hints cannot publish or resume a paused body');
 }
 test().catch(e=>{console.error(e.message);process.exitCode=1;});

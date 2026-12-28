@@ -264,7 +264,7 @@ test('storage, reads, writes, deletes and egress all gate admission across rolli
   assert(!budget().days[fixed/day]);
 });
 
-test('ten friends: voice and compressed photos, half direct, three downloads and retries',async t=>{
+for(const direct of [false,true])test((direct?'direct Firestore':'relay')+' / ten friends: voice and compressed photos, half P2P, three downloads and retries',async t=>{
   t.mock.timers.enable({apis:['Date'],now:fixed});
   const {store,call,budget}=await fixture();
   // Per person, per day: 20 voice notes (30 s at 48 kbit/s) and 3 photos.
@@ -272,7 +272,8 @@ test('ten friends: voice and compressed photos, half direct, three downloads and
   // object, with one extra GET per reader on every tenth upload.
   const notes=100,photos=15,total=notes+photos,days=process.env.FR_MEDIA_MONTH==='1'?35:5;
   const sample={voice:put(0,180000).body,photo:put(0,480000).body};
-  let id=0,peak=0;
+  let id=0,peak=0,tickets=0;
+  if(direct)store.directTicket=async()=>{tickets++;return {project:'demo-frameroom',token:'test'};};
   for(let d=0;d<days;d++){
     if(d)t.mock.timers.tick(day);
     while((await store.mediaDue(Date.now(),1)).length)await cleanMedia(store,Date.now());
@@ -281,9 +282,19 @@ test('ten friends: voice and compressed photos, half direct, three downloads and
       const result=await call(start(++id,size,kind));
       assert.equal(result.state,'pending','Unexpected fallback at item '+id+', day '+(d+1));
       peak=Math.max(peak,result.level);
-      await call({op:'mediaPut',id:file(id),secret,index:0,body:sample[kind]});
+      const put={op:'mediaPut',id:file(id),secret,index:0};
+      if(direct){
+        const {firestore}=await call({...put,direct:true});
+        const doc=await store.mediaRead(put.id);
+        assert.equal(doc.value.next,0);
+        // Emulate the client commit. Actual Security Rules are exercised in
+        // tests/DirectFirestore.cjs against the local Firestore emulator.
+        doc.value.next=1;
+        assert(await store.mediaCommit([doc],{put:{key:firestore.part,body:sample[kind]}}));
+      }else await call({...put,body:sample[kind]});
       for(let r=0;r<3;r++){
         const read={...get(r),id:file(id)};
+        if(direct)read.direct=true;
         await call(read);
         if(id%10===0)await call(read);
         await call({...ack(r),id:file(id)});
@@ -297,6 +308,7 @@ test('ten friends: voice and compressed photos, half direct, three downloads and
     return sum;
   },{});
   const traffic=buckets.reduce((n,c)=>n+c.traffic,0)*35/days/mediaLimits.traffic;
+  if(direct)assert.equal(tickets,4*id+3*Math.floor(id/10));
   assert(traffic<.85);
   assert(peak<3);
   t.diagnostic(id+' files in '+days+' days. Last five days reserved '+used.reads+' reads, '+used.writes+

@@ -11,6 +11,14 @@
 .note-voice .wave i{opacity:.52}
 .chat-member .friend-info,.sent-file .truncate{min-width:0}
 .sent-file{max-width:100%;overflow:hidden}
+.channel-file{display:grid;gap:6px;min-width:0;max-width:300px;padding:4px 1px}
+.channel-file-title{display:flex;align-items:center;gap:7px;font-weight:650;line-height:1.35}
+.channel-file-title svg{flex:none}
+.channel-file-title bdi{min-width:0;overflow-wrap:anywhere}
+.channel-file small{font-size:12px;line-height:1.4;opacity:.86}
+.channel-file button{display:flex;align-items:center;justify-content:center;gap:6px;justify-self:start;padding:8px 12px;border-radius:9px;font-weight:650;font-size:13px;background:var(--accent);color:#fff}
+.mine .channel-file button{background:#fff;color:#4635bb}
+.channel-file button:hover{filter:brightness(.94)}
 .body-text,.transcript{overflow-wrap:anywhere;white-space:pre-wrap}
 .record-length{font-variant-numeric:tabular-nums}
 .popup-row[data-do=pasteShot] kbd{margin-left:auto;color:var(--muted);font:inherit;font-size:12px}

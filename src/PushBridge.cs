@@ -4,8 +4,10 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Net;
 using System.Net.Http;
+using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Threading;
 using System.Text;
@@ -19,6 +21,11 @@ internal sealed class PushBridge : IDisposable {
     const int Max=26*1024,MaxPage=400*1024,PageSize=16,MaxMedia=704*1024;
     // 512 KiB of ciphertext plus a 12-byte nonce and 16-byte tag, base64url.
     const int MaxChunk=699088,MaxFile=8*1024*1024,TransferMs=35000;
+#if FR_DIRECT_MEDIA
+    static readonly string MediaProject=PushConfig.MediaProject??String.Empty;
+#else
+    static readonly string MediaProject=null;
+#endif
     const long MessageLife=3L*86400000,ClockSkew=5000L;
     // A cold send can require OAuth, a Firestore transaction and an FCM
     // dispatch. Calls must leave time to retry inside the 32 s invitation.
@@ -213,8 +220,8 @@ internal sealed class PushBridge : IDisposable {
         bool progress=op=="mediaStart"&&state=="pending"&&m.Count==4&&InRange(m,"next",0,15);
         return (m.Count==3||progress)&&(success||state=="limited")&&InRange(m,"level",0,4);
     }
-    static string Payload(string raw,long now,out int budget,out string op,out string grant){
-        budget=0;op=grant=null;
+    static string Payload(string raw,long now,out int budget,out string op,out string grant,out Dictionary<string,object> direct){
+        budget=0;op=grant=null;direct=null;
         if(raw.Length>MaxMedia)return null;
         var json=new JavaScriptSerializer{MaxJsonLength=MaxMedia,RecursionLimit=3};
         var m=json.Deserialize<Dictionary<string,object>>(raw);
@@ -222,7 +229,15 @@ internal sealed class PushBridge : IDisposable {
         op=Field(m,"op");grant=Field(m,"grant");
         bool media=IsMedia(op);
         if(Encoding.UTF8.GetByteCount(raw)>(media?MaxMedia:Max))return null;
-        if(media)return MediaRequest(m,op,now,out budget)?json.Serialize(m):null;
+        if(media){
+            if(!MediaRequest(m,op,now,out budget))return null;
+            if(MediaProject!=null&&(op=="mediaPut"||op=="mediaGet")){
+                if(!Regex.IsMatch(MediaProject,@"\A[a-z][a-z0-9-]{4,28}[a-z0-9]\z"))return null;
+                direct=m;
+                return json.Serialize(new {op,id=m["id"],secret=m["secret"],index=m["index"],direct=true});
+            }
+            return json.Serialize(m);
+        }
         string id=Field(m,"id"),target=Field(m,"target");
         if(!Hex(target,64)||!Hex(grant,64))return null;
         if(op=="desktopPull"&&m.Count==3){
@@ -284,6 +299,96 @@ internal sealed class PushBridge : IDisposable {
         if(op=="desktopAck")return m.Count==2&&state=="ack"?"ack":null;
         return state=="pending"||state=="ack"||state=="missing"?state:null;
     }
+    static Dictionary<string,object> Child(Dictionary<string,object> parent,string key){
+        object value;
+        return parent!=null&&parent.TryGetValue(key,out value)?value as Dictionary<string,object>:null;
+    }
+    static bool JsonContent(HttpResponseMessage response){
+        var type=response.Content.Headers.ContentType;
+        return type!=null&&String.Equals(type.MediaType,"application/json",StringComparison.OrdinalIgnoreCase);
+    }
+    // Only the pinned project and the validated, operation-specific part can
+    // select a document. A Firebase credential never enters the JS response.
+    static async Task<string> Firestore(HttpClient client,Dictionary<string,object> partRequest,string reply,CancellationToken deadline){
+        bool put=Field(partRequest,"op")=="mediaPut";
+        int index=(int)partRequest["index"],size;
+        string root="projects/"+MediaProject+"/databases/(default)/documents";
+        string name,token,commit=null;
+        bool last;
+        var json=new JavaScriptSerializer{MaxJsonLength=MaxMedia,RecursionLimit=9};
+        try{
+            if(reply.Length>8192)return "relay";
+            var answer=json.Deserialize<Dictionary<string,object>>(reply);
+            object value;
+            if(answer==null||!answer.TryGetValue("ok",out value)||!true.Equals(value))return "relay";
+            if(!answer.ContainsKey("firestore")){
+                string state=Field(answer,"state");
+                bool complete=put?answer.Count==2&&(state=="pending"||state=="ready"||state=="ack"):
+                    answer.Count==3&&state=="limited"&&InRange(answer,"level",4,4);
+                return complete?json.Serialize(answer):"relay";
+            }
+            var ticket=Child(answer,"firestore");
+            if(answer.Count!=2||ticket==null||ticket.Count!=5||Field(ticket,"project")!=MediaProject||
+               !InRange(ticket,"bytes",29,524316)||!ticket.TryGetValue("last",out value)||!(value is bool))return "relay";
+            last=(bool)value;size=(int)ticket["bytes"];
+            if(!last&&size!=524316)return "relay";
+            string part=Field(ticket,"part");
+            string suffix=index.ToString(CultureInfo.InvariantCulture);
+            if(part==null||part.Length!=37+suffix.Length||
+               !Regex.IsMatch(part,@"\A[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}_"+suffix+@"\z"))return "relay";
+            token=Field(ticket,"token");
+            if(token==null||token.Length>4096||!Regex.IsMatch(token,@"\A[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\z"))return "relay";
+            name=root+"/frMediaPartsV1/"+part;
+            if(put){
+                string body=Field(partRequest,"body");
+                if(body.Length!=(size*4+2)/3)return "relay";
+                var bytesValue=body.Replace('-','+').Replace('_','/').PadRight((size+2)/3*4,'=');
+                var cursor=new {integerValue=(index+1).ToString(CultureInfo.InvariantCulture)};
+                // Create the immutable part and advance its cursor atomically.
+                commit=json.Serialize(new {writes=new object[]{
+                    new {update=new {name,fields=new {ciphertext=new {bytesValue}}},currentDocument=new {exists=false}},
+                    new {update=new {name=root+"/frMediaV1/"+Field(partRequest,"id"),fields=new {cursor}},
+                         updateMask=new {fieldPaths=new[]{"cursor"}},currentDocument=new {exists=true}}
+                }});
+            }
+        }catch(Exception){return "relay";}
+        deadline.ThrowIfCancellationRequested();
+        string url="https://firestore.googleapis.com/v1/"+(put?root+":commit":name);
+        using(var request=new HttpRequestMessage(put?HttpMethod.Post:HttpMethod.Get,url)){
+            request.Headers.Authorization=new AuthenticationHeaderValue("Bearer",token);
+            request.Headers.ExpectContinue=false;
+            request.Headers.ConnectionClose=true;
+            if(put)request.Content=new StringContent(commit,Encoding.UTF8,"application/json");
+            using(var response=await client.SendAsync(request,deadline).ConfigureAwait(false)){
+                int code=(int)response.StatusCode;
+                // The caller resumes with a fresh grant and a server cursor.
+                if(code==401||code==403||code==409)return "network";
+                if(code!=200)return code>=300&&code<=599?"http"+code:"relay";
+                if(!JsonContent(response))return "relay";
+                try{
+                    var bytes=await response.Content.ReadAsByteArrayAsync().ConfigureAwait(false);
+                    if(bytes.Length>MaxMedia)return "relay";
+                    var result=json.Deserialize<Dictionary<string,object>>(new UTF8Encoding(false,true).GetString(bytes));
+                    if(result==null)return "relay";
+                    if(put){
+                        object writes;
+                        var results=result.TryGetValue("writeResults",out writes)?writes as IList:null;
+                        if(String.IsNullOrWhiteSpace(Field(result,"commitTime"))||results==null||results.Count!=2||
+                           !(results[0] is Dictionary<string,object>)||!(results[1] is Dictionary<string,object>))return "relay";
+                        return json.Serialize(new {ok=true,state=last?"ready":"pending"});
+                    }
+                    var fields=Child(result,"fields");
+                    var field=Child(fields,"ciphertext");
+                    if(Field(result,"name")!=name||fields==null||fields.Count!=1||field==null||field.Count!=1)return "relay";
+                    string encoded=Field(field,"bytesValue");
+                    if(encoded==null||encoded.Length!=(size+2)/3*4)return "relay";
+                    var cipher=Convert.FromBase64String(encoded);
+                    if(cipher.Length!=size||Convert.ToBase64String(cipher)!=encoded)return "relay";
+                    return json.Serialize(new {ok=true,body=encoded.TrimEnd('=').Replace('+','-').Replace('/','_')});
+                }catch(Exception){return "relay";}
+            }
+        }
+    }
     static string TransportError(Exception error){
         for(var cause=error;cause!=null;cause=cause.InnerException){
             if(cause is OperationCanceledException||cause is TimeoutException)return "timeout";
@@ -305,7 +410,8 @@ internal sealed class PushBridge : IDisposable {
     internal static async Task<string> Dispatch(HttpClient client,string raw,HttpClient reader=null,HttpClient files=null,bool allowMedia=true){
         int budget;
         string payload,op,grant;
-        try{payload=Payload(raw,DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),out budget,out op,out grant);}
+        Dictionary<string,object> direct;
+        try{payload=Payload(raw,DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),out budget,out op,out grant,out direct);}
         catch(Exception){return "invalid";}
         if(payload==null)return budget<0?"expired":"invalid";
         if(op=="desktopPull"&&reader!=null)client=reader;
@@ -317,14 +423,19 @@ internal sealed class PushBridge : IDisposable {
             using(var deadline=new CancellationTokenSource(budget))
             using(var request=new HttpRequestMessage(HttpMethod.Post,PushConfig.Endpoint+"/v1")){
                 request.Headers.ExpectContinue=false;
+                // A reused HTTP/1.1 connection can stall on the next relay POST.
+                request.Headers.ConnectionClose=true;
                 request.Content=new StringContent(payload,Encoding.UTF8,"application/json");
                 using(var response=await client.SendAsync(request,deadline.Token).ConfigureAwait(false)){
                     int code=(int)response.StatusCode;
                     if(code!=200)return code>=300&&code<=599?"http"+code:"relay";
-                    var type=response.Content.Headers.ContentType;
-                    if(type==null||!String.Equals(type.MediaType,"application/json",StringComparison.OrdinalIgnoreCase))return "relay";
-                    try{return State(await response.Content.ReadAsStringAsync().ConfigureAwait(false),op,grant)??"relay";}
-                    catch(Exception){return "relay";}
+                    if(!JsonContent(response))return "relay";
+                    string reply;
+                    try{
+                        reply=await response.Content.ReadAsStringAsync().ConfigureAwait(false);
+                        if(direct==null)return State(reply,op,grant)??"relay";
+                    }catch(Exception){return "relay";}
+                    return await Firestore(client,direct,reply,deadline.Token).ConfigureAwait(false);
                 }
             }
         }catch(Exception error){return TransportError(error);}

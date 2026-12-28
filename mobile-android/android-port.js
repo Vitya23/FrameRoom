@@ -291,8 +291,63 @@
    if(d===display)send({op:'displayConsumed',id:d.id});
   }
  }
+ // A download owns one SAF document. Only the acknowledged offset may
+ // advance and no more than one 12 KiB write may be in flight.
+ let download;
+ function stopDownload(x){
+  if(download!==x)return;
+  download=null;clearTimeout(x.timer);
+  try{send({op:'channelAbort',id:x.id});}catch{}
+  x.pending?.reject(error());
+ }
+ function channelRequest(x,op,state,next,fields={}){
+  return new Promise((resolve,reject)=>{
+   x.pending={state,next,resolve,reject};
+   x.timer=setTimeout(()=>stopDownload(x),op==='channelOpen'?300000:60000);
+   try{if(!send({op,id:x.id,...fields}))stopDownload(x);}
+   catch{stopDownload(x);}
+  });
+ }
+ function channelReply(m){
+  const x=download;
+  if(!x||m.id!==x.id)return;
+  const p=x.pending;
+  // A write may have completed just before the abort reached native code.
+  if(p?.state==='aborted'&&m.state==='written'&&m.offset===x.inFlight)return;
+  if(!p||p.state!==m.state||!Number.isSafeInteger(m.offset)||
+     (m.offset!==p.next&&!(p.state==='aborted'&&m.offset===x.inFlight)))return stopDownload(x);
+  clearTimeout(x.timer);x.pending=null;x.offset=m.offset;
+  if(m.state==='closed'||m.state==='aborted')download=null;
+  p.resolve();
+ }
+ async function channelDownload(name,size){
+  if(!port||download||exporting||!foreground()||!gesture()||typeof name!=='string'||!name.trim()||
+     name.length>200||!Number.isSafeInteger(size)||size<1||size>8*1024**3)throw error();
+  const x=download={id:++serial,offset:0};
+  await channelRequest(x,'channelOpen','opened',0,{name,size});
+  return Object.freeze({
+   async write(bytes){
+    if(download!==x||x.pending||!(bytes instanceof Uint8Array)||!bytes.length||
+       bytes.length!==Math.min(12288,size-x.offset))throw error();
+    const chunk=bytes.toBase64?bytes.toBase64():btoa(String.fromCharCode(...bytes));
+    x.inFlight=x.offset+bytes.length;
+    await channelRequest(x,'channelWrite','written',x.inFlight,{offset:x.offset,chunk});
+   },
+   async close(){
+    if(download!==x||x.pending||x.offset!==size)throw error();
+    await channelRequest(x,'channelClose','closed',size,{offset:x.offset});
+   },
+   async abort(){
+    if(download!==x)return;
+    if(x.aborting)return x.aborting;
+    if(x.pending?.state==='closed')throw error();
+    clearTimeout(x.timer);x.pending?.reject(error());
+    return x.aborting=channelRequest(x,'channelAbort','aborted',x.offset);
+   }
+  });
+ }
  function save(blob,name){
-  if(exporting||!blob.size||document.hidden)return Promise.reject(error());
+  if(exporting||download||!blob.size||document.hidden)return Promise.reject(error());
   return new Promise((resolve,reject)=>{
    const id=++serial;
    exporting={blob,resolve,reject,id,offset:0};
@@ -326,6 +381,7 @@
    case 'displayFrame':frame(m);return;
    case 'displayEnd':if(display?.id===m.id)endScreen(display,false,true);return;
    case 'fileNext':case 'saved':writeNext(m);return;
+   case 'channelSaved':channelReply(m);return;
    case 'mic':roomLease=m.ok?performance.now()+12000:0;break;
    case 'stopCapture':roomLease=0;return;
    case 'alertsPermission':permissionRequest?.(m.ok);return;
@@ -395,14 +451,14 @@
   for(const v of queue.splice(0))port.postMessage(v);
  }
  window.addEventListener('message',attach);
- window.addEventListener('pagehide',()=>{stopInputs();endScreen(display);});
+ window.addEventListener('pagehide',()=>{if(download)stopDownload(download);stopInputs();endScreen(display);});
  Object.defineProperty(window,'FrameAndroid',{value:Object.freeze({
   get foreground(){return foreground();},get visible(){return visible();},
   get appVersion(){return window.frameRoomApkVersion;},get updateStatus(){return updateStatus;},updateApp,
   push,get pushCapabilities(){return pushCapabilities;},
   takePushOpen,pushStage,
   get fullScreen(){return fullScreen;},get capabilities(){return capabilities;},
-  scanAccount,requestAlerts,privateNotice,callSettings,testNotice,micStatus,connectionStatus,beginScreen,save,keepCallAwake:active=>send({op:'callActive',active}),cancelScreen:()=>endScreen(display)})});
+  scanAccount,requestAlerts,privateNotice,callSettings,testNotice,micStatus,connectionStatus,beginScreen,save,channelDownload,keepCallAwake:active=>send({op:'callActive',active}),cancelScreen:()=>endScreen(display)})});
  // Keep a stricter privacy setting when upgrading the compact client.
  try{
   const key='frameroom-privacy-1';

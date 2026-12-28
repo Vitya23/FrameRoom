@@ -56,7 +56,8 @@ public final class PushBridge extends PushPort {
     private long retryAt;
     public PushBridge(Context context){
         app=context;
-        relay=new PushRelay(app.getString(R.string.push_endpoint));
+        int project=app.getResources().getIdentifier("push_media_project","string",app.getPackageName());
+        relay=new PushRelay(app.getString(R.string.push_endpoint),project==0?"":app.getString(project));
         vault=new PushVault(app,relay.endpoint);
         config=vault.read("subscription");
         if(config!=null&&config.has("bound"))bound=config.optString("bound");

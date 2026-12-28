@@ -8,7 +8,8 @@ param(
     [Parameter(Mandatory)][string]$FirebaseConfig,
     [Parameter(Mandatory)][string]$PushEndpoint,
     [Parameter(Mandatory)][string[]]$Sources,
-    [switch]$Offline
+    [switch]$Offline,
+    [switch]$DirectMedia
 )
 $ErrorActionPreference='Stop'
 $mobile=Split-Path -Parent $PSScriptRoot
@@ -70,7 +71,9 @@ Copy-Item -Path "$src/*.java" -Destination "$project/src/main/java"
 $manifest.manifest.RemoveAttribute('package')
 $manifest.Save("$project/src/main/AndroidManifest.xml")
 [IO.File]::WriteAllText("$project/google-services.json",($public|ConvertTo-Json -Depth 8))
-$xml='<resources><string name="push_endpoint" translatable="false" formatted="false">'+$endpoint+'</string></resources>'
+$xml='<resources><string name="push_endpoint" translatable="false" formatted="false">'+$endpoint+'</string>'
+if($DirectMedia){$xml+='<string name="push_media_project" translatable="false" formatted="false">'+$public.project_info.project_id+'</string>'}
+$xml+='</resources>'
 [IO.File]::WriteAllText("$project/src/main/res/values/push.xml",$xml)
 
 # Reuse Android 35 tools, platform and Corretto 17. Keep Gradle isolated

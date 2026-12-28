@@ -15,31 +15,35 @@ function valid(value){
 // Include purpose, direction and account ID in the existing device proof.
 function authenticate(link,host,secret,context,ready){
  const mine=L.nonce();
+ let confirmInstall=false;
  async function answer(other){
   check(L.valid(other));
   const proof=L.proof(await L.key(secret),link,host?mine:other,host?other:mine,'account-v1',context);
   link.receive=async p=>{
    check(p.t==='accountProof'&&await proof.verify(host?'android':'windows',p.sig));
    if(host)check(link.send({t:'accountProof',sig:await proof.sign('windows')}));
-   if(!link.closed)await ready(await proof.digits());
+   if(!link.closed)await ready(await proof.digits(),confirmInstall);
   };
   if(!host)check(link.send({t:'accountProof',sig:await proof.sign('android')}));
  }
  link.receive=p=>{
   check(p.t==='accountHello');
-  if(!host)check(link.send({t:'accountHello',n:mine}));
+  confirmInstall=p.confirmInstall===1;
+  if(!host)check(link.send({t:'accountHello',n:mine,confirmInstall:1}));
   return answer(p.n);
  };
- if(host)link.send({t:'accountHello',n:mine});
+ if(host)link.send({t:'accountHello',n:mine,confirmInstall:1});
 }
 // Bounded ordered transfers. Flow control keeps files off the SDK signalling
 // path and leaves room on the data channel for the existing heartbeat.
-async function sendFile(link,blob,meta={}){
- check(blob.size>0&&blob.size<=limit&&link.send({t:'begin',size:blob.size,meta}));
+async function sendFile(link,blob,meta={},live=()=>true){
+ check(live()&&blob.size>0&&blob.size<=limit&&link.send({t:'begin',size:blob.size,meta}));
  for(let pos=0;pos<blob.size;pos+=step){
-  while(!link.closed&&link.channel.bufferedAmount>192*1024)await wait(20);
+  while(live()&&!link.closed&&link.channel.bufferedAmount>192*1024)await wait(20);
+  if(!live())return;
   check(!link.closed);
   const part=new Uint8Array(await blob.slice(pos,pos+step).arrayBuffer());
+  if(!live())return;
   check(link.send({t:'part',data:btoa(String.fromCharCode(...part))}));
  }
  check(link.send({t:'complete'}));
@@ -69,11 +73,12 @@ function pair({phone,owner,relay,token,change,share,inspect}){
  if(!token?.startsWith(purpose))throw {userMessage:'Нужен QR-код входа с вашего компьютера. Откройте его заново.'};
  let ticket;
  try{ticket=L.parse('FR1-'+token.slice(4));}catch{throw {userMessage:'Проверьте код входа с компьютера.'};}
- let active,service,timer,closed=false,matched=false,approved=false;
+ let active,service,timer,closed=false,matched=false,approved=false,completion;
  const expires=Date.now()+120000;
  const live=()=>!closed&&Date.now()<expires;
  function close(){
   closed=true;clearTimeout(timer);service?.stop();active=null;
+  completion?.reject(Error('Login closed'));completion=null;
  }
  function fail(error){
   if(closed)return;
@@ -90,8 +95,9 @@ function pair({phone,owner,relay,token,change,share,inspect}){
  }
  function connected(link){
   if(!live()||active)return link.close();
-  authenticate(link,!phone,ticket.secret,purpose,code=>{
+  authenticate(link,!phone,ticket.secret,purpose,(code,confirmInstall)=>{
    if(!live()||active)return link.close();
+   if(!confirmInstall)return fail({userMessage:'Обновите FrameRoom на обоих устройствах и повторите вход.'});
    active=link;
    link.end=()=>fail();
    link.until(expires);
@@ -109,15 +115,38 @@ function pair({phone,owner,relay,token,change,share,inspect}){
   matched=true;
   const link=active;
   link.receive=async p=>{
-   check(live()&&p.t==='approved');transfer();
+   check(live()&&p.t==='approved');
+   transfer();
    link.receive=reader(async(file,meta)=>{
     check(valid(meta?.device)&&typeof meta.key==='string');
     link.receive=()=>link.close();
     const info=await inspect(file,meta.key,meta.device);
     if(closed)return;
     check(typeof info.install==='function'&&link.send({t:'received'}));
-    link.end=null;
-    close();
+    // Keep the authenticated QR channel alive until the new local profile
+    // has actually been written. Closing the PIN form cancels the transfer.
+    const install=info.install;
+    info.install=pin=>install(pin,async()=>{
+     check(!closed&&!completion&&!link.closed);
+     await new Promise((resolve,reject)=>{
+      completion={resolve,reject};
+      link.receive=msg=>{
+       check(completion&&msg.t==='committed'&&msg.address===meta.device.address);
+       completion=null;link.end=null;resolve();
+      };
+      if(!link.send({t:'installed',address:meta.device.address}))fail();
+     });
+     return async()=>{
+      await new Promise(resolve=>{
+       const done=()=>{clearTimeout(timeout);resolve();};
+       const timeout=setTimeout(done,3000);
+       link.end=done;
+       link.receive=p=>{check(p.t==='accepted');done();};
+       if(!link.send({t:'activated',address:meta.device.address}))done();
+      });
+      close();
+     };
+    });
     change({phase:'install',info});
    });
   };
@@ -131,27 +160,60 @@ function pair({phone,owner,relay,token,change,share,inspect}){
   try{
    transfer();
    check(link.send({t:'approved'}));
-   const {file,key,device}=await share(()=>!closed&&!link.closed);
+   const {file,key,device,prepare}=await share(()=>!closed&&!link.closed);
    if(closed)return;
    link.receive=p=>{
     check(p.t==='received');
-    close();change({phase:'sent'});
+    change({phase:'pin'});
+    link.receive=async msg=>{
+     check(!closed&&msg.t==='installed'&&msg.address===device.address);
+     try{
+      const activate=await prepare();
+      if(closed)return;
+      link.receive=async packet=>{
+       check(packet.t==='activated'&&packet.address===device.address);
+       await activate();
+       if(closed)return;
+       link.end=null;
+       link.send({t:'accepted'});
+       clearTimeout(timer);timer=setTimeout(close,400);
+       change({phase:'sent'});
+      };
+      check(link.send({t:'committed',address:device.address}));
+     }catch(error){fail(error);}
+    };
    };
    await sendFile(link,file,{key,device});
   }catch(error){fail(error);}
  }
  timer=setTimeout(expire,120000);
- service=L.service({address:ticket.address,host:!phone,relay,connected,failed:()=>fail()});
+ service=L.service({address:ticket.address,host:!phone,relay,connected,failed:()=>{if(active?.end||!active)fail();}});
  change({phase:phone?'connecting':'offer',expires,token:phone?'':token});
  return {match,approve,expire,close};
 }
 
-function connect({device,uid,phone,relay,snapshot,merge,status}){
+function connect({device,uid,phone,relay,snapshot,merge,status,logout,retiring,pending}){
  if(!valid(device)||!L.valid(uid))return;
  let service,active,timer,scheduled,closed=false,dirty=false,sending=false,attempt=0;
+ // A retired route can only request logout and receive its receipt. It
+ // never sends the new binding, history, or phone delivery credentials.
+ function notify(link){
+  link.until(Date.now()+15000);
+  link.receive=async p=>{
+   if(p.t!=='signedOut')return;
+   check(p.address===device.address&&p.phone===!phone);
+   await retiring();
+   close();
+  };
+  link.send({t:'signOut',address:device.address,phone:!phone});
+ }
+ function retire(done){
+  retiring=done;dirty=false;clearTimeout(scheduled);
+  if(active)notify(active);
+ }
  function retry(){
   if(closed||timer)return;
-  timer=setTimeout(()=>{timer=null;start();},Math.min(20000,1500*2**Math.min(attempt++,4)));
+  timer=setTimeout(()=>{timer=null;start();},Math.min(retiring?120000:20000,1500*2**Math.min(attempt++,7)));
  }
  function start(){
   if(closed)return;
@@ -161,16 +223,22 @@ function connect({device,uid,phone,relay,snapshot,merge,status}){
      if(closed||active)return link.close();
      active=link;attempt=0;link.until(0);
      link.end=()=>{
-      if(active===link){active=null;status(false);}
+      if(active===link){active=null;if(!retiring&&!pending)status(false);}
      };
+     if(retiring)return notify(link);
+     if(pending)return pending();
      link.receipts=new Map();
      const read=reader(async(file,meta)=>{
-      if(active!==link)return;
+      if(active!==link||retiring)return;
       check(L.valid(meta?.id));
-      await merge(file,()=>active===link);
+      await merge(file,()=>active===link&&!retiring&&!closed);
       if(active===link)link.send({t:'saved',id:meta.id});
      });
      link.receive=p=>{
+      if(p.t==='signOut'){
+       check(!closed&&active===link&&p.address===device.address&&p.phone===phone);
+       return logout(device,()=>link.send({t:'signedOut',address:device.address,phone}));
+      }
       if(p.t!=='saved')return read(p);
       const stored=link.receipts.get(p.id);
       link.receipts.delete(p.id);
@@ -182,7 +250,7 @@ function connect({device,uid,phone,relay,snapshot,merge,status}){
   }catch{retry();}
  }
  function changed(){
-  if(closed||!active)return;
+  if(closed||!active||retiring)return;
   dirty=true;
   if(!sending&&!scheduled)scheduled=setTimeout(flush,160);
  }
@@ -193,11 +261,11 @@ function connect({device,uid,phone,relay,snapshot,merge,status}){
   sending=true;dirty=false;
   try{
    const item=await snapshot(link);
-   if(item&&active===link){
+   if(item&&active===link&&!retiring&&!closed){
     const id=L.nonce();
     if(link.receipts.size>=16)throw Error('Missing device receipts');
     link.receipts.set(id,item.stored);
-    await sendFile(link,item.file,{id});
+    await sendFile(link,item.file,{id},()=>!closed&&!retiring&&active===link);
    }
   }catch{link.close();}
   finally{sending=false;if(dirty)changed();}
@@ -215,11 +283,11 @@ function connect({device,uid,phone,relay,snapshot,merge,status}){
  }
  window.addEventListener('online',wake);
  window.addEventListener('frameroomactivity',wake);
- start();return {changed,close};
+ start();return {changed,close,retire};
 }
 // Only profile fields with explicit merge rules leave the local book.
 // Grants, signing keys, private settings and network state are device-local.
-function sync({book,uid,phone,relay,save,validAvatar,history,remove,update}){
+function sync({book,uid,phone,relay,save,validAvatar,history,remove,update,logout}){
  const versions=book.accountVersions??={},previous=new Map();
  let channel,online=false,closed=false,lastLink,lastData;
  const fields=()=>['profile','presence',...new Set([...Object.keys(book.contacts),...Object.keys(versions).filter(L.valid)])];
@@ -303,12 +371,41 @@ function sync({book,uid,phone,relay,save,validAvatar,history,remove,update}){
    }
   });
  }
- function restart(){
+ const notices=new Map();
+ function notifyOld(device,previous){
+  if(!valid(device)||device.address===book.accountDevice?.address||notices.has(device.address))return;
+  const done=async()=>{
+   if(closed||!notices.has(device.address))return;
+   book.accountRetired=book.accountRetired.filter(d=>d.address!==device.address);
+   notices.delete(device.address);
+   await save();
+  };
+  const route=previous||connect({device,uid,phone,relay:relay(),retiring:done});
+  notices.set(device.address,route);
+  if(previous)route.retire(done);
+ }
+ function stop(){
   channel?.close();online=false;
-  channel=connect({device:book.accountDevice,uid,phone,relay:relay(),snapshot,merge,status:on=>{online=on;}});
+  for(const route of notices.values())route.close();
+  notices.clear();
+ }
+ function bind(){
+  lastLink=null;lastData=null;online=false;
+  channel=connect({device:book.accountDevice,uid,phone,relay:relay(),snapshot,merge,logout,status:on=>{online=on;}});
+ }
+ function restart(){
+  stop();bind();
+  for(const device of book.accountRetired||[])notifyOld(device);
+ }
+ function replace(old){
+  const previous=channel;
+  bind();notifyOld(old,previous);
  }
  restart();
- return {restart,stamp,changed:()=>channel?.changed(),online:()=>online,close(){closed=true;channel?.close();}};
+ return {restart,replace,stamp,changed:()=>channel?.changed(),online:()=>online,close(){closed=true;stop();}};
 }
-window.FrameAccountLink=Object.freeze({pair,credential,sync});
+function waitForLogin(device,uid,phone,relay,pending){
+ return connect({device,uid,phone,relay,pending});
+}
+window.FrameAccountLink=Object.freeze({pair,credential,sync,waitForLogin});
 })();

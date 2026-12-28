@@ -108,6 +108,7 @@ internal static class DesktopWindow {
         PreviewBridge preview;
         CaptureBridge capture;
         ConnectBridge connect;
+        ChannelDownload download;
 #if FRAMEROOM_PUSH
         PushBridge push;
 #endif
@@ -298,6 +299,9 @@ internal static class DesktopWindow {
                     else ReleaseTalk();
                 };
                 connect=new ConnectBridge(core,this,home);
+                download=new ChannelDownload(core,this,home);
+                await core.AddScriptToExecuteOnDocumentCreatedAsync(download.Startup());
+                if(IsDisposed||exiting)return;
 #if FRAMEROOM_PUSH
                 push=new PushBridge(core,home);
                 await core.AddScriptToExecuteOnDocumentCreatedAsync(PushBridge.Startup(home));
@@ -488,6 +492,7 @@ internal static class DesktopWindow {
 #if FRAMEROOM_PUSH
                 if(push!=null){push.Dispose();push=null;}
 #endif
+                if(download!=null){download.Dispose();download=null;}
                 if(connect!=null){connect.Dispose();connect=null;}
                 if(capture!=null){capture.Dispose();capture=null;}
                 if(preview!=null){preview.Dispose();preview=null;}

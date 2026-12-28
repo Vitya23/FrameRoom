@@ -145,6 +145,10 @@ class Network {
     }
   }
   send(id,payload){
+    if(payload.op==='chat'&&payload.body?.op==='channelFile'&&payload.body.kind==='get'&&payload.body.author===id){
+      const extra=this.standby.get(id)?.send(payload);
+      return this.links.get(id)?.send(payload)===true||extra===true;
+    }
     const other=this.standby.get(id);
     if(other&&(payload.op==='presence'||payload.op==='remove'||payload.op==='friend'||
        payload.op==='chat'&&['ack','reject'].includes(payload.body?.op)||
@@ -241,7 +245,11 @@ class Network {
         }
         if(p.op==='resumeFriend')this.cb.ready(peer);
         else if(p.op==='friendRoute')this.cb.paths?.receive(peer,p);
-        else this.cb.receive(peer,p);
+        else if(p.op==='chat'&&p.body?.op==='channelFile'){
+          // Send the response only to the requesting installation.
+          this.cb.receive(peer,p,packet=>this.book.contacts[peer]?.state==='friend'&&
+            (this.links.get(peer)===l||this.standby.get(peer)===l)&&l.send({op:'chat',body:packet}));
+        }else this.cb.receive(peer,p);
       }
     };
     let queue=Promise.resolve();

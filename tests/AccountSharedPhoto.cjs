@@ -21,7 +21,7 @@ async function wait(reason,test,ms=16000){
  while(!test()&&Date.now()<until)await delay(70);
  assert(test(),reason);
 }
-function native({phone,endpoint}){
+function native({phone,endpoint,channels}){
  if(location.protocol==='about:')return;
  window.frameRoomFriends=window.frameRoomFullMedia=window.frameRoomHybrid=true;
  localStorage.setItem('frameroom.calls.setup.1.done','1');
@@ -40,10 +40,40 @@ function native({phone,endpoint}){
    return open.apply(this,args);
   };
  });
+ if(channels){
+  window.savedFiles=[];window.receivedParts=0;
+  const open=window.testOpen=(name,size)=>{
+   const f={name,size,bytes:0};savedFiles.push(f);return f;
+  };
+  if(!phone)window.FrameChannelDownload=async(name,size)=>{
+   const f=open(name,size);
+   return {async write(x){f.bytes+=x.length;},async close(){f.done=true;},async abort(){f.failed=true;}};
+  };
+  const deliver=RTCDataChannel.prototype.addEventListener;
+  const tracked=new WeakSet();
+  RTCDataChannel.prototype.addEventListener=function(kind,...args){
+   if(kind==='message'&&!tracked.has(this)){
+    tracked.add(this);
+    deliver.call(this,'message',e=>{
+     if(typeof e.data!=='string'||!e.data.startsWith('{'))return;
+     const b=JSON.parse(e.data).pipe?.['screen-friends-v4']?.p?.body;
+     if(b?.op==='channelFile'&&b.kind==='part')receivedParts++;
+    });
+   }
+   return deliver.call(this,kind,...args);
+  };
+ }
  const chan=new MessageChannel(),emit=m=>chan.port1.postMessage(JSON.stringify(m));
  const receive=async raw=>{
   if(typeof raw!=='string'||raw[0]!=='{')return;
   const m=JSON.parse(raw),reply=e=>setTimeout(()=>phone?emit(e):FrameConnectEvent({sid:m.sid,...e}),5);
+  if(channels&&phone&&m.op.startsWith('channel')){
+   const f=m.op==='channelOpen'?testOpen(m.name,m.size):savedFiles.at(-1);
+   if(m.op==='channelWrite')f.bytes+=atob(m.chunk).length;
+   if(m.op==='channelClose')f.done=true;
+   return reply({type:'channelSaved',id:m.id,offset:f.bytes,
+     state:({channelOpen:'opened',channelWrite:'written',channelClose:'closed'})[m.op]||'failed'});
+  }
   switch(m.op){
    case 'roomInit':return reply({type:'init',network:phone?'mobile':'ethernet',dialVpn:!phone,mobileState:'ready',
     meetVersion:1,resumeVersion:1,resumeList:'',addresses:[],canJoin:true,canListen:true});
@@ -119,12 +149,59 @@ async function saved(p,name,mine,data){
  });
  assert.equal(seen.mine,mine);assert(seen.data===data,'Photo pixels changed');
 }
+async function channelAccounts(a,b){
+ const all=[a.pc,a.phone,b.pc,b.phone];
+ await Promise.all(all.map(async p=>{
+  await p.setViewportSize({width:1100,height:710});
+  await ui(p,'.navlist [data-val=channels]').click();
+ }));
+ const p=a.pc;
+ await act(p,'newgroup');await p.fill('#newName','Снимки');await sheet(p,'saveName');
+ await act(p,'more');await act(p,'addMembers');
+ await ui(p,'#dialog [data-do=select]:has-text("Борис")').click();await sheet(p,'saveMembers');
+ await Promise.all(all.map(async s=>{
+  const channel=ui(s,'.channels-tree .channel-row[data-channel-key]:has-text("Общий") .jump');
+  await channel.waitFor({timeout:25000});await channel.click();
+  await ui(s,'#compose').waitFor();
+ }));
+ const activity=()=>Promise.all(all.map(s=>s.evaluate(()=>[receivedParts,savedFiles.length])));
+ for(const [from,to,name] of [[a.pc,b.phone,'PC.png'],[b.phone,a.pc,'Android.png']]){
+  const before=await activity();
+  const encoded=await photo(from,name,'#3857af');
+  const row=s=>ui(s,'.entry .channel-file:has-text("'+name+'")');
+  await Promise.all(all.map(s=>row(s).waitFor({timeout:25000})));
+  await delay(600);
+  assert.deepEqual(await activity(),before,'Offer unexpectedly transferred bytes');
+  await to.bringToFront();await row(to).locator('[data-do=channelDownload]').click();
+  await to.waitForFunction(name=>savedFiles.some(f=>f.name===name&&f.done),name,{timeout:16000});
+  const bytes=Buffer.from(encoded,'base64').length;
+  assert.deepEqual(await to.evaluate(()=>savedFiles.at(-1)),{name,size:bytes,bytes,done:true});
+  const expected=before.map(([parts,saves],i)=>all[i]===to?[parts+Math.ceil(bytes/12288),saves+1]:[parts,saves]);
+  assert.deepEqual(await activity(),expected,'Only the requesting installation may receive file parts');
+ }
+ for(const u of [a,b])await u.phone.evaluate(()=>window.backgroundPhone());
+ await delay(1300);
+ await Promise.all([shut(a.phone),shut(b.phone)]);
+ const name='Desktop-only.png';
+ const encoded=await photo(a.pc,name,'#3256ef');
+ const download=ui(b.pc,'.entry .channel-file:has-text("'+name+'") [data-do=channelDownload]');
+ await download.waitFor();await b.pc.bringToFront();await download.click();
+ await b.pc.waitForFunction(name=>savedFiles.some(f=>f.name===name&&f.done),name);
+ const bytes=Buffer.from(encoded,'base64').length;
+ assert.deepEqual(await b.pc.evaluate(()=>savedFiles.at(-1)),{name,bytes,size:bytes,done:true});
+ for(const u of [a,b]){
+  assert.deepEqual(await u.pc.evaluate(()=>window.mediaTimers),[],'Unexpected private file upload timer');
+  await u.pc.waitForFunction(()=>window.FrameLumoPrepareExit(),null,{timeout:20000});
+ }
+ await delay(650);
+ console.log('PASS desktop channel transfer with both phones closed and desktop exit flush');
+}
 async function run(){
  assert(full,'Set FR_FULL_WEB to a full Android build');
  const {handle}=await import('../push-relay/relay.mjs');
  const {withMedia}=await import('../push-relay/media-memory.mjs');
- const boxes=new Map(),calls=[];
- let version=0;
+ const boxes=new Map(),calls=[],cloud=[],channels=process.argv.includes('--channels');
+ let version=0,blocked;
  const store=withMedia({
   async read(target){return structuredClone(boxes.get(target)??{target,value:null,version:null});},
   async write(target,expected,value){
@@ -143,12 +220,17 @@ async function run(){
    let profile='';
    for(const p of [pc,phone]){
     const relay=async m=>{
+     if(channels&&['send','desktopPut'].includes(m.op))cloud.push(m.op);
      let record;
      if(m.op.startsWith('media')){
       assert(!m.key&&!m.file&&!m.name);
       record={p,op:m.op,id:m.id,kind:m.kind,readers:m.readers?.length,
        reader:m.op==='mediaAck'||m.op==='mediaGet'?hash(m.secret):null};
       calls.push(record);
+      if(m.op==='mediaPut'&&p===blocked){
+       assert.equal(Buffer.from(m.body,'base64url').length,4096+28);
+       return {ok:false,error:'timeout',retryable:true};
+      }
      }
      const response=await handle(m,store,async()=>true);
      if(record)record.state=response.state;
@@ -172,7 +254,7 @@ async function run(){
       default:throw Error('Unexpected mobile operation '+m.op);
      }
     });
-    await p.addInitScript(native,{phone:p===phone,endpoint});await p.reload();
+    await p.addInitScript(native,{phone:p===phone,endpoint,channels});await p.reload();
     await ui(p,'.welcome [data-do=setup]').waitFor();
    }
    const id=await pc.evaluate(async name=>(await createFrameProfiles().profile(name,2,null,true)).identity.id,name);
@@ -188,6 +270,13 @@ async function run(){
   }
   for(const u of users)await pair(u);
   await wait('Both Android installations must bind the friend and history grants',()=>users.every(u=>box(u)?.grants.length===2));
+  if(channels){
+   await channelAccounts(a,b);
+   assert.deepEqual(calls,[]);assert.deepEqual(cloud,[]);assert.deepEqual(errors,[]);
+   assert.equal(store.mediaChunks.size,0);
+   console.log('PASS two PCs and phones, four cards, PC to phone and phone to PC, only requester receives parts, zero mailbox or media sends');
+   return;
+  }
   await a.pc.fill('#compose','Проверка связи');await a.pc.press('#compose','Enter');
   for(const p of [a.phone,b.pc,b.phone])await ui(p,'.entry:has-text("Проверка связи")').waitFor({timeout:20000});
   await delay(250);
@@ -251,6 +340,46 @@ async function run(){
   await round(b,a,'phone','receiver','Зима.png','#bd426a');
   await round(a,b,'pc','receiver','Вечер.png','#0e786d');
   if(!baseline){
+   // The first phone can send small envelopes only. Its friend, who already
+   // owns this file, has a working network. Both PCs are offline at upload.
+   await Promise.all(users.map(u=>u.phone.waitForFunction(()=>window.directPeer?.(),null,{timeout:20000})));
+   calls.length=0;blocked=a.phone;
+   const name='handoff-4096.bin',raw=randomBytes(4096);
+   const file=p=>ui(p,'.history .sent-file:has-text("'+name+'")');
+   await act(a.phone,'attach');
+   const [picker]=await Promise.all([a.phone.waitForEvent('filechooser'),act(a.phone,'attachFile')]);
+   await picker.setFiles({name,mimeType:'application/octet-stream',buffer:raw});
+   await act(a.phone,'send');
+   await file(b.phone).waitFor({timeout:20000});await delay(600);
+   const count=op=>calls.filter(m=>m.op===op);
+   await a.phone.evaluate(()=>window.backgroundPhone());
+   await wait('Simulated 4 KiB failure',()=>count('mediaPut').length===1);
+   await b.phone.evaluate(()=>window.backgroundPhone());
+   await wait('Shared upload should wake the first phone',()=>users.every(u=>box(u).desktop?.events.length===1),6000);
+   assert.deepEqual(count('mediaPut').map(m=>m.p===blocked),[true,false]);
+   assert.deepEqual(count('mediaStart').map(m=>m.state),['pending','pending','ready']);
+   assert.equal(new Set(calls.map(m=>m.id)).size,1);
+   assert.equal(store.mediaChunks.size,1);
+   blocked=null;
+   await Promise.all(users.map(u=>shut(u.phone)));
+   for(const u of users){
+    await open(u,'pc');
+    await u.pc.evaluate(()=>{
+     window.showSaveFilePicker=async()=>({createWritable:async()=>({
+      write:async b=>{window.exported=Array.from(new Uint8Array(await b.arrayBuffer()));},close:async()=>{}
+     })});
+    });
+    await file(u.pc).click({timeout:18000});
+    await u.pc.waitForFunction(()=>window.exported);
+    assert(Buffer.from(await u.pc.evaluate(()=>window.exported)).equals(raw));
+    await wait('Durable receipt',()=>!box(u).desktop?.events.length);
+   }
+   assert.equal(count('mediaGet').length,2);assert.equal(count('mediaAck').length,2);
+   assert.equal(store.mediaChunks.size,0);
+   console.log('PASS one network stalls at 4 KiB, one shared upload, two exact PC downloads and cleanup');
+   await Promise.all(users.map(u=>shut(u.pc)));
+   await Promise.all(users.map(u=>open(u,'phone')));
+
    // One PC connects in time. Only the other PC should download the file.
    await Promise.all(users.map(u=>u.phone.waitForFunction(()=>window.directPeer?.(),null,{timeout:20000})));
    calls.length=0;

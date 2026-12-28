@@ -51,7 +51,7 @@ function javaTest(){
  function run(tool,args){
   const exe=process.platform==='win32'?tool+'.exe':tool;
   const command=process.env.JAVA_HOME?path.join(process.env.JAVA_HOME,'bin',exe):exe;
-  const result=spawnSync(command,args,{windowsHide:true,stdio:'inherit'});
+  const result=spawnSync(command,args,{windowsHide:true,stdio:'inherit',timeout:30000});
   if(result.error)throw result.error;
   assert.equal(result.status,0,tool);
  }
@@ -66,13 +66,61 @@ function javaTest(){
    fs.writeFileSync(file,'package org.json; public class '+name+' {'+source+'}');
    return file;
   };
-  const object=stub('JSONObject','private final java.util.Map<String,Object> m=new java.util.HashMap<>();'+
-   'public JSONObject put(String k,Object v){m.put(k,v);return this;} public Object opt(String k){return m.get(k);}'+
-   'public JSONArray optJSONArray(String k){return m.get(k) instanceof JSONArray?(JSONArray)m.get(k):null;}'+
-   'public boolean has(String k){return m.containsKey(k);} public int length(){return m.size();}');
+  // Model the platform's escaped slashes and parse the compact synthetic
+  // replies. This fixture accepts only the JSON forms used by these tests.
+  const object=stub('JSONObject',String.raw`
+   private final java.util.Map<String,Object> m=new java.util.LinkedHashMap<>();
+   public JSONObject(){}
+   public JSONObject(String json){
+    Reader r=new Reader(json);m.putAll(((JSONObject)r.read()).m);
+    if(r.i!=json.length())throw new AssertionError();
+   }
+   static final class Reader{
+    final String s;int i;
+    Reader(String text){s=text;}
+    boolean take(char c){if(i==s.length()||s.charAt(i)!=c)return false;i++;return true;}
+    Object read(){
+     if(take('{')){
+      JSONObject o=new JSONObject();
+      if(!take('}')){
+       do{String key=(String)read();if(!take(':'))throw new AssertionError();o.put(key,read());}while(take(','));
+       if(!take('}'))throw new AssertionError();
+      }
+      return o;
+     }
+     if(take('[')){
+      JSONArray a=new JSONArray();
+      if(!take(']')){do{a.put(read());}while(take(','));if(!take(']'))throw new AssertionError();}
+      return a;
+     }
+     if(take('"')){
+      int end=s.indexOf('"',i);String value=s.substring(i,end);i=end+1;
+      return value.replace("\\/","/");
+     }
+     int start=i;while(i<s.length()&&",]}".indexOf(s.charAt(i))<0)i++;
+     String text=s.substring(start,i);
+     if(text.equals("true")||text.equals("false"))return Boolean.valueOf(text);
+     return Long.valueOf(text);
+    }
+   }
+   static String render(Object v){return v instanceof String?"\""+v.toString().replace("/","\\/")+"\"":v.toString();}
+   public String optString(String k){return (String)m.getOrDefault(k,"");}
+   public String toString(){
+    java.util.StringJoiner j=new java.util.StringJoiner(",","{","}");
+    m.forEach((k,v)->j.add(render(k)+":"+render(v)));return j.toString();
+   }
+   public JSONObject put(String k,Object v){m.put(k,v);return this;} public Object opt(String k){return m.get(k);}
+   public JSONObject optJSONObject(String k){return m.get(k) instanceof JSONObject?(JSONObject)m.get(k):null;}
+   public JSONArray optJSONArray(String k){return m.get(k) instanceof JSONArray?(JSONArray)m.get(k):null;}
+   public boolean has(String k){return m.containsKey(k);} public int length(){return m.size();}
+  `);
   const array=stub('JSONArray','private final java.util.List<Object> a=new java.util.ArrayList<>();'+
-   'public JSONArray put(Object v){a.add(v);return this;} public Object opt(int i){return a.get(i);} public int length(){return a.size();}');
-  run('javac',['--release','11','-d',work,object,array]);
+   'public JSONArray put(Object v){a.add(v);return this;} public Object opt(int i){return a.get(i);} public int length(){return a.size();}'+
+   'public String toString(){java.util.StringJoiner j=new java.util.StringJoiner(",","[","]");'+
+   'for(Object v:a)j.add(JSONObject.render(v));return j.toString();}');
+  const clock=path.join(work,'SystemClock.java');
+  fs.writeFileSync(clock,'package android.os; public class SystemClock {public static long elapsedRealtime(){return System.nanoTime()/1000000;}}');
+  run('javac',['--release','11','-d',work,object,array,clock]);
   run('java',['-ea','-cp',work+path.delimiter+jar,'app.frameroom.companion.PushMediaAndroidTest']);
  }finally{fs.rmSync(work,{recursive:true,force:true});}
 }

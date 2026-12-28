@@ -1,7 +1,8 @@
 // Personal attachments have their own encrypted documents. The mailbox gets
 // only a sealed reference. No reader token or key enters the chat catalog.
-function createMediaDelivery({request,save,short,long,secret,hash,key,toHex,enc,life,routeFor,queued,sendReceipt,sendReady}){
+function createMediaDelivery({request,save,short,long,secret,hash,key,toHex,enc,life,routeFor,queued,sendReceipt,sendReady,onSharedReady}){
  const part=512*1024,skew=5000,records=new Map(),inFlight=new Map(),closing=new Set();
+ const verifyReady=new WeakSet();
  let generation=0,chain=Promise.resolve(),quota=0,knownAt=0,lastNotice=0;
  let blockedUntil=0;
  function resetTransport(){blockedUntil=0;}
@@ -15,7 +16,7 @@ function createMediaDelivery({request,save,short,long,secret,hash,key,toHex,enc,
  function level(){return Date.now()-knownAt<3600000?quota:0;}
  function status(){
   return [
-   'Вложения до 8 МБ сначала передаются напрямую. Через 15 минут или при выходе недостающие копии могут ждать второе устройство в базе до 3 суток.',
+   'Личные вложения до 8 МиБ сначала передаются напрямую. Через 15 минут или при выходе недостающие копии могут ждать второе устройство в базе до 3 суток.',
    'Фото сжимаются сильнее. Изображения больше 512 КБ передаются напрямую.',
    'Файлы больше 1 МиБ передаются при прямом подключении.',
    'Фото и файлы передаются напрямую. Для голосовых ещё есть резерв.',
@@ -137,12 +138,14 @@ function createMediaDelivery({request,save,short,long,secret,hash,key,toHex,enc,
   if(v.unused?.includes('history'))direct(peer,reply.msg,'history');
   return save();
  }
- // A hint can only choose where to send a future direct receipt.
- // Never publish a reference or skip mediaStart on another client's word.
+ // A hint can bring forward an existing retry, never create a new upload
+ // or authorize a reference. Verify with the original grant in mediaStart.
  function available(peer,msg,id){
   const v=records.get(peer+msg);
   if(v?.partner&&v.id===id&&!v.remoteReady&&!v.ready){
    v.remoteReady=true;
+   verifyReady.add(v);
+   onSharedReady?.(peer,msg);
    return save();
   }
  }
@@ -200,7 +203,7 @@ function createMediaDelivery({request,save,short,long,secret,hash,key,toHex,enc,
   // resubmitting only its sealed reference. Never re-upload accepted bytes.
   if(v?.ready)return v;
   if(!queued(peer,msg,role))throw Error('Stale upload');
-  if(size>2048&&blockedUntil>Date.now())deferTransfer();
+  if(size>2048&&blockedUntil>Date.now()&&!verifyReady.has(v))deferTransfer();
   if(!v||v.offer&&!v.started)checkLevel(kind,size);
   const blob=await chatStore.file(m),raw=new Uint8Array(await blob.arrayBuffer());
   const sum=await digest(raw);
@@ -238,11 +241,14 @@ function createMediaDelivery({request,save,short,long,secret,hash,key,toHex,enc,
   if(!live())throw Error('Closed');
   const start={op:'mediaStart',target:auth.target,grant:auth.grant,id:v.id,
    secret:v.secret,readers,size,until:v.until,kind};
+  verifyReady.delete(v);
   let response=await request({...start,resume:true});
   // Older Workers reject unknown fields before making any database changes.
   if(!response?.ok&&response?.error==='http400'&&live())response=await request(start);
   note(response);
   if(response.state==='pending'){
+   // A stale or false hint must not bypass the pause on sending file bytes.
+   if(size>2048&&blockedUntil>Date.now())deferTransfer();
    const next=response.next===undefined?0:response.next;
    if(!Number.isInteger(next)||next<0||next>=v.iv.length)throw Error('Invalid upload position');
    const cipher=await key(v.key);
@@ -257,13 +263,17 @@ function createMediaDelivery({request,save,short,long,secret,hash,key,toHex,enc,
     const result=await request({op:'mediaPut',id:v.id,secret:v.secret,index,body:b64(sealed)});
     // Repeated resets on the same large body can exhaust the shared
     // allowance. Keep the direct channel live and postpone new reservations.
-    if(active(gen)&&sealed.length>2048&&!result?.ok&&['timeout','network'].includes(result?.error)){
+    if(active(gen)&&sealed.length>2048&&!result?.ok&&['timeout','network','http408'].includes(result?.error)){
      if(v.interrupted===index){
       delete v.interrupted;
       blockedUntil=Date.now()+15*60000;
-      deferTransfer();
+      if(!verifyReady.has(v))deferTransfer();
      }
      v.interrupted=index;
+     // The other participant normally starts five seconds later. Give
+     // their network a chance before repeating the same failing body.
+     if(v.partner&&!v.remoteReady)
+      throw Object.assign(Error('Attachment relay unavailable'),{waitForPeer:true});
     }
     response=note(result);
     delete v.interrupted;

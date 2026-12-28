@@ -6,6 +6,7 @@ import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.media.projection.MediaProjectionManager;
 import android.net.Uri;
+import android.os.ParcelFileDescriptor;
 import android.os.SystemClock;
 import android.webkit.PermissionRequest;
 import android.webkit.ValueCallback;
@@ -30,12 +31,14 @@ final class FullMedia {
     private DisplayShare.Session session;
     private ValueCallback<Uri[]> picker;
     private OutputStream output;
+    private Channel channel;
+    private int channelCode=0x4000,document;
     private final ExecutorService io=Executors.newSingleThreadExecutor();
     FullMedia(Main host,Consumer<JSONObject> send){this.host=host;this.send=send;}
     boolean prompting(){return ask==INPUT||ask==DISPLAY||mediaId!=0;}
     boolean projecting(){return session!=null&&!session.closed;}
     boolean keepAudio(){return projecting()&&session.audio&&audio;}
-    boolean busy(){return ask!=0||projecting()||mediaId!=0||fileId!=0;}
+    boolean busy(){return ask!=0||projecting()||mediaId!=0||fileId!=0||channel!=null;}
     private boolean canAsk(){return host.interactive()&&ask==0&&mediaId==0;}
     private String permission(){return video?Manifest.permission.CAMERA:Manifest.permission.RECORD_AUDIO;}
     private boolean granted(){return host.checkSelfPermission(permission())==PackageManager.PERMISSION_GRANTED;}
@@ -115,7 +118,7 @@ final class FullMedia {
         return true;
     }
     private void save(int id,String name,int bytes){
-        if(!canAsk()||fileId!=0||bytes<=0||bytes>268435456){
+        if(!canAsk()||channel!=null||fileId!=0||bytes<=0||bytes>268435456){
             send.accept(event("saved","id",id,"ok",false));return;
         }
         String safe=name.replaceAll("[\\\\/:*?\"<>|\\p{Cntrl}]","_").trim();
@@ -154,7 +157,103 @@ final class FullMedia {
             }catch(Exception e){host.runOnUiThread(()->{if(file==output)finishFile(false);});}
         });
     }
+    // Channel files are streamed directly into the user-created document.
+    // Keep the ordinary Blob export's size cap and protocol independent.
+    private static long number(JSONObject m,String key){
+        Object n=m.opt(key);
+        return n instanceof Integer||n instanceof Long?((Number)n).longValue():-1;
+    }
+    private final class Channel {
+        final int id,page=document;
+        final long length;
+        long position;
+        boolean pending;
+        OutputStream stream;
+        Channel(int id,long length){this.id=id;this.length=length;}
+        void reply(String state){
+            if(page!=document)return;
+            send.accept(event("channelSaved","id",id,"state",state,"offset",position));
+        }
+        void finish(String state){
+            if(channel!=this)return;
+            channel=null;
+            OutputStream file=stream;stream=null;
+            if(file==null){reply(state);return;}
+            io.execute(()->{
+                try{file.close();host.runOnUiThread(()->reply(state));}
+                catch(Exception failure){host.runOnUiThread(()->reply("failed"));}
+            });
+        }
+        void open(Uri uri){
+            if(uri==null||!"content".equals(uri.getScheme())||uri.getAuthority()==null){finish("failed");return;}
+            io.execute(()->{
+                try{
+                    // No truncate, append, delete, installer or viewer. Refuse
+                    // existing data and providers that cannot prove emptiness.
+                    ParcelFileDescriptor fd=host.getContentResolver().openFileDescriptor(uri,"rw");
+                    if(fd==null)throw new IOException();
+                    OutputStream file=new ParcelFileDescriptor.AutoCloseOutputStream(fd);
+                    if(fd.getStatSize()!=0){file.close();throw new IOException();}
+                    host.runOnUiThread(()->{
+                        if(channel!=this){try{file.close();}catch(IOException ignored){}return;}
+                        stream=file;reply("opened");
+                    });
+                }catch(Exception failure){host.runOnUiThread(()->finish("failed"));}
+            });
+        }
+        void accept(String op,JSONObject m){
+            if("channelAbort".equals(op)){finish("aborted");return;}
+            if(stream==null||pending||number(m,"offset")!=position){finish("failed");return;}
+            if("channelClose".equals(op)){
+                finish(m.length()==3&&position==length?"closed":"failed");return;
+            }
+            int count=(int)Math.min(12288L,length-position);
+            String part=m.optString("chunk");
+            if(count<=0||m.length()!=4||!(m.opt("chunk") instanceof String)||part.length()!=4*((count+2)/3)){
+                finish("failed");return;
+            }
+            final byte[] data;
+            try{data=Base64.decode(part,Base64.NO_WRAP);}
+            catch(IllegalArgumentException bad){finish("failed");return;}
+            if(data.length!=count||!part.equals(Base64.encodeToString(data,Base64.NO_WRAP))){finish("failed");return;}
+            pending=true;
+            OutputStream file=stream;
+            io.execute(()->{
+                try{
+                    file.write(data);
+                    host.runOnUiThread(()->{
+                        if(channel!=this)return;
+                        pending=false;position+=data.length;reply("written");
+                    });
+                }catch(Exception failure){host.runOnUiThread(()->finish("failed"));}
+            });
+        }
+    }
+    private void startChannel(int id,JSONObject m,boolean gesture){
+        Channel next=new Channel(id,number(m,"size"));
+        String name=m.optString("name").replaceAll("[\\\\/:*?\"<>|\\p{Cntrl}\u202a-\u202e\u2066-\u2069]","_").trim();
+        if(!gesture||!canAsk()||fileId!=0||channel!=null||next.length<1||next.length>8L*1024*1024*1024||
+           m.length()!=4||!(m.opt("name") instanceof String)||name.isEmpty()||name.length()>200){
+            next.reply("failed");return;
+        }
+        if(name.startsWith("."))name="FrameRoom.bin";
+        channel=next;
+        // A late picker result from a previous page cannot supply a new URI.
+        channelCode=0x4000+((channelCode+1)&0x3fff);ask=channelCode;
+        try{
+            host.startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT)
+                .addCategory(Intent.CATEGORY_OPENABLE).setType("application/octet-stream")
+                .putExtra(Intent.EXTRA_TITLE,name),channelCode);
+        }catch(RuntimeException failure){ask=0;next.finish("failed");}
+    }
     boolean result(int code,int status,Intent data){
+        if(code>=0x4000&&code<0x8000){
+            if(ask==code){
+                ask=0;
+                if(channel!=null)channel.open(status==Activity.RESULT_OK&&data!=null?data.getData():null);
+            }
+            return true;
+        }
         if(code!=DISPLAY&&code!=READ&&code!=WRITE)return false;
         if(ask!=code)return true;
         ask=0;
@@ -184,6 +283,12 @@ final class FullMedia {
     boolean handle(String op,JSONObject m){
         int id=m.optInt("id",0);
         switch(op){
+            case "channelOpen":
+                if(id>0&&number(m,"id")==id)host.gesture(ok->startChannel(id,m,ok));
+                return true;
+            case "channelWrite":case "channelClose":case "channelAbort":
+                if(channel!=null&&channel.id==id&&number(m,"id")==id)channel.accept(op,m);
+                return true;
             case "audioLive":
                 audio=true;
                 if(session!=null&&host.interactive()&&host.checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED)
@@ -213,6 +318,8 @@ final class FullMedia {
         }
     }
     void reset(){
+        ++document;
+        if(channel!=null)channel.finish("aborted");
         ask=0;mediaId=0;until=0;audio=false;
         if(picker!=null){picker.onReceiveValue(null);picker=null;}
         stopDisplay();finishFile(false);

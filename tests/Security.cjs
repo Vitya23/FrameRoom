@@ -19,6 +19,9 @@ async function run(){
     const errors=[];
     page.on('pageerror',e=>errors.push(e.message));
     await page.route('https://**/*',r=>r.abort());
+    // This fixture drives the classic settings panel, as in openClients(false).
+    // The Lumo account and PIN flows are covered by AccountLogin and LumoBackup.
+    await page.route('**/stream/lumo-v3.js*',r=>r.fulfill({contentType:'text/javascript',body:''}));
     await page.routeWebSocket('wss://**/*',s=>s.close());
     const click=id=>page.click('#'+id);
     const fill=(id,text)=>page.fill('#'+id,text);

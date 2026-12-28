@@ -49,11 +49,11 @@ function clock(){
  }};
 }
 
-async function pageTest(){
+async function pageTest(bytesForFile=bytes){
  const time=clock(),catalog=new Map(),calls=[],notices=[],self=hex(16);
- let stored,delivery,win,failPart=false;
+ let stored,delivery,win,failPart=false,partnerReady=false;
  const chatStore={
-  nonce:()=>hex(16),images:[],file:async()=>new Blob([bytes]),
+  nonce:()=>hex(16),images:[],file:async()=>new Blob([bytesForFile]),
   // Same read/write boundary as private-delivery-v1. Never share queue objects between pages.
   pushData:async data=>{if(data===undefined)return stored?.slice();stored=Buffer.from(data);},
   accountHistory:{
@@ -68,7 +68,7 @@ async function pageTest(){
  async function request(q){
   if(q.op==='desktopPull')return {ok:true,items:[]};
   calls.push({...q,time:time.now()-epoch});
-  if(q.op==='mediaStart')return {ok:true,state:'pending',level:0};
+  if(q.op==='mediaStart')return {ok:true,state:partnerReady?'ready':'pending',level:0};
   if(q.op==='mediaPut'){
    if(failPart){failPart=false;return {ok:false,error:'timeout',retryable:true};}
    return {ok:true,state:'ready'};
@@ -90,11 +90,19 @@ async function pageTest(){
  await delivery.history.setRoute(route);
  async function add(isFile){
   const id=hex(16);
-  catalog.set(id,{id,at:time.now(),text:isFile?'':'text',file:isFile?file:undefined});
+  catalog.set(id,{id,at:time.now(),text:isFile?'':'text',file:isFile?{...file,size:bytesForFile.length}:undefined});
   await delivery.history.changed(peer,id,isFile);
   return id;
  }
- return {calls,reload,advance:time.advance,add,ops:()=>calls.map(c=>c.op),
+ async function shared(){
+  const id=await add(true);
+  const ticket=await delivery.media.prepare(peer,id,bytesForFile,time.now());
+  assert(ticket);
+  await delivery.media.confirm(peer,{msg:id,id:ticket.id,reader:hex(32)});
+  return {id,upload:ticket.id,announce:(ref=ticket.id)=>delivery.media.available(peer,id,ref)};
+ }
+ return {calls,reload,advance:time.advance,add,ops:()=>calls.map(c=>c.op),shared,
+  uploaded:()=>{partnerReady=true;},
   exit:()=>win.FrameLumoPrepareExit(),receipt:()=>delivery.history.receipt(),
   loseFirstPart:()=>{failPart=true;},queue:()=>JSON.parse(stored).history.queue,
   done(){assert.deepEqual(notices,[]);assert.deepEqual(this.queue(),[]);delivery.destroy();}};
@@ -166,5 +174,33 @@ async function run(){
  assert.equal(sent.length,1);assert.equal((await row(sent[0])).id,id);
  exit.done();
  console.log('PASS desktop exit starts early and retries a lost part before reporting completion');
+
+ // The sender can exchange small envelopes, but cannot upload a 4 KiB file.
+ // The partner has already received the same bytes over the direct channel.
+ const shared=await pageTest(randomBytes(4096)),job=await shared.shared();
+ shared.loseFirstPart();
+ await shared.advance(delay+5100);
+ assert.deepEqual(shared.ops(),['mediaStart','mediaPut'],'Allow the paired uploader its five-second stagger before retry');
+ assert.equal(Buffer.from(shared.calls[1].body,'base64url').length,4096+28);
+ await job.announce(hex(16));await shared.advance(100);
+ assert.equal(shared.calls.length,2,'Wrong upload ID must not wake the queue');
+ shared.uploaded();
+ await job.announce();await job.announce();await shared.advance(500);
+ assert.deepEqual(shared.ops(),['mediaStart','mediaPut','mediaStart','send']);
+ assert.equal(shared.calls[0].id,shared.calls[2].id);
+ assert.equal((await row(shared.calls[3])).media.id,job.upload);
+ await shared.advance(delay);assert.equal(shared.calls.length,4);
+ shared.done();
+ console.log('PASS failed 4 KiB part handed to peer, only one failed attempt, verified shared reference and no retry');
+
+ const leaving=await pageTest(randomBytes(4096));
+ await leaving.shared();leaving.loseFirstPart();
+ await leaving.advance(delay+1000);
+ assert.equal(leaving.exit(),false,'A shared upload waiting for a peer is not drained');
+ await leaving.advance(1200);
+ assert.equal(leaving.exit(),true);
+ assert.deepEqual(leaving.ops(),['mediaStart','mediaPut','mediaStart','mediaPut','send']);
+ leaving.done();
+ console.log('PASS desktop quit during peer wait preserves the original bounded retry');
 }
 run().catch(error=>{console.error(error);process.exitCode=1;});

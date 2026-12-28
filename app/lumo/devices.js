@@ -66,7 +66,7 @@ const {deviceAction,clearDevices,openAccountLogin}=(()=>{
   const paired=api.account.paired();
   view.body.innerHTML=`<div class="device-profile">${ava(SELF,44,true)}<div class="device-name">
    <bdi class="truncate">${displayName(SELF)}</bdi><small>${phone?'Этот телефон':'Этот компьютер'}</small></div>${icon(phone?'Smartphone':'Monitor',22)}</div>
-   <p class="hint">Сообщения видны на обоих устройствах. Если на ПК не прочитать личное сообщение и не ответить за 15 секунд, телефон тоже уведомит. Когда ПК не в сети, телефон уведомляет сразу.</p>
+   <p class="hint">Один аккаунт можно открыть на одном ПК и одном телефоне. Если на ПК не прочитать личное сообщение и не ответить за 15 секунд, телефон тоже уведомит. Когда ПК не в сети, телефон уведомляет сразу.</p>
    ${paired?`<div class="device-note">${icon(phone?'Monitor':'Smartphone',20)}${phone?'Компьютер':'Телефон'} · ${api.account.online()?'В сети':'Нет связи'}</div>`:''}
    ${paired?'<p class="hint">Чтобы получать личные сообщения после перерыва, включите на телефоне системные уведомления и уведомления через Firebase. Откройте оба приложения вместе один раз. Зашифрованные копии удаляются после подтверждения сохранения.</p><p class="hint">'+esc(backgroundDelivery.media.status())+'</p>':
      phone?'<p class="device-note">Для доставки при закрытом приложении включите в настройках системные уведомления и уведомления через Firebase.</p>':''}
@@ -75,7 +75,7 @@ const {deviceAction,clearDevices,openAccountLogin}=(()=>{
    <div id="deviceList"></div>
    ${!phone&&!window.frameRoomFriends?btn('pairDevice','Подключить старую версию телефона',false):''}`;
   applyStyles(view.body);
-  view.foot.innerHTML=btn(phone?'scanLogin':'showLogin',icon('QrCode',18)+(phone?'Войти на ПК':'Войти на телефоне'));
+  view.foot.innerHTML=btn(phone?'scanLogin':'showLogin',icon('QrCode',18)+(paired?(phone?'Заменить ПК':'Заменить телефон'):(phone?'Войти на ПК':'Войти на телефоне')));
   const pin=$('#devicePin',dialog);
   if(pin)pin.onkeydown=e=>{
    if(e.key==='Enter'&&!e.isComposing){e.preventDefault();$('button',view.foot)?.click();}
@@ -142,7 +142,7 @@ const {deviceAction,clearDevices,openAccountLogin}=(()=>{
    view.body.innerHTML=`<div id="deviceDigits" role="img" aria-label="${code.split('').join(' ')}">${code}</div>
     <p class="hint">Если цифры на двух устройствах отличаются, отмените вход.</p>`+
     (owner?`<p class="hint">Вы даёте полный доступ к аккаунту и истории. Устройство сможет работать самостоятельно.</p>`+
-     (api.account.paired()?'<p class="hint">Синхронизация перейдёт на новое устройство. На предыдущем сохранится доступ к аккаунту.</p>':'')+
+     (api.account.paired()?'<p class="device-note">'+icon('ShieldCheck',18)+'После входа на новом '+(phone?'ПК':'телефоне')+' прежний '+(phone?'ПК':'телефон')+' выйдет из аккаунта при следующем соединении с этим устройством. Для выхода нужна обновлённая версия FrameRoom.</p>':'')+
      (!state.matched?'<p class="hint">На новом устройстве нажмите «Цифры совпадают».</p>':''):'');
    view.foot.innerHTML=timer+cancel+(owner?btn('approveLogin','Разрешить вход'):btn('matchLogin','Цифры совпадают'));
    if(owner)$('[data-do=approveLogin]',dialog).disabled=!state.matched;
@@ -150,6 +150,8 @@ const {deviceAction,clearDevices,openAccountLogin}=(()=>{
    view.body.innerHTML=`<p class="hint">Подтвердите вход на ${target}, где открыт ваш аккаунт.</p>`;
   }else if(phase==='transfer'){
    view.body.innerHTML='<p role="status">Переносим профиль и историю…</p><p class="hint">Оставьте оба приложения открытыми.</p>';
+  }else if(phase==='pin'){
+   view.body.innerHTML='<p role="status">Задайте PIN на новом устройстве и нажмите «Войти».</p><p class="hint">Оставьте оба приложения открытыми. До завершения входа текущая привязка сохранится.</p>';
   }else if(phase==='install'){
    const {name,friends,messages}=state.info;
    view.title.textContent='Завершите вход';
@@ -161,7 +163,7 @@ const {deviceAction,clearDevices,openAccountLogin}=(()=>{
    $('#newLoginPin',dialog).focus();
   }else if(phase==='sent'){
    view.title.textContent='Вход подтверждён';
-   view.body.innerHTML=`<p>Задайте PIN на ${target}. Оба устройства смогут работать самостоятельно.</p>`;
+   view.body.innerHTML='<p>Теперь ваш аккаунт открыт на ПК и телефоне.</p>';
    view.foot.innerHTML=btn('close','Готово');
   }else{
    view.body.innerHTML='<p class="hint">Для входа нужен новый QR-код.</p>';
