@@ -96,6 +96,17 @@ public final class GithubUpdateTest {
         }
         check(META.replace(":31",":30"),"current",null);
         check(META.replace(":31",":29"),"current",null);
+        installer.deny=true;
+        check(META,"error","blocked");
+        assert "0.4.14".equals(last.opt("version"));
+        updater.install();expect("error","missing");
+        installer.deny=false;
+        check(META,"available",null);
+        installer.deny=true;
+        updater.install();expect("error","blocked");
+        assert installer.offers==0;
+        installer.deny=false;
+        System.out.println("PASS blocked receipt stops before APK request, including stale release offers");
         new Response(LATEST+"json",302,TAG+"json");
         new Response(TAG+"json",302,CDN);
         new Response(CDN,200,META);

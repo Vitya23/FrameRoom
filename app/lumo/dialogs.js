@@ -208,7 +208,9 @@ const mobileUpdates=(()=>{
   busy:'Завершите разговор, запись, показ или просмотр и повторите попытку.',
   unavailable:'Сейчас обновления недоступны. Попробуйте позже.',
   permission:'Нет разрешения на установку из этого источника. Текущая версия сохранена.',
-  blocked:'Android заблокировал установку. Не отключайте защиту и не повторяйте установку до выяснения причины. Проверьте предупреждение в Play Защите или у администратора устройства.'
+  blocked:'Android заблокировал установку. Не отключайте защиту. FrameRoom больше не предложит этот файл. Кнопкой ниже можно проверить наличие нового выпуска.',
+  stopped:'Android не завершил установку. Текущая версия сохранена. Если система предупредила об угрозе, не повторяйте установку.',
+  storage:'Android не хватило места для обновления. Текущая версия сохранена.'
  };
  let state='idle',release='',reason='',progress=null,starting=false,cancelling=false;
  const canCancel=()=>state==='checking'||state==='downloading';
@@ -232,10 +234,11 @@ const mobileUpdates=(()=>{
    available:['Доступна '+update,'Скачаем файл с GitHub и проверим его. Установку нужно подтвердить в Android.'],
    current:['Установлена последняя версия','Новых обновлений для Android на GitHub пока нет.'],
    downloading:['Скачиваем обновление…',release?'FrameRoom Mobile '+release:'FrameRoom Mobile для Android'],
-   verifying:['Проверяем файл…','После проверки подтвердите установку в системном окне Android.'],
+   verifying:['Проверяем файл…','Сверяем версию, контрольную сумму и подпись APK. При предупреждении об угрозе отмените установку.'],
    installed:['Обновление установлено','Можно продолжать работу в FrameRoom.'],
    cancelled:['Обновление отменено','При желании проверьте обновления ещё раз.'],
-   error:['Не удалось обновить FrameRoom',Object.hasOwn(errors,reason)?errors[reason]:errors.unavailable]
+   error:[reason==='blocked'&&release?'Установка версии '+release+' заблокирована':'Не удалось обновить FrameRoom',
+    Object.hasOwn(errors,reason)?errors[reason]:errors.unavailable]
   }[state];
   const text=(id,value)=>{
    const el=$(id,dialog);if(el.textContent!==value)el.textContent=value;

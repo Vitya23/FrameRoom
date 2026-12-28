@@ -1168,7 +1168,7 @@
    }
    if(download?.id!==id)return;
    if(e.type==='apkDone'){
-    const known=['invalid','current','permission','blocked','cancelled','busy','unavailable','installed','missing','timeout'];
+    const known=['invalid','current','permission','blocked','stopped','storage','cancelled','busy','unavailable','installed','missing','timeout'];
     return stopDownload(known.includes(e.status)?e.status:'invalid',false);
    }
    if(e.type==='apkVerifying'){

@@ -124,7 +124,7 @@ final class ApkTransfer {
         }
         ui.removeCallbacks(timeout);job=null;
         emit.accept(event("apkVerifying","sid",j.sid,"id",j.id));
-        installer.offer(j.file,j.size,j.hash,j.target,status->
+        installer.offer(j.file,j.size,j.hash,j.target,null,status->
             emit.accept(event("apkDone","sid",j.sid,"id",j.id,"status",status)));
     }
     private void failed(Job j,String reason){ui.post(()->{if(job==j)stop(reason);});}

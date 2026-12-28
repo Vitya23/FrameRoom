@@ -50,8 +50,11 @@ const stubs={
  }`,
  'app.frameroom.companion.ApkUpdate':`class ApkUpdate {
   int offers;
+  boolean deny;
+  boolean blocked(String sha){return deny;}
   public boolean busy(){return false;}
-  public void offer(java.io.File file,long size,String sha,int code,java.util.function.Consumer<String> reply){
+  public void offer(java.io.File file,long size,String sha,int code,String name,java.util.function.Consumer<String> reply){
+   assert "0.4.14".equals(name);
    assert file.length()==size&&size==4&&code==31&&sha.equals("a".repeat(64));
    assert file.getName().matches("fr-update-.*[.]apk");
    assert file.delete();offers++;reply.accept("cancelled");

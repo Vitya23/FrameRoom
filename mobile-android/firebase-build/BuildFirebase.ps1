@@ -59,7 +59,7 @@ $project="$Stage/fcm"
 foreach($dir in "$project/src/main/java","$project/src/release","$project/src/main/res/values"){
     [void][IO.Directory]::CreateDirectory($dir)
 }
-foreach($name in 'settings.gradle','build.gradle','gradle.properties'){
+foreach($name in 'settings.gradle','build.gradle','gradle.properties','runtime.sha256'){
     Copy-Item -LiteralPath "$PSScriptRoot/$name" -Destination $project
 }
 Copy-Item -LiteralPath "$PSScriptRoot/AndroidManifest.xml" -Destination "$project/src/release/"

@@ -109,6 +109,7 @@ final class GithubUpdate {
         Release target=install?available:null;
         if(install&&target==null){state("error",null,-1,"missing");return;}
         available=null;
+        if(target!=null&&installer.blocked(target.sha)){state("error",target.version,-1,"blocked");return;}
         long duration=install?300000:40000;
         Job job=active=new Job(target,duration);
         ui.postDelayed(timeout,duration);
@@ -150,8 +151,9 @@ final class GithubUpdate {
                 ui.post(()->{
                     if(!ready(job))return;
                     stop(null);
-                    if(info.code>current){available=info;state("available",info.version,-1,null);}
-                    else state("current",null,-1,null);
+                    if(info.code<=current)state("current",null,-1,null);
+                    else if(installer.blocked(info.sha))state("error",info.version,-1,"blocked");
+                    else{available=info;state("available",info.version,-1,null);}
                 });
                 return;
             }
@@ -172,12 +174,12 @@ final class GithubUpdate {
         state("verifying",info.version,-1,null);
         // ApkUpdate verifies exact length, SHA-256, versionCode, package and current signer
         // before its native confirmation and rechecks the bytes while writing the session.
-        installer.offer(file,info.size,info.sha,info.code,status->{
+        installer.offer(file,info.size,info.sha,info.code,info.version,status->{
             if(verifying!=job)return;
             verifying=null;
             if("installed".equals(status)||"current".equals(status)||"cancelled".equals(status))
-                state(status,null,-1,null);
-            else state("error",null,-1,status);
+                state(status,info.version,-1,null);
+            else state("error",info.version,-1,status);
         });
     }
 

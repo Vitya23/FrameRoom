@@ -97,15 +97,24 @@ async function run(){
 
   await tap('check');await report({state:'current'});
   assert.match(await p.locator('#mobileUpdateTitle').textContent(),/последняя версия/);
-  for(const reason of ['network','timeout','missing','invalid','busy','unavailable','permission','blocked','<unexpected>']){
-   await report({state:'error',reason});
+  for(const reason of ['network','timeout','missing','invalid','busy','unavailable','permission','blocked','stopped','storage','<unexpected>']){
+   await report({state:'error',reason,version:'0.4.16'});
    const info=await p.locator('#mobileUpdateInfo').textContent();
    assert(info&&!info.includes(reason),'unexpected error output for '+reason);
    if(reason==='blocked'){
     assert.match(info,/заблокировал установку/);
     assert.match(info,/Не отключайте защиту/);
+    assert.match(info,/больше не предложит/);
+    assert.match(await p.locator('#mobileUpdateTitle').textContent(),/0\.4\.16.*заблокирована/);
+    assert.equal(await btn.textContent(),'Проверить обновления');
+    assert(await p.locator('#dialog').evaluate(el=>el.scrollWidth<=el.clientWidth));
     assert.doesNotMatch(info,/подтвердите разрешение|повторите попытку/i);
    }
+   if(reason==='stopped'){
+    assert.match(info,/не завершил/);
+    assert.doesNotMatch(info,/Попробуйте позже|Повторите попытку/i);
+   }
+   if(reason==='storage')assert.match(info,/места/);
    assert.equal(await btn.getAttribute('data-val'),'check');
   }
   await tap('check');await report({state:'available',version:'0.4.16'});

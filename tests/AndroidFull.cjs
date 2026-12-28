@@ -22,6 +22,14 @@ function guest(phone){
   if(typeof raw!=='string'||!raw.startsWith('{'))return;
   const m=JSON.parse(raw);
   const reply=e=>setTimeout(()=>phone?send({sid:m.sid,...e}):FrameConnectEvent({sid:m.sid,...e}),4);
+  if(phone&&m.op==='appUpdate'){
+   const cmds=window.testUpdates.commands;
+   cmds.push(m.command);
+   const version='1.2.3';
+   reply({type:'appUpdate',status:cmds.length===1?{state:'available',version}:
+    {state:'error',version,reason:'blocked'}});
+   return;
+  }
   if(phone&&m.op==='callSettings'){
    window.testAlerts.page=m.page;return;
   }
@@ -68,6 +76,7 @@ function guest(phone){
   },63);
  };
  if(phone){
+  window.testUpdates={commands:[]};
   window.testAlerts={caps:state=>send({type:'callCapabilities',...state}),grant:false,requests:0,notes:[],events:[],open:(token,kind)=>send({type:'openNotice',token,kind}),respond:(token,action)=>send({type:'callAction',token,action}),lifecycle:fg=>send({type:fg?'foreground':'background'})};
   c.port1.onmessage=e=>handle(e.data);
   addEventListener('load',()=>postMessage('FrameRoomCompanion/1',location.origin,[c.port2]));
@@ -369,6 +378,27 @@ async function run(){
     await p.waitForFunction(()=>window.book?.().mobileImported===true);
     assert(await p.evaluate(async id=>(await createFrameProfiles().profile()).identity.id===id,id));
     await action(p,'settings');await show(p,'#dialog [data-do=developer]');await shot(p,'settings');
+    if(!pass){
+     await modal(p,'mobileUpdates');
+     const commands=()=>p.evaluate(()=>window.testUpdates.commands);
+     assert.deepEqual(await commands(),[]);
+     await modal(p,'mobileUpdate');
+     await show(p,'[data-do=mobileUpdate][data-val=download]');
+     assert.deepEqual(await commands(),['check']);
+     await modal(p,'mobileUpdate');
+     await show(p,'#mobileUpdateInfo:has-text("больше не предложит")');
+     assert.deepEqual(await commands(),['check','download']);
+     assert.equal(await q(p,'[data-do=mobileUpdate]').getAttribute('data-val'),'check');
+     assert(await q(p,'#dialog').evaluate(el=>el.scrollWidth<=el.clientWidth));
+     await shot(p,'update-blocked');
+     await modal(p,'mobileUpdate');
+     await p.waitForFunction(()=>testUpdates.commands.length===3);
+     await show(p,'#mobileUpdateInfo:has-text("больше не предложит")');
+     assert.deepEqual(await commands(),['check','download','check']);
+     await click(p,'#dialog .sheet-heading [data-do=settings]');
+     await show(p,'#dialog [data-do=developer]');
+     console.log('PASS Android settings in packaged client, signed-page port, block notice, recheck without download');
+    }
     assert.deepEqual(await p.evaluate(()=>[FrameRoomBack(),FrameRoomBack(),FrameRoomBack()]),[true,true,false],
      'Back dismisses settings, opens chat list, then hands control to Android');
    }

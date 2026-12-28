@@ -6,6 +6,8 @@ import android.app.PendingIntent;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
+import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageInstaller;
 import android.content.pm.PackageManager;
@@ -20,6 +22,7 @@ import java.io.OutputStream;
 import java.lang.ref.WeakReference;
 import java.nio.file.Files;
 import java.security.MessageDigest;
+import java.util.Locale;
 import java.util.UUID;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
@@ -42,7 +45,7 @@ public final class ApkUpdate {
         final long size;
         final String sha;
         final Consumer<String> done;
-        String version,action;
+        String version,source,action;
         boolean settings;
         UpdateSession session;
         PendingIntent callback;
@@ -57,6 +60,27 @@ public final class ApkUpdate {
     }
     boolean busy(){return job!=null;}
 
+    // Only the system's explicit block is remembered. The receiver can run
+    // after process death, so match its session AND its private random action
+    // against the pending receipt before recording a verdict.
+    private static SharedPreferences receipts(Context context){
+        return context.getSharedPreferences("app-updates",Context.MODE_PRIVATE);
+    }
+    private static String blockKey(String sha){return "blocked."+sha.toLowerCase(Locale.ROOT);}
+    boolean blocked(String sha){return receipts(owner).getBoolean(blockKey(sha),false);}
+    private static boolean acceptResult(Context context,int id,String action,int status){
+        SharedPreferences history=receipts(context);
+        if(id<0||!action.equals(history.getString("action",null))||id!=history.getInt("session",-1))return false;
+        if(status!=PackageInstaller.STATUS_PENDING_USER_ACTION){
+            String sha=history.getString("sha","");
+            SharedPreferences.Editor edit=history.edit().remove("action").remove("session").remove("sha");
+            if(status==PackageInstaller.STATUS_FAILURE_BLOCKED&&sha.matches("[a-fA-F0-9]{64}"))
+                edit.putBoolean(blockKey(sha),true);
+            edit.apply();
+        }
+        return true;
+    }
+
     // The caller creates a fresh File.createTempFile("fr-update-", ".apk", getCacheDir())
     // and closes it before transferring ownership here.
     private boolean ours(File file){
@@ -64,7 +88,7 @@ public final class ApkUpdate {
             file.getName().matches("fr-update-[a-zA-Z0-9_-]{1,120}\\.apk")&&
             !Files.isSymbolicLink(file.toPath())&&file.isFile();
     }
-    void offer(File file,long size,String sha256,int target,Consumer<String> done){
+    void offer(File file,long size,String sha256,int target,String expectedName,Consumer<String> done){
         if(!ours(file)){done.accept("invalid");return;}
         if(job!=null){
             if(!file.equals(job.file))file.delete();
@@ -73,13 +97,14 @@ public final class ApkUpdate {
         if(size<=0||size>MAX||target<1||sha256==null||!sha256.matches("[a-fA-F0-9]{64}")){
             file.delete();done.accept("invalid");return;
         }
+        if(blocked(sha256)){file.delete();done.accept("blocked");return;}
         Job j=job=new Job(file,size,sha256,done);
         new Thread(()->{
             try{
                 checkBytes(j,null);
                 PackageInfo current=packages.getPackageInfo(owner.getPackageName(),PackageManager.GET_SIGNING_CERTIFICATES);
                 PackageInfo apk=packages.getPackageArchiveInfo(file.getAbsolutePath(),PackageManager.GET_SIGNING_CERTIFICATES);
-                String status=inspect(current,apk,owner.getPackageName(),target);
+                String status=inspect(current,apk,owner.getPackageName(),target,expectedName);
                 if(status!=null){fail(j,status);return;}
                 String name=apk.versionName;
                 String label=name!=null&&name.matches("[0-9]+(?:\\.[0-9]+){1,3}")&&name.length()<=24?
@@ -87,6 +112,7 @@ public final class ApkUpdate {
                 owner.runOnUiThread(()->{
                     if(job!=j)return;
                     j.version=label;
+                    j.source=expectedName==null?"Файл с подключённого ПК.":"Файл из Vitya23/FrameRoom на GitHub.";
                     foreground(()->prompt(j));
                 });
             }catch(Exception invalid){fail(j,"invalid");}
@@ -99,33 +125,39 @@ public final class ApkUpdate {
     }
     // The transport's hash checks completeness. Trust comes from the *installed*
     // package's current signer. Do not accept a key merely listed in its history.
-    private static String inspect(PackageInfo current,PackageInfo apk,String name,int target){
+    private static String inspect(PackageInfo current,PackageInfo apk,String name,int target,String expectedName){
         if(current==null||apk==null||apk.getLongVersionCode()!=target||!name.equals(current.packageName)||!name.equals(apk.packageName)||
            apk.splitNames!=null&&apk.splitNames.length!=0)return "invalid";
+        // The GitHub label shown before download must be the signed APK's
+        // versionName. The compact PC transfer advertises a numeric code only.
+        if(expectedName!=null&&!expectedName.equals(apk.versionName))return "invalid";
+        if(apk.applicationInfo==null||(apk.applicationInfo.flags&
+                (ApplicationInfo.FLAG_DEBUGGABLE|ApplicationInfo.FLAG_TEST_ONLY))!=0)return "invalid";
         Signature signer=onlySigner(current);
         if(signer==null||!signer.equals(onlySigner(apk)))return "invalid";
         if(apk.getLongVersionCode()==current.getLongVersionCode())return "current";
         return apk.getLongVersionCode()>current.getLongVersionCode()?null:"invalid";
     }
+    private static final class InvalidUpdate extends IOException {}
     // Check again while writing the actual bytes handed to PackageInstaller.
     private static void checkBytes(Job j,OutputStream to)throws Exception {
-        if(j.file.length()!=j.size)throw new IOException();
+        if(j.file.length()!=j.size)throw new InvalidUpdate();
         MessageDigest hash=MessageDigest.getInstance("SHA-256");
         long left=j.size;
         try(FileInputStream input=new FileInputStream(j.file)){
             byte[] buffer=new byte[65536];
             while(left>0){
                 int count=input.read(buffer,0,(int)Math.min(left,buffer.length));
-                if(count<=0)throw new IOException();
+                if(count<=0)throw new InvalidUpdate();
                 hash.update(buffer,0,count);
                 if(to!=null)to.write(buffer,0,count);
                 left-=count;
             }
-            if(input.read()!=-1)throw new IOException();
+            if(input.read()!=-1)throw new InvalidUpdate();
         }
         StringBuilder hex=new StringBuilder(64);
         for(byte b:hash.digest())hex.append(Character.forDigit((b&255)>>>4,16)).append(Character.forDigit(b&15,16));
-        if(!j.sha.equalsIgnoreCase(hex.toString()))throw new IOException();
+        if(!j.sha.equalsIgnoreCase(hex.toString()))throw new InvalidUpdate();
     }
 
     private void foreground(Runnable action){next=action;resume();}
@@ -137,10 +169,11 @@ public final class ApkUpdate {
     private void prompt(Job j){
         boolean allowed=packages.canRequestPackageInstalls();
         boolean keepCalls=allowed&&UpdateSession.canKeepCalls(fullScreen);
-        String text="FrameRoom Mobile · "+j.version+"\n\nПодпись совпадает с установленным приложением. "+
+        String text="FrameRoom Mobile · "+j.version+"\n"+j.source+"\n\nПодпись совпадает с установленным приложением. "+
             (allowed?"Android запросит подтверждение. При обновлении приложение закроется.":
                 "Для обновления разрешите FrameRoom устанавливать приложения из этого источника. "+
                 "Затем вернитесь и подтвердите обновление.");
+        text+="\n\nЕсли Android предупредит об угрозе, отмените установку и оставьте защиту включённой.";
         if(keepCalls)text+="\n\nПопросим Android сохранить включённые полноэкранные звонки.";
         dialog=new AlertDialog.Builder(owner)
             .setTitle(allowed?"Обновить FrameRoom?":"Разрешить установку?")
@@ -191,7 +224,7 @@ public final class ApkUpdate {
                 });
             }catch(Exception failed){
                 if(id>=0)abandon(owner,id);
-                fail(j,"unavailable");
+                fail(j,failed instanceof InvalidUpdate?"invalid":"unavailable");
             }
         },"FrameRoom-Install").start();
     }
@@ -206,6 +239,8 @@ public final class ApkUpdate {
         j.callback=PendingIntent.getBroadcast(owner,j.session.id,address,flags);
         receiving=new WeakReference<>(this);
         try(PackageInstaller.Session session=packages.getPackageInstaller().openSession(j.session.id)){
+            receipts(owner).edit().putString("action",j.action).putInt("session",j.session.id)
+                .putString("sha",j.sha).apply();
             session.commit(j.callback.getIntentSender());
         }catch(Exception failure){finish("unavailable");}
     }
@@ -216,12 +251,16 @@ public final class ApkUpdate {
             if(action==null||!action.startsWith(ACTION))return;
             int id=event.getIntExtra(PackageInstaller.EXTRA_SESSION_ID,-1);
             int status=event.getIntExtra(PackageInstaller.EXTRA_STATUS,PackageInstaller.STATUS_FAILURE);
+            if(!acceptResult(context,id,action,status))return;
             ApkUpdate target=receiving.get();
             Job j=target==null?null:target.job;
-            if(id<0||j==null||j.session==null||j.session.id!=id||!action.equals(j.action)){
+            if(j==null||j.session==null||j.session.id!=id||!action.equals(j.action)){
                 // The process or original page disappeared. Never open an installer
                 // from the background or after an unrelated activity relaunch.
-                if(id>=0&&status==PackageInstaller.STATUS_PENDING_USER_ACTION)abandon(context,id);
+                if(status==PackageInstaller.STATUS_PENDING_USER_ACTION){
+                    abandon(context,id);
+                    acceptResult(context,id,action,PackageInstaller.STATUS_FAILURE_ABORTED);
+                }
                 return;
             }
             if(status==PackageInstaller.STATUS_PENDING_USER_ACTION){
@@ -234,8 +273,9 @@ public final class ApkUpdate {
                 return;
             }
             target.finish(status==PackageInstaller.STATUS_SUCCESS?"installed":
-                status==PackageInstaller.STATUS_FAILURE_ABORTED?"cancelled":
-                status==PackageInstaller.STATUS_FAILURE_BLOCKED?"blocked":"unavailable");
+                status==PackageInstaller.STATUS_FAILURE_BLOCKED?"blocked":
+                status==PackageInstaller.STATUS_FAILURE_INVALID?"invalid":
+                status==PackageInstaller.STATUS_FAILURE_STORAGE?"storage":"stopped");
         }
     }
 
@@ -254,7 +294,10 @@ public final class ApkUpdate {
         job=null;next=null;
         if(receiving.get()==this)receiving.clear();
         if(dialog!=null){dialog.dismiss();dialog=null;}
-        if(j.callback!=null)j.callback.cancel();
+        if(j.callback!=null){
+            j.callback.cancel();
+            acceptResult(owner,j.session.id,j.action,PackageInstaller.STATUS_FAILURE_ABORTED);
+        }
         if(j.session!=null&&!"installed".equals(status))abandon(owner,j.session.id);
         j.file.delete();
         if(status!=null)j.done.accept(status);
