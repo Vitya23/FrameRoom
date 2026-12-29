@@ -5,6 +5,7 @@ import android.app.Activity;
 import android.content.pm.PackageManager;
 import android.os.SystemClock;
 import app.frameroom.mesh.RoomTransport;
+import app.frameroom.mobile.LocalMirror;
 import static app.frameroom.mesh.RoomTransport.event;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -32,6 +33,7 @@ public final class Main extends Activity {
     private RoomTransport rooms;
     private FullMedia media;
     private CallAudioRoutes callRoutes;
+    private CallControls callControls;
     private PrivateAlerts privateAlerts;
     private PushPort push;
     private String pushGate="none";
@@ -96,13 +98,16 @@ public final class Main extends Activity {
         super.onCreate(state);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         FrameLayout root=new FrameLayout(this);
-        root.setBackgroundColor(0xff171825);
+        root.setBackgroundColor(0xff19192b);
         fitWindow(this,root);
         try(InputStream ignored=getAssets().open("web/android-port.js")){full=true;}
         catch(IOException compact){full=false;}
         if(full){
             media=new FullMedia(this,this::signal);
             callRoutes=new CallAudioRoutes(this,this::signal);
+            callControls=new CallControls(this,(token,verb)->{
+                if(full&&!linkedView&&trusted())signal(event("conversationCommand","token",token,"action",verb));
+            });
             privateAlerts=new PrivateAlerts(this);
             push=PushPort.get(this);
             linkedView=getSharedPreferences("client",MODE_PRIVATE).getBoolean("linkedView",false);
@@ -153,7 +158,10 @@ public final class Main extends Activity {
 
     @Override protected void onNewIntent(Intent intent){
         super.onNewIntent(intent);
-        if(full&&!linkedView&&trusted())privateAlerts.tapped(intent);
+        if(full&&!linkedView&&trusted()){
+            callControls.tapped(intent);
+            privateAlerts.tapped(intent);
+        }
     }
     @Override public void onBackPressed(){handleBack();}
     private void handleBack(){
@@ -246,6 +254,7 @@ public final class Main extends Activity {
         if(path.endsWith(".webp"))return "image/webp";
         if(path.endsWith(".png"))return "image/png";
         if(path.endsWith(".woff2"))return "font/woff2";
+        if(path.endsWith(".ttf"))return "font/ttf";
         if(path.endsWith(".txt"))return "text/plain";
         if(path.endsWith(".webmanifest"))return "application/manifest+json";
         return null;
@@ -255,6 +264,11 @@ public final class Main extends Activity {
         return loaded&&!isFinishing()&&!isDestroyed()&&HOME.equals(web.getUrl());
     }
     boolean interactive(){return trusted()&&resumed&&!background&&hasWindowFocus();}
+    public boolean interactiveForMirror(){return interactive()&&mayMirror();}
+    public boolean mayMirror(){
+        return full&&!linkedView&&trusted()&&!web.getKeepScreenOn()&&!media.busy()&&!media.prompting()&&
+            scanning<0&&prompt<0&&!micSession&&!micPending&&!updateStarting&&!updates.busy();
+    }
     private void pauseUpdate(){
         if(updates==null)return;
         ++updateRequest;
@@ -294,7 +308,7 @@ public final class Main extends Activity {
     private void reportCallSettings(){
         if(push!=null&&!linkedView&&port!=null&&trusted())push.attach(this);
         if(privateAlerts!=null&&!linkedView)signal(event("callCapabilities","allowed",privateAlerts.fullScreen(),
-            "notifications",privateAlerts.notifications(),"calls",privateAlerts.callPriority(),"xiaomi",privateAlerts.xiaomi()));
+            "displayApi",Build.VERSION.SDK_INT,"notifications",privateAlerts.notifications(),"calls",privateAlerts.callPriority(),"xiaomi",privateAlerts.xiaomi()));
     }
     private void attach(){
         if(!trusted()||port!=null)return;
@@ -313,6 +327,7 @@ public final class Main extends Activity {
         if(push!=null)push.detach(this);
         if(privateAlerts!=null)privateAlerts.reset();
         if(callRoutes!=null)callRoutes.reset();
+        if(callControls!=null)callControls.reset();
         if(media!=null){media.reset();web.setKeepScreenOn(false);}
         clearMic();
         pendingListen=null;
@@ -350,7 +365,9 @@ public final class Main extends Activity {
         if(raw.length()>40000){
             JSONObject request=message.optJSONObject("request");
             boolean chunk=full&&!linkedView&&"pushMedia".equals(op)&&request!=null&&"mediaPut".equals(request.opt("op"));
-            if(!chunk&&(!"pushSync".equals(op)||raw.length()>131072))return;
+            boolean card=full&&!linkedView&&"pushProfile".equals(op)&&request!=null&&
+                "profilePut".equals(request.opt("op"))&&raw.length()<=66*1024;
+            if(!chunk&&!card&&(!"pushSync".equals(op)||raw.length()>131072))return;
         }
         if(full){
             if("switchAccount".equals(op)){
@@ -358,6 +375,21 @@ public final class Main extends Activity {
                 return;
             }
             if(linkedView)return;
+            if("localMirror".equals(op)){
+                gesture(ok->{
+                    if(ok&&mayMirror()){
+                        try{LocalMirror.open(this);return;}
+                        catch(RuntimeException unavailable){}
+                    }
+                    if(trusted())Toast.makeText(this,"Сначала завершите разговор, показ или обновление.",Toast.LENGTH_SHORT).show();
+                });
+                return;
+            }
+            if("requestDisplay".equals(op)&&LocalMirror.running()){
+                signal(event("displayEnd","id",message.optInt("id",0)));
+                Toast.makeText(this,"Сначала остановите вывод на ПК.",Toast.LENGTH_SHORT).show();
+                return;
+            }
             if("scanAccount".equals(op)){
                 gesture(ok->{
                     if(ok&&!media.busy()&&!web.getKeepScreenOn())scan(false,message.optBoolean("computer")?"FR4-":"FR3-");
@@ -432,6 +464,7 @@ public final class Main extends Activity {
                 return;
             }
             if("privateNotice".equals(op)){
+                if(LocalMirror.running()){message.remove("name");message.remove("text");message.remove("lock");}
                 if(push==null||!push.duplicate(message))privateAlerts.show(message,background&&!resumed);
                 return;
             }
@@ -444,8 +477,13 @@ public final class Main extends Activity {
                     gesture(ok->{if(ok&&!linkedView)callRoutes.choose((String)id,message.optBoolean("save",false));});
                 return;
             }
+            if("conversationBar".equals(op)){
+                callControls.update(message.optString("token",""),message.optBoolean("mic",false));
+                return;
+            }
             if("callActive".equals(op)){
                 boolean active=message.optBoolean("active",false);
+                callControls.active(active);
                 web.setKeepScreenOn(active);
                 callRoutes.call(active);
                 if(active){
@@ -677,6 +715,7 @@ public final class Main extends Activity {
         if(focused){
             resumeResults();
             if(privateAlerts!=null)privateAlerts.focused();
+            if(callControls!=null)callControls.focused();
             if(push!=null&&interactive()&&!linkedView&&port!=null)push.attach(this);
         }
     }
@@ -697,6 +736,7 @@ public final class Main extends Activity {
         rooms.refreshNetwork();
         if(background){background=false;signal(event("foreground"));}
         if(privateAlerts!=null){privateAlerts.foreground();reportCallSettings();}
+        if(callControls!=null)callControls.focused();
         resumeResults();
     }
     @Override protected void onPause(){

@@ -1,15 +1,33 @@
 function hideTip(){hint.hidden=true}
-function closePopup(){popup.hidden=true}
+let messageAnchor30=null;
+function closePopup(){
+ messageAnchor30=null;
+ const previous=!popup.hidden&&popup.contains(root.activeElement)?lastPopup:null;
+ popup.hidden=true;
+ if(previous?.isConnected)previous.focus?.({preventScroll:true});
+}
 let lastPopup='',hintTimer,hoverButton;
+listen(window,'resize',()=>{
+ if(!popup.hidden&&lastPopup?.isConnected&&popup.querySelector('.menuHeading30,.voiceMenu30'))position(popup,lastPopup);
+});
 function position(el,button,tip=false){
  const rect=button.getBoundingClientRect(),w=el.offsetWidth,h=el.offsetHeight;
  let x=rect.left+(rect.width-w)*.5,y=rect.top-h-9;
- if(y<8)y=rect.bottom+9;
+ if(!tip&&el===popup&&!frMobile&&(el.firstElementChild?.classList.contains('menuHeading30')||el.querySelector('.voiceMenu30'))){
+  const r={left:innerWidth/2-150,right:innerWidth/2+150,bottom:116,top:100};
+  x=r.left+w<=innerWidth-12?r.left:r.right-w;
+  y=r.bottom+6+h>innerHeight-12?r.top-h-6:r.bottom+6;
+  el.style.left=range(12,innerWidth-w-12,Math.round(x))+'px';
+  el.style.top=range(12,innerHeight-h-12,Math.round(y))+'px';
+  return;
+ }else if(y<8)y=rect.bottom+9;
  el.style.left=range(9,innerWidth-w-9,x)+'px';
  el.style.top=range(9,innerHeight-h-9,y)+'px';
 }
 function menu(button,body){
  if(!popup.hidden&&lastPopup===button){closePopup();return}
+ const row=button.closest?.('.history .msg[data-msg]');
+ messageAnchor30=row?{key:S.room,index:+row.dataset.msg,item:here()?.messages[+row.dataset.msg],top:row.closest('.history').scrollTop}:null;
  hideTip();lastPopup=button;popup.innerHTML=body;popup.hidden=false;position(popup,button);
 }
 function option(a,label,ic='',v='',selected=false){
@@ -54,6 +72,15 @@ function choosePresence(button,mode){
  else $('[data-presence-note]',picker).textContent='Не удалось сменить статус.';
 }
 function quickPresence(button){
- menu(button,presencePicker());
+ const header='<div class="spread"><small>Мой статус</small><button type="button" class="ico" data-id="F03.close" '+act('close','','Закрыть')+'>'+frIcon('close',16)+'</button></div>'+
+  '<div class="row">'+ava(SELF,48,true)+'<div class="grow"><b class="cut">'+displayName(SELF)+'</b><small class="cut">'+esc(people[SELF].bio)+'</small></div></div>';
+ const profile='<footer><button type="button" class="secondary" data-id="F03.profile" '+act('profile',SELF)+'>'+frIcon('user')+'<span>Изменить профиль</span></button></footer>';
+ menu(button,'<div class="statusMenu30">'+header+presencePicker()+profile+'</div>');
+ for(const el of $$('[data-do=setPresence]',popup))el.dataset.id='F03.status.'+Object.keys(presenceLabels).indexOf(el.dataset.val);
+ applyStyles(popup);
+ if(!frMobile&&!popup.hidden){
+  popup.style.left=Math.max(9,Math.min(innerWidth-popup.offsetWidth-9,innerWidth/2-144))+'px';
+  popup.style.top=Math.max(9,Math.min(122,innerHeight-popup.offsetHeight-9))+'px';
+ }
  if(!popup.hidden)$('[aria-checked=true]',popup)?.focus({preventScroll:true});
 }

@@ -26,7 +26,7 @@ async function run(){
  }
  async function desktop(nick,face){
   const p=await participant(nick);
-  await act(p,'setup');await act(p,'avatar',face);await p.fill('#nickname',nick);
+  await act(p,'setup');await p.locator('#frameLumo [data-choose-face]').click();await act(p,'avatar',face);await p.fill('#nickname',nick);
   await act(p,'saveIdentity');await p.waitForFunction(()=>!!window.discovery?.name);
   await friends(p);return p;
  }
@@ -53,7 +53,7 @@ async function run(){
  try{
   const [pc,friend,phone]=await Promise.all([desktop('Алиса','3'),desktop('Борис','1'),participant('Телефон',{mobileWeb})]);
   await act(friend,'addfriend');await friend.fill('#newName',await pc.textContent('#codeText'));await act(friend,'saveName');
-  await act(pc,'filter','sent');await act(pc,'approveFriend');
+  await act(pc,'filter','sent');await act(pc,'approveFriend');await require('./StudioRoutes.cjs').confirmFriend(pc);
   for(const p of [pc,friend]){
    await act(p,'filter','all');await show(p,'.friend-row .status.online');await dm(p);
   }

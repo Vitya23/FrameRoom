@@ -290,7 +290,7 @@ window.createPhone=function(api){
   };
   let requestId=0;
   async function options(){
-    const id=++requestId,previous=net.value;
+    const id=++requestId,preferred=!android&&box.dataset.preferredNetwork,previous=preferred||net.value;
     checked=false;net.replaceChildren(new Option('Поиск…',''));preferences();
     if(wifiMode())discover();
     const supported=async(height)=>{
@@ -307,6 +307,7 @@ window.createPhone=function(api){
     if(Number(choice)>cap)choice='auto';
     net.replaceChildren(...rows.map(x=>new Option(x.label,x.address)));
     if(rows.some(x=>x.address===previous))net.value=previous;
+    else if(preferred){net.add(new Option('Сеть недоступна. Выберите другую',''));net.value='';}
     if(!net.value){
       net.add(new Option('Не найдена',''));
       if(!cast()&&!wired())text('phoneHint','Подключите компьютер к домашней сети по Wi-Fi или кабелю и заново откройте это окно.');
@@ -370,6 +371,7 @@ window.createPhone=function(api){
     return out;
   }
   function render(state,note=''){
+    box.dataset.receiverMethod=android?(method==='adb'?(usb?'usb':'adb'):method):'air';
     phase=box.dataset.phase=state;
     const s=session,playing=state==='play',name=s?.name||'FrameRoom',code=state==='pair'?s.code:'';
     $('phoneHero').hidden=playing||!s&&android&&method!=='qr';
@@ -500,7 +502,7 @@ window.createPhone=function(api){
           }else if(type==='qr'&&android){
             drawQR(data);render('qr');
           }else if(type==='ready'){
-            s.name='FrameRoom '+data;
+            s.name='FrameRoom '+(s.label?s.label+' ':'')+data;
             if(!s.started&&!s.code)render('ready');
           }else if(type==='code'&&!s.started&&!s.paired){
             if(data===''){
@@ -535,13 +537,16 @@ window.createPhone=function(api){
           }
         }catch{ended(s,'lost');}
       };
-      const start=bridge()?['scrcpy',wired()?'local':net.value,s.height,rate,wired()?'usb':address].join('-'):
+      const start=bridge()?['scrcpy',wired()?'local':net.value,s.height,rate,wired()?box.dataset.usbChoice||'usb':address].join('-'):
         (android?'android-':'air-')+net.value+'-'+s.height+'-'+rate;
-      worker.postMessage({start,fast:fast.checked,gpu:gpu.checked});
+      s.label=!android&&box.dataset.airLabel||'';
+      const extra=s.label?'-'+btoa(String.fromCharCode(...new TextEncoder().encode(s.label))):'';
+      worker.postMessage({start:start+extra,fast:fast.checked,gpu:gpu.checked});
     }catch{ended(s,'lost');}
   }
   function open(picker){
     if(session||box.open||!api.allowed(picker))return false;
+    delete box.dataset.usbChoice;delete box.dataset.preferredNetwork;delete box.dataset.airLabel;
     fromPicker=picker;
     $('phoneHelp').open=false;
     box.showModal();select(android);return true;

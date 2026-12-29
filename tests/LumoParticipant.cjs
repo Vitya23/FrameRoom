@@ -4,6 +4,7 @@
 const assert=require('node:assert/strict');
 const fs=require('node:fs'),path=require('node:path');
 const {openClients}=require('./ClientHarness.cjs');
+const {confirmFriend}=require('./StudioRoutes.cjs');
 
 async function run(){
  const {browser,server,participant,errors}=await openClients();
@@ -15,7 +16,12 @@ async function run(){
  const item=a=>'#popup [data-person-action="'+a+'"]';
  const menu=(p,a)=>click(p,item(a));
  const nav=(p,v)=>click(p,'.navlist [data-val="'+v+'"]');
- const tile=name=>'.tile[data-camera]:has(.tile-id:has-text("'+name+'"))';
+ const tile=name=>'.board .tile[data-camera]:has(.tile-id:has-text("'+name+'"))';
+ const person=name=>tile(name)+' button[data-participant=tile]';
+ const leave=async p=>{
+  await click(p,'.dock [data-do=leave]');
+  await click(p,'#dialog[open] [data-do=mediaHang]');
+ };
  const connected=(p,n)=>p.waitForFunction(n=>fixture.calls().length===n,n);
  const member=name=>'.group-indent .channel-item:has-text("Голос") .channel-person:has-text("'+name+'")';
  const cmd='.group-indent .channel-item:has-text("Голос") [data-do=join]';
@@ -28,13 +34,13 @@ async function run(){
  }
  async function create(name){
   const p=await participant(name);await watchCalls(p);
-  await action(p,'setup');await action(p,'avatar',String(({Алиса:3,Борис:1,Соня:7})[name]));
+  await action(p,'setup');await p.locator('#frameLumo [data-choose-face]').click();await action(p,'avatar',String(({Алиса:3,Борис:1,Соня:7})[name]));
   await p.fill('#nickname',name);await action(p,'saveIdentity');
   await p.waitForFunction(()=>!!window.discovery?.name);await nav(p,'friends');return p;
  }
  async function add(a,b){
   await action(b,'addfriend');await b.fill('#newName',await a.textContent('#codeText'));await action(b,'saveName');
-  await action(a,'filter','sent');await action(a,'approveFriend');await action(a,'filter','all');
+  await action(a,'filter','sent');await action(a,'approveFriend');await confirmFriend(a);await action(a,'filter','all');
   await action(b,'filter','all');await show(b,'.friend-row .status.online');
  }
  const popup='#popup .participant-menu';
@@ -84,7 +90,9 @@ async function run(){
    fixture.rosterObserver=new MutationObserver(()=>{
     if(!app.querySelector('.call-heading'))return;
     const people=[...app.querySelectorAll('.group-indent .channel-person .truncate')].map(el=>el.textContent);
-    if(!['Алиса','Борис'].every(name=>people.includes(name))||app.querySelectorAll('.video-grid .tile').length!==3)
+    // Pending connections have a non-interactive placeholder until media
+    // authentication completes. Count each pending or seated participant once.
+    if(!['Алиса','Борис'].every(name=>people.includes(name))||app.querySelectorAll('.board .tile,.board .frConnecting').length!==3)
      fixture.rosterDrops++;
    });
    fixture.rosterObserver.observe(app,{childList:true,subtree:true});
@@ -118,8 +126,8 @@ async function run(){
   });
   phase='right click and local audio';
   if(await b.isVisible('#dismissFlash'))await b.click('#dismissFlash',{timeout:700}).catch(async err=>{if(await b.isVisible('#dismissFlash'))throw err;});
-  const target=loc(b,tile('Соня'));
-  await target.click({button:'right'});await visibleMenu(b);
+  const target=loc(b,person('Соня'));
+  await loc(b,tile('Соня')).click({button:'right'});await visibleMenu(b);
   const slider=loc(b,'#participantVolume');
   await b.evaluate(()=>{fixture.original=fixture.speaker.srcObject;});
   await slider.fill('180');await b.waitForFunction(()=>fixture.speaker.srcObject!==fixture.original&&!fixture.speaker.paused&&!fixture.speaker.muted);
@@ -159,19 +167,19 @@ async function run(){
   assert(await target.evaluate(el=>el===el.getRootNode().activeElement));
   await target.press('Shift+F10');await visibleMenu(b);
   await menu(b,'mute');await b.waitForFunction(()=>!fixture.speaker.muted&&fixture.speaker.volume===.37);
-  await menu(b,'pin');await show(b,'.speaker-grid .tile.pinned');
-  await click(b,'.speaker-grid .tile.pinned .tile-pin');await hide(b,'.speaker-grid');
+  await menu(b,'pin');await show(b,'.board.focus .topPeers .tile.pinned:has-text("Соня")');
+  await click(b,'.board.focus .tile.pinned [data-do=mediaZoom]');await hide(b,'.board.focus');
   await target.press('Enter');await visibleMenu(b);
   assert.equal(await slider.inputValue(),'37');await escape(b);
   phase='self and member list';
-  await click(b,'.tile[data-camera="0"]');await show(b,item('settings'));await show(b,item('mic'));
+  await click(b,'.tile[data-camera="0"] [data-participant=tile]');await show(b,item('settings'));await show(b,item('mic'));
   assert.equal(await loc(b,item('add')).count(),0);await escape(b);
   await click(b,'.party');await click(b,'#dialog .participant-identity:has-text("Соня")');
   await visibleMenu(b);await escape(b);await show(b,'#dialog[open] .voice-person');await escape(b);
   phase='friend request over the call';
   await nav(b,'channels');await loc(b,member('Соня')).click({button:'right'});await visibleMenu(b);
   assert.equal(await slider.inputValue(),'37');
-  await click(c,tile('Борис'));await show(c,item('add'));
+  await click(c,person('Борис'));await show(c,item('add'));
   await menu(b,'add');await show(c,item('accept'));
   await click(b,member('Соня'));await menu(b,'cancel');await show(c,item('add'));
   await connected(b,2);await connected(c,2);
@@ -179,17 +187,19 @@ async function run(){
   await click(b,member('Соня'));await show(b,item('cancel'));
   await menu(c,'accept');await show(b,item('message'));
   await menu(b,'message');await b.fill('#compose','Из голосового канала');await b.press('#compose','Enter');
-  await click(c,tile('Борис'));await menu(c,'message');
+  await click(c,person('Борис'));await menu(c,'message');
   await show(c,'.history .entry:has-text("Из голосового канала")');
-  for(const p of [b,c])await click(p,'.session-strip .back-call');
+  for(const p of [b,c])await click(p,'.voiceDeck [data-do=room]');
   await connected(b,2);assert(await b.evaluate(()=>fixture.speaker.volume===.37&&!fixture.speaker.muted));
   phase='filmstrip';
   await click(a,'.dock [data-do=share]');await click(a,'#dialog [data-do=systemSource]');
   await show(a,'.fr-preview');await click(a,'#dialog [data-do=start]');
   await show(a,'.fr-player');
-  await click(a,'.filmstrip '+tile('Борис'));await visibleMenu(a);await menu(a,'pin');
-  await show(a,'.filmstrip .tile:first-child.pinned');await click(a,'.dock [data-do=stop]');await action(a,'endshare');
-  await show(a,'.speaker-grid .tile.pinned');
+  await click(a,person('Борис'));await visibleMenu(a);await menu(a,'pin');
+  await show(a,'.board.focus .topPeers .tile:first-child.pinned:has-text("Борис")');
+  await click(a,'.capture [data-do=stop]');await hide(a,'.capture [data-do=stop]');
+  assert.equal(await loc(a,'#dialog[open]').count(),0);
+  await show(a,'.board.focus .topPeers .tile.pinned:has-text("Борис")');
   phase='channel coordinator controls';
   await click(b,member('Соня'));await visibleMenu(b);
   assert.equal(await loc(b,item('kick')).count(),0);await escape(b);
@@ -210,9 +220,9 @@ async function run(){
   await click(a,member('Соня'));await menu(a,'kick');await show(a,item('confirmKick'));
   phase='stale menu and cleanup';
   await target.click();await visibleMenu(b);
-  await click(c,'.dock [data-do=leave]');await connected(b,1);await hide(b,popup);await hide(a,popup);await hide(b,tile('Соня'));
+  await leave(c);await connected(b,1);await hide(b,popup);await hide(a,popup);await hide(b,tile('Соня'));
   console.log('Channel sidebar OK: preset, local mute, coordinator confirmation, kick, rejoin, stale dialog');
-  await click(b,'.dock [data-do=leave]');await click(a,'.dock [data-do=leave]');
+  await leave(b);await leave(a);
   await connected(a,0);
   phase='restart, new call and stored playback level';
   await b.reload();await watchCalls(b);
@@ -220,18 +230,18 @@ async function run(){
   await show(b,'.friend-row:has-text("Соня") .status.online');
   await click(b,'.friend-row:has-text("Соня") [data-do=dm]');
   await click(b,'.topbar [data-do=join]');await click(c,'#dialog [data-do=accept]');await connected(b,1);
-  await show(b,tile('Соня'));await click(b,tile('Соня'));await visibleMenu(b);
+  await show(b,tile('Соня'));await click(b,person('Соня'));await visibleMenu(b);
   assert.equal(await slider.inputValue(),'37');
   await b.waitForFunction(()=>fixture.playing().some(el=>el.volume===.37&&!el.muted));
   await slider.fill('200');await menu(b,'mute');await escape(b);
-  await click(b,'.dock [data-do=leave]');await connected(c,0);
+  await leave(b);await connected(c,0);
   // Respect the invite cooldown used in production.
   await b.waitForTimeout(2700);
   await click(b,'.topbar [data-do=join]');await click(c,'#dialog [data-do=accept]');await connected(b,1);
-  await show(b,tile('Соня'));await click(b,tile('Соня'));await visibleMenu(b);
+  await show(b,tile('Соня'));await click(b,person('Соня'));await visibleMenu(b);
   assert.equal(await slider.inputValue(),'0');await menu(b,'mute');
   assert.equal(await slider.inputValue(),'200');await menu(b,'resetLevel');await escape(b);
-  await click(b,'.dock [data-do=leave]');await connected(c,0);
+  await leave(b);await connected(c,0);
   console.log('Playback level OK: 37% after restart, local mute + restore 200% on next call');
   assert.equal(errors.length,0);
   console.log('Participant menu OK — tile, roster, keyboard, local mute, restore, friendship, DM, pin, share, cleanup');

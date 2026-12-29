@@ -3,6 +3,7 @@
 const assert=require('node:assert/strict');
 const fs=require('node:fs'),path=require('node:path');
 const {openClients}=require('./ClientHarness.cjs');
+const {confirmFriend}=require('./StudioRoutes.cjs');
 async function run(){
  const {browser,server,participant,errors}=await openClients();
  const output=process.env.FR_LUMO_OUT;
@@ -11,7 +12,13 @@ async function run(){
  const action=(p,k,v='')=>click(p,'[data-do="'+k+'"]'+(v?'[data-val="'+v+'"]':''));
  const show=(p,s)=>q(p,s).first().waitFor();
  const nav=(p,k)=>click(p,'.navlist [data-val="'+k+'"]');
- const tree='.channels-tree ',group=name=>tree+'.group-block:has(.group-title:has-text("'+name+'")) ';
+ const tree='.channels-tree ',header=name=>'.sidebar:has(.group-title:has-text("'+name+'")) ';
+ const group=name=>header(name)+tree+'.group-block:not([hidden]) ';
+ const switchGroup=async(p,name)=>{
+  await click(p,'#roomRail [data-do=server30][aria-label="'+name+'"]');
+  await show(p,group(name));
+ };
+ const leave=async p=>{await click(p,'.dock [data-do=leave]');await click(p,'#dialog[open] [data-do=mediaHang]');};
  const mine=group('Дом'),shared=group('Команда');
  const active=shared+'.channel-section.voice .channel-row',members=shared+'.channel-person';
  const local=mine+'.channel-section.voice .channel-row';
@@ -19,13 +26,13 @@ async function run(){
    pc.getReceivers().some(t=>t.track.kind==='audio')).length===n,n);
  async function create(name){
   const p=await participant(name);
-  await action(p,'setup');await action(p,'avatar',String(({Вектор:3,АврораТестировщик:1,Скат:7})[name]));
+  await action(p,'setup');await p.locator('#frameLumo [data-choose-face]').click();await action(p,'avatar',String(({Вектор:3,АврораТестировщик:1,Скат:7})[name]));
   await p.fill('#nickname',name);await action(p,'saveIdentity');
   await p.waitForFunction(()=>!!window.discovery?.name);await nav(p,'friends');return p;
  }
  async function add(a,b){
   await action(b,'addfriend');await b.fill('#newName',await a.textContent('#codeText'));await action(b,'saveName');
-  await action(a,'filter','sent');await action(a,'approveFriend');
+  await action(a,'filter','sent');await action(a,'approveFriend');await confirmFriend(a);
   for(const p of [a,b])await action(p,'filter','all');
   await show(b,'.friend-row .status.online');
  }
@@ -67,15 +74,15 @@ async function run(){
   check(box.left>=0&&box.right<=innerWidth+1,'offscreen drawer');
   for(const el of [side,...all('.channels-tree,.group-block,.channel-item,.channel-row,.channel-person')])
    check(el.scrollWidth<=el.clientWidth+1,el.classList[0]+' overflow '+(el.scrollWidth-el.clientWidth));
-  aligned(all('.group-indent .channel-row .jump>.icon'),'channel icons');
+  aligned(all('.group-indent .channel-row .jump>svg'),'channel icons');
   aligned(all('.group-indent .channel-summary>.truncate'),'channel titles');
-  aligned(all('.group-indent .channel-section h4'),'section headings');
-  for(const row of all('.group-indent .channel-row,.group-head,.channel-create')){
+  aligned(all('.group-indent .channel-section .sectionFold'),'section headings');
+  for(const row of all('.group-indent .channel-row,.group-head,.channel-create,.branchHead')){
    const buttons=all('button',row);
    noOverlap(buttons,'overlapping channel actions');
-   const jump=row.querySelector('.jump');
+   const jump=row.querySelector('.jump.channel');
    if(jump){
-    const parts=all('.jump>.icon,.channel-summary>.truncate,.access-badge,.seat-count,.channel-unread,.mention-badge,.channel-live',row);
+    const parts=all('.jump>svg,.channel-summary>.truncate,.access-badge,.seat-count,.channel-unread,.mention-badge,.channel-live',row);
     noOverlap(parts,'overlapping status');
     for(const part of parts){
      const r=rect(part),parent=rect(jump);
@@ -90,6 +97,11 @@ async function run(){
     if(button.closest('.channel-create'))check(button.scrollWidth<=button.clientWidth+1,'clipped '+id);
     if(button.matches('.ib')){
      check(r.width>=24,'narrow '+id);
+     // Desktop reveals the optional edit buttons on hover or keyboard focus.
+     if(button.matches('[data-id="G02.options"],[data-id="G02.editSection"]')&&+getComputedStyle(button).opacity===0){
+      button.focus({preventScroll:true});
+      check(button.matches(':focus'),'unfocusable '+id);
+     }
      check(+getComputedStyle(button).opacity>0,'invisible '+id);
     }
    }
@@ -116,7 +128,7 @@ async function run(){
  async function frame(p,width,height){
   await p.setViewportSize({width,height});
   if(!await q(p,'.sidebar').isVisible())await click(p,'.call-heading .open-side');
-  await show(p,'.sidebar');await q(p,members).last().scrollIntoViewIfNeeded();
+  await show(p,'.sidebar');await q(p,members).last().evaluate(el=>el.scrollIntoView({block:'nearest',inline:'nearest'}));
   await p.mouse.move(1,1);
   await p.evaluate(()=>document.fonts.ready.then(()=>true));
  }
@@ -130,15 +142,16 @@ async function run(){
   await createGroup(b,'Команда',['Вектор','Скат']);
   await createChannel(b,shared,'stream','Вечер игр');
   await createChannel(b,shared,'voice','Прямой разговор с командой');
-  for(const scope of [mine,shared]){
-   if(await q(a,scope+'[data-do=expand][aria-expanded=false]').count())await click(a,scope+'[data-do=expand]');
-  }
+  // 3.0 shows one group at a time. Change groups via the rail, preserving
+  // the open call and verifying both owner and member access separately.
+  await switchGroup(a,'Команда');
+  await switchGroup(c,'Команда');
   await click(b,'.voice-lobby [data-do=join]');await show(b,'.dock');
   await show(a,members+':has-text("Аврора")');
   await click(a,active+' .jump');await connected(a,1);await connected(b,1);
   await show(a,members+':has-text("Вектор")');
   await show(a,active+' .seat-count:has-text("2/6")');
-  await show(a,active+' .jump.active');await show(a,local);
+  await show(a,active+' .jump.active');
   if(await a.locator('#frameLumo').getAttribute('data-theme')!=='night')await action(a,'theme');
   const transport=await a.evaluateHandle(()=>fixture.pcs.find(pc=>pc.connectionState==='connected'&&
     pc.getReceivers().some(t=>t.track.kind==='audio')));
@@ -146,19 +159,27 @@ async function run(){
     pc.getReceivers().some(t=>t.track.kind==='audio'&&t.track.readyState==='live')));
   phase='role-specific actions';
   for(const [scope,owner] of [[mine,true],[shared,false]]){
-   for(const cmd of ['newchannel','newCategory','channelAccess'])
+   const name=owner?'Дом':'Команда';
+   await switchGroup(a,name);
+   if(owner){await show(a,local);await show(a,tree+'.current-channel .channel-person');}
+   assert.equal(await q(a,header(owner?'Дом':'Команда')+'[data-do=newCategory]').count(),Number(owner));
+   for(const cmd of ['newchannel','channelAccess'])
     assert.equal(await q(a,scope+'[data-do='+cmd+']').count(),Number(owner),cmd);
    assert.equal(await q(a,scope+'[data-do=moveChannel]').count(),owner?2:0);
-   for(const cmd of ['channelChat','channelAlerts'])
-    assert.equal(await q(a,scope+'.voice [data-do='+cmd+']').count(),1,cmd);
-   assert.equal(await q(a,scope+'[data-do=groupAlerts]').count(),1);
+   assert.equal(await q(a,scope+'.voice [data-do=channelChat]').count(),1);
+   assert.equal(await q(a,scope+'.voice [data-do=channelAlerts]').count(),Number(!owner));
+   await click(a,header(name)+'[data-do=groupMenu30]');
+   assert.equal(await q(a,'#dialog [data-do=groupAlerts30]').count(),1);
+   await closeWithEscape(a,'#dialog[open]');
+   await sameCall();
   }
+  await click(a,active+' .jump');await show(a,'.dock');
   phase='third participant';
   await click(c,active+' [data-do=join]');await connected(c,2);await connected(a,2);
   await show(a,active+' .seat-count:has-text("3/6")');
   await show(a,members+':has-text("Скат")');
   assert.equal(await q(a,members).count(),3);await sameCall();
-  await click(c,'.dock [data-do=leave]');await connected(a,1);
+  await leave(c);await connected(a,1);
   await show(a,active+' .seat-count:has-text("2/6")');await sameCall();
 
   phase='synthetic screen share';
@@ -202,27 +223,34 @@ async function run(){
    if(width===320)await closeWithEscape(b,'.sidebar');
   }
   await frame(b,1440,900);
-  await click(b,'.dock [data-do=stop]');await click(b,'#dialog [data-do=endshare]');
+  await click(b,'.capture [data-do=stop]');
+  await q(b,'.capture [data-do=stop]').waitFor({state:'hidden'});
+  assert.equal(await q(b,'#dialog[open]').count(),0);
   await q(a,active+' .hot').waitFor({state:'hidden'});await sameCall();
   phase='owner settings and keyboard';
+  await switchGroup(a,'Дом');
   await click(a,local+' [data-do=channelAccess]');await show(a,'#dialog [data-do=toggleAccess]');
+  await click(a,'#dialog [data-do=configBell30]');await show(a,'#channelAlerts30 [data-do=setChannelAlerts]');
+  await click(a,'#dialog [data-do=configBell30]');
   await closeWithEscape(a,'#dialog[open]');
   await click(a,local+' [data-do=moveChannel]');await show(a,'#channelDestination');
   await closeWithEscape(a,'#dialog[open]');
-  await q(a,shared+'[data-do=groupAlerts]').press('Enter');await show(a,'#popup .group-alerts');
-  await closeWithEscape(a,'#popup .group-alerts');
+  await switchGroup(a,'Команда');
+  await q(a,header('Команда')+'[data-do=groupMenu30]').press('Enter');
+  await q(a,'#dialog [data-do=groupAlerts30]').press('Enter');await show(a,'#dialog[open] [data-zone=G06]');
+  await closeWithEscape(a,'#dialog[open] [data-zone=G06]');
   await q(a,active+' [data-do=channelChat]').press('Enter');await show(a,'.rail-chat');
   await click(a,'.dock [data-do=toggleChat]');
-  await click(a,shared+'.group-title');await show(a,tree+'.current-channel .channel-person');
+  await click(a,header('Команда')+'.group-title');await show(a,tree+'.current-channel .channel-person');
   assert.equal(await q(a,members).count(),0);
-  await click(a,shared+'.group-title');await show(a,members);
+  await click(a,header('Команда')+'.group-title');await show(a,members);
   assert.equal(await q(a,tree+'.current-channel').count(),0);await sameCall();
   await transport.dispose();
   console.log('Panel controls OK: owner, guest, drawer, keyboard, chat, collapsed call, 2/6 to 3/6 to 2/6');
   phase='layout checks';
   assert.deepEqual(failures,[],JSON.stringify(failures.slice(0,2)));
   console.log('Panel layout OK: aligned titles, visible tools, channel status, live stream, both themes');
-  await click(a,'.dock [data-do=leave]');await connected(b,0);await click(b,'.dock [data-do=leave]');
+  await leave(a);await connected(b,0);await leave(b);
   assert.deepEqual(errors,[]);
  }catch(error){
   throw Error('Channel sidebar: '+phase+' failed, '+error.message.slice(0,680)+' at '+error.stack.split('\n').filter(line=>line.includes('LumoChannelPanel.cjs:')).join(' '));

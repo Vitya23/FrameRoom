@@ -1,0 +1,195 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-__PANEL_NONCE__'; style-src 'unsafe-inline'; img-src data:; font-src data:; base-uri 'none'; form-action 'none'; frame-src 'none'; object-src 'none'">
+<title>FrameRoom</title>
+<style>
+@font-face{font-family:Manrope;font-weight:200 800;src:url(data:font/ttf;base64,__MANROPE__) format('truetype')}
+:root{--fg:#f4f4ff;--sub:#b2b4cf;--surface:#292a42;--raised:#333450;--side:#202034;--accent:#b4a3ff;--onAccent:#21183b;--negative:#50263f;--danger:#ff9bab;--soft:#39335b;--focus:#c4b6ff}
+*{box-sizing:border-box}
+body{background:var(--side);color:var(--fg);margin:0;overflow:hidden;font:500 16px/24px Manrope,"Segoe UI Variable Text","Segoe UI",sans-serif;letter-spacing:-.018em;user-select:none}
+@keyframes appear{from{opacity:0;translate:0 5px}to{opacity:1;translate:0 0}}
+@media(prefers-reduced-motion:no-preference){body.showPanel{animation:appear 180ms cubic-bezier(.2,.75,.3,1)}}
+[hidden]{display:none!important}
+.row,button{display:flex;align-items:center;gap:8px}
+button{padding:6px 12px;border:0;min-height:36px;cursor:pointer;justify-content:center;border-radius:10px;font:650 14px/20px Manrope,"Segoe UI",sans-serif;letter-spacing:-.018em;color:inherit;background:none;white-space:nowrap;transition:background-color .135s,color .13s,box-shadow .15s,border-color .14s,transform .11s;transition-timing-function:cubic-bezier(.2,.75,.3,1);app-region:no-drag;-webkit-app-region:no-drag}
+button:hover{background:var(--raised)}
+button:focus-visible{outline:2px solid var(--focus);outline-offset:1px}
+button:active{transform:scale(.97)}
+.tiny{padding:0;width:32px;min-height:32px;height:32px;border-radius:8px;color:var(--sub)}
+.control{width:36px;padding:0;border-radius:50%;background:var(--raised)}
+.control.off{color:var(--danger);background:var(--negative)}
+.control.on,.primary,.tiny.on{background:var(--accent);color:var(--onAccent)}
+.primary{min-height:40px;padding:6px 12px}
+.danger{background:var(--negative);color:var(--danger)}
+.leave{background:#c93649;color:white;border-radius:99px}
+.primary:hover,.leave:hover,.control:hover,.tiny.on:hover,.danger:hover{filter:brightness(.9)}
+svg,.avatar{flex:none}
+.avatar{display:grid;place-items:center;width:36px;height:36px;border-radius:50%;background:var(--soft);color:var(--fg);font-size:18px;font-weight:750;overflow:hidden}
+.avatar img{width:100%;height:100%;object-fit:cover}
+#incoming .avatar{width:52px;height:52px;font-size:24px}
+small{display:block;font-weight:520;font-size:13px;line-height:18px;letter-spacing:-.01em;color:var(--sub)}
+body,button,small{font-variant-numeric:tabular-nums}
+.name{flex:1;min-width:0;text-align:left}
+.name b,.name small{display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+b{font-size:16px;line-height:24px;font-weight:740;letter-spacing:-.027em}
+#conversation{padding:12px 12px 10px}
+#conversation>.row:first-child{height:42px;app-region:drag;-webkit-app-region:drag}
+#bar{margin-top:10px}
+#back{margin-left:auto;padding-inline:9px}
+#back,#mix,.control:not(.on,.off){background:var(--surface)}
+#back:hover,#mix:hover{background:var(--raised)}
+.tiny.on{background:var(--soft);color:var(--accent)}
+#share{background:var(--soft);padding:10px 12px 12px}
+#sourceTitle{font-size:14px;line-height:20px}
+#detail{color:var(--fg)}
+#source{justify-content:flex-start;min-height:40px;padding:0 4px;width:100%;gap:12px}
+#share>.row{margin-top:8px}
+#mix,#stop{font-weight:600}
+#stop{margin-left:auto}
+#incoming,#notice{padding:16px}
+#incoming>small{margin:12px 0}
+#notice button:first-child{width:100%;height:calc(100vh - 32px);padding:10px 12px;display:block;text-align:left;white-space:normal;border-radius:11px}
+#notice button:first-child *{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+#notice b{display:block;line-height:22px}
+#notice #body{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;white-space:normal;overflow-wrap:anywhere}
+#dismiss{position:absolute;top:14px;right:14px;opacity:0;background:var(--side)}
+#notice:hover :is(#from,#heading),#notice:focus-within :is(#from,#heading){padding-right:18px}
+#dismiss:hover{background:var(--raised)}
+#notice:hover #dismiss,#dismiss:focus-visible{opacity:1}
+@media(prefers-reduced-motion:reduce){*{transition:none!important;transform:none!important}}
+</style>
+</head>
+<body>
+<section hidden id="conversation">
+ <div class="row"><span class="avatar" id="person"></span><div class="name"><b id="title"></b><small id="elapsed"></small></div>
+  <button class="tiny" id="pin" data-cmd="pin" data-icon="pin"></button>
+  <button class="tiny" data-cmd="hide" data-icon="min" title="Скрыть панель, продолжить разговор"></button>
+ </div>
+ <div class="row" id="bar">
+  <button class="control" id="mic" data-cmd="mic"></button>
+  <button class="control" id="ears" data-cmd="ears"></button>
+  <button class="control" id="cam" data-cmd="cam"></button>
+  <button id="back" data-cmd="return">Вернуться</button>
+  <button class="leave" data-cmd="leave" data-icon="end"><span id="end"></span></button>
+ </div>
+</section>
+<section hidden id="share">
+ <button id="source" data-cmd="share" data-icon="share"><span class="name"><b id="sourceTitle"></b><small id="detail"></small></span></button>
+ <div class="row">
+  <button id="mix" data-cmd="mixer" data-icon="tune">Микшер</button>
+  <button id="pause" class="tiny" data-cmd="pause"></button>
+  <button id="stop" class="danger" data-cmd="stop" data-icon="stop">Остановить показ</button>
+ </div>
+</section>
+<section hidden id="incoming">
+ <div class="row"><span class="avatar" id="caller"></span><div class="name"><b id="who"></b><small id="kind"></small></div></div>
+ <small id="hint"></small>
+ <div class="row">
+  <button class="primary" data-icon="phone" data-cmd="answer"><span id="answer"></span></button>
+  <button class="danger" data-icon="end" data-cmd="decline">Отклонить</button>
+ </div>
+</section>
+<section hidden id="notice">
+ <button data-cmd="open"><small id="from"></small><b id="heading"></b><span id="body"></span></button>
+ <button id="dismiss" data-cmd="hideNotice" class="tiny" data-icon="x" title="Скрыть уведомление"></button>
+</section>
+<script nonce="__PANEL_NONCE__">
+'use strict';
+const outlines={"phone":"M4 3h4l2 5-3 2q2 5 7 7l2-3 5 2v4q0 2-5 1C9 19 3 13 3 5q0-2 1-2Z","end":"M2 13q10-9 20 0l-1 4-5-1v-3q-4-2-8 0v3l-5 1Z","pin":"M12 3l9 9-3 1-3 4-1 4L3 10l4-1 4-3Zm-4 13-5 5","min":"M4 12h16","mic":"M9 6a3 3 0 0 1 6 0v6a3 3 0 0 1-6 0ZM5 11a7 7 0 0 0 14 0m-7 7v3m-3 0h6","mute":"M9 5q3-5 6 0v5M9 9v3q0 4 5 3M5 11q0 9 11 6m3-6-1 3m-6 4v3M3 3l18 18","head":"M3 16v-4a9 9 0 1 1 18 0v4M3 14h5v7H6q-3 0-3-3ZM21 14h-5v7h2q3 0 3-3Z","quiet":"M3 18v-7q0-2 1-4M8 4q13-4 13 9v3M3 14h5v7H6q-3 0-3-3ZM16 16v5h3M3 3l18 18","cam":"M5 6h9q2 0 2 2v8q0 2-2 2H5q-2 0-2-2V8q0-2 2-2ZM16 10l5-3v10l-5-3","nocam":"M3 3l18 18M9 6h6v5l6-4v9M3 7v11h12v-3","share":"M8 18H3V4h18v14h-5m-4 3V9m-4 4 4-4 4 4","stop":"M3 4H21V18H3ZM8 21h8M10 9h4v4h-4Z","tune":"M3 7h4m4 0h10M7 4h4v6H7ZM3 17h10m4 0h4m-8-3h4v6h-4Z","pause":"M8 5v14M16 5v14","play":"M6 4l14 8-14 8Z","x":"M5 5l14 14M19 5 5 19"};
+const by=id=>document.getElementById(id);
+let current=null,clock=0;
+function icon(el,name){
+ const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
+ const size=el.classList.contains('tiny')?'16':'20';
+ for(const [k,v] of Object.entries({'viewBox':'0 0 24 24',width:size,height:size,fill:'none',stroke:'currentColor',
+  'stroke-width':size==='16'?'1.85':'1.7','stroke-linejoin':'round','stroke-linecap':'round','aria-hidden':'true'}))svg.setAttribute(k,v);
+ const path=document.createElementNS(svg.namespaceURI,'path');path.setAttribute('d',outlines[name]);svg.append(path);
+ el.querySelector('svg')?.remove();el.prepend(svg);
+}
+function tip(el,title){el.title=title;el.setAttribute('aria-label',title)}
+for(const el of document.querySelectorAll('[data-icon]')){icon(el,el.dataset.icon);if(el.title)tip(el,el.title);}
+function control(id,on,image,off,positive,negative){
+ const button=by(id);
+ icon(button,on?image:off);tip(button,on?negative:positive);button.classList.toggle('off',!on);
+ button.setAttribute('aria-pressed',String(!!on));
+}
+function tick(){
+ if(!current)return;
+ const s=current.state;
+ if(current.compact){
+  const t=Math.max(0,Math.floor((Date.now()-s.started)/1000));
+  by('elapsed').textContent=(s.started?String(Math.floor(t/60)).padStart(2,'0')+':'+String(t%60).padStart(2,'0')+' · ':'')+s.micLabel;
+ }
+ if((current.ring||current.notice)&&Date.now()>=s.until){
+  by('incoming').hidden=by('notice').hidden=true;
+  window.chrome.webview.postMessage(s.revision+':expired');
+  current=null;clearInterval(clock);
+ }
+}
+function avatar(id,src,title){
+ const spot=by(id);spot.replaceChildren();
+ if(typeof src==='string'&&src.startsWith('data:image/webp;base64,')){
+  const img=document.createElement('img');img.alt='';img.src=src;spot.append(img);
+ }else if(title)spot.textContent=Array.from(title)[0].toUpperCase();
+ else icon(spot,'phone');
+}
+window.chrome.webview.addEventListener('message',event=>{
+ const model=current=event.data;
+ clearInterval(clock);
+ document.body.classList.toggle('showPanel',!!model);
+ for(const key of ['conversation','share','incoming','notice'])by(key).hidden=true;
+ if(!model){
+  for(const id of ['person','caller','title','elapsed','sourceTitle','detail','who','from','heading','body'])by(id).replaceChildren();
+  return;
+ }
+ const s=model.state;
+ for(const [key,value] of Object.entries(s.theme||{}))if(/^#[a-f0-9]{6}$/i.test(value))document.documentElement.style.setProperty('--'+key,value);
+ if(model.compact){
+  by('conversation').hidden=false;
+  by('title').textContent=s.title;avatar('person',s.avatar,s.title);
+  by('pin').classList.toggle('on',s.over);tip(by('pin'),s.over?'Открепить панель':'Поверх окон');
+  control('mic',s.mic,'mic','mute','Включить микрофон','Выключить микрофон');
+  const transmitting=s.sending??s.mic;
+  if(s.mic&&!transmitting)icon(by('mic'),'mute');
+  by('mic').classList.toggle('on',transmitting);by('mic').classList.toggle('off',!transmitting);
+  control('ears',s.ears,'head','quiet','Включить звук','Отключить звук');
+  control('cam',s.cam,'cam','nocam','Открыть предпросмотр камеры','Выключить камеру');
+  by('cam').classList.toggle('on',s.cam);by('cam').classList.remove('off');
+  by('end').textContent=s.channel?'Выйти':'Завершить';
+ }
+ if(model.share){
+  by('share').hidden=false;
+  by('sourceTitle').textContent=(s.paused?'Пауза · ':'Показываете · ')+s.source;
+  by('detail').textContent=s.shareDetail;by('mix').hidden=!s.mixer;
+  icon(by('pause'),s.paused?'play':'pause');tip(by('pause'),s.paused?'Возобновить для всех':'Пауза изображения и звука для всех');
+ }
+ if(model.ring){
+  by('incoming').hidden=false;
+  avatar('caller',s.ringAvatar,s.caller);by('who').textContent=s.caller||'Входящий вызов';
+  by('kind').textContent=s.waiting?'Приглашение · текущий звонок сохранится':(s.video?'Видеозвонок':'Голосовой вызов')+
+    ' · '+new Date(s.until-32000).toLocaleTimeString('ru',{hour:'2-digit',minute:'2-digit'});
+  by('hint').textContent=s.waiting?'Друг сам подтвердит вход в разговор.':s.withMic?'Ответ с микрофоном, без вашей камеры.':'Ответ без микрофона и камеры.';
+  by('answer').textContent=s.waiting?'Подключить':'Принять';
+ }
+ if(model.notice){
+  by('notice').hidden=false;
+  by('from').textContent='FrameRoom · '+new Date(s.until-12000).toLocaleTimeString('ru',{hour:'2-digit',minute:'2-digit'});
+  const mention=s.label==='Упоминание в канале';
+  const label=s.label==='Новое личное сообщение'&&!s.name?'Новое сообщение':s.label;
+  by('heading').textContent=mention?label:s.name||label;
+  by('body').textContent=mention?'Открыть упоминание':s.body||(s.name?label:'');
+ }
+ clock=setInterval(tick,500);tick();
+});
+document.addEventListener('click',event=>{
+ const target=event.target.closest('[data-cmd]');
+ if(!event.isTrusted||!target||!current||target.closest('[hidden]'))return;
+ const {state}=current;
+ if((current.notice||current.ring)&&state.until<=Date.now())return;
+ window.chrome.webview.postMessage(state.revision+':'+target.dataset.cmd);
+});
+window.chrome.webview.postMessage('ready');
+</script>
+</body></html>

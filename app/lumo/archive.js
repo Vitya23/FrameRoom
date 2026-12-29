@@ -16,7 +16,7 @@ function validateHistoryCatalog(data,uid){
   return row=>object(row)&&Object.keys(row).every(k=>allowed.has(k));
  };
  const person=schema('id name face');
- const group=schema('id name members channels owner gid version retired audience categories collapsed muteUntil');
+ const group=schema('id name members channels owner gid version retired audience categories collapsed defaultAlerts muteUntil');
  const room=schema('k name kind dm g owner gid cid version retired audience people friendsOpen category alertMode snoozeUntil pinnedChannel draft draftMentions reply pin messages');
  const message=schema('id user text time at reactions unread targets delivered read reply mentions file fileId offer voice levels transcript sent delayed failed');
  const reaction=schema('people count mine'),mention=schema('id at n'),attachment=schema('name type size');
@@ -38,7 +38,8 @@ function validateHistoryCatalog(data,uid){
   gids.add(g.gid);
  };
  for(const [i,g] of data.groups.entries()){
-  check(group(g)&&g.id===i&&string(g.name,48)&&g.name&&peers(g.members)&&flag(g.retired)&&until(g.muteUntil));
+  check(group(g)&&g.id===i&&string(g.name,48)&&g.name&&peers(g.members)&&flag(g.retired)&&until(g.muteUntil)&&
+   (g.defaultAlerts===undefined||['all','mentions','silent'].includes(g.defaultAlerts)));
   checkGroup(g);
   const cats=g.categories===undefined?[]:g.categories;
   check(chatStore.validCategories(cats)&&cats.every(category)&&optional(g.collapsed,

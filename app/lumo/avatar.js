@@ -2,18 +2,20 @@
 // remains the fallback for previous FrameRoom versions and non-friends.
 const avatarUrl=(photo,face)=>photo?'data:image/webp;base64,'+photo:ASSETS['face-'+(face??3)];
 const personAvatar=p=>avatarUrl(api.avatars.get(p?.uid),p?.face);
-let editFace=3,editPhoto=null,readingPhoto=false,photoGeneration=0;
-function avatarEditor(p){
- photoGeneration++;readingPhoto=false;editFace=p.face;editPhoto=api.avatars.get(p.uid)||null;
- return '<div class="avatar-edit">'+
+let faceSelected30=false,editFace=3,editPhoto=null,readingPhoto=false,photoGeneration=0;
+function avatarEditor(p,compact=false){
+ faceSelected30=false;photoGeneration++;readingPhoto=false;editFace=p.face;editPhoto=api.avatars.get(p.uid)||null;
+ return '<div class="avatar-edit'+(compact?' firstAvatar30':'')+'">'+
+  (compact?'<button type="button" data-choose-face aria-label="Выбрать аватар" aria-controls="profileFaces30" aria-expanded="false" class="ico chooseFace30">'+frIcon('user',24):'')+
   '<img id="avatarPreview" src="'+esc(avatarUrl(editPhoto,editFace))+'" alt="Предпросмотр аватара" draggable="false">'+
+  (compact?'</button>':'')+
   '<div><div class="avatar-buttons">'+
-  '<button type="button" class="btn quiet" '+act('pickAvatar')+'>'+(editPhoto?'Заменить фото':'Выбрать фото')+'</button>'+
+  '<button type="button" class="btn quiet" data-id="A01.photo" '+act('pickAvatar')+'>'+(compact?frIcon('photo',18):'')+(editPhoto?'Заменить фото':'Выбрать фото')+'</button>'+
   '<button type="button" class="remove-photo" '+act('clearAvatar')+(editPhoto?'':' hidden')+'>Убрать фото</button>'+
   '<input id="avatarFile" type="file" accept="image/jpeg,image/png,image/webp" hidden></div>'+
   '<small>JPG, PNG или WebP до 8 МБ. Фото увидят друзья.</small></div></div>'+
   '<p id="avatarNotice" role="status" hidden></p>'+
-  '<div class="faces">'+Array.from({length:16},(_,n)=>
+  '<div id="profileFaces30" class="faces"'+(compact?' hidden':'')+'>'+Array.from({length:16},(_,n)=>
    '<button '+act('avatar',n)+' aria-pressed="'+(!editPhoto&&editFace===n)+'" aria-label="Аватар '+(n+1)+'">'+
     '<img alt="" src="'+ASSETS['face-'+n]+'"></button>').join('')+'</div>';
 }
@@ -30,7 +32,13 @@ function showPhotoNotice(message=''){
 function selectAvatar(face,photo=null){
  photoGeneration++;readingPhoto=false;editFace=face;editPhoto=photo;
  $('#avatarPreview').src=avatarUrl(photo,face);
- $('[data-do=pickAvatar]').textContent=photo?'Заменить фото':'Выбрать фото';
+ const options=$('[data-choose-face]',dialog);
+ if(options){
+  options.classList.add('hasFace30');options.setAttribute('aria-expanded','false');
+  $('.faces',dialog).hidden=true;
+  if(!photo)options.focus({preventScroll:true});
+ }
+ $('[data-do=pickAvatar]').innerHTML=(options?frIcon('photo',18):'')+(photo?'Заменить фото':'Выбрать фото');
  $('[data-do=clearAvatar]').hidden=!photo;
  for(const b of $$('.faces button'))b.setAttribute('aria-pressed',!photo&&+b.dataset.val===face);
  showPhotoNotice();
@@ -68,11 +76,11 @@ function avatarDimensions(data){
 }
 // Chromium may put an ICC colour profile around the opaque canvas frame.
 // Rebuild the minimal RIFF only from our own encoder, never from a peer.
-function avatarFrame(url){
+function avatarFrame(url,valid=api.avatars.valid,maxBytes=6124){
  const prefix='data:image/webp;base64,';
  if(!url.startsWith(prefix))return null;
  const encoded=url.slice(prefix.length);
- if(api.avatars.valid(encoded))return encoded;
+ if(valid(encoded))return encoded;
  const bytes=Uint8Array.from(atob(encoded),c=>c.charCodeAt(0)),v=new DataView(bytes.buffer);
  if(bytes.length<30||v.getUint32(0)!==0x52494646||v.getUint32(4,true)!==bytes.length-8||
     v.getUint32(8)!==0x57454250||v.getUint32(12)!==0x56503858||v.getUint32(16,true)!==10||
@@ -83,7 +91,7 @@ function avatarFrame(url){
   const tag=v.getUint32(i),size=v.getUint32(i+4,true),end=i+8+size+(size%2);
   if(end>bytes.length)return null;
   if(tag===0x56503820){
-   if(result||size>6124)return null;
+   if(result||size>maxBytes)return null;
    result=new Uint8Array(12+end-i);
    result.set(bytes.subarray(0,12));
    new DataView(result.buffer).setUint32(4,result.length-8,true);
@@ -93,7 +101,7 @@ function avatarFrame(url){
  }
  if(!result)return null;
  const photo=btoa(String.fromCharCode(...result));
- return api.avatars.valid(photo)?photo:null;
+ return valid(photo)?photo:null;
 }
 async function readAvatar(input){
  const file=input.files?.[0];if(!file||readingPhoto)return;

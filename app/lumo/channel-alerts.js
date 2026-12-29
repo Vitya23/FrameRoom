@@ -25,7 +25,7 @@ function alertBell(key,group){
 }
 function alertButton(key,group,size){
  const {state,tip,symbol}=alertBell(key,group);
- return '<button type="button" class="ib alert-trigger" aria-haspopup="menu" data-alert="'+state+'" '+
+ return '<button type="button" data-id="G06.bell" class="ib ico alert-trigger" aria-haspopup="menu" data-alert="'+state+'" '+
   act(group?'groupAlerts':'channelAlerts',key,tip)+'>'+icon(symbol,size)+'</button>';
 }
 function channelAlertButton(k,small=false){
@@ -84,6 +84,9 @@ function channelAlertMenu(k){
 let alertTimer=0,alertScroll=0;
 function refreshAlertBells(){
  // Updating these controls must not replace a live player or a draft.
+ for(const button of $$('[data-do=groupMenu30]',app)){
+  const group=groups[+button.dataset.val];if(canMuteGroup(group))button.dataset.alert=alertBell(group.id,true).state;
+ }
  for(const b of $$('.alert-trigger',app)){
   const group=b.dataset.do==='groupAlerts',key=b.dataset.val;
   if(group?!canMuteGroup(groups[key]):!canSetChannelAlerts(key))continue;
@@ -133,7 +136,60 @@ function openAlertMenu(button,content){
  popup.scrollTop=0;placeChannelAlerts(button);
  ($('[aria-checked=true]',popup)||$('.resume',popup)||$('button',popup))?.focus({preventScroll:true});
 }
+// Compact context menus remain available on a channel row. The header
+// opens the full settings sheet, using the same local preference store.
+function alertSheet30(k,id=rooms[k]?.g,whole=false){
+ const g=groups[id];
+ if(!canMuteGroup(g))return;
+ const choices=g.channels.filter(key=>canSetChannelAlerts(key)&&rooms[key].g===id);
+ if(!choices.includes(k))k=choices.includes(S.room)?S.room:choices[0];
+ if(!k)whole=true;
+ const until=whole?chatStore.groupMuteUntil(id):chatStore.snoozeUntil(k);
+ const mode=whole?chatStore.groupAlertMode(id):chatStore.alertMode(k);
+ const name=whole?g.name:rooms[k].name;
+ const toggles=[['Канал',false],['Группа',true]].map(([name,value],i)=>
+  `<button class="${whole===value?'sel':'secondary'}" data-id="G06.level.${i}" aria-pressed="${whole===value}" ${!value&&!k?'disabled':''}>${name}</button>`).join('');
+ const options=Object.entries(channelAlertTypes).map(([value,[title]])=>
+  `<option value="${value}" ${value===mode?'selected':''}>${title}</option>`).join('');
+ const timeButtons=[[15,'15 минут'],[60,'1 час'],[480,'8 часов'],[1440,'24 часа'],[-1,'Бессрочно']].map(([n,t],i)=>
+  `<button type="button" data-id="G06.pause${i}" data-pause="${n}" class="secondary">${t}</button>`).join('');
+ const parent=!whole&&chatStore.groupMuteUntil(id);
+ const info=parent?'Пауза группы имеет приоритет. После неё вернутся настройки каналов.':
+  whole?'Сигналы группы действуют в каналах без отдельной настройки. Пауза действует на все каналы.':
+   'Сигналы для «'+name+'» не влияют на звук разговора. У каналов нет облачной доставки.';
+ present('alertSheet30','Уведомления',`<section class="stack" data-zone="G06">
+  <div class="wrap">${toggles}</div>
+  <label class="stack"><b>Сигналы</b><select data-id="G06.mode" aria-label="Сигналы · ${esc(name)}">${options}</select></label>
+  <h3>Приостановить звук</h3><div class="wrap">${timeButtons}</div>
+  <div class="note" role="status">${until?esc(channelAlertTime(until))+'. ':''}${esc(info)}</div>
+  <button type="button" class="link" data-id="G06.resume" data-pause="0" ${until?'':'disabled'}>Возобновить сейчас</button>
+  </section>`,`<button class="btn primary" data-id="G06.done" ${act('close')}>Готово</button>`,'form-sheet frAlerts30');
+ const scope=$('[data-zone=G06]',dialog);
+ const current=()=>S.dialog==='alertSheet30'&&scope.isConnected&&groups[id]===g&&canMuteGroup(g)&&
+   (whole||canSetChannelAlerts(k)&&rooms[k].g===id);
+ const refresh=ok=>{
+  if(!ok){toast('Не удалось сохранить настройку.');return;}
+  soundPresence();refreshAlertBells();scheduleChannelAlerts();
+  alertSheet30(k,id,whole);
+ };
+ for(const [i,btn] of $$('[data-id^="G06.level."]',scope).entries())btn.onclick=()=>{
+  if(current())alertSheet30(k,id,!!i);
+ };
+ for(const btn of $$('[data-pause]',scope))btn.onclick=()=>{
+  if(!current())return;
+  const n=Number(btn.dataset.pause);
+  refresh(whole?chatStore.muteGroup(id,n):chatStore.snooze(k,n));
+  if(n)$('[data-pause="'+n+'"]',dialog)?.classList.add('sel');
+ };
+ $('select',scope).onchange=e=>{
+  if(!current())return;
+  const mode=e.currentTarget.value;
+  refresh(whole?chatStore.setGroupAlertMode(id,mode):chatStore.setAlertMode(k,mode));
+  $('select',dialog)?.focus();
+ };
+}
 function showChannelAlerts(button,k){
+ if(button?.closest('.topbar,.roomUtility,.call-heading')&&canSetChannelAlerts(k))return alertSheet30(k);
  if(canSetChannelAlerts(k))openAlertMenu(button,channelAlertMenu(k));
 }
 function showGroupAlerts(button,id){
@@ -141,7 +197,8 @@ function showGroupAlerts(button,id){
 }
 function updateChannelAlerts(button,action,value){
  const section=button.closest('.channel-alerts');
- if(!section||!popup.contains(section))return;
+ const embedded=section&&['channelAccess','moveChannel'].includes(S.dialog)&&dialog.contains(section)&&section.dataset.channel===$('#submit',dialog)?.dataset.val&&section.closest('#channelAlerts30');
+ if(!section||!popup.contains(section)&&!embedded)return;
  const {channel:k,group}=section.dataset;
  let ok=false;
  if(action==='muteGroup'&&group!=null)ok=chatStore.muteGroup(+group,Number(value));
@@ -151,7 +208,13 @@ function updateChannelAlerts(button,action,value){
   if(action==='setChannelAlerts')ok=value==='silent'?chatStore.snooze(k,-1):chatStore.setAlertMode(k,value);
  }
  if(!ok){toast('Не удалось сохранить настройку.');return;}
+ if(embedded){
+  embedded.hidden=true;embedded.replaceChildren();
+  const toggle=$('[data-do=configBell30]',dialog);
+  toggle?.setAttribute('aria-expanded','false');toggle?.focus();
+ }
  if(action==='pinChannel'){
+  if(embedded)$('[data-do=configPin30]',dialog).innerHTML=frIcon('pin',16)+(rooms[k].pinnedChannel?'Открепить':'Закрепить у меня');
   render();
   const row=$$('.channels-tree [data-channel-key]').find(el=>el.dataset.channelKey===k);
   if(row)$('.jump',row)?.focus();

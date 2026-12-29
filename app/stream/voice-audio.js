@@ -107,7 +107,7 @@ function webViewGate(ctx){
   return node;
 }
 const storage='frameroom.voice.audio.v1';
-const defaults={input:'',output:'',noise:true,echo:true,agc:true,threshold:0,ptt:false,micVolume:100};
+const defaults={input:'',output:'',noise:true,echo:true,agc:true,threshold:0,ptt:false,micVolume:100,outputVolume:100};
 function settings(values,current=defaults){
   const next={...current};
   for(const key of Object.keys(defaults)){
@@ -116,6 +116,7 @@ function settings(values,current=defaults){
     if(typeof value==='string'&&value.length>512)continue;
     if(key==='threshold'&&(!Number.isInteger(value)||value<0||value>100))continue;
     if(key==='micVolume'&&(!Number.isInteger(value)||value<0||value>200))continue;
+    if(key==='outputVolume'&&(!Number.isInteger(value)||value<0||value>100))continue;
     next[key]=value;
   }
   return Object.freeze(next);
@@ -295,6 +296,9 @@ window.FrameVoiceAudio=class FrameVoiceAudio {
         if(!applied||!current())return false;
       }
       this.settings=next;
+      if(old.outputVolume!==next.outputVolume)for(const p of this.peers.values()){
+        this.applyVolume(p);this.listen(p);
+      }
       try{localStorage.setItem(storage,JSON.stringify(next));}catch{}
       ok=true;return true;
     }finally{
@@ -509,7 +513,7 @@ window.FrameVoiceAudio=class FrameVoiceAudio {
   }
   lost(s){
     if(this.local!==s)return;
-    this.drop();this.changed();this.error('Микрофон отключился. Проверьте устройство и включите его снова.');
+    this.drop();this.changed();this.error('Микрофон отключился. Проверьте устройство и включите его снова.','inputLost');
   }
   drop(){
     const s=this.local;
@@ -645,7 +649,9 @@ window.FrameVoiceAudio=class FrameVoiceAudio {
       if(audio.srcObject)audio.pause();
       audio.srcObject=next;
     }
-    audio.volume=Math.min(1,level);
+    // The local master attenuates the per-person sink after its optional boost.
+    // Do not alter the peer gain, the OS device, or any shared screen audio.
+    audio.volume=Math.min(1,level)*(this.settings.outputVolume/100);
     if(level<=1)dropBoost(p);
   }
   monitor(){

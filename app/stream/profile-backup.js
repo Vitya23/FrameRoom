@@ -2,7 +2,7 @@
 // Each archive authorizes a new signing key for the same public profile.
 // The current key may be a successor itself after a previous recovery.
 'use strict';
-window.createFrameBackup=function({EC,signature,valid,validAvatar,decode,to64,digest}){
+window.createFrameBackup=function({EC,signature,valid,validAvatar,validArt,decode,to64,digest}){
   const text=new TextEncoder(),subtle=crypto.subtle;
   const bytes=n=>crypto.getRandomValues(new Uint8Array(n));
   const fail=message=>{throw Object.assign(Error('Profile backup'),{userMessage:message});};
@@ -60,6 +60,7 @@ window.createFrameBackup=function({EC,signature,valid,validAvatar,decode,to64,di
     const name=x=>typeof x==='string'&&x.length<=64&&!/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/.test(x);
     check(object(book)&&name(book.name)&&book.name.trim()&&face(book.face)&&object(book.contacts));
     check(book.avatar===undefined||validAvatar(book.avatar));
+    check(book.profileArt===undefined||validArt(book.profileArt)&&(!book.profileArt.motion||!!book.avatar));
     check(Array.isArray(book.rooms)&&book.rooms.every(r=>object(r)&&name(r.name)&&
       typeof r.id==='string'&&/^[0-9a-f]{20}$/.test(r.id)&&
       (r.theme===undefined||['sunset','city','planet'].includes(r.theme))&&

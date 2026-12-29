@@ -535,6 +535,12 @@ async function peers(){
   f.block=false;assert(await e.resume());assert(!e.needsResume);
   const [first,second]=f.playback;
   assert.equal(first.volume,.4);assert.equal(second.volume,1);
+  assert(await e.configure({outputVolume:50}));
+  assert.equal(first.volume,.2);assert.equal(second.volume,.5);
+  assert(await e.configure({outputVolume:0}));assert(first.muted&&second.muted);
+  assert(await e.configure({outputVolume:101}));assert(first.muted&&second.muted);
+  assert(await e.configure({outputVolume:100}));assert(!first.muted&&!second.muted);
+  assert.equal(first.volume,.4);assert.equal(second.volume,1);
   e.setVolume('b',0);f.sample(.1);f.sample(.1);
   assert.deepEqual(f.speaking,[['a',true]]);
   e.deafen(true);assert(first.muted&&second.muted);assert.equal(f.timers.size,0);

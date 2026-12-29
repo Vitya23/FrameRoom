@@ -12,6 +12,10 @@ import android.graphics.Bitmap;
 import android.graphics.PixelFormat;
 import android.hardware.display.DisplayManager;
 import android.hardware.display.VirtualDisplay;
+import android.media.AudioAttributes;
+import android.media.AudioFormat;
+import android.media.AudioPlaybackCaptureConfiguration;
+import android.media.AudioRecord;
 import android.media.Image;
 import android.media.ImageReader;
 import android.media.projection.MediaProjection;
@@ -25,14 +29,26 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 /** One explicit Android consent result, one virtual display. No image is stored on disk. */
 public final class DisplayShare extends Service {
-    interface Frames { void image(String data); void stopped(); }
+    interface Frames { void image(String data); void pcm(String data,int epoch); void stopped(); }
     static final class Session {
         final Frames sink;
+        final String handle=java.util.UUID.randomUUID().toString();
         final AtomicBoolean waiting=new AtomicBoolean();
         boolean audio;
         volatile boolean closed;
         DisplayShare running;
-        Session(Frames sink,boolean audio){this.sink=sink;this.audio=audio;}
+        final AtomicBoolean soundWaiting=new AtomicBoolean();
+        final boolean playback;
+        final int height,fps;
+        volatile int soundEpoch;
+        Session(Frames sink,boolean audio,boolean playback,int height,int fps){
+            this.sink=sink;this.audio=audio;this.playback=playback;this.height=height;this.fps=fps;
+        }
+        void gate(boolean on,int epoch){
+            if(closed||!playback||running==null)return;
+            soundEpoch=on&&epoch>0?epoch:0;
+            running.soundChanged();
+        }
         void end(){
             if(closed)return;
             closed=true;
@@ -59,6 +75,57 @@ public final class DisplayShare extends Service {
     private boolean done;
     private int width,height,dpi;
     private long last;
+    private AudioRecord player;
+    private Thread readerThread;
+    private void preparePlayback(){
+        AudioPlaybackCaptureConfiguration config=new AudioPlaybackCaptureConfiguration.Builder(projection)
+            .addMatchingUsage(AudioAttributes.USAGE_GAME).addMatchingUsage(AudioAttributes.USAGE_MEDIA)
+            .excludeUid(android.os.Process.myUid()).build();
+        AudioFormat format=new AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+            .setSampleRate(48000).setChannelMask(AudioFormat.CHANNEL_IN_STEREO).build();
+        int min=AudioRecord.getMinBufferSize(48000,AudioFormat.CHANNEL_IN_STEREO,AudioFormat.ENCODING_PCM_16BIT);
+        if(min<=0)throw new IllegalStateException();
+        player=new AudioRecord.Builder().setAudioFormat(format).setBufferSizeInBytes(Math.max(min,24576))
+            .setAudioPlaybackCaptureConfig(config).build();
+        if(player.getState()!=AudioRecord.STATE_INITIALIZED)throw new IllegalStateException();
+    }
+    // The permission result only sets up the recorder. The publisher opens
+    // the gate after the user confirms the recipients and starts the show.
+    private void soundChanged(){
+        if(player==null||done)return;
+        try{
+            if(session.soundEpoch==0){
+                if(player.getRecordingState()==AudioRecord.RECORDSTATE_RECORDING)player.stop();
+                return;
+            }
+            if(player.getRecordingState()!=AudioRecord.RECORDSTATE_RECORDING)player.startRecording();
+            if(player.getRecordingState()!=AudioRecord.RECORDSTATE_RECORDING)throw new IllegalStateException();
+            if(readerThread==null){
+                final Session owner=session;
+                final AudioRecord source=player;
+                readerThread=new Thread(()->readSound(owner,source),"FrameRoom media audio");
+                readerThread.start();
+            }
+        }catch(RuntimeException failed){session.end();}
+    }
+    private void readSound(Session owner,AudioRecord source){
+        byte[] data=new byte[7680]; // 40 ms, stereo, 48 kHz
+        try{
+            while(!owner.closed){
+                int epoch=owner.soundEpoch;
+                if(epoch==0){SystemClock.sleep(20);continue;}
+                int n=source.read(data,0,data.length,AudioRecord.READ_BLOCKING);
+                if(owner.closed||epoch!=owner.soundEpoch)continue;
+                if(n<=0||n%4!=0)throw new IllegalStateException();
+                if(!owner.soundWaiting.compareAndSet(false,true))continue;
+                String packet=Base64.encodeToString(data,0,n,Base64.NO_WRAP);
+                main.post(()->{
+                    if(!owner.closed&&epoch==owner.soundEpoch)owner.sink.pcm(packet,epoch);
+                    else owner.soundWaiting.set(false);
+                });
+            }
+        }catch(RuntimeException failed){if(!owner.closed)main.post(owner::end);}
+    }
     private boolean scheduled;
     private String latest;
     private Bitmap padded,cropped;
@@ -67,31 +134,37 @@ public final class DisplayShare extends Service {
         if(current!=null){token.end();return;}
         current=token;
         try{
-            host.startForegroundService(new Intent(host,DisplayShare.class).putExtra("consent",consent));
+            host.startForegroundService(new Intent(host,DisplayShare.class).setIdentifier(token.handle).putExtra("consent",consent));
         }catch(RuntimeException e){token.end();}
     }
     @Override public IBinder onBind(Intent intent){return null;}
     private void foreground(boolean audio){
         NotificationManager nm=getSystemService(NotificationManager.class);
         nm.createNotificationChannel(new NotificationChannel(CHANNEL,"Показ экрана",NotificationManager.IMPORTANCE_LOW));
-        PendingIntent stop=PendingIntent.getService(this,1,new Intent(this,DisplayShare.class).setAction(STOP),
-            PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
+        PendingIntent stop=PendingIntent.getService(this,1,new Intent(this,DisplayShare.class).setAction(STOP)
+            .setIdentifier(session.handle),PendingIntent.FLAG_IMMUTABLE);
         PendingIntent open=PendingIntent.getActivity(this,2,new Intent(this,Main.class).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
             PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
         Notification note=new Notification.Builder(this,CHANNEL).setContentTitle("FrameRoom · Захват экрана")
-            .setContentText("Вернуться в разговор или остановить захват").setSmallIcon(R.drawable.lumo)
+            .setContentText("Вернуться в разговор или остановить захват").setSmallIcon(R.drawable.notice)
+            .setLocalOnly(true).setVisibility(Notification.VISIBILITY_PRIVATE)
             .setOngoing(true).setContentIntent(open).addAction(new Notification.Action.Builder(
-                (android.graphics.drawable.Icon)null,"Остановить",stop).build()).build();
+                (android.graphics.drawable.Icon)null,"Остановить показ",stop).build()).build();
         int types=ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION;
         if(audio&&Build.VERSION.SDK_INT>=30)types|=ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE;
         startForeground(NOTIFICATION,note,types);
     }
     @Override public int onStartCommand(Intent start,int flags,int startId){
         if(start==null||STOP.equals(start.getAction())){
+            if(start!=null&&session!=null&&!session.handle.equals(start.getIdentifier()))return START_NOT_STICKY;
             if(session!=null)session.end();else stopSelf();
             return START_NOT_STICKY;
         }
         if(session!=null)return START_NOT_STICKY;
+        if(current==null||!current.handle.equals(start.getIdentifier())){
+            if(current==null)stopSelf(startId);
+            return START_NOT_STICKY;
+        }
         session=current;
         try{
             if(session==null||session.closed){stopSelf();return START_NOT_STICKY;}
@@ -107,6 +180,7 @@ public final class DisplayShare extends Service {
                     if(!done&&w>0&&h>0)try{resize(w,h);}catch(RuntimeException e){session.end();}
                 }
             },main);
+            if(session.playback)preparePlayback();
             DisplayMetrics metrics=getResources().getDisplayMetrics();
             dpi=metrics.densityDpi;
             resize(metrics.widthPixels,metrics.heightPixels);
@@ -134,7 +208,7 @@ public final class DisplayShare extends Service {
         }finally{card.recycle();}
     }
     private void resize(int w,int h){
-        double scale=Math.min(1,Math.min(1280.0/Math.max(w,h),720.0/Math.min(w,h)));
+        double scale=Math.min(1,Math.min((session.height*16.0/9)/Math.max(w,h),(double)session.height/Math.min(w,h)));
         int x=Math.max(2,((int)(w*scale))&~1),y=Math.max(2,((int)(h*scale))&~1);
         if(width==x&&height==y)return;
         width=x;height=y;
@@ -176,7 +250,7 @@ public final class DisplayShare extends Service {
             if(session.closed)return;
             if(session.waiting.get()){available(reader);return;}
             capture(reader);
-        },Math.max(12,65-(SystemClock.elapsedRealtime()-last)));
+        },Math.max(1,1000/session.fps-(SystemClock.elapsedRealtime()-last)));
     }
     private void capture(ImageReader source){
         Session owner=session;
@@ -187,7 +261,7 @@ public final class DisplayShare extends Service {
             Image.Plane plane=image.getPlanes()[0];
             if(plane.getPixelStride()!=4)return;
             int stride=plane.getRowStride(),columns=stride/4;
-            if(columns<w||columns>w+1024||w>1280||h>1280)return;
+            if(columns<w||columns>w+1024||w>1920||h>1920||w*h>2073600)return;
             if(padded==null||padded.getWidth()!=columns||padded.getHeight()!=h||cropped.getWidth()!=w){
                 freeBitmaps();
                 padded=Bitmap.createBitmap(columns,h,Bitmap.Config.ARGB_8888);
@@ -205,7 +279,11 @@ public final class DisplayShare extends Service {
                 result=cropped;
             }
             buffer.reset();
-            if(!result.compress(Bitmap.CompressFormat.JPEG,79,buffer)||buffer.size()>750000)return;
+            if(!result.compress(Bitmap.CompressFormat.JPEG,79,buffer))return;
+            if(buffer.size()>750000){
+                buffer.reset();
+                if(!result.compress(Bitmap.CompressFormat.JPEG,55,buffer)||buffer.size()>750000)return;
+            }
             latest=Base64.encodeToString(buffer.toByteArray(),Base64.NO_WRAP);
             emit(owner);
         }catch(RuntimeException problem){
@@ -220,6 +298,10 @@ public final class DisplayShare extends Service {
     private void finishShare(){
         if(done)return;
         done=true;
+        if(player!=null){
+            try{if(player.getRecordingState()==AudioRecord.RECORDSTATE_RECORDING)player.stop();}catch(RuntimeException ignored){}
+            player.release();player=null;
+        }
         if(display!=null){display.release();display=null;}
         if(projection!=null){projection.stop();projection=null;}
         if(worker!=null){

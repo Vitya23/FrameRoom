@@ -31,6 +31,26 @@ const backgroundDelivery=(()=>{
    !!route(peer)&&friend(peer)&&chatStore.accountHistory.queuedFile(peer,id)});
  // A phone allocates a separate delivery grant to its own PC. This is never
  // advertised as a friend route and never included in a profile backup.
+ const validCard=c=>!!c&&long(c.grant)&&long(c.hash);
+ const cards=createProfileCloud({
+  account:api.account,android,grantHash:hash,validateGrant:validCard,
+  stored:()=>history.access(),
+  source:()=>ready&&(!android||bound)&&history.access()||null,
+  request:q=>android?native('pushProfile',{request:q}):out(q),
+  changeConsent:async on=>{
+   const r=history.access();
+   if(!android||!r||(on?(!bound||!target||r.target!==target):!r.card))throw Error('inactive');
+   const old=r.card,grant=secret(),next=on?{grant,hash:await hash(grant)}:null;
+   if(history.access()!==r||signal.aborted)throw Error('stale');
+   const prior=bound;bound='';cards.reset();
+   if(next)r.card=next;else delete r.card;
+   try{await save();}catch(e){
+    if(history.access()===r){if(old)r.card=old;else delete r.card;bound=prior;}
+    throw e;
+   }
+   if(history.access()===r&&!signal.aborted)refresh();
+  }
+ });
  const history=(()=>{
   const wait=15000,attachmentWait=15*60000,reverse='desktop-history-v1';
   let batch=null,unsupported=false,reading=false,readTimer,lastRead=0,failures=0;
@@ -45,12 +65,13 @@ const backgroundDelivery=(()=>{
     long(r.target)&&long(r.grant)&&long(r.key)&&long(r.grantHash);
   const current=r=>r===route&&valid(r)&&!signal.aborted;
   function reset(){
-   forwarded.clear();route=null;queue=[];batch=null;openId=uploaded='';attempt=failures=lastRead=0;unsupported=exiting=reread=false;
+   cards.reset();forwarded.clear();route=null;queue=[];batch=null;openId=uploaded='';attempt=failures=lastRead=0;unsupported=exiting=reread=false;
    clearTimeout(timer);timer=null;clearTimeout(readTimer);readTimer=null;
   }
   function load(value){
    if(!valid(value?.route))return;
    route=value.route;
+   if(!validCard(route.card))delete route.card;
    if(Array.isArray(value.forwarded))for(const [id,until] of value.forwarded)
     if(short(id)&&Number.isSafeInteger(until)&&until>Date.now())forwarded.set(id,until);
    if(short(value.uploaded))uploaded=value.uploaded;
@@ -98,12 +119,18 @@ const backgroundDelivery=(()=>{
     reset();
    }else{
     if(!valid(r)||await hash(r.grant)!==r.grantHash||signal.aborted||!valid(r))return;
+    const card=validCard(r.card)&&await hash(r.card.grant)===r.card.hash&&r.card.grant!==r.grant?
+      {grant:r.card.grant,hash:r.card.hash}:null;
+    if(signal.aborted||!valid(r))return;
     if(!valid(route)||r.grant!==route.grant){
      reset();
      const {binding,endpoint,target,grant,grantHash,key}=r;
      route={binding,endpoint,target,grant,grantHash,key,media:r.media===1?1:0};
     }else if(route.media!==(r.media===1?1:0))route.media=r.media===1?1:0;
-    else if(!short(r.uploaded)||uploaded===r.uploaded)return;
+    else if((route.card?.hash||null)===(card?.hash||null)&&(!short(r.uploaded)||uploaded===r.uploaded))return;
+    if(route.card?.hash!==card?.hash){
+     cards.reset();if(card)route.card=card;else delete route.card;
+    }
     // The phone may finish posting after the PC already opened an empty
     // mailbox. Reconcile once on peer contact, without polling while online.
     if(short(r.uploaded)){
@@ -111,7 +138,7 @@ const backgroundDelivery=(()=>{
      if(reading)reread=true;else later(250);
     }
    }
-   await save();
+   await save();cards.changed();
   }
   function changed(peer,id,file,mirror){
    if(!ready||!current(route)||!friend(peer)||!short(id)||file&&route.media!==1){
@@ -193,6 +220,7 @@ const backgroundDelivery=(()=>{
   }
   function background(){
    if(android.visible)return;
+   cards.prepareExit();
    expediteFiles();
    if(!canSend()||attempt)return;
    clearTimeout(timer);timer=null;
@@ -201,8 +229,8 @@ const backgroundDelivery=(()=>{
   let exiting=false;
   function prepareExit(){
    if(!desktop||signal.aborted)return true;
-   const sendingFile=expediteFiles();
-   if(!valid(route)||!busy&&queue.every(x=>!sending.has(x)&&fileRetry.get(x)?.resumeAt>Date.now()))return !sendingFile;
+   const sendingFile=expediteFiles(),profileReady=cards.prepareExit();
+   if(!valid(route)||!busy&&queue.every(x=>!sending.has(x)&&fileRetry.get(x)?.resumeAt>Date.now()))return !sendingFile&&profileReady;
    if(!exiting){
     exiting=true;clearTimeout(timer);timer=null;
     // Give an in-flight direct receipt a chance to win before using the mailbox.
@@ -511,19 +539,39 @@ const backgroundDelivery=(()=>{
   if(await history.enroll(peers))dirty=true;
   const payload={peers,mode:pin?'hidden':s.phoneLock,preview:!pin&&s.phonePreview,caller:!pin&&s.phoneCaller,
    silent:['dnd','invisible'].includes(s.me?.presence)};
+  const route=history.access();
+  if(validCard(route?.card)&&peers.some(p=>p.history&&p.grantHash===route.grantHash))payload.cardHash=route.card.hash;
+  if(route?.card&&!payload.cardHash){
+   delete route.card;cards.reset();dirty=true;
+  }
   const fingerprint=JSON.stringify([target,payload]);
   if(dirty)await save();
   if(signal.aborted||!target)return;
   if(fingerprint!==bound){
    const before=target;
-   const response=await native('pushSync',payload);
+   let response=await native('pushSync',payload);
+   if(payload.cardHash&&response.error==='http400'&&!signal.aborted&&target===before){
+    // An earlier Worker rejects optional bind fields. Preserve messaging
+    // on that version and leave card sharing inactive until a fresh opt-in.
+    const {cardHash,...legacy}=payload;
+    if(history.access()===route&&route.card?.hash===cardHash){
+     delete route.card;cards.reset();await save();
+     cards.unsupported();
+     if(signal.aborted||history.access()!==route||before!==target)return;
+     response=await native('pushSync',legacy);needsSync=true;
+    }
+   }
    if(signal.aborted||!target||before!==target)return;
    if(!response.ok){
     bound='';
+    cards.pending();
     registrationError='Телефон зарегистрирован. Список друзей пока не синхронизирован. Повторим при восстановлении связи.';
     updateSwitch();throw Error('sync');
    }
+   if(route!==history.access()||payload.cardHash!==route?.card?.hash){bound='';needsSync=true;return;}
    bound=fingerprint;announced.clear();clearTimeout(retry);api.account?.changed();
+   cards.registered(!!payload.cardHash);
+   cards.changed();
   }
   registrationError='';updateSwitch();
   for(const i of friends)hello(people[i].uid);
@@ -584,7 +632,7 @@ const backgroundDelivery=(()=>{
   return {busy:pending||active,text};
  }
  function updateSwitch(){
-  if(signal.aborted||S.dialog!=='settings')return;
+  if(signal.aborted||!['uiSounds','settings'].includes(S.dialog))return;
   const button=$('[data-do=pushToggle]',dialog),status=$('#pushStatus',dialog);
   if(!button||!status)return;
   const view=enrollmentView();
@@ -629,7 +677,7 @@ const backgroundDelivery=(()=>{
   }catch{return;}
   if(signal.aborted)return;
   ready=true;
-  history.start();
+  history.start();cards.start();
   if(android){
    listen(window,'frameroompush',refresh);
    listen(window,'frameroompull',()=>pull());
@@ -1139,6 +1187,6 @@ const backgroundDelivery=(()=>{
   clearTimeout(pullRetry);history.clear();media.clear();
   for(const tag of jobs.keys())forget(tag);
  }
- return {init,history,media,can,hello,received,refresh,settingsRow,toggle,offer,forget,seen,missedRead,handledCall,dial,cancel,onRing,approved,voiceState,destroy,
+ return {init,history,media,cards,can,hello,received,refresh,settingsRow,toggle,offer,forget,seen,missedRead,handledCall,dial,cancel,onRing,approved,voiceState,destroy,
   canCheck:i=>!!route(people[i]?.uid)?.checkVoice&&api.pushPeer(people[i].uid)};
 })();

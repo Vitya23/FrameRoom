@@ -221,11 +221,14 @@ const {soundVoice,soundLeaveSelf,soundMention,soundChannelMessage,soundDirectMes
    ${icon(symbol,19)}<span class="friend-info"><b>${label}</b>${kind==='enabled'?'':'<small>'+cueLabel(cueChoices.get(kind))+'</small>'}</span>
    <span class="toggle ${checked?'on':''}"><i></i></span></button>`;
  }
+ let eventPanel=null;
  function updateControls(){
   if(S.dialog!=='uiSounds')return;
+  eventPanel?.enabled();
   const p=preferences();
   const slider=$('#uiSoundVolume',dialog);
   slider.style.setProperty('--fraction',p.volume+'%');
+  slider.style.setProperty('--track',p.volume+'%');
   $('#uiSoundLevel',dialog).textContent=p.volume+'%';
   for(const button of $$('[data-do="uiSoundPreview"]',dialog))button.disabled=!allowed('mention',true);
   $('#uiSoundHint',dialog).textContent=deaf?'Звук разговора выключен. Сигналы на паузе.':
@@ -233,18 +236,105 @@ const {soundVoice,soundLeaveSelf,soundMention,soundChannelMessage,soundDirectMes
    window.frameRoomAndroid?'Пока FrameRoom открыт, работают эти звуки. Звук в фоне выбирается в настройках Android.':
    'Эти звуки работают и в трее. Системные уведомления Windows настраиваются отдельно.';
  }
+ // A050 uses the same guarded Android commands as the account panel. Keep
+ // the original nodes so enrollment progress and native permissions stay live.
+ function phoneNotices(){
+  const group=$('.signalForm30 > .noticeOptions30',dialog);
+  if(!group)return;
+  const stack=document.createElement('div');
+  stack.className='stack';
+  group.before(stack);
+  function control(id,action,label,on,reason=''){
+   const button=$('[data-do="'+action+'"]',group)||document.createElement('button');
+   button.type='button';button.className='toggle';button.dataset.id='N01.'+id;
+   button.setAttribute('role','switch');button.setAttribute('aria-checked',String(!!on));
+   button.innerHTML='<span class="row"><span class="grow">'+label+'</span><span class="switch toggle '+(on?'on':'')+'"></span></span>';
+   if(reason){
+    button.setAttribute('aria-disabled','true');button.title=reason;
+    button.setAttribute('aria-description',reason);
+    button.onclick=e=>{e.stopPropagation();toast(reason);};
+   }
+   stack.append(button);
+  }
+  if(!meshOnly){
+   const push=$('[data-do=pushToggle]',group),status=$('#pushStatus',group);
+   const detail=push&&$('small',push);
+   if(detail)group.prepend(detail);
+   control('push','pushToggle','Уведомления через Firebase',push?.getAttribute('aria-checked')==='true',
+    push?'':'Доставка через Firebase недоступна на этом устройстве.');
+   const info=document.createElement('small');
+   info.textContent='Если на ПК не ответили, личное уведомление может прийти на телефон через 15 секунд.';
+   stack.append(info);
+   if(status)stack.append(status);
+  }
+  const model=api.state(),pin=api.backup.pin();
+  control('preview','phonePreview','Показывать текст и имя в уведомлениях',!pin&&model.phonePreview,
+   pin?'Предпросмотр скрыт, пока профиль защищён PIN.':!model.alerts?'Сначала включите системные уведомления.':'');
+  control('screen','screenGuard','Скрывать карточки при показе экрана',true,
+   'Во время показа FrameRoom скрывает имена и текст в карточках. Эта защита действует постоянно.');
+  control('disabled','alerts','Не показывать системные уведомления',!model.alerts);
+  if(group.childElementCount){
+   const more=document.createElement('details');
+   more.innerHTML='<summary>Звонки, каналы и экран блокировки</summary>';
+   more.append(group);$('#signalMore30',dialog).after(more);
+  }else group.remove();
+ }
  function openSounds(){
   const p=preferences();
-  present('uiSounds','Звуки уведомлений',`<div class="ui-sounds">
+  const advanced=S.dialog==='cueEditor';
+  present('uiSounds','Уведомления и звуки',`<div class="stack signalForm30">${typeof noticeControls30==='function'?noticeControls30():''}${cuePanel30()}
+   <details id="signalMore30" ${advanced?'open':''}><summary>Все сигналы и громкость</summary><div class="ui-sounds">
    <div class="ui-sounds-level">${switchRow('enabled','Включить звуки','Volume2')}
     <output id="uiSoundLevel" for="uiSoundVolume"></output>
     <input id="uiSoundVolume" aria-label="Громкость звуков уведомлений" type="range" min="0" max="100" step="1" value="${p.volume}"></div>
    <div class="ui-sounds-list"><p class="cue-tip">Выберите сигнал или обрежьте свою запись</p>${Object.entries(types).map(([kind,[label,symbol]])=>
     `<div class="ui-sound">${switchRow(kind,label,symbol)}${ib('uiSoundEdit','Pencil','Изменить звук · '+label,kind,'',16)}${ib('uiSoundPreview','Play','Прослушать · '+label,kind,'',16)}</div>`).join('')}</div>
-   <p id="uiSoundHint"></p></div>`,
-   `<button class="btn primary" ${act('close')}>Готово</button>`,'ui-sounds-sheet','settings');
-  soundEditorExit=()=>stop('preview');
+   <p id="uiSoundHint"></p></div></details></div>`,'','ui-sounds-sheet','settings');
+  if(window.frameRoomAndroid)phoneNotices();
+  // Preserve the native controls, including permission state and progress, in the same dialog.
+  const extra=$('#signalMore30',dialog),head=$('.phBar,.doc>.row',dialog);
+  if(head&&extra){
+   const open=document.createElement('button');
+   open.type='button';open.className='ico signalTools30';open.innerHTML=frIcon('tune',20);
+   open.setAttribute('aria-label','Громкость, все сигналы и дополнительные настройки');
+   open.setAttribute('aria-controls',extra.id);open.setAttribute('aria-expanded',String(extra.open));
+   head.append(open);
+   if(extra.nextElementSibling)extra.append(extra.nextElementSibling);
+   const sync=()=>{extra.hidden=!extra.open;open.setAttribute('aria-expanded',String(extra.open));};
+   open.onclick=()=>{extra.open=!extra.open;sync();if(extra.open)extra.scrollIntoView({block:'start'});};
+   extra.ontoggle=sync;sync();
+  }
+  if(dialog.querySelector)eventPanel=bindCuePanel30({
+   stop:()=>stop('preview'),allowed:key=>allowed(key,true),muted:key=>!p[key],
+   play:(key,choice,ended)=>play(key,'preview',null,choice,ended),
+   commit:async(key,choice,off)=>{
+    const old=cueChoices.get(key)||{style:0};
+    const changed=old.samples!==choice.samples||old.style!==choice.style;
+    if(changed)await chatStore.localCue(key,encodeCue(choice));
+    if(signal.aborted)return;
+    try{
+     if(p[key]===off){
+      const ok=await api.savePreferences({...api.preferences(),sounds:{...p,[key]:!off}});
+      if(ok===false)throw Error('Preferences unavailable');
+     }
+    }catch(e){
+     if(changed)await chatStore.localCue(key,encodeCue(old));
+     throw e;
+    }
+    if(signal.aborted)return;
+    if(choice.samples||choice.style)cueChoices.set(key,choice);else cueChoices.delete(key);
+    p[key]=!off;if(off)silence(key);
+    const row=$('[data-do=uiSoundToggle][data-val="'+key+'"]',dialog);
+    if(row){
+     row.setAttribute('aria-checked',String(!off));
+     $('.toggle',row).classList.toggle('on',!off);
+     $('small',row).textContent=cueLabel(choice);
+    }
+   }
+  });
+  soundEditorExit=()=>{eventPanel?.close();eventPanel=null;stop('preview');};
   updateControls();
+  if(advanced)$('#signalMore30',dialog).scrollIntoView({block:'start'});
  }
  function soundAction(action,kind,button){
   if(closed)return false;
@@ -271,6 +361,7 @@ const {soundVoice,soundLeaveSelf,soundMention,soundChannelMessage,soundDirectMes
   }
   if(action!=='uiSoundToggle'||kind!=='enabled'&&!Object.hasOwn(types,kind))return false;
   const p=preferences();p[kind]=!p[kind];
+  eventPanel?.synced(kind,!p[kind]);
   button.setAttribute('aria-checked',p[kind]);
   $('.toggle',button).classList.toggle('on',p[kind]);
   if(!p[kind])silence(kind==='enabled'?null:kind);

@@ -1,0 +1,186 @@
+/* Local image coordinates correspond to the guide, with the face at
+   x=50 y=130 width=500 height=500 within the 600 × 680 artboard. */
+.lm .av[data-fr-self],.lm .seenBy .av:has([data-flat-avatar]){
+ position:relative;display:grid;place-items:center;width:var(--size);height:var(--size);flex:none;
+}
+.lm .av[data-fr-self]{isolation:isolate;overflow:visible}
+.lm .av[data-fr-self]>.decal{
+ position:absolute;pointer-events:none;display:block;inset:-26% -10% -10%;
+ background-size:100% 100%;background-repeat:no-repeat;z-index:1;
+}
+.lm .av[data-fr-self]>.status{z-index:3}
+.lm .av[data-fr-self]>.decal.local{overflow:hidden}
+.lm .av[data-fr-self] .localPicture{position:absolute;object-fit:fill;max-width:none;max-height:none;border-radius:0;pointer-events:none}
+.lm .av[data-fr-self] .faceImage>img{object-fit:cover;min-width:0;min-height:0;border-radius:0}
+.lm .seenBy [data-flat-avatar]{width:100%;height:100%;border-radius:50%}
+.lm #dialog .avatarTool :is(label,.row){min-width:0}
+.lm #dialog .avatarTool [type=range]{flex:1;min-width:40px}
+.lm #dialog .avatarTool .fitCanvas{flex-shrink:0}
+.lm #dialog .avatarTool .photoCrop #crop{height:100%;width:100%}
+.lm #dialog .avatarTool .photoCrop #crop>img{object-fit:cover;width:100%;height:100%}
+.lm #dialog .avatarTool input[type=file][hidden]{display:none!important}
+.lm #dialog .avatarTool .wrap{flex-wrap:wrap}
+.lm #dialog .avatarTool .cropChoices .secondary:has(.av){min-width:0}
+@media(max-width:600px){
+ .lm #dialog .avatarTool .assetFit{grid-template-columns:minmax(0,1fr)}
+ .lm #dialog .avatarTool .fitCanvas{margin:auto}
+ .lm #dialog .profileEditor .avatarActions{flex-wrap:wrap}
+}
+
+#dialog.frSettings30 .selfForm30 .entry{text-align:left;justify-content:flex-start;gap:12px;min-height:62px}
+#dialog.frSettings30 .selfForm30 .entry b,#dialog.frSettings30 .selfForm30 .entry small{display:block}
+#dialog.frSettings30 .selfForm30 .entry small{margin-top:3px;color:var(--sub)}
+#dialog.frSettings30 .selfForm30 .entry>.grow{min-width:0}
+/* F01–03 share real identity, status and presence state with the list. */
+#dialog.friendSheet30{width:min(500px,calc(100% - 32px));max-height:calc(100% - 32px);border:0;background:var(--panel);border-radius:24px}
+#dialog.friendSheet30::backdrop{background:var(--veil);backdrop-filter:blur(8px)}
+#dialog.friendSheet30 .sheet-heading{min-height:72px;padding:16px 18px 16px 26px}
+#dialog.friendSheet30 .sheet-heading h2{font:800 22px/28px var(--font);letter-spacing:-.04em}
+#dialog.friendSheet30 .sheet-content{padding:0 26px 24px}
+#dialog.friendSheet30 .sheet-foot{padding:16px 26px;background:transparent;border-top:1px solid var(--seam)}
+#dialog.friendSheet30 .sheet-foot button{min-height:42px;padding:8px 16px}
+#dialog.friendSheet30 .my-code{display:block;margin:0;overflow-wrap:anywhere;text-align:left;color:var(--fg)}
+#dialog.friendSheet30 #validation:empty{display:none}
+#dialog.friendSheet30 .friendCard30 .profile-view{padding:0;flex-direction:row;gap:8px}
+#dialog.friendSheet30 .friendCard30 .profile-view .status{width:12px;height:12px;bottom:0;right:1px;border-width:2px}
+#dialog.friendSheet30 .friendCard30 .entry{text-align:left;min-height:60px;gap:12px}
+#dialog.friendSheet30 .friendCard30 .entry>.grow{min-width:0}
+#app .friends #friendList .request30{display:flex;align-items:center;gap:8px;padding:0;border:0}
+#app .friends #friendList .request30 .grow{min-width:0;flex:1}
+#app .friends #friendList .request30 .grow small{display:block;overflow-wrap:anywhere}
+#app.android .friends #friendList .pending30{flex-wrap:wrap}
+#app.android .friends #friendList .pending30 .grow{flex:1 1 100%}
+#app.android .friends #friendList .pending30 button{flex:1 1 0;min-width:0;white-space:normal;overflow-wrap:anywhere}
+#popup:has(.statusMenu30){width:min(279px,calc(100% - 18px));padding:0;background:var(--surface);border:0;border-radius:16px}
+#popup .statusMenu30{width:min(279px,calc(100vw - 18px));padding:8px 14px 14px}
+#popup .statusMenu30 .spread{margin-bottom:12px}
+#popup .statusMenu30 .spread .ico{width:26px;min-height:26px;padding:0}
+#popup .statusMenu30 .row{gap:8px}
+#popup .statusMenu30 .presence-picker{padding:12px 0 0;width:100%;gap:12px}
+#popup .statusMenu30 .presence-picker h3,#popup .statusMenu30 .presence-options :is(i,svg){display:none}
+#popup .statusMenu30 .presence-options{grid-template-columns:repeat(2,minmax(0,1fr));gap:4px}
+#popup .statusMenu30 .presence-options button{justify-content:center;padding:6px;min-height:36px;font-size:14px;line-height:20px;font-weight:700;border-radius:10px;white-space:normal}
+#popup .statusMenu30 .presence-options button[aria-checked=true]{background:var(--soft);color:var(--accent)}
+#popup .statusMenu30 .presence-picker p{font-size:13px;line-height:18px;color:var(--sub);min-height:0;margin:0;padding:4px}
+#popup .statusMenu30 footer{margin:12px -14px 0;border-top:1px solid var(--line);display:flex;justify-content:flex-end;padding:12px 14px 0}
+#popup .statusMenu30 footer button{background:none}
+@media(max-width:540px){
+ #dialog.friendSheet30 .sheet-heading{padding:10px 12px 10px 16px;min-height:62px}
+ #dialog.friendSheet30 .sheet-heading h2{font-size:19px;line-height:24px;white-space:normal}
+ #dialog.friendSheet30 .sheet-content{padding:0 16px 16px}
+ #dialog.friendSheet30 .sheet-foot{padding:12px 16px}
+ #dialog.friendSheet30 .sheet-foot button{min-height:44px}
+}
+.lm[data-fr-device=android] #dialog.friendSheet30{width:100%;border-radius:22px 22px 0 0;max-height:calc(100% - 12px)}
+#dialog.frSettings30 .localSettings30 .entry{text-align:left;gap:12px;min-height:44px}
+#dialog.frSettings30 .localSettings30 select{width:100%;min-width:0}
+#dialog.frSettings30 .localSettings30 .shortcuts>div{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:32px}
+#dialog.frSettings30 .selfPhoto30{gap:18px;flex-wrap:wrap;padding:24px 0 8px 6px}
+#dialog.frSettings30 #profilePicture30{display:grid;width:80px;height:80px;flex:none;min-width:0;padding:0;border-radius:50%;background:none}
+#dialog.frSettings30 #profilePending30{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+#dialog.frSettings30 #codePanel30 button{white-space:normal;overflow-wrap:anywhere}
+#dialog.frSettings30.android .selfPhoto30{gap:8px;padding:0}
+#dialog.frSettings30.android .selfForm30{gap:12px}
+.lm .av.initials30{display:grid;place-items:center;background:#485375;color:#fff;position:relative;flex:none;width:var(--size);height:var(--size);font-size:max(12px,calc(var(--size)*.36))}
+
+#dialog.frSettings30.android .phScroll.doc:has(.profileEditor){padding-bottom:env(safe-area-inset-bottom)}
+#dialog.frSettings30 #overlay{z-index:40}
+#dialog.frSettings30 #overlay .avatarTool footer{flex:none}
+#dialog.frSettings30 #overlay .avatarTool .modalbody{min-height:0}
+#dialog.frSettings30 #overlay .avatarTool #avatarStatus3{margin-inline:16px}
+
+/* A03 / A04. Pairing takes the same width and type scale as the other
+   account sheets. Keep the real canvas square and its quiet zone intact. */
+#dialog.device-sheet .linkedDevice30{display:flex;align-items:center;gap:8px;min-width:0}
+#dialog.device-sheet .linkedDevice30>svg{flex:none}
+#dialog.device-sheet .linkedDevice30 .grow{min-width:0}
+#dialog.device-sheet .linkedDevice30 :is(b,small){display:block}
+#dialog.frSettings30.device-sheet .sheet-content,#dialog.device-sheet #deviceBody{gap:12px}
+#dialog.device-sheet .devicePanel30{min-width:0}
+#dialog.device-sheet .devicePanel30 #deviceList{margin:0}
+#dialog.device-sheet .devicePanel30 #deviceList:empty{display:none}
+#dialog.frSettings30.device-sheet .sheet-content:has(.devicePanel30) .deviceTools30{
+ display:flex;align-items:stretch;flex-direction:column;flex-wrap:nowrap;justify-content:flex-start;
+ min-height:0;padding:0;margin:0;background:transparent;border:0;gap:12px
+}
+#dialog.device-sheet .deviceTools30>.wrap{justify-content:flex-start}
+#dialog.device-sheet .deviceTools30>.wrap>button{min-height:40px;padding:8px 12px;gap:8px;width:auto;flex:none}
+#dialog.device-sheet.android .deviceTools30>.wrap>button{width:100%;min-height:44px}
+#dialog.device-sheet .deviceTools30>.link{justify-content:center;padding:4px;min-height:32px;background:none;color:var(--accent)}
+#dialog.device-sheet .deviceInfo30{margin:0;color:var(--sub);font:600 13px/19px var(--font)}
+#dialog.device-sheet .deviceInfo30 summary{cursor:pointer}
+#dialog.device-sheet .deviceInfo30 small{display:block;margin-block:8px;overflow-wrap:anywhere}
+#dialog.device-sheet .device-manual summary{background:var(--surface);text-align:center;min-height:40px;font:680 14px/20px var(--font);padding:10px 12px;border-radius:10px;color:var(--fg);cursor:pointer}
+#dialog.device-sheet .device-manual .field{padding:0;border:0;height:auto}
+#dialog.device-sheet .device-manual input{font:600 14px/20px var(--font);width:100%;min-width:0;padding:10px 12px}
+#dialog.device-sheet .device-manual button{width:100%}
+#dialog.pairModal30 .pairQr30{width:min(136px,100%);margin-inline:auto;background:#fff;border-radius:14px;overflow:hidden}
+#dialog.pairModal30 #deviceQr{display:block;width:100%;aspect-ratio:1;height:auto;image-rendering:pixelated}
+#dialog.pairModal30 #deviceDigits{display:flex;align-items:center;justify-content:center;gap:.6em;min-height:74px;margin:0;padding:0;border:0;background:transparent;color:var(--fg);font:750 18px/24px ui-monospace,Consolas,monospace;letter-spacing:.08em;font-variant-numeric:tabular-nums}
+#dialog.pairModal30 #deviceToken{width:100%;font:600 14px/20px ui-monospace,Consolas,monospace}
+#dialog.pairModal30 .device-timer{font-size:13px;line-height:18px;gap:6px;color:var(--sub)}
+#dialog.pairModal30 .sheet-foot{flex-direction:row}
+#dialog.pairModal30 .sheet-foot .device-timer{flex:none;margin-right:auto}
+#dialog.pairModal30 .sheet-foot .btn.quiet{color:var(--sub);background:transparent}
+#dialog.device-sheet :is(.device-note,.device-row,.device-steps,.device-profile,small){min-width:0;overflow-wrap:anywhere}
+@media(max-width:520px){
+ #dialog.pairModal30 .sheet-foot:has(.device-timer){display:grid;grid-template-columns:1fr 1fr;align-items:center;gap:6px}
+ #dialog.pairModal30 .sheet-foot .device-timer{grid-column:1/-1}
+ #dialog.pairModal30 .sheet-foot button:only-of-type{grid-column:1/-1;width:100%}
+ #dialog.device-sheet .device-manual summary{padding-block:12px}
+}
+
+
+/* The account sheets reuse the handoff's modal grid. Native file and
+   password controls remain the actual targets for keyboard and touch. */
+#dialog.sheet:is(.pairModal30,.backup30){
+ width:min(500px,calc(100% - 32px));max-height:calc(100% - 32px);
+ background:var(--panel);border:0;border-radius:24px;box-shadow:var(--shadow)
+}
+#dialog.sheet:is(.pairModal30,.backup30)::backdrop{background:var(--veil);backdrop-filter:blur(8px)}
+#dialog.sheet:is(.pairModal30,.backup30) .sheet-heading{min-height:72px;padding:16px 18px 16px 26px}
+#dialog.sheet:is(.pairModal30,.backup30) .sheet-heading h2{font:800 22px/28px var(--font);letter-spacing:-.04em;white-space:normal}
+#dialog.sheet:is(.pairModal30,.backup30) .sheet-content{padding:0 26px 24px;gap:12px}
+#dialog.sheet:is(.pairModal30,.backup30) .sheet-content>*{min-width:0;flex-shrink:0}
+#dialog.sheet:is(.pairModal30,.backup30) .sheet-foot{min-height:0;gap:8px;background:transparent;border-top:1px solid var(--seam);padding:16px 26px;justify-content:flex-end;flex-wrap:wrap}
+#dialog.sheet:is(.pairModal30,.backup30) .sheet-foot button{min-height:42px;padding:8px 16px;line-height:20px;white-space:normal;overflow-wrap:anywhere;height:auto}
+#dialog:is(.pairModal30,.backup30) .backup-history{min-height:36px;display:flex;align-items:center;background:none;flex-direction:row;gap:8px;margin:0;padding:0;font:700 14px/20px var(--font)}
+#dialog:is(.pairModal30,.backup30) .backup-history>input{width:18px;height:18px;min-height:0;margin:0;padding:0;flex:none;accent-color:var(--accent)}
+#dialog .accountField30{display:flex;flex-direction:column;align-items:stretch;gap:8px;min-width:0;font:700 14px/20px var(--font);margin:0}
+#dialog .accountField30 input[type=password],#dialog.backup30 .backup-file{
+ width:100%;min-width:0;margin:0;padding:9px 13px;border:1px solid var(--edge);border-radius:10px;
+ background:var(--surface);color:var(--fg);font:600 14px/21px var(--font);min-height:41px
+}
+#dialog .accountField30 input:focus-visible{outline:0;border-color:var(--accent)}
+#dialog.backup30 .backup-file{display:flex;align-items:center;gap:10px;height:41px}
+#dialog.backup30 .backup-file b{font-size:14px;min-width:0}
+#dialog.backup30 .backup-file input{display:block;max-width:none;max-height:none;margin:0}
+#dialog.backup30 .recoveryNote30:has(+ #recoveryKey:not([hidden])){display:none}
+#dialog.backup30 #recoveryKey{width:100%;min-height:76px;height:auto;background:var(--surface);color:var(--fg);font:600 14px/20px ui-monospace,Consolas,monospace;resize:none;user-select:text;overflow-wrap:anywhere;border-radius:10px;padding:10px}
+#dialog.backup30 .recoveryButtons30{display:flex;flex-wrap:wrap;gap:8px}
+#dialog.backup30 .recoveryButtons30 button{flex:1 1 auto;white-space:normal;min-width:0}
+#dialog.backup30 .backup-check{font:650 14px/20px var(--font);justify-content:center;align-self:stretch;padding:6px;border:0;min-height:36px;background:transparent}
+#dialog.backup30 .sheet-foot .cancelbtn{color:var(--sub)}
+@media(max-width:540px){
+ #dialog.sheet:is(.pairModal30,.backup30) .sheet-heading{min-height:62px;padding:10px 12px 10px 16px}
+ #dialog.sheet:is(.pairModal30,.backup30) .sheet-heading h2{font-size:19px;line-height:24px}
+ #dialog.sheet:is(.pairModal30,.backup30) .sheet-content{padding:0 16px 16px}
+ #dialog.sheet:is(.pairModal30,.backup30) .sheet-foot{padding:12px 16px}
+ #dialog.sheet:is(.pairModal30,.backup30) .sheet-foot button{min-height:44px;padding-inline:12px}
+ #dialog.backup30 .recoveryButtons30 button{min-height:44px}
+ #dialog.backup30 #recoveryKey{min-height:110px}
+}
+.lm[data-fr-device=android] #dialog.sheet:is(.pairModal30,.backup30){width:100%;border-radius:22px 22px 0 0;max-height:calc(100% - 12px)}
+
+#dialog.pairModal30 .pairStamp30{width:min(136px,100%);margin-inline:auto;align-self:center;background:#fff;overflow:hidden;border-radius:14px}
+#dialog.pairModal30 .pairStamp30 .device-timer{min-height:24px;margin:0 auto;justify-content:center;color:#141c15;align-items:flex-start}
+#dialog.pairModal30 .pairStamp30 .pairQr30{border-radius:0}
+#dialog.frSettings30.device-sheet.shell .sheet-content:has(.devicePanel30){padding-top:34px}
+#dialog.backup30 .sheet-heading h2{order:-2}
+#dialog.backup30 .sheet-heading>.grow{order:-1}
+#dialog.backup30 .sheet-heading .backup-check{width:40px;height:40px;min-height:40px;align-self:center;color:var(--sub)}
+#dialog.backup30 .sheet-heading .backup-check:hover{background:var(--surface);color:var(--fg)}
+@media(max-width:360px){
+ #dialog.backup30 .sheet-heading{gap:3px}
+ #dialog.backup30 .sheet-heading h2{font-size:18px;line-height:22px;overflow-wrap:anywhere}
+}

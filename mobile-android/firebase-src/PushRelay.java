@@ -78,7 +78,7 @@ final class PushRelay {
     }
     private JSONObject post(JSONObject request,int connect,int read) throws IOException,JSONException {
         String op=request.optString("op");
-        int limit="pull".equals(op)?900000:"mediaGet".equals(op)?704*1024:45000;
+        int limit="pull".equals(op)?900000:"mediaGet".equals(op)?704*1024:"profileGet".equals(op)?66*1024:45000;
         long until="mediaPut".equals(op)?SystemClock.elapsedRealtime()+putMillis:0;
         return exchange(endpoint+"/v1",request,null,limit,connect,read,until);
     }
@@ -183,6 +183,30 @@ final class PushRelay {
         if(n%4==2&&"AQgw".indexOf(last)<0||n%4==3&&"AEIMQUYcgkosw048".indexOf(last)<0)
             throw new IllegalArgumentException();
         return body;
+    }
+    private static String cardBody(Object value){
+        if(string(value).length()>65536)throw new IllegalArgumentException();
+        return chunk(value);
+    }
+    static JSONObject profileRequest(JSONObject request){
+        String op=string(request.opt("op")),target=string(request.opt("target")),grant=string(request.opt("grant"));
+        boolean put="profilePut".equals(op);
+        if(!put&&!"profileGet".equals(op)&&!"profileHead".equals(op)||
+            !PushCodec.identity(target)||!PushCodec.identity(grant)||request.length()!=(put?5:3))
+            throw new IllegalArgumentException();
+        return put?obj("op",op,"target",target,"grant",grant,"revision",
+            integer(request.opt("revision"),1,9007199254740991L),"body",cardBody(request.opt("body"))):
+            obj("op",op,"target",target,"grant",grant);
+    }
+    static JSONObject profileResponse(String op,JSONObject value){
+        long revision=integer(value.opt("revision"),0,9007199254740991L);
+        boolean body="profileGet".equals(op)&&revision!=0;
+        if(!Boolean.TRUE.equals(value.opt("ok"))||value.length()!=(body?3:2))throw new IllegalArgumentException();
+        return body?obj("revision",revision,"body",cardBody(value.opt("body"))):obj("revision",revision);
+    }
+    JSONObject profile(JSONObject request) throws IOException,JSONException {
+        JSONObject clean=profileRequest(request);
+        return profileResponse(clean.optString("op"),post(clean,5000,14000));
     }
     static JSONObject mediaRequest(JSONObject request,long now){
         String op=string(request.opt("op")),id=string(request.opt("id")),secret=string(request.opt("secret"));

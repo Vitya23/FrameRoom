@@ -12,13 +12,13 @@ using System.Windows.Forms;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
 
-internal static class DesktopWindow {
+internal static partial class DesktopWindow {
     const string AppId=WindowsIntegration.AppId;
     const int RestoreMessage=0x8000+471;
     const int TalkShortcut=472;
-    static readonly Color Page=Color.FromArgb(17,18,22);
-    static readonly Color Surface=Color.FromArgb(31,32,38);
-    static readonly Color Accent=Color.FromArgb(189,248,106);
+    static readonly Color Page=Color.FromArgb(25,25,43);
+    static readonly Color Surface=Color.FromArgb(41,42,66);
+    static readonly Color Accent=Color.FromArgb(180,163,255);
 
     [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern bool SetProp(IntPtr h,string key,IntPtr value);
     [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern IntPtr GetProp(IntPtr h,string key);
@@ -94,7 +94,7 @@ internal static class DesktopWindow {
     }
     [ComImport,Guid("56FDF344-FD6D-11D0-958A-006097C9A090")] class TaskbarList {}
 
-    sealed class Shell : Form {
+    sealed partial class Shell : Form {
         WebView2 view;
         readonly NotifyIcon tray;
         readonly ContextMenuStrip menu;
@@ -134,28 +134,18 @@ internal static class DesktopWindow {
             using(var g=Graphics.FromHwnd(IntPtr.Zero))scale=g.DpiX/96f;
             MinimumSize=new Size(Math.Min(work.Width,(int)(780*scale)),Math.Min(work.Height,(int)(560*scale)));
             Size=new Size(Math.Min(work.Width,1440),Math.Min(work.Height,936));
-            menu=new ContextMenuStrip {ShowImageMargin=false,BackColor=Surface,ForeColor=Color.White};
-            menu.Renderer=new ToolStripProfessionalRenderer(new MenuColors()){RoundedEdges=false};
-            menu.Items.Add("Открыть FrameRoom",null,delegate{Restore();});
-            menu.Items.Add("Свернуть в трей",null,delegate{Request(false);});
-            menu.Items.Add(new ToolStripSeparator());
-            menu.Items.Add("Выйти",null,delegate{Request(true);});
-            menu.Opening+=delegate{menu.Items[1].Enabled=Visible&&!prompting;};
+            menu=new TrayMenu {ShowImageMargin=false,BackColor=Surface,ForeColor=Color.White};
+            menu.Opening+=delegate{BuildTray("Открыть FrameRoom");};
             tray=new NotifyIcon {Icon=small,Text=Text,ContextMenuStrip=menu,Visible=true};
             tray.MouseClick+=(s,e)=>{if(e.Button==MouseButtons.Left)Restore();};
+            SetupPanels(small);
             Shown+=delegate{Initialize();};
         }
         internal void StartHidden(bool lazy){
             // Keep an HWND for a second normal launch, even before first Show.
             CreateHandle();
-            if(lazy)tray.Text="FrameRoom · Откройте окно для подключения";
+            if(lazy)tray.Text="Откройте FrameRoom для подключения";
             else BeginInvoke(new Action(Initialize));
-        }
-        sealed class MenuColors : ProfessionalColorTable {
-            public override Color ToolStripDropDownBackground {get{return Surface;}}
-            public override Color MenuItemSelected {get{return Color.FromArgb(57,61,67);}}
-            public override Color MenuItemBorder {get{return MenuItemSelected;}}
-            public override Color MenuBorder {get{return MenuItemSelected;}}
         }
         protected override void OnHandleCreated(EventArgs e){
             base.OnHandleCreated(e);
@@ -179,6 +169,7 @@ internal static class DesktopWindow {
                 return;
             }
             if(m.Msg==0x0218&&m.WParam.ToInt64()==4)ReleaseTalk(); // PBT_APMSUSPEND
+            if(PanelMessage(ref m))return;
             base.WndProc(ref m);
         }
         // Register only Ctrl+Space for a call with push-to-talk enabled.
@@ -236,6 +227,7 @@ internal static class DesktopWindow {
             if(WindowState==FormWindowState.Minimized)WindowState=FormWindowState.Normal;
             Activate();
             if(view!=null)view.Focus();
+            RefreshPanels();
         }
         void Fullscreen(bool on){
             if(fullscreen==on||IsDisposed)return;
@@ -259,6 +251,7 @@ internal static class DesktopWindow {
                 taskbar.HrInit();taskbar.MarkFullscreenWindow(Handle,on);
             }catch(COMException){} // Borderless bounds still work without Explorer.
             finally{if(taskbar!=null)Marshal.ReleaseComObject(taskbar);}
+            ReportWindowMode();
         }
         async void Initialize(){
             if(view!=null||exiting||IsDisposed)return;
@@ -288,14 +281,16 @@ internal static class DesktopWindow {
                 settings.IsSwipeNavigationEnabled=false;
                 settings.IsGeneralAutofillEnabled=false;
                 settings.IsPasswordAutosaveEnabled=false;
+                try{settings.IsNonClientRegionSupportEnabled=true;captionAvailable=settings.IsNonClientRegionSupportEnabled;}
+                catch(NotImplementedException){captionAvailable=false;}
                 core.NavigationStarting+=(s,a)=>{
                     a.Cancel=a.Uri!=home;
-                    if(!a.Cancel){ExitNativeVideo();StopVoice();}
+                    if(!a.Cancel){ExitNativeVideo();StopVoice();ResetPanels();}
                 };
                 core.ProcessFailed+=(s,a)=>{
                     ExitNativeVideo();
                     if(a.ProcessFailedKind==CoreWebView2ProcessFailedKind.RenderProcessExited||
-                       a.ProcessFailedKind==CoreWebView2ProcessFailedKind.BrowserProcessExited)StopVoice();
+                       a.ProcessFailedKind==CoreWebView2ProcessFailedKind.BrowserProcessExited){StopVoice();ResetPanels();}
                     else ReleaseTalk();
                 };
                 connect=new ConnectBridge(core,this,home);
@@ -345,6 +340,9 @@ internal static class DesktopWindow {
                 };
                 core.WebMessageReceived+=(s,a)=>{
                     if(exiting||a.Source!=home||core.Source!=home)return;
+                    if(a.WebMessageAsJson.StartsWith("\"frameroom:desk:",StringComparison.Ordinal)){
+                        DeskMessage(a.TryGetWebMessageAsString());return;
+                    }
                     switch(a.WebMessageAsJson){
                         // An HWND double click belongs to WinForms, not to the page.
                         // Only accept the corresponding, recent, one-use gesture.
@@ -369,7 +367,10 @@ internal static class DesktopWindow {
                     Fullscreen(core.ContainsFullScreenElement||nativeVideoFull);
                 };
                 // Phone playback handles F11 at the dialog before the event bubbles here.
-                await core.AddScriptToExecuteOnDocumentCreatedAsync(connect.Startup()+@"window.frameRoomHevc=true;window.frameRoomCapture=true;window.frameRoomD3D=true;window.frameRoomPreview=true;window.frameRoomVoice=true;window.frameRoomVideoFull=true;
+                await core.AddScriptToExecuteOnDocumentCreatedAsync(connect.Startup()+
+                "window.frameRoomDesktop=true;window.frameRoomCaption="+(captionAvailable?"true":"false")+
+                ";window.frameRoomStartup='"+WindowsIntegration.StartupMode(null)+"';"+
+                @"window.frameRoomHevc=true;window.frameRoomCapture=true;window.frameRoomD3D=true;window.frameRoomPreview=true;window.frameRoomVoice=true;window.frameRoomVideoFull=true;
                 window.addEventListener('keydown',event=>{
                     if(event.key!=='F11'||!event.isTrusted||event.defaultPrevented||event.repeat||
                         event.ctrlKey||event.altKey||event.shiftKey||event.metaKey)return;
@@ -408,25 +409,80 @@ internal static class DesktopWindow {
             catch(System.ComponentModel.Win32Exception){MessageBox.Show(this,"Не удалось открыть ссылку.",Text);}
         }
         bool Confirm(bool quit,bool sharing){
-            using(var dialog=new Form {Text="FrameRoom",BackColor=Surface,ForeColor=Color.White,
-                FormBorderStyle=FormBorderStyle.FixedDialog,ShowInTaskbar=false,ShowIcon=false,MinimizeBox=false,
-                MaximizeBox=false,StartPosition=FormStartPosition.CenterParent,Font=new Font("Segoe UI",10f),
-                ClientSize=new Size(440,174)}){
-                var heading=new Label {Left=22,Top=20,Width=400,Height=29,Font=new Font("Segoe UI",13f,FontStyle.Bold),
-                    Text=quit?"Закрыть FrameRoom?":"Свернуть в трей?"};
-                var body=new Label {Left=23,Top=57,Width=395,Height=52,ForeColor=Color.Gainsboro,Text=quit&&voiceCall?
-                    (sharing?"Звонок и показ завершатся. Зрители отключатся.":"Вы выйдете из голосового звонка. Микрофон отключится."):quit?
-                    "Захват экрана и текущий показ завершатся. Зрители отключатся.":
-                    "Захват продолжится в фоне. Если вы в эфире, зрители по-прежнему увидят трансляцию."};
-                var cancel=new Button {Left=166,Top=112,Width=112,Height=40,FlatStyle=FlatStyle.Flat,
-                    BackColor=Color.FromArgb(53,55,63),Text="Отмена",DialogResult=DialogResult.Cancel};
-                var accept=new Button {Left=288,Top=112,Width=128,Height=40,FlatStyle=FlatStyle.Flat,
-                    BackColor=Accent,ForeColor=Page,Text=quit?"Выйти":"Свернуть",DialogResult=DialogResult.OK};
-                cancel.FlatAppearance.BorderSize=accept.FlatAppearance.BorderSize=0;
+            float scale;
+            using(var g=CreateGraphics())scale=g.DpiX/96f;
+            Func<int,int> px=n=>(int)Math.Round(n*scale);
+            var panel=desk.Swatch("panel",0x25263b);
+            var surface=desk.Swatch("surface",0x292a42);
+            var text=desk.Swatch("fg",0xf4f4ff);
+            var focus=desk.Swatch("focus",0xd8d2ff);
+            var title=quit?"Выйти из FrameRoom?":"Скрыть окно в трей?";
+            bool option=!quit&&desk.Flag("tray")&&!desk.Flag("remember");
+            int height=option?289:226;
+            var alert=desk.Swatch("alert",0xffcf8c);
+            // Match the application's warning surface (8% alert, 92% surface in sRGB).
+            Func<int,int,int> tint=(p,c)=>(p*23+c*2+12)/25;
+            var noteColor=quit?surface:
+                Color.FromArgb(tint(surface.R,alert.R),tint(surface.G,alert.G),tint(surface.B,alert.B));
+            bool dark=panel.GetBrightness()<.5f;
+            using(var regular=trayPaint.UiFont(14*scale,true))
+            using(var heavy=trayPaint.UiFont(14*scale,true))
+            using(var large=trayPaint.UiFont(22*scale,true))
+            using(var dialog=new Form {Text=title,BackColor=panel,ForeColor=text,AutoScaleMode=AutoScaleMode.None,
+                FormBorderStyle=FormBorderStyle.None,ShowInTaskbar=false,ShowIcon=false,MinimizeBox=false,
+                MaximizeBox=false,StartPosition=FormStartPosition.CenterParent,Font=regular,
+                ClientSize=new Size(px(500),px(height))}){
+                using(var shape=PromptShape(0,0,px(500),px(height),px(24)))dialog.Region=new Region(shape);
+                dialog.Paint+=(s,e)=>{
+                    using(var pen=new Pen(desk.Swatch("seam",0x40405a),scale)){
+                        using(var bg=new SolidBrush(noteColor))
+                        using(var note=PromptShape(px(26),px(73),px(448),px(66),px(12))){
+                            var state=e.Graphics.Save();
+                            e.Graphics.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+                            e.Graphics.PixelOffsetMode=System.Drawing.Drawing2D.PixelOffsetMode.Half;
+                            e.Graphics.FillPath(bg,note);
+                            e.Graphics.Restore(state);
+                        }
+                        e.Graphics.DrawLine(pen,0,px(height-74),dialog.Width,px(height-74));
+                    }
+                };
+                var heading=new PromptLabel {Left=px(26),Top=px(21),Width=px(400),Height=px(32),Font=large,Text=title,Heading=true,
+                    UseCompatibleTextRendering=true,TextAlign=ContentAlignment.MiddleLeft};
+                var close=new PromptButton {Name="W05.close",AccessibleName="Закрыть",TabIndex=3,
+                    Left=px(448),Top=px(21),Width=px(32),Height=px(32),Cross=true,BackColor=panel,Fill=panel,
+                    ForeColor=desk.Swatch("sub",0xb2b4cf),FocusColor=focus,DialogResult=DialogResult.Cancel};
+                // Keep private names and capture titles inside the main window.
+                // Describe actual sending state separately from microphone intent.
+                var audio=desk.Flag("sending")?"Микрофон включён":
+                    desk.Flag("mic")?"Звук не передаётся":"Микрофон выключен";
+                var active=sharing?(desk.Flag("sharing")?"Показ":"Передача"):"";
+                var continuation=voiceCall?(sharing?active+" и разговор продолжатся. ":"Разговор продолжится. "):
+                    sharing?active+" продолжится. ":"";
+                var body=new PromptLabel {Left=px(40),Top=px(75),Width=px(420),Height=px(62),UseCompatibleTextRendering=true,
+                    BackColor=noteColor,TextAlign=ContentAlignment.MiddleLeft,UseMnemonic=false,ForeColor=quit?text:alert,
+                    Text=quit?(desk.Flag("elsewhere")?"Телефон останется на связи. ":voiceCall?"Разговор на этом ПК завершится. ":"")+
+                      "Захват, просмотр и приём событий на ПК прекратятся.":
+                      continuation+(voiceCall?audio+(desk.Flag("cam")?", камера включена. ":", камера выключена. "):"")+
+                      "Команды — у значка FrameRoom."};
+                var remember=new PreferenceSwitch{Name="W05.remember",TabIndex=2,Left=px(26),Top=px(152),Width=px(448),
+                    Height=px(42),Text="Больше не спрашивать без активной передачи",Visible=option,FocusColor=focus,
+                    On=desk.Swatch("accent",0xb4a3ff),Off=dark?Color.FromArgb(59,59,59):Color.White,
+                    Edge=dark?Color.FromArgb(133,133,133):Color.FromArgb(118,118,118),Knob=desk.Swatch("onAccent",0x19192b)};
+                int actionWidth=quit?168:127,actionLeft=500-26-actionWidth;
+                var cancel=new PromptButton {Name="W05.cancel",TabIndex=0,Left=px(actionLeft-94),Top=px(height-57),Width=px(84),Height=px(42),
+                    BackColor=panel,Fill=panel,ForeColor=desk.Swatch("sub",0xb2b4cf),FocusColor=focus,
+                    Font=heavy,Text="Отмена",DialogResult=DialogResult.Cancel};
+                var accept=new PromptButton {Name=quit?"W05.confirm":"W05.hide",TabIndex=1,Left=px(actionLeft),Top=px(height-57),
+                    Width=px(actionWidth),Height=px(42),BackColor=panel,FocusColor=focus,Font=heavy,
+                    Fill=quit?desk.Swatch("negative",0x50263f):desk.Swatch("accent",0xb4a3ff),
+                    ForeColor=quit?desk.Swatch("danger",0xff9bab):desk.Swatch("onAccent",0x19192b),
+                    Text=quit?"Выйти полностью":"Скрыть в трей",DialogResult=DialogResult.OK};
                 dialog.CancelButton=cancel;
-                dialog.Controls.AddRange(new Control[]{heading,body,cancel,accept});
-                DarkCaption(dialog);
-                return dialog.ShowDialog(this)==DialogResult.OK;
+                dialog.Controls.AddRange(new Control[]{heading,body,remember,cancel,accept,close});
+                dialog.ActiveControl=cancel;
+                if(dialog.ShowDialog(this)!=DialogResult.OK)return false;
+                if(remember.Checked)SendDesk("remember:"+desk.Text("revision"));
+                return true;
             }
         }
         async void Request(bool quit){
@@ -442,7 +498,7 @@ internal static class DesktopWindow {
                     }catch(Exception){}
                 }
                 if(IsDisposed)return;
-                if(!idle||(quit&&voiceCall)){Restore();if(!Confirm(quit,!idle))return;}
+                if(!idle||voiceCall||(!quit&&desk.Flag("tray")&&!desk.Flag("remember"))){Restore();if(!Confirm(quit,!idle))return;}
                 if(quit){
                     StopVoice();
                     exiting=true;
@@ -467,7 +523,7 @@ internal static class DesktopWindow {
                         }catch(Exception){}
                     }
                     if(!IsDisposed)Close();
-                }else Hide();
+                }else{Hide();RefreshPanels();}
             }finally{prompting=false;}
         }
         internal void Restart(){
@@ -477,7 +533,7 @@ internal static class DesktopWindow {
         protected override void OnFormClosing(FormClosingEventArgs e){
             if(!exiting&&e.CloseReason==CloseReason.UserClosing){
                 e.Cancel=true;
-                BeginInvoke(new Action(()=>Request(true)));
+                BeginInvoke(new Action(()=>Request(!desk.Flag("tray"))));
             }
             base.OnFormClosing(e);
         }
@@ -498,6 +554,7 @@ internal static class DesktopWindow {
                 if(preview!=null){preview.Dispose();preview=null;}
                 if(player!=null){player.Dispose();player=null;}
                 if(hevc!=null){hevc.Dispose();hevc=null;}
+                DisposePanels();
                 if(tray!=null)tray.Dispose();
                 if(menu!=null)menu.Dispose();
             }

@@ -6,7 +6,7 @@ const formats={
  voice:['Volume2','Голосовой','Разговор, камера и показ экрана'],
  stream:['MonitorPlay','Трансляция','Показ экрана с чатом без звонка']
 };
-const symbols=['🔥','❤️','😂','👍','😍','👏','😮','💯','🙂','👌','🚀','👋','😅','👀','✨','🏁','💚','😎','🙌','🎉','🤔','🙏','💜','🎮'];
+const symbols=['🔥','❤️','😂','👍','😍','👏','😮','💯','🙂','👌','🚀','👋','😅','👀','✨','🏁','💚','😎','🙌','🎉','🤔','🙏','💜','🎮','😊','🌿'];
 const clockText=()=>new Date().toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit'});
 
 function dm(id){
@@ -39,6 +39,7 @@ function changeChatName(){
  $('#changeChatName')?.select();
 }
 function memberControls(r){
+ if(r?.kind==='group'&&!r.guest)return option('threadMembers30','Состав и настройки группы','UsersRound')+(manageChat(r)?option('addMembers','Добавить участников','UserRoundPlus')+option('renameChat','Переименовать группу','Pencil'):'');
  if(!manageChat(r))return '';
  return option('addMembers','Добавить участников','UserRoundPlus')+option('renameChat','Переименовать группу','Pencil');
 }
@@ -51,17 +52,31 @@ function roomType(r){return formats[r.kind]?.[1]||'Чат'}
 function isPrivate(){return here()?.g==null&&!here()?.guest}
 
 function channelTypes(){
- return `<div class="type-list">${Object.entries(formats).map(([key,[ic,label,sub]])=>`<button class="type-row ${key===channelKind?'chosen':''}" ${act('kind',key)} aria-pressed="${key===channelKind}">${icon(ic,21)}<span class="friend-info"><b>${label}</b><small>${sub}</small></span>${icon('Check',18)}</button>`).join('')}${channelKind==='voice'?accessChoice():''}</div>`
+ return `<div class="type-list typeList">${Object.entries(formats).map(([key,[ic,label,sub]],i)=>`<button data-id="G02.kind.${i}" class="typePick type-row ${key===channelKind?'chosen':''}" ${act('kind',key)} aria-pressed="${key===channelKind}">${icon(ic,21)}<span class="friend-info"><b>${label}</b><small>${sub}</small></span>${icon('Check',18)}</button>`).join('')}${channelKind==='voice'?'<details class="creationAccess30"><summary>Доступ · '+(channelPublic?'открытый':'закрытый')+'</summary>'+accessChoice()+'</details>':''}</div>`
 }
 function startConversation(){
  if(!friends.length){toast('Добавьте друга для переписки.');return;}
  S.selected=new Set();
- present('compose','Новый чат',`<div class="new-thread-name" hidden><label class="field">${icon('UsersRound',18)}<input id="threadName" placeholder="Название группового чата" aria-label="Название группового чата" maxlength="40"></label></div>
- ${queryField('Выберите одного или нескольких друзей')}<div class="chips" id="chosenPeople"></div><div id="results" class="picker-list scroll"></div>`,actions('makeThread','Открыть чат',true),'picker');
- refreshCompose()
+ present('compose','Новая беседа',`<div class="stack newConversation30" data-zone="G01"><div class="spread"><b id="composeCount30" aria-live="polite"></b>
+  <button class="ico tiny" type="button" data-thread-search aria-label="Найти друга" aria-expanded="false" aria-controls="threadFilter30">${frIcon('search',18)}</button></div>
+ <div class="new-thread-name"  hidden><label class="field">${icon('UsersRound',18)}<input id="threadName" placeholder="Название группового чата" aria-label="Название группового чата" maxlength="40"></label></div>
+ <div id="threadFilter30" hidden>${queryField('Поиск друзей').replace(' autofocus','')}</div><div class="chips" id="chosenPeople"></div><div id="results" class="picker-list"></div></div>`,actions('makeThread','Открыть чат',true),'picker composePicker30');
+ const search=$('[data-thread-search]',dialog),field=$('#threadFilter30',dialog);
+ search.onclick=()=>{
+  field.hidden=!field.hidden;search.setAttribute('aria-expanded',String(!field.hidden));
+  if(!field.hidden)$('#query',field).focus();
+  else{$('#query',field).value='';refreshCompose();}
+ };
+ $('#submit',dialog).dataset.id='G01.createNew';
+ $('.cancelbtn',dialog).dataset.id='G01.cancel';
+ refreshCompose();
 }
 function composeCount(){
  const n=S.selected.size;
+ $('#composeCount30',dialog).textContent='Выбрано · '+n;
+ for(const el of $$('#results [data-do=select]',dialog)){
+  el.dataset.id='G01.choose';el.setAttribute('aria-pressed',String(S.selected.has(+el.dataset.val)));
+ }
  $('#submit').disabled=!n;$('#submit').textContent=n<=1?'Открыть чат':'Создать чат · '+(n+1);
  $('.new-thread-name').hidden=n<2;
  $('#chosenPeople').innerHTML=[...S.selected].map(i=>`<button class="chip" ${act('removeChoice',i)}>${nameOf(i)}${icon('X',14)}</button>`).join('')
@@ -81,17 +96,30 @@ function saveDraft(el){
 }
 function cancelReply(){delete S.replies[S.room];chatStore.schedule();render();$('#compose')?.focus()}
 function emojiPicker(button,to){
- menu(button,`<div class="symbols">${symbols.map(e=>`<button class="symbol" ${act(to==='compose'?'insert':'react',to==='compose'?e:to+'|'+e)}>${e}</button>`).join('')}</div>`)
+ const compose=to==='compose',primary=['👍','❤️','🔥','😊','🙌','🌿','🎉','👋'];
+ const build=(e,i)=>`<button type="button" class="symbol secondary" ${i<8?'data-id="C03.em'+i+'"':''} ${act(compose?'insert':'react',compose?e:to+'|'+e)}>${e}</button>`;
+ present('emoji30',compose?'Эмодзи':'Реакция',`<section class="stack" data-zone="C03">
+  <div class="wrap emojiPages30" tabindex="0" aria-label="Эмодзи. Прокрутите для остальных вариантов">${primary.concat(symbols.filter(e=>!primary.includes(e))).map(build).join('')}</div>
+  </section>`,'','form-sheet frEmoji30');
 }
-
 function toggleReaction(val){
  const [i,e]=val.split('|');chatStore.react(S.room,+i,e);
 }
 function findMessages(){
- present('findText','Поиск по сообщениям',queryField('Текст или имя')+'<div class="picker-list scroll" id="results"></div>','','picker');
- const search=$('#query');
- const fill=()=>{$('#results').innerHTML=here().messages.map((m,i)=>matches([m.text,m.file?.name||'',m.transcript||'',people[m.user].display],search.value)?`<button class="listline" ${act('jumpMessage',i)}>${ava(m.user,33)}<span class="friend-info"><b>${nameOf(m.user)} · ${esc(m.time)}</b><small class="truncate">${esc(m.text||m.file?.name)}</small></span></button>`:'').reverse().join('')||empty('Совпадений нет','Проверьте текст запроса.')};
- search.oninput=fill;fill()
+ const channel=here();
+ present('findText','Поиск в беседе',`<section class="stack" data-zone="C02"><label>Поиск<input id="query" data-id="C02.search" placeholder="Текст или имя" autofocus autocomplete="off"></label><div id="results"></div></section>`,'','form-sheet frSearch30');
+ const search=$('#query',dialog);
+ const fill=()=>{
+  const hits=[];
+  for(const [i,m] of channel.messages.entries()){
+   const description=m.text||m.file?.name||m.offer?.name||m.transcript||(m.voice?'Голосовое сообщение':'Вложение');
+   if(matches([description,m.file?.name||'',m.offer?.name||'',m.transcript||'',people[m.user]?.display],search.value))
+    hits.push(`<button type="button" class="entry listline" data-id="C02.match" ${act('jumpMessage',i)}>${frIcon('chat',20)}
+     <div class="grow"><b class="cut">${nameOf(m.user)} · ${esc(m.time)}</b><small class="cut">${esc(description)}</small></div>${frIcon('next',17)}</button>`);
+  }
+  $('#results',dialog).innerHTML=hits.reverse().join('')||'<div class="note">Совпадений нет. Проверьте написание.</div>';
+ };
+ search.oninput=fill;fill();
 }
 function conversationAction(a,v,b){
  const i=+v;
@@ -105,6 +133,7 @@ function conversationAction(a,v,b){
   case 'cancelReply':cancelReply();break;
   case 'smile':emojiPicker(b,v);break;
   case 'insert':{
+   if(S.dialog==='emoji30')dismiss();
    const e=$('#compose');
    if(!e)break;
    if(e.value.length-(e.selectionEnd-e.selectionStart)+v.length>e.maxLength){
@@ -113,7 +142,7 @@ function conversationAction(a,v,b){
    e.setRangeText(v,e.selectionStart,e.selectionEnd,'end');
    saveDraft(e);updateSend();e.focus();break;
   }
-  case 'react':toggleReaction(v);break;
+  case 'react':if(S.dialog==='emoji30')dismiss();toggleReaction(v);break;
   case 'findText':findMessages();break;
   case 'jumpMessage':{dismiss();if(hasSideChat()&&!mediaChat()){if(surfaceCall())S.callChat=true;else S.chat=true;render()}const el=$('#m-'+i);el?.scrollIntoView({block:'center',behavior:'instant'});el?.classList.add('flash');setTimeout(()=>el?.classList.remove('flash'),1300);break}
 
@@ -152,4 +181,82 @@ function conversationAction(a,v,b){
   default:return false;
  }
  return true;
+}
+
+
+// The membership editor always targets the group opened by the user, even
+// while another conversation remains visible in the main pane.
+function membership30(target,direct=false,draft=null){
+ const r=direct?rooms[target]:groups[target];
+ if(!r||r.retired||direct&&r.kind!=='group')return;
+ const writable=()=>direct?manageChat(r):canManageGroup(r.id);
+ const owner=writable(),memberKey=direct?'people':'members',ids=(r[memberKey]||[]).filter(i=>i!==SELF);
+ const signature=()=>(r[memberKey]||[]).join(','),initial=signature();
+ const valid=()=>!signal.aborted&&!r.retired&&(direct?rooms[target]:groups[target])===r&&writable()&&initial===signature();
+ const names=users=>users.map(i=>`<option value="${i}" ${draft?.add===i?'selected':''}>${esc(people[i].display)}</option>`).join('');
+ const available=friends.filter(i=>i!==SELF&&!ids.includes(i)&&people[i].uid);
+ const add=ids.length+1>=chatStore.maxMembers?'<div class="note">Все 32 места заняты.</div>':available.length?
+  `<label>Добавить друга<select data-id="G01.add"><option value="">Не добавлять</option>${names(available)}</select></label>`:
+  '<small class="sub">Нет друзей, которых можно добавить.</small>';
+ const item=(id,action,sym,name,detail)=>`<button class="entry" data-id="${id}" ${act(action,target)}>${frIcon(sym,21)}<span class="grow"><b>${name}</b><small class="sub">${detail}</small></span>${frIcon('next',18)}</button>`;
+ const content=`<section class="stack" data-zone="G01"><div class="note">Вы · ${owner?'владелец':'участник'}. ${direct?'':'Для пересылки нужен подключённый владелец. '}Новый участник увидит сообщения с момента входа.${owner?'':' Состав меняет владелец.'}</div>
+ ${owner?`<label>Название<input data-id="G01.rename" maxlength="48" value="${esc(draft?.name??r.name)}"></label>${add}`:''}
+ ${ids.map(i=>`<div class="row">${ava(i,32,true)}<div class="grow"><b class="cut">${displayName(i)}</b><small class="sub">${esc(people[i]?.status||'')}</small></div>
+ ${owner?`<button type="button" class="secondary" data-id="G01.exclude" data-exclude="${i}">Исключить</button>`:''}</div>`).join('')}
+ ${!direct&&canMuteGroup(r)?item('G06.group','groupAlerts30','bell','Тишина в группе','Имеет приоритет над каналами'):''}
+ ${!direct&&owner?item('G02.tree','newchannel','group','Создать канал','Текст, голос или трансляция'):''}
+ <small role="alert" hidden></small></section>`;
+ present('membership30','Участники · '+esc(r.name),content,
+  owner?`<button class="btn secondary" data-id="G01.cancel" ${act('close')}>Отмена</button><button type="button" class="btn primary" id="submit" data-id="G01.save">Сохранить</button>`:'','form-sheet frGroup30');
+ if(!owner)return;
+ const field=$('[data-id="G01.rename"]',dialog),addFriend=$('[data-id="G01.add"]',dialog);
+ const error=msg=>{const e=$('[role=alert]',dialog);e.hidden=false;e.textContent=msg;};
+ const entry=()=>({name:field.value,add:addFriend?.value?Number(addFriend.value):null});
+ const save=(name,list)=>{
+  if(!valid())return false;
+  const oldName=r.name,oldMembers=r[memberKey];
+  r.name=name;r[memberKey]=list;
+  if(chatStore.sync(r))return true;
+  r.name=oldName;r[memberKey]=oldMembers;return false;
+ };
+ $('#submit',dialog).onclick=()=>{
+  if(!field.isConnected||S.dialog!=='membership30')return;
+  const values=entry(),name=chatStore.clean(values.name,48);
+  if(!name){error('Введите название.');field.focus();return;}
+  if(values.add!=null&&(!available.includes(values.add)||!friends.includes(values.add)))return error('Выберите друга заново.');
+  if(!save(name,values.add==null?ids:[...ids,values.add]))return error('Проверьте состав группы и откройте настройки заново.');
+  dismiss();render();toast(values.add==null?'Изменения сохранены':'Состав обновлён');
+ };
+ for(const btn of $$('[data-exclude]',dialog))btn.onclick=()=>{
+  if(!valid())return error('Состав изменился. Откройте настройки заново.');
+  const id=Number(btn.dataset.exclude),pending=entry();
+  if(!ids.includes(id))return;
+  present('confirmExclude30','Исключить участника?',`<div class="note">${displayName(id)} потеряет доступ к новым сообщениям.</div>`,
+   '<button type="button" class="btn secondary" data-id="G01.cancel">Отмена</button><button class="btn red" type="button" data-id="G01.confirm">Исключить</button>','form-sheet');
+  $('[data-id="G01.cancel"]',dialog).onclick=()=>membership30(target,direct,pending);
+  $('[data-id="G01.confirm"]',dialog).onclick=()=>{
+   if(S.dialog!=='confirmExclude30')return;
+   if(!save(r.name,ids.filter(i=>i!==id))){dismiss();toast('Состав изменился. Откройте настройки заново.');return;}
+   render();membership30(target,direct,pending);
+  };
+ };
+}
+function newGroup30(){
+ const choices=friends.filter(id=>id!==SELF&&people[id].uid);
+ const rows=choices.map(id=>`<button class="entry" type="button" data-id="G01.choose" data-person="${id}" aria-pressed="false">
+  ${ava(id,32,true)}<div class="grow"><b class="cut">${displayName(id)}</b><small class="sub">${esc(people[id].status)}</small></div>
+  <span class="frGroupCheck30">${frIcon('done',18)}</span></button>`).join('');
+ present('newgroup','Новая группа',`<section class="stack" data-zone="G01">
+  <label>Название<input id="newName" data-id="G01.name" autofocus maxlength="28" autocomplete="off"></label>
+  <small id="validation" role="alert"></small><h3 data-selected-count>Выбрано · 0</h3>
+  ${rows||'<small class="sub">Друзей можно добавить после создания группы.</small>'}</section>`,
+  actions('saveName','Создать группу',true).replace('id="submit"','id="submit" data-id="G01.createNew"'),'form-sheet frGroup30');
+ const buttons=$$('[data-person]',dialog);
+ for(const button of buttons)button.onclick=()=>{
+  const selected=button.getAttribute('aria-pressed')==='true';
+  button.setAttribute('aria-pressed',String(!selected));
+  const count=buttons.filter(b=>b.getAttribute('aria-pressed')==='true').length;
+  $('[data-selected-count]',dialog).textContent='Выбрано · '+count;
+  for(const b of buttons)b.disabled=count>=chatStore.maxMembers-1&&b.getAttribute('aria-pressed')!=='true';
+ };
 }

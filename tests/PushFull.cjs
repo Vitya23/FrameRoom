@@ -207,7 +207,7 @@ async function run(){
   const url=pc.url();
   stage='friend handshake';
   await act(phone,'addfriend');await phone.fill('#newName',await pc.textContent('#codeText'));await modal(phone,'saveName');
-  await click(pc,'[data-val=sent]');await act(pc,'approveFriend');
+  await click(pc,'[data-val=sent]');await act(pc,'approveFriend');await require('./StudioRoutes.cjs').confirmFriend(pc);
   for(const p of [phone,pc]){
    await click(p,'[data-val=all]');await q(p,'.friend-row .status.online').waitFor();
    await click(p,'.friend-row [data-do=dm]');

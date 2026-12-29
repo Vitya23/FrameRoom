@@ -173,6 +173,13 @@ async fn receive(id: String, address: IpAddr, height: u64, rate: u64) -> Result<
     let (tx, rx) = mpsc::sync_channel(4);
     let room = Room::new(tx);
     let mut cfg = config(&id, address, room.clone(), height, rate).ok_or(())?;
+    if let Ok(label) = std::env::var("FR_AIR_LABEL") {
+        if !label.is_empty() && label.len() <= 35 && label.chars().count() <= 20
+            && label.chars().all(|c| c.is_ascii_alphanumeric()
+                || matches!(c, 'А'..='я' | 'Ё' | 'ё' | ' ' | '_' | '-')) {
+            cfg.name = format!("FrameRoom {label} {id}");
+        }
+    }
     let closed = room.clone();
     thread::spawn(move || {
         let _ = io::stdin().read(&mut [0]);

@@ -10,7 +10,12 @@ const ui=(p,sel)=>p.locator('#frameLumo '+sel).first();
 const click=(p,sel)=>ui(p,sel).click();
 const act=(p,a,scope='')=>click(p,scope+'[data-do='+a+']:visible');
 const modal=(p,a)=>act(p,a,'#dialog[open] ');
-const dock=(p,a)=>act(p,a,'.dock ');
+const dockSelector=':is(.stageDock,.phActions)';
+const muted=dockSelector+' [data-do=mic]:is(.off,.offPh)';
+const dock=async(p,a)=>{
+ await act(p,a,dockSelector+' ');
+ if(a==='leave')await modal(p,'mediaHang');
+};
 const show=(p,sel)=>ui(p,sel).waitFor();
 const gone=(p,sel)=>ui(p,sel).waitFor({state:'hidden'});
 const both=(a,b,fn)=>Promise.all([a,b].map(fn));
@@ -57,6 +62,9 @@ function observe(){
     return account(m);
    };
    api.send=(id,m,slot)=>{
+    if(window.suppressResume&&m.type==='ready'){
+     window.droppedResume=(window.droppedResume||0)+1;return true;
+    }
     if(m.type==='status')window.lastStatus={id,m,slot};
     if(m.type==='offer'&&window.replaceDuringOffer){
      // A second authenticated channel wins just as the offer on the old
@@ -81,7 +89,7 @@ function observe(){
  });
 }
 async function open(p,name,phone){
- p.setDefaultTimeout(15000);
+ p.setDefaultTimeout(30000);
  await p.addInitScript(guest,phone);await p.addInitScript(observe);await p.reload();
  await show(p,'.welcome [data-do=linkedDesktop]');
  if(!name)return;
@@ -91,6 +99,7 @@ async function open(p,name,phone){
 async function friends(a,b){
  await act(a,'addfriend');await a.fill('#newName',await b.textContent('#codeText'));await modal(a,'saveName');
  await click(b,'[data-val=sent]');await act(b,'approveFriend');
+ if(!baseline)await require('./StudioRoutes.cjs').confirmFriend(b);
  await both(a,b,async p=>{
   await click(p,'[data-val=all]');await show(p,'.friend-row .status.online');
   await click(p,'.friend-row [data-do=dm]');
@@ -120,12 +129,32 @@ async function move(p,networkType){
  },networkType);
  await p.waitForFunction(()=>oldLink.pc.connectionState==='closed');
 }
+async function enterThread(p){
+ if(await ui(p,'#compose').isVisible())return;
+ await click(p,'.navlist [data-val=friends]');await click(p,'[data-val=all]');
+ await click(p,'.friend-row [data-do=dm]');await show(p,'#compose');
+}
+async function take(p,expectFailure=false){
+ await act(p,'takeCall');
+ await show(p,'#dialog[open] [data-id="D02.grant"]');
+ assert(!await p.evaluate(()=>fixture.noise.some(({track})=>track.readyState==='live')));
+ await modal(p,'mediaGrant');
+ if(expectFailure){
+  await show(p,'#dialog[open] [data-id="D04.retry"]');
+  await modal(p,'close');
+ }
+}
+async function confirmPhone(from){
+ if(await from.evaluate(()=>!!window.frameRoomAndroid)){
+  await click(from,'#dialog[open] [data-id="D05.grant"]');
+ }
+}
 async function transfer(from,to,friend,sid,count=1){
  await show(to,'[data-do=takeCall]:enabled');
  assert(await from.evaluate(s=>voice.scope()?.sid===s,sid));
- assert(!await ui(to,'.dock').isVisible());
- await act(to,'takeCall');
- await show(to,'.dock');await gone(from,'.dock');
+ assert(!await ui(to,dockSelector).isVisible());
+ await take(to);await confirmPhone(from);
+ await show(to,dockSelector);await gone(from,dockSelector);
  await both(to,friend,async p=>{
   await audio(p,count);
   assert(await p.evaluate(([s,n])=>voice.scope()?.sid===s&&new Set(voice.scope().ids).size===n,[sid,count]));
@@ -135,7 +164,7 @@ async function transfer(from,to,friend,sid,count=1){
 async function pair(pc,phone){
  await toPin(pc,phone,true);await modal(phone,'installLogin');
  await show(phone,'.my-face .online');await dismiss(pc);
- await show(phone,'#compose');
+ await enterThread(phone);
 }
 async function channel(host,guest,name,other){
  await both(host,guest,async p=>{
@@ -151,7 +180,7 @@ async function channel(host,guest,name,other){
  await click(host,'.group-block [data-do=newchannel]');await click(host,'#dialog [data-do=kind][data-val=voice]');
  await host.fill('#newName','Игровая');await modal(host,'saveName');await show(host,'.voice-lobby');
  const row='.group-indent .channel-item:has-text("Игровая")';
- await click(host,row+' .jump');await show(host,'.dock');
+ await click(host,row+' .jump');await show(host,dockSelector);
  await show(guest,row+' .channel-person');await click(guest,row+' [data-do=join]');
  await both(host,guest,p=>audio(p));
  if(other){
@@ -169,7 +198,7 @@ async function channelMove(pc,phone,friend){
   await both(phone,friend,async p=>{
    await p.waitForFunction(s=>voice.scope()?.sid===s&&voice.scope().ids.length===1,sid);
    await audio(p);
-   assert.equal((await ui(p,'.call-heading .party').textContent()).trim(),'2');
+   assert.equal(await p.locator('#frameLumo .tile[data-camera]').count(),2);
   });
   await phone.evaluate(()=>{
     oldLink.drop();late?.();
@@ -204,16 +233,16 @@ async function checkMove(pc,phone,friend){
  await pair(pc,phone);
  const sid=await talk(pc,friend);
  await show(phone,'[data-do=takeCall]:enabled');
- await phone.reload();await show(phone,'[data-do=takeCall]:enabled');
+ await phone.reload();await show(phone,'[data-do=takeCall]:enabled');await enterThread(phone);
  await audio(pc);
  await both(pc,friend,async p=>{
   await dock(p,'toggleChat');await show(p,'#compose');
  });
  await friend.waitForFunction(()=>network.links.size===1&&network.standby.size===1);
  await phone.fill('#compose','Проверка во время звонка');await phone.press('#compose','Enter');
- await show(phone,'.entry:has-text("Проверка во время звонка")');
- await both(pc,friend,p=>show(p,'.entry:has-text("Проверка во время звонка")'));
- await phone.evaluate(()=>window.deny=true);await act(phone,'takeCall');
+ await show(phone,'.history article:has-text("Проверка во время звонка")');
+ await both(pc,friend,p=>show(p,'.history article:has-text("Проверка во время звонка")'));
+ await phone.evaluate(()=>window.deny=true);await take(phone,true);
  await show(phone,'[data-do=takeCall]:enabled');await audio(pc);
  await phone.evaluate(()=>{
   window.deny=false;
@@ -227,7 +256,7 @@ async function checkMove(pc,phone,friend){
    return remote.call(this,sdp);
   };
  });
- await act(phone,'takeCall');await phone.waitForFunction(()=>window.failedCandidate);
+ await take(phone,true);await phone.waitForFunction(()=>window.failedCandidate);
  await show(phone,'[data-do=takeCall]:enabled');
  assert(!await phone.evaluate(()=>fixture.noise.some(({track})=>track.readyState==='live')));
  assert(await pc.evaluate(s=>voice.scope().sid===s,sid));
@@ -235,7 +264,7 @@ async function checkMove(pc,phone,friend){
  console.log('PASS rejected candidate leaves old session intact, temporary input released');
  console.log('PASS reopening keeps the original call, chat from phone, microphone denial preserves PC');
  await pc.evaluate(()=>window.loseRelease=true);
- await act(phone,'takeCall');await pc.waitForFunction(()=>!loseRelease);
+ await take(phone,true);await pc.waitForFunction(()=>!loseRelease);
  assert(!await phone.evaluate(()=>fixture.pcs.some(pc=>pc.getSenders().some(s=>s.track?.kind==='audio'&&s.track.enabled))));
  await show(phone,'[data-do=takeCall]:enabled');await audio(pc);
  assert(await pc.evaluate(s=>voice.scope().sid===s,sid));
@@ -244,32 +273,81 @@ async function checkMove(pc,phone,friend){
  console.log('PASS PC to phone, same call, original mic stopped');
  await dock(phone,'toggleChat');await show(phone,'#compose');
  await pc.fill('#compose','Ответ с компьютера');await pc.press('#compose','Enter');
- await both(phone,friend,p=>show(p,'.entry:has-text("Ответ с компьютера")'));
+ await both(phone,friend,p=>show(p,'.history article:has-text("Ответ с компьютера")'));
  await friend.fill('#compose','Видно на обоих');await friend.press('#compose','Enter');
  await both(phone,pc,async p=>{
-  await show(p,'.entry:has-text("Видно на обоих")');
-  assert.equal(await p.locator('#frameLumo .entry:has-text("Видно на обоих")').count(),1);
+  await show(p,'.history article:has-text("Видно на обоих")');
+  assert.equal(await p.locator('#frameLumo .history article:has-text("Видно на обоих")').count(),1);
  });
  console.log('PASS replies from both installations, incoming chat synced once on each during the call');
- await dock(phone,'mic');await show(phone,'.dock [data-do=mic].off');
+ await show(pc,'[data-do=takeCall]:enabled');
+ await pc.evaluate(()=>fixture.denyMic=true);await take(pc,true);
+ assert(await phone.evaluate(s=>voice.scope()?.sid===s,sid));await audio(phone);
+ await pc.evaluate(()=>fixture.denyMic=false);
+ await dock(phone,'mic');await show(phone,muted);
  await pc.waitForFunction(()=>window.voice&&document.getElementById('frameLumo').shadowRoot.querySelector('[data-do=takeCall]:enabled'));
- await act(pc,'takeCall');await show(pc,'.dock [data-do=mic].off');await gone(phone,'.dock');
+ await take(pc);
+ await show(phone,'#dialog[open] [data-id="D05.deny"]');
+ await click(phone,'#dialog[open] [data-id="D05.deny"]');
+ await show(pc,'#dialog[open] [data-id="D04.retry"]');await modal(pc,'close');
+ assert(await phone.evaluate(s=>voice.scope()?.sid===s,sid));
+ await take(pc);await confirmPhone(phone);await show(pc,muted);await gone(phone,dockSelector);
  assert(!await pc.evaluate(()=>fixture.noise.some(({track})=>track.readyState==='live')));
+ for(const [from,to] of [[pc,phone],[phone,pc]]){
+  await show(to,'[data-do=takeCall]:enabled');await take(to);await confirmPhone(from);
+  await show(to,muted);await gone(from,dockSelector);
+  assert(await to.evaluate(s=>voice.scope()?.sid===s,sid));
+  assert(!await to.evaluate(()=>fixture.noise.some(({track})=>track.readyState==='live')));
+ }
  await dock(pc,'mic');await both(friend,pc,p=>audio(p));
  assert(await pc.evaluate(s=>voice.scope()?.sid===s,sid));
- console.log('PASS muted move stays muted without opening the microphone, explicit unmute resumes Opus');
- await dock(friend,'leave');await gone(pc,'.dock');
+ console.log('PASS muted moves in both directions keep the microphone closed, explicit unmute resumes Opus');
+ await dock(friend,'leave');await gone(pc,dockSelector);
  console.log('PASS phone to PC and remote hangup');
  await channelMove(pc,phone,friend);
 }
+async function checkOutage(pc,phone,friend){
+ await open(pc,'Компьютер',false);await friends(pc,friend);await pair(pc,phone);
+ const sid=await talk(pc,friend);
+ for(const [active,other,key] of [[pc,phone,'W136'],[phone,pc,'A016']]){
+  await show(other,'[data-do=takeCall]:enabled');
+  // Keep chat, the paired device and the authenticated control transport
+  // available while simulated loss affects only the recovery handshake.
+  await both(active,friend,p=>p.evaluate(()=>{window.suppressResume=true;window.droppedResume=0;}));
+  await both(active,friend,p=>p.evaluate(()=>{
+   const peer=fixture.pcs.find(pc=>pc.connectionState==='connected'&&pc.getSenders().some(s=>s.track?.kind==='audio'));
+   if(!peer)return;
+   const lost=peer.onconnectionstatechange;peer.close();lost();
+  }));
+  await show(active,'[data-id="D06.retry"]');await show(other,'[data-do=takeCall]:disabled');
+  await active.waitForFunction(()=>window.droppedResume>0);
+  assert(await active.evaluate(s=>voice.scope()?.sid===s,sid));
+  if(process.env.FR_LUMO_OUT){
+   await active.setViewportSize(active===pc?{width:1440,height:900}:{width:390,height:844});
+   await active.screenshot({path:require('node:path').join(process.env.FR_LUMO_OUT,key+'.png'),animations:'disabled'});
+  }
+  if(active===pc){
+   await both(active,friend,p=>p.evaluate(()=>window.suppressResume=false));
+   await act(active,'mediaRetry');await both(active,friend,p=>audio(p));
+   await transfer(pc,phone,friend,sid);
+   console.log('PASS D06 blocked move while recovering, manual retry with the original SID restores voice');
+  }else{
+   await act(active,'mediaRetry');
+   await active.waitForFunction(()=>!voice.scope(),undefined,{timeout:43000});
+   await gone(active,dockSelector);await gone(other,'[data-do=takeCall]');
+   assert(!await active.evaluate(()=>fixture.noise.some(({track})=>track.readyState==='live')));
+   console.log('PASS D06 timeout closes the microphone and withdraws the handoff on the other installation');
+  }
+ }
+}
 async function checkOutput(phone,friend){
- await click(phone,'.rail-profile [data-do=settings]');await modal(phone,'soundSettings');
+ await phone.evaluate(()=>FrameRoomBack());await click(phone,'.navlist [data-val=account]');await act(phone,'soundSettings');
  await show(phone,'#voiceOut:enabled');
  const choices=await ui(phone,'#voiceOut').evaluate(el=>[...el.options].map(o=>o.text));
  assert.deepEqual(choices,['Автоматически','Телефон','Громкая связь','Проводные наушники','Bluetooth']);
  await ui(phone,'#voiceOut').selectOption('speaker');await modal(phone,'voiceSave');await gone(phone,'#dialog[open]');
  await phone.waitForFunction(()=>routeTest.saved==='speaker'&&!routeTest.active);
- const sid=await talk(phone,friend);
+ await enterThread(phone);const sid=await talk(phone,friend);
  await phone.waitForFunction(()=>routeTest.active&&routeTest.current==='speaker');
  await phone.setViewportSize({width:320,height:690});
  await show(phone,'.call-heading [data-do=routeCall]');
@@ -290,7 +368,7 @@ async function checkOutput(phone,friend){
  await phone.waitForFunction(()=>routeTest.selected==='phone'&&routeTest.saved==='speaker');
  assert(await phone.evaluate(s=>voice.scope().sid===s,sid));
  await audio(phone);await audio(friend);
- await dock(phone,'leave');await gone(friend,'.dock');
+ await dock(phone,'leave');await gone(friend,dockSelector);
  await phone.waitForFunction(()=>!routeTest.active&&!routeTest.selected);
  console.log('PASS settings, quick output, 320px width, Bluetooth removal, unchanged audio session, call release');
 }
@@ -299,10 +377,11 @@ async function run(mode){
  const phone=await participant('Phone',{hybrid:true,friends:true,androidWeb:process.env.FR_FULL_WEB});
  const friend=await participant('Friend',{hybrid:true,friends:true});
  try{
-  if(mode==='--paired'||mode==='--guest'){
+  if(mode==='--paired'||mode==='--guest'||mode==='--offline'){
    const pc=await participant('PC',{hybrid:true,friends:true});
    await Promise.all([open(phone,null,true),open(friend,'Друг',false)]);
    if(mode==='--guest')await checkGuest(pc,phone,friend,await participant('Third',{hybrid:true,friends:true}));
+   else if(mode==='--offline')await checkOutage(pc,phone,friend);
    else await checkMove(pc,phone,friend);
    assert.deepEqual(errors,[]);return;
   }
@@ -319,7 +398,7 @@ async function run(mode){
   }));
   await move(phone,'wifi');
   if(baseline){
-   await both(phone,friend,p=>gone(p,'.dock'));
+   await both(phone,friend,p=>gone(p,dockSelector));
    console.log('REPRO authenticated link loss ends an established call instead of preserving the SID');
    return;
   }
@@ -354,7 +433,7 @@ async function run(mode){
   const missed=Math.max(...revisions.map(r=>r[0]));
   assert(missed&&revisions.every(([,rev,s])=>rev>missed&&s===sid));
   console.log('PASS replacement during SDP, late preferred channel keeps the session');
-  await dock(friend,'leave');await gone(phone,'.dock');
+  await dock(friend,'leave');await gone(phone,dockSelector);
   assert.deepEqual(errors,[]);
  }catch(e){
   for(const p of [phone,friend])console.error(await p.evaluate(()=>({

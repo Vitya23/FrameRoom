@@ -24,7 +24,8 @@ async function setup(history=false){
     location:{reload(){f.reloads++;}},
     sessionStorage:{getItem(){},setItem:(k,v)=>f.writes.push([k,v])},
     setInterval(fn,ms){if(ms===4000)f.poll=fn;else f.refresh=fn;},
-    setTimeout(fn,ms){if(ms===1700)f.initial=fn;else queueMicrotask(fn);},
+    clearTimeout(token){if(token===f.transferTimer)f.transferTimer=null;},
+    setTimeout(fn,ms){if((ms===250||ms===350)&&fn.name==='poll'){f.transferTimer=fn;return fn;}if(ms===1700)f.initial=fn;else queueMicrotask(fn);},
     async fetch(url,options){
       const action=url.slice(2);
       f.requests.push({url,options});
@@ -35,6 +36,7 @@ async function setup(history=false){
         result=history?(f.offline?{error:'network'}:{available:false,latest:'2.3.0'}):
           {available:true,latest:version,notes:'Новые функции'};
       }
+      if(action==='progress')result={received:37,total:100};
       if(action==='prepare'){
         if(f.hold)await f.hold;
         result=f.prepared||{prepared:true,version};
@@ -80,7 +82,7 @@ async function setup(history=false){
   }
   assert.equal(get('updateNotes').textContent,'Новые функции');
   assert(!get('installButton').disabled);
-  assert.match(get('installButton').textContent,/после звонка/);
+  assert.match(get('installButton').textContent,/^Установить после разговора$/);
   f.dialog=dialog;f.cancelButton=get('cancelUpdate');
   f.check([]);return f;
 }
@@ -103,10 +105,12 @@ async function cancellation(){
     const f=await setup();let release;
     if(pending)f.hold=new Promise(resolve=>{release=resolve;});
     const loading=f.update();await tick();
+    if(pending){await f.transferTimer();assert.equal(f.dialog.dataset.progress,'37');}
     f.close();f.open();assert(!f.cancelButton.hidden);await f.cancel();
-    if(pending){f.check(['prepare']);release();}
+    if(pending){f.check(['prepare','progress']);release();}
     await loading;f.close();f.call=false;await f.step();
-    f.check(['prepare','discard']);
+    assert.equal(f.dialog.dataset.progress,undefined);
+    f.check(pending?['prepare','progress','discard']:['prepare','discard']);
   }
 }
 async function rejected(){

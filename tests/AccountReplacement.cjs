@@ -6,8 +6,9 @@ const jsQR=require('../app/mobile/vendor/jsQR.js');
 const {openClients}=require('./ClientHarness.cjs');
 const full=process.env.FR_FULL_WEB;
 const ui=(p,selector)=>p.locator('#frameLumo '+selector).first();
-const sheet=(p,action)=>ui(p,'#dialog[open] [data-do="'+action+'"]').click();
-const home=p=>ui(p,'.welcome [data-do=linkedDesktop]');
+const sheet=(p,action)=>ui(p,'#dialog[open] [data-do="'+action+'"]:visible').click();
+const {settings,listIfNeeded}=require('./StudioRoutes.cjs');
+const home=p=>ui(p,':is(.phWelcome,.frWelcome) [data-do=linkedDesktop]');
 const signed=p=>ui(p,'.my-face:has-text("Проверка замены")');
 const dialog=p=>ui(p,'#dialog[open]');
 const pin='839125';
@@ -55,7 +56,7 @@ async function seed(pc){
  await pc.reload();await signed(pc).waitFor();
 }
 async function openChat(p){
- await signed(p).waitFor();
+ await listIfNeeded(p);await signed(p).waitFor();
  if(!await ui(p,'#compose').isVisible()){
   await ui(p,'.navlist [data-val=friends]').click();
   await ui(p,'[data-val=all]').click();
@@ -71,6 +72,13 @@ async function message(from,to,text){
  try{await ui(to,entry).waitFor({timeout:14000});}
  catch{throw Error('Live account sync failed: '+text);}
 }
+async function captureAccount30(p,id){
+ const out=process.env.FR_ACCOUNT_SHOTS;if(!out)return;
+ require('node:fs').mkdirSync(out,{recursive:true});
+ await p.waitForTimeout(300);
+ await p.screenshot({path:require('node:path').join(out,id+'.png'),animations:'disabled',
+  mask:[p.locator('#frameLumo #deviceQr,#frameLumo #deviceToken,#frameLumo .my-code,#frameLumo #devicePin:not([type=password]),#frameLumo #deviceCountdown')]});
+}
 async function scan(pc,phone){
  const ticket=await ui(pc,'#deviceQr').evaluate(c=>({w:c.width,h:c.height,
   data:[...c.getContext('2d').getImageData(0,0,c.width,c.height).data]}));
@@ -78,15 +86,26 @@ async function scan(pc,phone){
  assert(text&&/^FR[34]-[\w-]{43}$/.test(text),'Expected a temporary account QR');
  await phone.evaluate(v=>{window.testQR=v;},text);
  await sheet(phone,'scanLogin');
+ if(await ui(phone,'.replaceDialog30[open]').isVisible())await ui(phone,'[data-id="A04.continue"]').click();
 }
 // Only scan input is simulated. Both users confirm the displayed digits.
 async function toPin(owner,fresh,newPhone){
- await ui(owner,'.rail-profile [data-do=settings]').click();
+ await settings(owner);
  await sheet(owner,'devices');await ui(owner,'#deviceList').waitFor({state:'attached'});
  const currentPin=ui(owner,'#devicePin');
  if(await currentPin.isVisible())await currentPin.fill(pin);
- if(newPhone)await sheet(owner,'showLogin');
+ if(newPhone){
+  await sheet(owner,'showLogin');
+  if(await ui(owner,'.replaceDialog30[open]').isVisible()){
+   const cards=ui(owner,'.devicePanel30'),before=await cards.innerText();
+   await captureAccount30(owner,'W049');
+   await ui(owner,'[data-id="A04.cancel"]').click();
+   assert.equal(await cards.innerText(),before);
+   await sheet(owner,'showLogin');await ui(owner,'[data-id="A04.continue"]').click();
+  }
+ }
  await home(fresh).click();
+ if(!newPhone){await ui(fresh,'#deviceQr').waitFor();await captureAccount30(fresh,'W042');}
  await scan(newPhone?owner:fresh,newPhone?fresh:owner);
  for(const p of [owner,fresh])await ui(p,'#deviceDigits').waitFor();
  const digits=await ui(owner,'#deviceDigits').textContent();
@@ -98,7 +117,7 @@ async function toPin(owner,fresh,newPhone){
  assert(!await ui(fresh,'#newLoginPin').isVisible());
 }
 async function dismiss(p){
- if(await dialog(p).isVisible())await ui(p,'#dialog[open] .close-dialog').click();
+ if(await dialog(p).isVisible())await ui(p,'#dialog[open] .close-dialog:visible').click();
  await dialog(p).waitFor({state:'hidden'});
 }
 async function cancel(owner,fresh,newPhone){
@@ -120,17 +139,22 @@ async function install(owner,fresh,newPhone,protect=true){
  const expected=await owner.textContent('#codeText');
  assert(expected?.trim()&&expected===await fresh.textContent('#codeText'),'Account identity changed');
 }
+const signedOut=p=>ui(p,':is(.phWelcome,.frWelcome) :is([data-do=linkedDesktop],[data-do=returnLogin30])');
 async function loggedOut(old,role){
  // Revocation may navigate the page. Wait for the new document, then check
  // a second cold start with no scan or PIN entry to detect silent re-login.
- try{await home(old).waitFor({timeout:14000});}
+ try{await signedOut(old).waitFor({timeout:14000});}
  catch{await old.reload();}
  for(let attempt=0;attempt<2;attempt++){
   if(attempt)await old.reload();
-  try{await home(old).waitFor();}
+  try{await signedOut(old).waitFor();}
   catch{throw Error('Displaced '+role+' did not return to account login');}
   assert(!await signed(old).isVisible()&&!await old.locator('#pinOld').isVisible(),'Old account remains accessible');
  }
+ const confirm=ui(old,'[data-do=returnLogin30]');
+ await confirm.waitFor();
+ assert(!await home(old).isVisible(),'Login actions must be separate from the replacement notice');
+ await confirm.click();await home(old).waitFor();
 }
 async function unlock(p){
  await p.locator('#pinOld').fill(pin);
@@ -139,23 +163,39 @@ async function unlock(p){
 
 async function checkLocalPin(p){
  const next='792431',code=await p.textContent('#codeText');
- const edit=async()=>{
-  await ui(p,'.rail-profile [data-do=settings]').click();
-  await sheet(p,'access');await sheet(p,'accessPin');
+ // Save a real appearance and a flattened portrait alongside the encrypted
+ // local layers. Re-opening after each PIN transition must restore both.
+ await settings(p);await sheet(p,'appearance3');
+ await ui(p,'#dialog [data-id="W06.skin.orbit"]').click();await dismiss(p);
+ await ui(p,'#app [data-do=profile][data-val="0"]:visible').click();await sheet(p,'avatarStudio');
+ await ui(p,'#dialog [data-id="A01.hat.crown"]').click();
+ await ui(p,'#dialog [data-id="A01.trim.planet"]').click();
+ await ui(p,'#dialog [data-id="A01.commit"]').click();
+ await dialog(p).waitFor({state:'hidden'});
+ const studio=async()=>{
+  await ui(p,'#frUI[data-skin=orbit]').waitFor();
+  const portrait=ui(p,'#app .my-face .identityFace');
+  await portrait.locator('[data-wear=crown]').waitFor();
+  await portrait.locator('[data-wear=planet]').waitFor();
+ };
+ await studio();
+ const edit=async(remove=false)=>{
+  await settings(p);
+  await sheet(p,'access');await sheet(p,remove?'accessRemovePin':'accessPin');
  };
  const save=async value=>{
   await p.fill('#pinNew',value);await p.fill('#pinRepeat',value);
   await p.click('#pinSave');await p.locator('#pinBox').waitFor({state:'hidden'});
  };
- await edit();await save(pin);await p.reload();await unlock(p);await signed(p).waitFor();
+ await edit();await save(pin);await p.reload();await unlock(p);await signed(p).waitFor();await studio();
  await edit();await p.fill('#pinOld',pin);await save(next);await p.reload();
  await unlock(p);await p.waitForSelector('#pinError:not(:empty)');
- await p.fill('#pinOld',next);await p.click('#pinSave');await signed(p).waitFor();
- await edit();await p.fill('#pinOld',pin);await p.click('#pinRemove');await p.waitForSelector('#pinError:not(:empty)');
+ await p.fill('#pinOld',next);await p.click('#pinSave');await signed(p).waitFor();await studio();
+ await edit(true);await p.fill('#pinOld',pin);await p.click('#pinRemove');await p.waitForSelector('#pinError:not(:empty)');
  await p.fill('#pinOld',next);await p.click('#pinRemove');await p.locator('#pinBox').waitFor({state:'hidden'});
- await p.reload();await signed(p).waitFor();
+ await p.reload();await signed(p).waitFor();await studio();
  assert(!await p.locator('#pinOld').isVisible());assert.equal(await p.textContent('#codeText'),code);
- console.log('PASS optional local PIN enable, change, wrong PIN rejection, removal and identity after restart');
+ console.log('PASS optional local PIN enable, change, wrong PIN rejection, removal, identity, theme and avatar layers after restart');
 }
 async function run(){
  assert(full,'Set FR_FULL_WEB to the staged Android WebView assets');
@@ -198,7 +238,7 @@ async function run(){
   await message(phone,nextPC,'Возврат по новому QR');
   await nextPC.reload();await unlock(nextPC);await signed(nextPC).waitFor();
   await nextPhone.goto(url);await unlock(nextPhone);
-  await home(nextPhone).waitFor({timeout:30000});
+  await signedOut(nextPhone).waitFor({timeout:30000});
   await loggedOut(nextPhone,'offline phone');
   await message(nextPC,phone,'Связь после отзыва старого телефона');
   assert(await home(pc).isVisible(),'Old PC unexpectedly signed in again');
@@ -206,5 +246,5 @@ async function run(){
   console.log('PASS fresh QR restores the first phone, offline phone is revoked after PC restart and unlock');
  }finally{await browser.close();server.close();}
 }
-module.exports={toPin,dismiss};
+module.exports={toPin,dismiss,start,seed,install,signed,message};
 if(require.main===module)run().catch(e=>{console.error(e.message.split('\n')[0]);process.exitCode=1;});

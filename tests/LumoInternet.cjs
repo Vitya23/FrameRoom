@@ -21,7 +21,7 @@ async function run(){
   step='contact request via relay';await Promise.all([friends(a),friends(b)]);
   await a.click('#frameLumo [data-val=sent]');
   await click(b,'addfriend');await b.fill('#newName',await a.textContent('#codeText'));await click(b,'saveName');
-  await click(a,'approveFriend');await Promise.all([a,b].map(p=>p.click('#frameLumo [data-val=all]')));
+  await click(a,'approveFriend');await require('./StudioRoutes.cjs').confirmFriend(a);await Promise.all([a,b].map(p=>p.click('#frameLumo [data-val=all]')));
   await Promise.all([a,b].map(p=>click(p,'dm','.friend-row ')));
   step='chat receipt';await a.fill('#compose','FrameRoom connectivity test');await a.press('#compose','Enter');
   await b.waitForSelector('#frameLumo .entry:has-text("FrameRoom connectivity test")');

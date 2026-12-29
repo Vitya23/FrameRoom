@@ -15,7 +15,7 @@ async function run(){
  const tree='.channels-tree ',named=tree+'.channel-category.named',uncat=tree+'.uncategorized';
  const row=name=>'.channel-row:has-text("'+name+'")';
  async function create(name){
-  const p=await participant(name);await action(p,'setup');await action(p,'avatar',name==='Маша'?'3':'7');
+  const p=await participant(name);await action(p,'setup');await p.locator('#frameLumo [data-choose-face]').click();await action(p,'avatar',name==='Маша'?'3':'7');
   await p.fill('#nickname',name);await action(p,'saveIdentity');await p.waitForFunction(()=>!!window.discovery?.name);
   await nav(p,'friends');return p;
  }
@@ -28,7 +28,7 @@ async function run(){
  try{
   [a,b]=await Promise.all(['Маша','Максим'].map(create));
   await action(b,'addfriend');await b.fill('#newName',await a.textContent('#codeText'));await action(b,'saveName');
-  await action(a,'filter','sent');await action(a,'approveFriend');await action(a,'filter','all');await action(b,'filter','all');
+  await action(a,'filter','sent');await action(a,'approveFriend');await require('./StudioRoutes.cjs').confirmFriend(a);await action(a,'filter','all');await action(b,'filter','all');
   await show(b,'.friend-row .status.online');
   if(await a.locator('#frameLumo').getAttribute('data-theme')!=='night')await action(a,'theme');
   await nav(a,'channels');await nav(b,'channels');
@@ -38,7 +38,7 @@ async function run(){
   await a.fill('#compose','Собираемся в восемь');await a.press('#compose','Enter');
   await click(b,tree+row('Общий')+' .jump');await show(b,'.entry:has-text("Собираемся в восемь")');
   step='create';
-  await click(a,tree+'[data-do=newCategory]');await a.fill('#categoryName','Игры');await action(a,'saveCategory');
+  await click(a,'.groupCover [data-do=newCategory]');await a.fill('#categoryName','Игры');await action(a,'saveCategory');
   await show(b,named);assert.equal(await b.locator('#frameLumo [data-do=editCategory],#frameLumo [data-do=moveChannel]').count(),0);
   assert.equal(await loc(b,tree+row('Общий')).getAttribute('draggable'),null);
   await add('Кинозал','stream');await add('Игровая','voice',true);
@@ -64,7 +64,7 @@ async function run(){
   await click(a,named+' [data-do=editCategory]');await action(a,'deleteCategory');await action(a,'confirmDeleteCategory');
   await hide(b,named);await show(b,'.dock');await show(b,uncat+' '+row('Игровая'));await show(b,uncat+' '+row('Общий'));
   await click(b,uncat+' '+row('Общий')+' .jump');await show(b,'.entry:has-text("Собираемся в восемь")');
-  await click(b,'.session-strip [data-do=leave]');await hide(b,'.session-strip');
+  await click(b,'.voiceDeck [data-do=leave]');await click(b,'#dialog [data-do=mediaHang]');await hide(b,'.voiceDeck');
   assert.deepEqual(errors,[]);console.log('Categories OK: ownership, drag, position, local folding, encrypted reload, rename and delete while in voice, history retained');
  }catch(error){throw Error(step+' '+error.stack.slice(0,700));}
  finally{await browser.close();server.close();}

@@ -58,13 +58,20 @@ using System.Reflection;
         '/resource:app/player.html,player.html','/resource:app/help.txt,help.txt')
     foreach ($file in 'icon.svg','panel.css','gallery.css','gallery.js','frames.js','mixer.css','mixer.js','pcm.js','lumo.css','desk.css','desk.js','voice-audio.js','voice-ui.js','voice.js','voice.css','panel.js','watch.js','watch.css','profile-backup.js','profile.js','device-link.js','device-client.js','linked-devices.js','friend-network.js','friend-paths.js','mesh-routes.js','mesh-vdo.js','mesh-meet.js','connect-audio.js','connect.js','connect-ui.js','connect.css','circle.js',
         'security.js','security.css','room-media.js','hevc.js','native-player.js','native-preview.js','relay-codec.js','relay-plan.js','relay-wire.js','relay-timing.js','relay-rtp.js','relay-media.js','relay-settings.js',
-        'quality.js','updates.js','updates.css','vdoninja-sdk.js','LICENSE-vdoninja.txt') {
+        'fr-document.js','fr-document-worker.js','LICENSE-pdfjs.txt','NOTICE-pdfjs.txt','quality.js','updates.js','updates.css','vdoninja-sdk.js','LICENSE-vdoninja.txt') {
         $opts += "/resource:app/stream/$file,stream/$file"
     }
     $opts += '/resource:app/stream/lumo-v3.js,stream/lumo-v3.js','/resource:app/stream/lumo-v3.css,stream/lumo-v3.css',
         '/resource:app/stream/call-security.js,stream/call-security.js'
     $assets = @('lumo.svg','pattern.svg','race.webp','film.webp','form.webp','night.webp','Onest-cyrillic.woff2',
-        'Onest-latin.woff2','Lucide.txt','Onest.txt') + (0..15 | ForEach-Object { "face-$_.webp" })
+        'Onest-latin.woff2','Lucide.txt','Onest.txt',
+        'Manrope.ttf','Manrope.txt','avatar-guide.svg','skin-arcade.svg','skin-base.svg',
+        'skin-coast.svg','skin-dawn.svg','skin-discord.svg','skin-orbit.svg','skin-pines.svg',
+        'skin-winter.svg','wear-blossom.svg','wear-bolt.svg','wear-cat.svg','wear-crown.svg',
+        'wear-fern.svg','wear-flowers.svg','wear-frost.svg','wear-glint.svg','wear-halo.svg',
+        'wear-holly.svg','wear-knit.svg','wear-laser.svg','wear-leaves.svg','wear-lights.svg',
+        'wear-petals.svg','wear-planet.svg','wear-sailor.svg','wear-santa.svg','wear-silver.svg',
+        'wear-snow.svg','wear-sprout.svg','wear-stars.svg','wear-surf.svg','wear-wave.svg') + (0..15 | ForEach-Object { "face-$_.webp" })
     foreach ($file in $assets) {
         $opts += "/resource:app/stream/assets/$file,stream/assets/$file"
     }

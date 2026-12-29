@@ -34,23 +34,24 @@ async function run(){
  }
  try{
   const [a,b]=await Promise.all(['Дима','Лиза'].map(setup));
+  await Promise.all([a,b].map(p=>sel(p,'.my-face .status.online').waitFor()));
   await act(b,'addfriend');await b.fill('#newName',await a.textContent('#codeText'));await act(b,'saveName');
-  await act(a,'filter','sent');await act(a,'approveFriend');
+  await act(a,'filter','sent');await act(a,'approveFriend');await require('./StudioRoutes.cjs').confirmFriend(a);
   for(const p of [a,b]){
    await act(p,'filter','all');await click(p,'.friend-row [data-do=dm]');
    assert.deepEqual(await sounds(p),[]);
   }
-  await click(a,'.dial-tools [data-do=join]');
+  await click(a,'.chatHead [data-do=join]');
   await Promise.all([cue(a,3180),cue(b,2650)]);
   await act(b,'accept');await Promise.all([quiet(a),quiet(b),cue(a,170)]);
-  await click(b,'.dock [data-do=leave]');await cue(a,190);
+  await click(b,'.dock [data-do=leave]');await click(b,'#dialog [data-do=mediaHang]');await cue(a,190);
   await a.fill('#compose','@Л');await click(a,'#mentionList [data-do=mention]');
   await a.keyboard.insertText('тест');await a.press('#compose','Enter');
   await sel(b,'.mention-self').waitFor();await cue(b,300);
   assert(!(await sounds(a)).some(r=>r.ms===300));
   assert.equal((await sounds(b)).filter(r=>r.ms===300).length,1);
   if(await b.locator('#frameLumo').getAttribute('data-theme')!=='night')await act(b,'theme');
-  const open=async()=>{await act(b,'settings');await act(b,'uiSounds');await sel(b,'#uiSoundVolume').waitFor();};
+  const open=async()=>{await act(b,'settings');await act(b,'uiSounds');await click(b,'#signalMore30 summary');await sel(b,'#uiSoundVolume').waitFor();};
   await open();
   const custom=async(kind,sec)=>{
    await act(b,'uiSoundEdit',kind);
@@ -66,10 +67,10 @@ async function run(){
   await a.fill('#compose','Сигнал личного сообщения');await a.press('#compose','Enter');await cue(b,1210);
   await b.waitForTimeout(1250);
   assert.equal((await sounds(b)).filter(r=>r.ms===1210).length,1);
-  await click(a,'.dial-tools [data-do=join]');await cue(b,2700);
+  await click(a,'.chatHead [data-do=join]');await cue(b,2700);
   assert((await sounds(b)).some(r=>r.ms===2700&&r.loop));
   await act(b,'accept');await quiet(b);await quiet(a);
-  await click(b,'.dock [data-do=leave]');
+  await click(b,'.dock [data-do=leave]');await click(b,'#dialog [data-do=mediaHang]');
   await open();
   await sel(b,'#uiSoundVolume').fill('43');await act(b,'uiSoundToggle','outgoing');
   await act(b,'uiSoundPreview','leave');await cue(b,190);

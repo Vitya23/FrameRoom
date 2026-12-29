@@ -146,3 +146,129 @@
  #browserOptions button{height:32px}
  #browserNote{font-size:12px}
 }
+
+#mixBox.frMixer30[open]{
+ --accent:var(--fr-accent);--ink:var(--fr-onAccent);--text:var(--fr-fg);--muted:var(--fr-sub);--line:var(--fr-seam);--body:var(--fr-fg);
+ --ctrl:var(--fr-field);--hover:var(--fr-raised);--accent-bg:var(--fr-soft);--outline:var(--fr-seam);
+ width:min(500px,95vw);max-height:calc(100dvh - 28px);border-radius:24px;box-shadow:var(--fr-shadow);
+ border:0;padding:0;background:var(--fr-panel);color:var(--fr-fg);font:540 14px/21px var(--fr-font);
+ letter-spacing:-.014em;display:flex;flex-direction:column;overflow:hidden;box-sizing:border-box;
+}
+#mixBox.frMixer30::backdrop{background:var(--fr-veil,#09091da8);backdrop-filter:blur(6px)}
+#mixBox.frMixer30 .sheet-heading{padding:20px 20px 14px 26px;gap:12px;border:0;background:none}
+#mixBox.frMixer30 .sheet-heading .mix-icon{display:none}
+#mixBox.frMixer30 .sheet-heading h2{font:780 22px/30px var(--fr-font);letter-spacing:-.035em;color:var(--fr-fg)}
+#mixBox.frMixer30 .sheet-heading [data-close]{display:grid;place-items:center;border-radius:12px;color:var(--fr-sub);background:transparent;width:36px;height:36px}
+#mixBox.frMixer30 .sheet-heading [data-close]:hover{background:var(--fr-raised);color:var(--fr-fg)}
+#mixBox.frMixer30 .sheet-content{padding:6px 26px 24px;min-width:0;scrollbar-color:var(--fr-seam) transparent}
+#mixBox.frMixer30 .sheet-foot{padding:16px 26px;gap:10px;background:none;border-top:1px solid var(--fr-seam)}
+#mixBox.frMixer30 .sheet-foot .btn{font:680 14px/20px var(--fr-font);min-height:42px;height:auto;padding:9px 16px;border-radius:12px;border:0}
+#mixBox.frMixer30 .sheet-foot .cancelbtn{background:none;color:var(--fr-sub)}
+#mixBox.frMixer30 .sheet-foot .cancelbtn:hover{background:var(--fr-raised);color:var(--fr-fg)}
+#mixBox.frMixer30 .sheet-foot .primary{color:var(--fr-onAccent);background:var(--fr-accent)}
+#mixBox.frMixer30 .sheet-foot .primary:disabled{background:color-mix(in srgb,var(--fr-accent) 36%,var(--fr-panel));cursor:not-allowed}
+#mixBox.frMixer30 #mixTabs{padding:0;background:none;border:0;gap:8px;flex-wrap:wrap}
+#mixBox.frMixer30 #mixTabs button{flex:0 1 auto;background:var(--fr-field);color:var(--fr-fg);font:660 14px/20px var(--fr-font);border-radius:10px;min-height:36px;padding:8px 12px}
+#mixBox.frMixer30 #mixTabs button.on{background:var(--fr-soft);color:var(--fr-accent)}
+#mixBox.frMixer30 #mixTabs svg,#mixBox.frMixer30 .mix-badge{display:none}
+#mixBox.frMixer30 .mix-note,#mixBox.frMixer30 #mixShield{font:560 14px/21px var(--fr-font);padding:12px 14px;background:var(--fr-field);color:var(--fr-fg);border-radius:11px}
+#mixBox.frMixer30 .mix-tools .field{font:580 14px/20px var(--fr-font);border-radius:11px;background:var(--fr-field);border:1px solid var(--fr-seam);box-shadow:none}
+#mixBox.frMixer30 :is(.mix-volume,.mix-check){accent-color:var(--fr-accent)}
+#mixBox.frMixer30 :is(button,input):focus-visible{outline:2px solid var(--fr-focus);outline-offset:-2px}
+#mixBox.frMixer30 .mix-row{display:flex;align-items:center;min-height:44px;gap:8px;margin:0;padding:0;background:none}
+#mixBox.frMixer30 .mix-row+.mix-row{margin-top:12px}
+#mixBox.frMixer30 .mix-who{background:none;border-radius:11px;padding:8px 12px;min-height:44px;color:var(--fr-fg)}
+#mixBox.frMixer30 .mix-who:hover{background:var(--fr-raised)}
+#mixBox.frMixer30 .chosen-audio .mix-who{background:var(--fr-soft);color:var(--fr-accent)}
+#mixBox.frMixer30 .mix-who .mix-check{background:none;box-shadow:none;border:0;color:inherit;width:16px;height:16px}
+#mixBox.frMixer30 .mix-who .mix-check:checked::after{border-color:currentColor}
+#mixBox.frMixer30 .mix-who .mix-check:not(:checked)::after{content:'+';font:500 18px/16px var(--fr-font)}
+#mixBox.frMixer30 .mix-row:not(.chosen-audio) :is(.mix-level,.mix-volume){display:none}
+#mixBox.frMixer30 .mix-level{font:580 14px/20px var(--fr-font);color:var(--fr-fg)}
+#mixBox.frMixer30 :is(.mix-sensitive small,#mixConsentLine,#mixError.problem){color:var(--fr-danger);background:var(--fr-negative)}
+#mixBox.frMixer30 small{color:var(--fr-sub)}
+@media(max-width:520px){
+ #mixBox.frMixer30 .sheet-foot{flex-wrap:wrap;justify-content:flex-end;padding:12px 16px}
+ #mixBox.frMixer30 .sheet-content,#mixBox.frMixer30 .sheet-heading{padding-inline:16px}
+ #mixBox.frMixer30 .sheet-foot .btn{padding-inline:10px}
+}
+
+/* Keep the checkboxes and their keyboard behaviour in the exclusions list. */
+#mixBox.frMixer30 #excludeRows .mix-row{min-height:44px;gap:10px;padding:6px 12px;border-radius:11px;color:var(--fr-fg)}
+#mixBox.frMixer30 #excludeRows .mix-row+.mix-row{margin-top:6px}
+#mixBox.frMixer30 #excludeRows .mix-row:hover{background:var(--fr-raised)}
+#mixBox.frMixer30 #excludeRows .mix-row.chosen-audio{background:var(--fr-soft);color:var(--fr-accent)}
+#mixBox.frMixer30 #excludeRows .mix-check{border:0;width:18px;height:18px;color:inherit;background:none}
+#mixBox.frMixer30 #excludeRows .mix-check:checked::after{border-color:currentColor}
+#mixBox.frMixer30 #excludeRows .mix-check:not(:checked)::after{content:'';width:13px;height:13px;background:linear-gradient(currentColor,currentColor) center/100% 1.5px no-repeat,linear-gradient(currentColor,currentColor) center/1.5px 100% no-repeat}
+#mixBox.frMixer30 #excludeRows .mix-copy b{font:640 14px/20px var(--fr-font)}
+#mixBox.frMixer30 #excludeRows .mix-copy small{font:540 12px/17px var(--fr-font)}
+
+/* The existing host statistics dialog retains its live peer metrics. */
+body[data-lumo] #details.shareStats30{
+ --muted:var(--fr-sub);--line:var(--fr-seam);--base:var(--fr-base);--text:var(--fr-fg);
+ width:min(560px,calc(100vw - 32px));max-height:calc(100dvh - 40px);overflow:auto;
+ border:1px solid var(--fr-seam);border-radius:24px;background:var(--fr-panel);color:var(--fr-fg);
+ padding:24px 26px;font:550 14px/21px var(--fr-font);box-shadow:var(--fr-shadow)
+}
+body[data-lumo] #details.shareStats30::backdrop{background:var(--fr-veil);backdrop-filter:blur(6px)}
+body[data-lumo] #details.shareStats30 h2{margin:0 0 16px;font:780 22px/30px var(--fr-font);letter-spacing:-.035em}
+body[data-lumo] #details.shareStats30 p{color:var(--fr-sub)}
+body[data-lumo] #details.shareStats30 .metrics{background:var(--fr-raised)}
+body[data-lumo] #details.shareStats30 #done{min-height:42px;padding:8px 16px;border:0;border-radius:12px;color:var(--fr-onAccent);background:var(--fr-accent);font:680 14px/20px var(--fr-font)}
+@media(max-width:510px){body[data-lumo] #details.shareStats30 .metrics{grid-template-columns:1fr 1fr}}
+
+/* The privacy notice, the permanent call exclusion and search remain visible. */
+#mixBox.frMixer30:has(#mixExcept:not([hidden])) .sheet-heading{padding-block:15px 8px}
+#mixBox.frMixer30:has(#mixExcept:not([hidden])) .sheet-content{padding-block:2px 16px}
+#mixBox.frMixer30 #mixExcept .mix-note{padding:10px 13px;font:550 13px/19px var(--fr-font)}
+#mixBox.frMixer30 #mixExcept #discordRule{padding:6px 11px;margin:8px 0;gap:8px;background:var(--fr-raised);border-radius:11px}
+#mixBox.frMixer30 #mixExcept #discordRule .mix-icon{width:30px;height:30px}
+#mixBox.frMixer30 #mixExcept .mix-tools{margin:8px 0}
+#mixBox.frMixer30 #mixExcept .mix-tools .field{min-height:36px;height:36px}
+#mixBox.frMixer30 #mixExcept #excludeRows{padding-right:3px;scrollbar-color:var(--fr-seam) transparent}
+#mixBox.frMixer30 #mixExcept #excludeRows .mix-row{padding-block:4px}
+#mixBox.frMixer30 #mixExcept #excludeRows .mix-row+.mix-row{margin-top:4px}
+#mixBox.frMixer30:has(#mixExcept:not([hidden])) #mixError{padding:8px 12px;line-height:19px;font-size:13px}
+
+
+/* Q05. The protected exclusions and consent stay readable at every height. */
+#mixBox.frMixer30{width:min(500px,calc(100vw - 24px))}
+#mixBox.frMixer30 .sheet-content{padding-inline:26px}
+#mixBox.frMixer30 #mixRows,#mixBox.frMixer30 #excludeRows{max-height:clamp(160px,45dvh,406px);scroll-padding-block:6px}
+#mixBox.frMixer30 #mixRows .mix-row.chosen-audio{display:grid;grid-template-columns:minmax(0,1fr) minmax(72px,29%) 52px;column-gap:8px;align-items:start;min-height:52px}
+#mixBox.frMixer30 #mixRows .mix-row .mix-who{min-width:0;width:100%;box-sizing:border-box}
+#mixBox.frMixer30 #mixRows .mix-volume{width:100%;height:32px;padding:0;margin:16px 0 0}
+#mixBox.frMixer30 #mixRows .mix-level{margin:16px 0 0;line-height:32px;text-align:right;min-width:0}
+#mixBox.frMixer30 #mixRows .mix-row:not(.mix-sensitive) .mix-copy small{font-size:12px;line-height:16px}
+#mixBox.frMixer30 #mixRows .mix-row .mix-who{padding:4px 12px}
+#mixBox.frMixer30 #mixTabs button{min-height:36px;font-size:14px;padding:8px 12px}
+#mixBox.frMixer30 #mixExcept #excludeRows .mix-row{min-height:44px}
+#mixBox.frMixer30 #mixExcept #excludeRows .mix-row+.mix-row{margin-top:12px}
+#mixBox.frMixer30 .mix-tools{margin:8px 0}
+#mixBox.frMixer30 .mix-tools .field,#mixBox.frMixer30 .mix-tools .ib{height:36px;min-height:36px}
+@media(max-width:470px){
+ #mixBox.frMixer30 .sheet-content{padding-inline:14px}
+ #mixBox.frMixer30 #mixRows .mix-row.chosen-audio{grid-template-columns:minmax(0,1fr) 52px}
+ #mixBox.frMixer30 #mixRows .mix-row.chosen-audio label{grid-column:1/-1}
+ #mixBox.frMixer30 #mixRows .mix-level,#mixBox.frMixer30 #mixRows .mix-volume{margin-top:0}
+}
+
+#mixBox.frMixer30 #mixRows .mix-volume{max-width:none;appearance:none;border:0;border-radius:0;box-shadow:none;background:transparent}
+#mixBox.frMixer30 #mixRows .mix-volume::-webkit-slider-runnable-track{height:6px;border-radius:6px;background:linear-gradient(to right,var(--fr-accent) var(--fraction),var(--fr-raised) var(--fraction))}
+#mixBox.frMixer30 #mixRows .mix-volume::-webkit-slider-thumb{appearance:none;width:16px;height:16px;border-radius:50%;margin-top:-5px;background:var(--fr-accent);box-shadow:0 0 0 2px var(--fr-panel)}
+#mixBox.frMixer30 .mix-row .mix-who:not(:hover) .mix-copy small{line-height:16px}
+#mixBox.frMixer30 .mix-tools:not(:focus-within):has(input:placeholder-shown) .field{background:none;border-color:transparent}
+#mixBox.frMixer30 .mix-tools:not(:focus-within):has(input:placeholder-shown) input::placeholder{color:var(--fr-sub)}
+#mixBox.frMixer30 .mix-note{font-size:13px;line-height:19px;padding:10px 12px}
+#mixBox.frMixer30 .mix-help{font-size:12px;line-height:17px;margin-block:8px 0}
+
+#mixBox.frMixer30 .mix-tools .field:has(.mixHeading30){padding-inline:0 8px;gap:6px}
+#mixBox.frMixer30 .mix-tools .field:has(.mixHeading30):not(:focus-within):has(input:placeholder-shown){background:none;border-color:transparent}
+#mixBox.frMixer30 .mixHeading30{font:720 14px/20px var(--fr-font);color:var(--fr-fg);min-width:0;flex:1;cursor:text}
+#mixBox.frMixer30 .mix-tools .field:not(:focus-within):has(.mixHeading30) input:placeholder-shown{flex:0 0 1px;width:1px;min-width:1px;max-width:1px;padding:0;border:0}
+#mixBox.frMixer30 .mix-tools .field:is(:focus-within,:has(input:not(:placeholder-shown))) .mixHeading30{display:none}
+#mixBox.frMixer30 .mix-tools .field:focus-within{padding-left:10px}
+#mixBox.frMixer30 .mix-row.chosen-audio:has(.mix-volume){position:relative}
+#mixBox.frMixer30 .mix-row.chosen-audio:has(.mix-volume)::before{content:"Уровень";position:absolute;top:0;left:calc(71% - 60px);color:var(--fr-fg);font:650 12px/17px var(--fr-font)}
+@media(max-width:470px){#mixBox.frMixer30 .mix-row.chosen-audio:has(.mix-volume)::before{display:none}}

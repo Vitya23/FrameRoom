@@ -74,8 +74,8 @@ async function run(){
   }
   for(const p of pages)assert(await p.evaluate(()=>!peer()&&path.report().length===0));
   step='friend approval';
-  if(reverse&&!desktop)await act(pc,'approveFriend');
-  else if(desktop)await act(b,'approveFriend');
+  if(reverse&&!desktop){await act(pc,'approveFriend');await require('./StudioRoutes.cjs').confirmFriend(pc);}
+  else if(desktop){await act(b,'approveFriend');await require('./StudioRoutes.cjs').confirmFriend(b);}
   else await b.click('#friendRequests .approve');
   async function ready(){
    for(const p of pages){
@@ -170,13 +170,13 @@ async function run(){
    await b.click('#localSettings .close');
   }
   if(!live){
-   await q(pc,'#pathMode').selectOption('rtc');
+   await q(pc,'#pathModes [data-mode=rtc]').click();
    await pc.waitForFunction(()=>path.mode==='rtc');
    await ready();
-   await q(pc,'#pathMode').selectOption('udp');await pc.waitForFunction(()=>path.mode==='udp');
+   await q(pc,'#pathModes [data-mode=udp]').click();await pc.waitForFunction(()=>path.mode==='udp');
    await pc.waitForTimeout(1100);
    assert(await pc.evaluate(()=>!link()?.webRTC&&link()?.phase!=='online'));
-   step='return to auto';await q(pc,'#pathMode').selectOption('auto');await ready();
+   step='return to auto';await q(pc,'#pathModes [data-mode=auto]').click();await ready();
   }
   assert.equal(errors.length,0);console.log('PASS actual route shown and mode policy');
  }catch(e){

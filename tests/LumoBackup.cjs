@@ -46,7 +46,7 @@ async function run(){
  });
  async function inspect(p,buffer,code,verify=false){
   if(verify)await act(p,'checkBackup');
-  else{await settings(p);await click(p,'#dialog [data-do=restoreBackup]');}
+  else await click(p,'.welcome [data-do=restoreBackup]');
   await el(p,'#backupFile').setInputFiles({name:'profile.frbackup',mimeType:'application/octet-stream',buffer});
   await codeField(p,'#restoreKey',code);await act(p,'readBackup');
  }
@@ -61,7 +61,7 @@ async function run(){
   const id=await a.textContent('#codeText');
   assert.equal(id.length,35);
   await act(b,'addfriend');await b.fill('#newName',id);await act(b,'saveName');
-  await click(a,'[data-do=filter][data-val=sent]');await act(a,'approveFriend');
+  await click(a,'[data-do=filter][data-val=sent]');await act(a,'approveFriend');await require('./StudioRoutes.cjs').confirmFriend(a);
   for(const p of [a,b]){
    await click(p,'[data-do=filter][data-val=all]');await show(p,'.friend-row .status.online');
    await click(p,'.friend-row [data-do=dm]');
@@ -77,7 +77,8 @@ async function run(){
   await show(a,'[data-do=accessLock]');await click(a,'#dialog .close-dialog');
   await settings(a);await act(a,'backup');
   await codeField(a,'#confirmKey',await el(a,'#recoveryKey').inputValue());await a.fill('#backupPin',newPin);
-  await act(a,'saveBackup');await show(a,'#backupError:not(:empty)');
+  await act(a,'saveBackup');await show(a,'#backupError:has-text("Сохраните ключ отдельно")');
+  await el(a,'#backupKeySafe').check();await act(a,'saveBackup');await show(a,'#backupError:not(:empty)');
   const code=await el(a,'#recoveryKey').inputValue();
   assert(code.trim().length>20);
   await codeField(a,'#confirmKey',code);await a.fill('#backupPin',oldPin);
@@ -124,13 +125,13 @@ async function run(){
   await click(c,'.topbar [data-do=join]');await click(b,'#dialog[open] [data-do=accept]');
   for(const p of [b,c])await p.waitForFunction(()=>fixture.pcs.some(pc=>pc.connectionState==='connected'&&
    pc.getReceivers().some(r=>r.track.kind==='audio')));
-  await click(c,'.dock [data-do=leave]');
+  await click(c,'.dock [data-do=leave]');await click(c,'#dialog [data-do=mediaHang]');
   // A restored profile must remain portable, including new messages.
-  await show(c,'.profile-audio.devices');
+  await el(c,'.dock').waitFor({state:'hidden'});await show(c,'.profileDeck [data-do=settings]');
   await settings(c);await act(c,'backup');
   const secondKey=await el(c,'#recoveryKey').inputValue();
   assert(secondKey!==code);
-  await codeField(c,'#confirmKey',secondKey);await c.fill('#backupPin',newPin);
+  await el(c,'#backupKeySafe').check();await codeField(c,'#confirmKey',secondKey);await c.fill('#backupPin',newPin);
   const second=await download(c,'[data-do=saveBackup]','.frbackup');
   profiles.delete(await c.evaluate(()=>discovery.name));await c.context().close();
   const d=await participant('Третий ПК');
@@ -167,7 +168,7 @@ async function run(){
   assert.equal(await el(b,'#backupPin').count(),0);
   await el(b,'#backupHistory').uncheck();
   const shortKey=await el(b,'#recoveryKey').inputValue();
-  await codeField(b,'#confirmKey',shortKey);
+  await el(b,'#backupKeySafe').check();await codeField(b,'#confirmKey',shortKey);
   const light=await download(b,'[data-do=saveBackup]','.frbackup');
   profiles.delete(await b.evaluate(()=>discovery.name));await b.context().close();
   const e=await participant('Чистый ПК');

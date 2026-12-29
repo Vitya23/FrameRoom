@@ -724,7 +724,7 @@
       <button data-mix="tab"><svg><use href="#luGlobe"/></svg>Одна вкладка</button>
     </div>
     <div id="mixWindows">
-      <p class="mix-note">Отметьте только то, что должен слышать зритель. Оставьте Discord выключенным. У вас звук не изменится.</p>
+      <p class="mix-note">Зрители услышат только выбранные программы. Оставьте Discord выключенным. У вас звук не изменится.</p>
       <div class="mix-tools">
         <label class="field"><svg><use href="#luSearch"/></svg><input id="mixFind" type="search" autocomplete="off" placeholder="Найти приложение" aria-label="Найти приложение"></label>
         <button class="ib" id="mixRefresh" title="Обновить список" aria-label="Обновить"><svg><use href="#luRefreshCw"/></svg></button>
@@ -1041,33 +1041,40 @@
   </dialog>
   <dialog id="pinBox" aria-labelledby="pinTitle">
     <form id="pinForm" autocomplete="off">
-      <div class="safeTop"><img src="stream/icon.svg" width="38" height="38" alt=""><h2 id="pinTitle">Вход в FrameRoom</h2></div>
+      <div class="pinBrand"><img width="64" height="64" src="stream/assets/lumo.svg" alt=""><h1>FrameRoom</h1></div>
+      <div class="safeTop"><img src="stream/icon.svg" width="38" height="38" alt=""><h2 id="pinTitle">Вход в FrameRoom</h2>
+        <button type="button" hidden data-id="A02.close" id="pinDismiss30" aria-label="Закрыть"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
+      </div>
       <label id="oldLine"><span id="oldLabel">Текущий PIN</span><input id="pinOld" type="password" inputmode="numeric" autocomplete="off" maxlength="12"></label>
       <div id="newLines">
         <label>Новый PIN<input id="pinNew" type="password" inputmode="numeric" autocomplete="new-password" maxlength="12" placeholder="От 6 до 12 цифр"></label>
         <label>Повторите PIN<input id="pinRepeat" type="password" inputmode="numeric" autocomplete="new-password" maxlength="12"></label>
-        <p>Запомните PIN. Без него восстановить друзей и комнаты нельзя.</p>
       </div>
+      <small id="pinLocal"></small>
       <p role="alert" id="pinError"></p>
       <div class="pinButtons"><button id="pinCancel" type="button">Отмена</button><button id="pinSave" class="main">Сохранить</button></div>
       <button type="button" id="pinRemove" hidden>Отключить PIN</button>
     </form>
   </dialog>
-  <dialog id="updateDialog" aria-labelledby="updateTitle">
+  <dialog data-zone="P05" id="updateDialog" aria-labelledby="updateTitle">
     <div class="updateTop">
-      <img src="stream/icon.svg" alt="">
+      <img src="stream/assets/lumo.svg" alt="">
       <div><strong>FrameRoom</strong><small id="currentVersion">Обновления приложения</small></div>
-      <button id="updateClose" aria-label="Закрыть">×</button>
+      <strong class="callUpdate30">Обновление</strong>
+      <button data-id="P05.close" id="updateClose" aria-label="Закрыть">×</button>
     </div>
     <div aria-live="polite">
       <h2 id="updateTitle">Обновления</h2>
+      <details class="callUpdate30"><summary>Сведения об обновлении</summary></details>
       <p id="updateHint"></p>
+      <progress id="downloadMeter30" max="100" hidden aria-label="Загружено"></progress>
       <p id="updateNotes" hidden></p>
     </div>
     <div class="updateButtons">
-      <button id="installButton" class="main" hidden>Обновить и перезапустить</button>
-      <button id="cancelUpdate" hidden>Отменить обновление</button>
-      <button id="checkButton" class="main">Проверить обновления</button>
+      <button id="installButton" data-id="P05.install" class="main" hidden>Обновить и перезапустить</button>
+      <button id="deferUpdate" data-id="P05.defer" hidden>Установить по завершении сеанса</button>
+      <button id="cancelUpdate" data-id="P05.cancel" hidden>Отменить обновление</button>
+      <button id="checkButton" data-id="P05.check" class="main">Проверить обновления</button>
     </div>
     <div class="updateLinks">
       <a href="./help.txt" target="_blank" rel="noopener noreferrer">Инструкция</a>

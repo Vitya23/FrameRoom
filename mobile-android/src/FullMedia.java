@@ -22,20 +22,22 @@ import static app.frameroom.mesh.RoomTransport.event;
 
 /** Per-document capture and document picker. All device requests require a foreground action. */
 final class FullMedia {
-    private static final int INPUT=85,DISPLAY=86,READ=87,WRITE=88;
+    private static final int INPUT=85,DISPLAY=86,READ=87,WRITE=88,PLAYBACK=89;
     private final Main host;
     private final Consumer<JSONObject> send;
     private int ask,mediaId,displayId,fileId,offset,size;
     private long until;
     private boolean video,audio,allowed,writing;
     private DisplayShare.Session session;
+    private int shareHeight,shareFps,pendingDisplay;
+    private boolean playback,wholeScreen;
     private ValueCallback<Uri[]> picker;
     private OutputStream output;
     private Channel channel;
     private int channelCode=0x4000,document;
     private final ExecutorService io=Executors.newSingleThreadExecutor();
     FullMedia(Main host,Consumer<JSONObject> send){this.host=host;this.send=send;}
-    boolean prompting(){return ask==INPUT||ask==DISPLAY||mediaId!=0;}
+    boolean prompting(){return ask==INPUT||ask==DISPLAY||ask==PLAYBACK||mediaId!=0;}
     boolean projecting(){return session!=null&&!session.closed;}
     boolean keepAudio(){return projecting()&&session.audio&&audio;}
     boolean busy(){return ask!=0||projecting()||mediaId!=0||fileId!=0||channel!=null;}
@@ -59,6 +61,14 @@ final class FullMedia {
         mediaId=0;
     }
     boolean permissions(int code,int[] result){
+        if(code==PLAYBACK){
+            if(ask==PLAYBACK){
+                ask=0;
+                if(displayId!=0&&result.length==1&&result[0]==PackageManager.PERMISSION_GRANTED)confirmDisplay();
+                else stopDisplay();
+            }
+            return true;
+        }
         if(code!=INPUT)return false;
         if(ask==INPUT){ask=0;allowed=result.length==1&&result[0]==PackageManager.PERMISSION_GRANTED;resume();}
         return true;
@@ -75,11 +85,27 @@ final class FullMedia {
         until=0;
         if(!keepAudio())audio=false;
     }
-    private void display(int id){
+    private void display(int id,JSONObject data){
         if(!canAsk()||displayId!=0){send.accept(event("displayEnd","id",id));return;}
-        displayId=id;ask=DISPLAY;
+        int h=data.optInt("height"),fps=data.optInt("fps");
+        shareHeight=h==480||h==1080?h:720;
+        shareFps=fps==30||fps==60?fps:15;
+        playback=Boolean.TRUE.equals(data.opt("playback"));
+        wholeScreen=Boolean.TRUE.equals(data.opt("wholeScreen"));
+        displayId=id;
+        if(playback&&host.checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED){
+            ask=PLAYBACK;
+            try{host.requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO},PLAYBACK);}
+            catch(RuntimeException failed){ask=0;stopDisplay();}
+        }else confirmDisplay();
+    }
+    private void confirmDisplay(){
+        ask=DISPLAY;
         try{
-            Intent intent=host.getSystemService(MediaProjectionManager.class).createScreenCaptureIntent();
+            MediaProjectionManager manager=host.getSystemService(MediaProjectionManager.class);
+            Intent intent=wholeScreen&&android.os.Build.VERSION.SDK_INT>=34?
+                manager.createScreenCaptureIntent(android.media.projection.MediaProjectionConfig.createConfigForDefaultDisplay()):
+                manager.createScreenCaptureIntent();
             host.startActivityForResult(intent,DISPLAY);
         }catch(RuntimeException failed){ask=0;stopDisplay();}
     }
@@ -93,6 +119,9 @@ final class FullMedia {
         if(id==0)return;
         boolean withMic=audio&&host.checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED;
         session=new DisplayShare.Session(new DisplayShare.Frames(){
+            public void pcm(String value,int epoch){
+                if(displayId==id)send.accept(event("displayAudio","id",id,"pcm",value,"epoch",epoch));
+            }
             public void image(String value){
                 if(displayId==id)send.accept(event("displayFrame","id",id,"image",value));
             }
@@ -105,7 +134,7 @@ final class FullMedia {
                     send.accept(event("stopInputs"));
                 }
             }
-        },withMic);
+        },withMic,playback,shareHeight,shareFps);
         DisplayShare.start(host,consent,session);
     }
     boolean choose(ValueCallback<Uri[]> callback,WebChromeClient.FileChooserParams params){
@@ -299,19 +328,37 @@ final class FullMedia {
                 audio=false;
                 if(session!=null)try{session.audioChanged(false);}catch(RuntimeException failed){stopDisplay();}
                 return true;
-            case "endDisplay":if(id==displayId)stopDisplay();return true;
+            case "endDisplay":
+                if(id==pendingDisplay)pendingDisplay=0;
+                if(id==displayId)stopDisplay();
+                return true;
+            case "displaySound":
+                if(id==displayId&&session!=null)session.gate(Boolean.TRUE.equals(m.opt("on")),m.optInt("epoch"));
+                return true;
+            case "displayAudioConsumed":if(id==displayId&&session!=null)session.soundWaiting.set(false);return true;
             case "displayConsumed":if(id==displayId&&session!=null)session.waiting.set(false);return true;
             case "fileChunk":if(id>0&&id==fileId)chunk(m);return true;
             case "cancelFile":if(id>0&&id==fileId)finishFile(false);return true;
             case "mediaRequest":case "requestDisplay":case "saveFile":
                 if(id<=0)return true;
+                final boolean projection="requestDisplay".equals(op);
+                if(projection){
+                    if(pendingDisplay!=0||displayId!=0){send.accept(event("displayEnd","id",id));return true;}
+                    pendingDisplay=id;
+                }
+                int page=document;
                 host.gesture(ok->{
+                    if(document!=page)return;
+                    if(projection){
+                        if(pendingDisplay!=id)return;
+                        pendingDisplay=0;
+                    }
                     if(!ok){
                         String type="mediaRequest".equals(op)?"mediaReady":"saveFile".equals(op)?"saved":"displayEnd";
                         send.accept(event(type,"id",id,"ok",false,"reason","focus"));return;
                     }
                     if("mediaRequest".equals(op))input(id,"video".equals(m.optString("kind")));
-                    else if("requestDisplay".equals(op))display(id);
+                    else if("requestDisplay".equals(op))display(id,m);
                     else save(id,m.optString("name"),m.optInt("size"));
                 });
                 return true;
@@ -319,7 +366,7 @@ final class FullMedia {
         }
     }
     void reset(){
-        ++document;
+        ++document;pendingDisplay=0;
         if(channel!=null)channel.finish("aborted");
         ask=0;mediaId=0;until=0;audio=false;
         if(picker!=null){picker.onReceiveValue(null);picker=null;}

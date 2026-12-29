@@ -1,0 +1,250 @@
+/* Shared geometry for live forms. The design tokens are resolved on #frUI. */
+.lm #dialog .identityForm30{gap:12px}
+.lm #dialog .identityForm30 .avatar-edit{display:flex;align-items:center;gap:8px;margin:0;padding:0;min-width:0}
+.lm #dialog .identityForm30 .avatar-edit .avatar-buttons{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.lm #dialog .identityForm30 .avatar-buttons button{padding:7px 12px;min-height:36px;border:0;gap:8px;font-size:14px;font-weight:640}
+.lm #dialog .identityForm30 .avatar-buttons [data-do=pickAvatar]{background:var(--surface);color:var(--fg)}
+.lm #dialog .identityForm30 .firstAvatar30 small,.lm #dialog .firstAvatar30 .chooseFace30:not(.hasFace30) img,.lm #dialog .firstAvatar30 .hasFace30 svg{display:none}
+.lm #dialog .identityForm30 .firstAvatar30 .chooseFace30{padding:0;flex:none;width:40px;height:40px;min-height:40px;border-radius:50%;background:transparent;color:var(--fg)}
+.lm #dialog .firstAvatar30 .chooseFace30:hover{background:var(--raised)}
+.lm #dialog .firstAvatar30 .chooseFace30 svg{width:36px;height:36px}
+.lm #dialog .firstAvatar30 #avatarPreview{width:40px;height:40px;min-width:0;min-height:0;border:0;box-shadow:none}
+.lm #dialog .identityForm30 .faces[hidden]{display:none}
+.lm #dialog .identityForm30 .faces:not([hidden]){display:grid;grid-template-columns:repeat(auto-fit,minmax(44px,1fr));gap:6px;margin:0}
+.lm #dialog .identityForm30 .faces button{justify-self:center;min-width:0;width:44px;height:44px}
+.lm #dialog.identity30 .identityForm30 .note{padding:10px 14px;margin:0;border-radius:12px;background:var(--surface);font-size:14px;line-height:21px}
+.lm #dialog.identity30 #nickname{width:100%}
+.lm #dialog .newConversation30{gap:10px}
+.lm #dialog .newConversation30 .chips:empty{display:none}
+.lm #dialog .newConversation30 #results{display:flex;flex-direction:column;gap:16px;max-height:none;overflow:visible;min-height:auto;margin:0;padding:0}
+.lm #dialog .newConversation30 #results .listline{display:flex;width:100%;align-items:center;gap:12px;flex:none;text-align:left;justify-content:flex-start;min-height:59px;padding:8px 12px;color:var(--fg);background:none;border:0;border-radius:12px}
+.lm #dialog .newConversation30 #results .listline:hover{background:var(--raised)}
+.lm #dialog .newConversation30 #results .listline[aria-pressed=true]{background:var(--soft)}
+.lm #dialog .newConversation30 #results .friend-info{display:flex;min-width:0;flex-direction:column;gap:1px;flex:1}
+.lm #dialog .newConversation30 #results .friend-info b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:720 15px/22px var(--font)}
+.lm #dialog .newConversation30 #results .friend-info small{font-size:13px;line-height:20px;color:var(--sub)}
+.lm #dialog .newConversation30 .checkbox{padding:0;margin:0;background:none;border:0;box-shadow:none;color:var(--fg)}
+.lm #dialog .newConversation30 .checkbox.checked{color:var(--accent)}
+.lm #dialog .newConversation30 .field{border-radius:11px;background:var(--field);border:1px solid var(--seam);gap:0}
+.lm #dialog .newConversation30 .field input{border:0;box-shadow:none}
+.lm #dialog .newConversation30 #composeCount30{font:650 14px/20px var(--font)}
+.lm #dialog .accessChoice30{min-height:36px;justify-content:flex-start;width:100%;padding:0;color:var(--fg);background:none;text-align:left}
+.lm #dialog .accessChoice30 .row{width:100%;gap:16px}
+.lm #dialog .accessChoice30 .grow{font:600 14px/20px var(--font)}
+.lm #dialog.frSettings30 .accessRecent30{gap:12px}
+.lm #dialog.frSettings30 .accessRecent30 .entry{padding:0;min-height:40px;text-align:left;justify-content:flex-start;background:none}
+.lm #dialog.frSettings30 .accessRecent30 .entry:hover{color:var(--accent)}
+.lm #dialog.frSettings30 .accessRecent30 .entry b{font:640 14px/20px var(--font)}
+.lm #dialog.frSettings30 .accessRecent30 .secondary{min-height:36px;padding:7px 12px}
+.lm #dialog.frSettings30 .accessRecent30 small,.lm #dialog.frSettings30 .accessRecent30+.sub{font:540 13px/19px var(--font);color:var(--sub)}
+.lm #dialog.frSettings30 :is(.updateFit30,.updateHint30){margin:0;padding:12px 14px;line-height:21px;font-size:14px;border-radius:12px;background:var(--panel)}
+.lm #dialog.frSettings30 [data-zone="updates"]>button{width:100%;min-height:40px}
+.lm #dialog.frSettings30 .updateProgress30{width:100%;height:6px;accent-color:var(--accent);border:0;border-radius:6px;overflow:hidden}
+.lm #dialog .updateNotes30 p{white-space:pre-wrap;overflow-wrap:anywhere}
+.lm #dialog .updateNotes30 summary{cursor:pointer;color:var(--accent)}
+.lm #dialog .devicePanel30 .accountImport30,.lm #dialog .transferOption30{display:flex;align-items:center;flex-direction:row;justify-content:flex-start;gap:10px;margin:0;padding:0;background:none;font:620 14px/20px var(--font);min-height:36px}
+.lm #dialog .devicePanel30 .accountImport30 input,.lm #dialog .transferOption30 input{width:18px;height:18px;min-width:18px;min-height:18px;padding:0;margin:0;accent-color:var(--accent)}
+.lm #dialog.offer30 .sheet-content>.stack{gap:12px}
+.lm #dialog.offer30 .sheet-content small{color:var(--sub);font:540 13px/19px var(--font)}
+.lm #dialog.offer30 .sheet-content [data-do=showDeviceCode]{width:100%;min-height:36px;font-weight:650}
+.lm #dialog .expiredQr30{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;width:136px;align-self:center;height:160px;background:var(--surface);border-radius:14px;color:var(--sub)}
+.lm #dialog.offer30:not(.manual30) #deviceToken,.lm #dialog .devicePanel30:empty{display:none}
+.lm #dialog.offer30.manual30 [data-manual-step]{display:block}
+.lm #dialog.offer30.manual30 #deviceToken{letter-spacing:.03em;user-select:all;background:var(--field);font-family:var(--font);padding:9px 13px;min-height:41px}
+.lm #dialog.offer30 .transferOption30>.sub{color:var(--sub);font-size:13px;line-height:19px}
+.lm[data-fr-device=android] #dialog :is(.transferOption30,.accessChoice30,.accountImport30){min-height:44px}
+.lm[data-fr-device=android] #dialog .transferOption30>.sub{font-size:12px;line-height:17px;max-width:40%;text-align:right}
+.lm[data-fr-device=android] #dialog .newConversation30 #results{gap:6px}
+.lm[data-fr-device=android] #dialog .newConversation30 #results .listline{padding-inline:4px}
+.lm[data-fr-device=android] #dialog .identityForm30 .avatar-buttons button,.lm[data-fr-device=android] #dialog .identityForm30 .chooseFace30,.lm[data-fr-device=android] #dialog.frSettings30 .accessRecent30 .secondary{min-height:44px}
+.lm #app .emptyThread30{display:flex;flex-direction:column;align-items:center;gap:12px;text-align:center;margin:20px auto 0;padding:0 16px 24px;min-height:0}
+.lm #app .emptyThread30 .av{width:64px;height:64px;min-width:64px;background:var(--surface);color:var(--sub)}
+.lm #app .emptyThread30 .av svg{height:28px;width:28px;color:inherit}
+.lm #app .emptyThread30 h2{font:760 18px/24px var(--font);letter-spacing:-.027em;overflow-wrap:anywhere;color:var(--fg);max-width:100%;margin:0}
+.lm #app .emptyThread30 small{font:540 14px/20px var(--font);color:var(--sub)}
+.lm #app.shell .chat .inputbox .send-action[data-do=record]{color:var(--onAccent);background:var(--accent);width:40px;height:40px;padding:0;border-radius:var(--r)}
+.lm #app .msg .body-text+.picture,.lm #app .msg .body-text+.file{margin-top:8px}
+.lm #app.android .friend-row:has(.friendAccess30){flex-wrap:wrap;row-gap:2px}
+.lm #app.android .friend-row .friendAccess30{order:3;margin:0 auto 8px 64px;padding:0 12px;gap:8px;min-height:44px;width:auto;max-width:calc(100% - 64px);background:var(--surface);color:var(--accent)}
+.lm #app.android .friend-row .friendAccess30 span{display:block;overflow:hidden;text-overflow:ellipsis}
+.lm #app.android .friend-row .friendAccess30 span:not(:only-child){font-size:14px}
+.lm #app.android .friend-row:has(.friendAccess30)>.identity{flex-basis:calc(100% - 114px)}
+.lm #app.android .friend-row .identity .grow{min-width:0}
+.lm #app.android .friend-row .friendAccess30 svg{flex:none}
+@media(max-height:580px){.lm #app .emptyThread30{gap:8px;margin-top:8px}.lm #app .emptyThread30 .av{width:44px;height:44px}}
+/* Reserve the preview before decoding the photo. The viewer keeps the full original. */
+.lm #app .msg .picture{display:block;position:relative;width:100%;max-width:440px;aspect-ratio:2.25;min-height:0;padding:0;margin:10px 0 2px;border-radius:10px}
+.lm #app .msg .picture img{position:absolute;inset:0;width:100%;height:100%;max-height:none;object-fit:cover}
+.lm #app.shell .msg.has-picture>.grow{width:468px}
+.lm #app.shell .msg .fileCard30{width:380px;max-width:100%;min-height:74px;justify-content:center}
+.lm #app.shell .msg .fileCard30 bdi{font-size:14px;line-height:20px}
+.lm #app.shell .msg .fileCard30 .link{right:47px;left:0;margin:0;padding:0}
+.lm #app.shell .msg .grow>.row:first-child{justify-content:flex-start}
+.lm #app.shell .msg .grow>.row:first-child time{margin-left:0;display:flex;align-items:center;gap:4px}
+.lm #app.shell .msg time [data-id="C04.state"]{width:24px;height:24px;min-width:24px;min-height:24px}
+.lm #app.shell .msg>.grow{position:relative}
+.lm #app.shell .msg .message-reactions{position:relative;margin:6px 0 0;align-items:center;gap:5px}
+.lm #app.shell .msg .message-reactions [data-id="C02.react"]{position:static;min-height:28px;min-width:40px;height:auto;padding-inline:9.25px;gap:4px}
+.lm #app.shell .msg .message-reactions:has(>:only-child){position:absolute;left:16px;bottom:-12px;margin:0}
+.lm[data-feed=line] #app.shell .msg .message-reactions:has(>:only-child){position:static;margin-top:6px}
+.lm #app.shell .chat .inputbox .send-action[data-do=send]{padding-inline:14px;gap:8px}
+.lm #app.shell .chat .inputbox .send-action[data-do=record]{padding:0}
+.lm #app.android .msg.has-picture>.grow{width:100%}
+.lm #app.android .msg .picture{aspect-ratio:2.45;border-radius:12px}
+.lm #app.android .msg .fileCard30{padding-inline:10px;min-height:81px;max-width:100%;justify-content:center}
+.lm #app.android .msg .message-reactions{margin:4px 0 -6px;justify-content:flex-start;gap:4px}
+.lm #app.android .msg.has-picture .message-reactions:has(>:only-child){margin-block:11px 2px;padding-inline-start:clamp(0px,calc(100% - 72px),82px)}
+.lm #app.android .msg .message-reactions [data-id="C02.react"]{inset:auto;margin:0;padding-inline:8px;min-width:50px;gap:4px;box-shadow:none}
+.lm #app.android .msg .message-reactions [aria-pressed=true]:before{background:color-mix(in srgb,var(--accent) 18%,var(--base))}
+.lm #dialog.inviteSheet30 .newConversation30 .note{margin:0;padding:12px 14px;line-height:21px;border-radius:12px;background:var(--surface)}
+.lm #dialog.inviteSheet30 .newConversation30 #results .listline{padding-inline:12px;gap:12px}
+.lm #app .doc[data-zone=V01] .logFilters label{background:var(--surface);color:var(--sub);border-radius:var(--r)}
+.lm #app .doc[data-zone=V01] .logFilters input#logQuery{background:transparent;min-height:40px}
+.lm #app .doc[data-zone=V01] .logFilters label svg{top:50%;transform:translateY(-50%)}
+.lm #app.shell .doc[data-zone=V01] .frequent>button{padding:4px 10px 4px 6px;min-height:36px}
+
+/* Channel commands keep the header aligned even when the owner can manage members. */
+.lm #app.shell .chatHead .channelTitle30{display:flex;position:relative;align-items:center;flex:1 1 auto;min-width:0}
+.lm #app.shell .chatHead .channelTitle30 .person{width:100%;min-width:0;padding-right:40px}
+.lm #app.shell .chatHead .channelTitle30 .moreDirect{display:inline-flex;position:absolute;right:0;top:50%;transform:translateY(-50%);height:36px;width:36px;min-width:36px;align-items:center;justify-content:center;padding:0}
+@media(hover:hover) and (pointer:fine){
+ @container chat (min-width:561px){
+  .lm #app.shell .chatHead:has(.pinDirect) .channelTitle30:not(:hover,:focus-within) .moreDirect{opacity:0}
+ }
+}
+.lm #app.shell .chatHead .join30{padding-inline:15px}
+.lm #app.shell .groupCover.group-head{gap:1px}
+.lm #app.shell .groupCover.group-head>.ico{width:28px;min-width:28px;height:28px;min-height:28px}
+.lm #app.shell .chan .channel-category.uncategorized>.channel-section+.channel-section{margin-top:12px}
+.lm #app.shell .chan .channel-category.uncategorized>.channel-section>.branchHead{margin-bottom:2px}
+.lm #app.shell .chan .channel-row{position:relative;padding-inline:0 4px}
+.lm #app.shell .chan .channel-row>.channel-grip{position:absolute;left:0;top:50%;transform:translateY(-50%);opacity:0}
+.lm #app.shell .chan .channel-row:hover>.channel-grip,.lm #app.shell .chan .channel-row>.channel-grip:focus-visible{opacity:1}
+.lm #app.shell .chan .channel-row>.channel{padding-left:12px;font-size:14px}
+.lm #app.shell .chan .channel-row>.ib{width:24px;min-width:24px;min-height:26px;height:26px;flex:none}
+.lm #app.shell .chan .channel-row>.ib svg{width:16px;height:16px}
+.lm #app.android .msg .fileCard30 .sent-file.ico{width:44px;min-width:44px;height:44px;min-height:44px}
+.lm #app.android .msg>.grow:has(.fileCard30){width:min(404px,100%)}
+.lm #app.android .msg .fileCard30 .link{right:52px;inset-block:0;margin:0}
+
+/* The button geometry here follows the compact PC menus, including the
+   reserved space under the header. Mobile sheets retain 44px hit areas. */
+.lm:not([data-fr-device=android]) #popup:has(>.menuHeading30){padding:6px;width:232px;max-width:calc(100vw - 24px)}
+.lm:not([data-fr-device=android]) #popup>.menuHeading30{height:32px;padding:0 2px 4px 8px;min-height:32px}
+.lm:not([data-fr-device=android]) #popup>.menuHeading30 button{height:28px;min-height:28px;width:28px;flex:none}
+.lm:not([data-fr-device=android]) #popup:has(>.menuHeading30)>.popup-row{height:auto;min-height:38px;white-space:normal}
+.lm:not([data-fr-device=android]) #dialog.composePicker30 .newConversation30>.spread{position:relative;height:26px;min-height:26px;padding-right:38px}
+.lm:not([data-fr-device=android]) #dialog.composePicker30 [data-thread-search]{position:absolute;right:0;top:-3px;width:32px;min-height:32px;height:32px}
+.lm #app .gmark.groupIcon{display:block;flex:none;box-shadow:none;overflow:hidden}
+.lm #app.shell .groupCover .gmark.groupIcon{width:28px;height:28px;border-radius:9px}
+.lm #app.shell .side[data-zone=G02] .chan.list.channels-tree{margin-top:3px}
+.lm #app.shell .chan .channel-row{overflow:visible}
+.lm #app.shell .chan .channel-row>.channel-grip{left:-8px;width:8px;min-width:0;height:26px;min-height:0;padding:0}
+.lm #app.shell .chan .channel-row>.channel-grip i{width:8px}
+.lm #app.shell .chan .channel-item>.channel-people{margin:0 0 0 28px;padding:0;gap:0;border:0}
+.lm #app.shell .chan .channel-people .channel-person{height:32px;min-height:32px;font:560 14px/18px var(--font);padding:4px 9px 4px 8px;gap:8px}
+.lm #app.shell .chan .channel-person .person-more:not(:only-child){display:none}
+.lm #app.shell .chan .channel-person:is(:hover,:focus-visible) .person-more{display:flex}
+.lm #app.shell .chan .channel-row>.channel-config:not(:focus-visible),.lm #app.shell .chan .channel-row>.alert-trigger[data-alert=mentions]{color:var(--sub)}
+.lm #app.android .phGroup .gmark.groupIcon{border-radius:16px;width:48px;height:48px}
+.lm #app.android .phGroup{height:62px;min-height:62px}
+.lm #app.android .phGroup .phCount{z-index:1}
+
+
+.lm #app .group-head:is(.groupCover,.phGroupTitle):not(:hover),
+.lm #app .group-head:is(.groupCover,.phGroupTitle) .group-title:not(:hover,:focus-visible){background:transparent;box-shadow:none}
+.lm #app.shell .history .channel-file.file:has([data-id="C07.get"]):not(:has(.warn)){width:263px;max-width:100%;row-gap:3px;padding-block:8px}
+.lm #app .chan .channel-row .channel-summary{flex-flow:row nowrap}
+.lm #app .chan .channel-row .channel-summary>.truncate{flex:1 1 0;min-width:0}
+.lm #app .chan .channel-row>.channel:has(.channel-live) .channel-summary{flex-flow:row nowrap}
+.lm #app .chan .channel-row>.channel:has(.channel-live) .channel-summary>.truncate{flex:1 1 0;max-width:none}
+.lm #app .chan .channel-meta:has(.channel-live){flex:0 0 auto;gap:3px}
+.lm #app .chan .channel-meta:has(.channel-live) .access-badge{position:static}
+.lm #app .chan .channel-meta .channel-live{font-size:0;gap:0}
+.lm #app.shell .chan .channel-row>.channel:has(.channel-live){min-height:32px;height:32px;padding-block:0}
+.lm #app .channel-person .seatMic30{display:inline-flex;align-items:center;flex:none}
+.lm #app .channel-person[data-seated] .person-more{display:none}
+.lm #app.android .phTree.channels-tree.side-scroll{margin-top:0;padding-top:4px}
+.lm #app.android .phTree .phGroupTitle.group-head{margin:0;padding:2px 0 2px 8px;min-height:52px}
+.lm #app.shell .chan .branchHead:focus-within .sectionEdit{opacity:1}
+.lm #app.shell .chan .channel-row .channel-summary>.truncate{font:560 14px/18px var(--font);letter-spacing:-.014em}
+.lm #app.shell .chan .channel-row:is(.selected,:has(.active),:has(.channel-unread)) .channel-summary>.truncate{font-weight:700}
+.lm #app.android .phTree .channel-summary>.truncate{font-weight:650;color:var(--fg)}
+@media(hover:none){
+ .lm #app.shell .side .chan .branchHead .sectionEdit,.lm #app.shell .chan .channel-row [data-id="G02.options"]{opacity:1}
+}
+.lm #app.android .phTree .phGroupTitle .group-title{font:750 17px/20px var(--font);letter-spacing:-.2px}
+.lm #app.android .phTree .chan .channel-section>.branchHead{margin:6px 0 0;min-height:44px;gap:0}
+.lm #app.android .phTree .chan .channel-row{padding-inline:0;gap:4px;height:44px}
+.lm #app.android .phTree .chan .channel-row>.channel{height:44px;min-height:44px;padding:0 8px;gap:7px;font-size:14px}
+.lm #app.android .phTree .chan .channel-row>.ib{width:44px;min-width:44px;height:44px;min-height:44px;padding:0}
+.lm #app.android .phTree .chan .channel-row>.ib svg{width:17px;height:17px}
+.lm #app.android .phTree .chan .channel-item>.channel-people{margin:0 -2px 0 24px;gap:0;padding:0;border:0}
+.lm #app.android .phTree .chan .channel-people .channel-person{min-height:44px;padding:0 12px;gap:8px;font:640 14px/18px var(--font)}
+@media(max-width:370px){
+ .lm #app.android .phTree .phGroupTitle .group-title{font-size:15px}
+ .lm #app.android .phTree .chan .channel-row>.channel{padding-inline:4px;gap:5px}
+ .lm #app.android .phTree .chan .channel-row:has(.channel-watch){flex-wrap:wrap;height:auto}
+ .lm #app.android .phTree .chan .channel-row:has(.channel-watch)>.channel{flex-basis:100%}
+}
+
+
+/* The phone conversation is wrapped by .phoneThread. Let the compact
+   viewport rules reach the bar and the reply composer inside that wrapper. */
+.lm #app.android .phNav.navlist{gap:0}
+.lm #app.android .phBar .row .newPh{width:44px;min-width:44px;height:44px;min-height:44px}
+.lm #app.shell .msg>.grow:has(.channel-file [data-id="C07.get"]){min-width:min(291px,100%)}
+.lm #app.android .msg .fileCard30 bdi{display:-webkit-box;white-space:normal;overflow:hidden;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-height:18px}
+.lm #app.android .phoneThread .inputbox .reply-preview{min-height:61px}
+@media(orientation:landscape) and (min-width:480px){
+ .lm #app.android .msg>.grow:has(.fileCard30){width:fit-content;min-width:min(404px,100%)}
+ .lm #app.android .msg .fileCard30{padding-block:10px;min-height:64px}
+ .lm #app.android .msg .fileCard30 bdi{font-weight:620;letter-spacing:0}
+}
+@media(max-height:570px){
+ .lm #app.android.ph-chat .phoneThread>.phBar.phTop{min-height:44px;padding:0 6px;gap:3px}
+ .lm #app.android.ph-chat .phoneThread>.compose{padding-bottom:6px}
+ .lm #app.android.ph-chat .phoneThread .inputbox .reply-preview{min-height:56px}
+ .lm #app.android.ph-chat .phoneThread>.history{min-height:32px}
+}
+@container chat (max-width:560px){
+ .lm #app.shell .chat .inputbox textarea#compose{line-height:22px;min-height:22px}
+ .lm #app.shell .msg>.grow:has(.channel-file [data-id="C07.get"]):not(:has(.warn)){min-width:0;width:min(239px,100%);padding-inline:6px}
+ .lm #app.shell .history .channel-file.file:has([data-id="C07.get"]):not(:has(.warn)){width:100%;max-width:227px}
+ .lm #app.shell .chatHead.channelHead:has(.channelTitle30){position:relative;padding-right:54px}
+ .lm #app.shell .chatHead .channelTitle30{position:static}
+ .lm #app.shell .chatHead .channelTitle30 .moreDirect{right:12px;min-width:34px;width:34px}
+ .lm #app.shell .chatHead .channelTitle30 .person{padding-right:0}
+}
+
+
+/* The history jump shares its old class name with full-width channel rows. */
+.lm #app .compose>[data-id="C02.bottom"]{width:max-content;max-width:calc(100% - 48px);height:auto;min-height:36px;padding:7px 14px;justify-content:center;font:650 14px/20px var(--font);z-index:2}
+.lm #app.android .compose>[data-id="C02.bottom"]{min-height:44px;right:12px;max-width:calc(100% - 24px)}
+
+
+/* 90 visual columns, including narrow drafts. Use CSS for timing so that
+   each bar's dynamic style stays a single allow-listed height. */
+.lm #app .audioDraft .recDot+.voiceBars,.lm #app .audioClip .voiceSeek .voiceBars{
+ display:grid;grid-template-columns:repeat(90,minmax(0,1fr));gap:0;justify-items:center;align-items:center
+}
+.lm #app .audioDraft .recDot+.voiceBars i,.lm #app .audioClip .voiceBars i{min-width:1px;width:54%;max-width:2px}
+.lm #app.shell .composer .audioDraft .audioClip{max-width:min(360px,100%);padding:0;gap:12px}
+.lm #app.shell .audioClip .voicePlay{width:40px;height:40px;min-height:40px}
+.lm #app .audioDraft .recDot+.voiceBars i:nth-child(11n+2){animation-delay:-90ms}
+.lm #app .audioDraft .recDot+.voiceBars i:nth-child(11n+3){animation-delay:-180ms}
+.lm #app .audioDraft .recDot+.voiceBars i:nth-child(11n+4){animation-delay:-270ms}
+.lm #app .audioDraft .recDot+.voiceBars i:nth-child(11n+5){animation-delay:-360ms}
+.lm #app .audioDraft .recDot+.voiceBars i:nth-child(11n+6){animation-delay:-450ms}
+.lm #app .audioDraft .recDot+.voiceBars i:nth-child(11n+7){animation-delay:-540ms}
+.lm #app .audioDraft .recDot+.voiceBars i:nth-child(11n+8){animation-delay:-630ms}
+.lm #app .audioDraft .recDot+.voiceBars i:nth-child(11n+9){animation-delay:-720ms}
+.lm #app .audioDraft .recDot+.voiceBars i:nth-child(11n+10){animation-delay:-810ms}
+.lm #app .audioDraft .recDot+.voiceBars i:nth-child(11n+11){animation-delay:-900ms}
+@media(prefers-reduced-motion:reduce){.lm #app .audioDraft .recDot+.voiceBars i{animation:none}}
+
+
+.lm #app.android .channelHead .frChannelAvatar{width:20px;height:20px;min-width:20px;background:none;color:var(--fg)}
+.lm #app.android .channelHead .frChannelAvatar svg{width:20px;height:20px}
+.lm #app.android .history .channel-file.file:has(.channelFileState30){row-gap:5px}
+.lm #app.android .history .channel-file .channelFileState30{display:block;font:540 13px/19px var(--font);color:var(--sub);overflow-wrap:anywhere}

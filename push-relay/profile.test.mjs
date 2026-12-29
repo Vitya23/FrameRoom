@@ -1,0 +1,61 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {fixture} from '../tests/ProfileStoreFixture.mjs';
+import {digest} from './protocol.mjs';
+import {cleanup} from './relay.mjs';
+
+test('private card, version masks, stale PUT, grant rotation, race with revocation and cleanup',async()=>{
+ const {send,card,store,env,fcm,reads,docs}=fixture();
+ const owner='5'.repeat(64),target=await digest(owner),friend='a'.repeat(64),grant='b'.repeat(64);
+ const bind={op:'bind',owner,grants:[await digest(friend)],token:'test-token-for-private-card'};
+ const pair={...bind,cardHash:await digest(grant)};
+ const head={op:'profileHead',target,grant},get={...head,op:'profileGet'};
+ const put={...head,op:'profilePut',revision:4,body:'A'.repeat(65536)};
+ const deny=async(m,code='http403')=>assert.equal((await send(m)).error,code);
+ assert((await send(bind)).ok);
+ await deny(head);await deny({...pair,cardHash:bind.grants[0]},'http400');
+ assert((await send(pair)).ok);
+ assert.deepEqual(await send(head),{ok:true,revision:0});
+ for(const bad of [{...head,owner},{...put,body:'not an image'},{...put,revision:0},
+   {...put,revision:Date.now()*4},{...put,body:'A'.repeat(65540)},{...get,body:'test'}])await deny(bad,'http400');
+ await deny({...put,body:'A'.repeat(68000)},'http413');
+ assert.deepEqual(await send(put),{ok:true,revision:4});
+ await deny({...head,grant:friend});await deny({...get,grant:friend});await deny({...put,grant:friend});
+ env.TARGET_ALLOWLIST='0'.repeat(64);await deny(head);env.TARGET_ALLOWLIST='*';
+ assert.deepEqual(await send({...put,body:'B'.repeat(40),revision:3}),{ok:true,revision:4});
+ assert.deepEqual(await send(head),{ok:true,revision:4});
+ assert.equal(reads(),0);
+ assert.equal((await send(get)).body===put.body,true);
+ assert.equal(reads(),1);
+ assert((await send({...pair,token:bind.token+'2'})).ok);
+ assert.equal((await send(head)).revision,4);
+ const nextGrant='c'.repeat(64),rotate={...pair,cardHash:await digest(nextGrant)};
+ const write=store.cardWrite;
+ store.cardWrite=async(...args)=>{await send(rotate);return write(...args);};
+ await deny({...put,revision:5});await deny(get);
+ store.cardWrite=write;
+ assert.equal((await send({...get,grant:nextGrant})).revision,0);
+ assert(!card(target).body);
+ await send(bind);assert(!card(target));
+ await send(pair);await send(put);await send({op:'unbind',owner});await deny(get);assert(!card(target));
+ await send(pair);await send(put);
+ const box=await store.read(target);box.value.token='';
+ box.value.ack[bind.grants[0]]={['f'.repeat(32)]:Date.now()-1000};
+ await cleanup({...store,due:async()=>[{target,...box}],mediaDue:undefined});
+ await deny(head);assert(!card(target));
+ // Simulate a pre-existing orphan and a PUT racing an owner's later unbind.
+ await send(pair);await send(put);
+ const mailbox=[...docs.keys()].find(k=>k.includes('/frAndroidV1/'));
+ docs.delete(mailbox);
+ const read=store.cardRead;
+ store.cardRead=async(...args)=>{
+  const old=await read(...args);
+  store.cardRead=read;
+  assert((await send({...put,revision:6})).ok);
+  return old;
+ };
+ await deny({op:'unbind',owner},'http503');
+ assert((await send({op:'unbind',owner})).ok);
+ await deny(get);assert(!card(target));
+ assert.deepEqual(fcm,[]);
+});

@@ -65,7 +65,14 @@
   const at=s=>s?.getAudioTracks().find(t=>t.readyState==='live');
   let phone=null;
   const kind=s=>phone?.has(vt(s))?'phone':FrameSources.kind(vt(s));
-  const embedded=s=>kind(s)==='browser'||kind(s)==='phone';
+  const embedded=s=>kind(s)==='browser'||kind(s)==='phone'||!!window.FrameAndroid&&kind(s)==='monitor';
+  if(window.FrameAndroid){
+    for(const [name,value] of [['height',480],['fps',15]]){
+      const field=document.createElement('input');field.type='radio';field.hidden=true;
+      field.name=name;field.value=String(value);
+      document.querySelector('input[name="'+name+'"]').parentElement.after(field);
+    }
+  }
   let gallery,opening,privacyGuard=false,privacyTimer,miniConfirm=false;
   const chosen=name=>Number(document.querySelector('input[name="'+name+'"]:checked').value);
   const check=(key,val)=>{const el=document.querySelector('input[name="'+key+'"][value="'+val+'"]');if(el)el.checked=true;};
@@ -129,7 +136,7 @@
     }
   } catch {}
   if(desktop&&mode==='browser')mode='window';
-  const profileRate=(height,fps)=>({720:[2700,4300],1080:[6800,14000],1440:[14000,22000]})[height][fps===60?1:0];
+  const profileRate=(height,fps)=>({480:[2700,4300],720:[2700,4300],1080:[6800,14000],1440:[14000,22000]})[height][fps===60?1:0];
   function readQuality(){
     return {height:chosen('height'),fps:chosen('fps'),fast:$('fast').checked,
       videoMode:selectedMode(),fixedGame:$('fixedGame').checked,auto:$('adaptive').checked,videoBudget:$('videoBudget').value,
@@ -158,7 +165,7 @@
       return {mode,height:1440,width:2560,fps,kbits:profileRate(1440,fps),fast:true,priority60:mode==='games',videoCodec:'auto'};
     }
     const {height,fps,fast,priority60,videoCodec}=q;
-    const manual=distribute()||!q.auto;
+    const manual=!!window.FrameAndroid||distribute()||!q.auto;
     const kbits=manual&&Number(q.videoRate)||profileRate(height,fps);
     return {mode,height,width:Math.round(height*16/9),fps,kbits,fast,priority60,videoCodec};
   }
@@ -297,6 +304,7 @@
     if(pass&&node?.distributed)node.gate(true);
     if(audio) {
       const on=pass && soundEnabled();
+      window.FrameAndroid?.gateScreen?.(vt(source),active()&&on);
       mixer.gate(on);
       audio.track.enabled=on;
       audio.gain.gain.value=on?Number($('gain').value)/100:0;
@@ -628,6 +636,9 @@
   }
   async function back() {
     if(!pending||replacing) return;
+    if(window.FrameAndroid&&active()&&vt(source)?.readyState==='ended'){
+      stop('Замена отменена. Предыдущий системный захват завершён.');return;
+    }
     const discarded=pending, id=epoch;
     pending=null;replacing=true;
     release(discarded);preview(source);render();
@@ -636,12 +647,18 @@
     if(id!==epoch) return;
     replacing=false;applyGate();resetStats();render();
   }
+  const retiredProjections=new WeakSet();
   function watch(s) {
     const track=vt(s);
     track.addEventListener('ended',()=>{
-      if(source===s) stop(mode==='phone'?'Телефон отключён. Показ завершён.':'Захват остановлен. Показ завершён.');
+      if(stage==='idle'||retiredProjections.has(track))return;
+      if(source===s){
+        const lostWindow=active()&&mode!=='phone';
+        stop(mode==='phone'?'Телефон отключён. Показ завершён.':'Захват остановлен. Показ завершён.');
+        if(lostWindow)projection?.sourceLost?.();
+      }
       else if(pending===s) {
-        if(replacing) stop('Новый источник закрыт во время смены. Показ завершён.');
+        if(replacing||window.FrameAndroid&&vt(source)?.readyState==='ended') stop('Новый источник закрыт во время смены. Показ завершён.');
         else {back();notice('Новый источник закрыт. Сохранён предыдущий.');}
       }
     });
@@ -652,7 +669,7 @@
     track.addEventListener('mute',checkPreview);
     track.addEventListener('unmute',checkPreview);
   }
-  async function selectSource(requested=mode,item=null,requestedSound=null){
+  async function selectSource(requested=mode,item=null,requestedSound=null,screenOptions){
     if(busy()||pending) return;
     const mobile=requested==='phone';
     // Phone settings may hand over a local preview before an audience has
@@ -680,10 +697,18 @@
       if(mobile&&!active())mixer.reset();
       if(window.FrameAndroid){
         if(requested!=='monitor'||item)throw new Error('unavailable');
+        // Android authorizes one projection at a time. The replacement
+        // button explains that the previous grant ends here. Keep the
+        // publisher gated through OS consent and the private preview.
+        if(active()){
+          if(!projection||!shareReview||!privacyGuard)throw new Error('unavailable');
+          retiredProjections.add(vt(source));
+          FrameAndroid.cancelScreen();
+        }
         opening.signal.addEventListener('abort',()=>FrameAndroid.cancelScreen(),{once:true});
       }
       fresh=mobile?phone.take(captureProfile()):
-        item?await FrameSources.open(item,requested,bounds(),opening.signal):window.FrameAndroid?await FrameAndroid.beginScreen():await navigator.mediaDevices.getDisplayMedia({
+        item?await FrameSources.open(item,requested,bounds(),opening.signal):window.FrameAndroid?await FrameAndroid.beginScreen({...screenOptions,playback:requestedSound===true}):await navigator.mediaDevices.getDisplayMedia({
         video:{displaySurface:requested,...bounds()},
         audio:tabSound?
           {echoCancellation:false,noiseSuppression:false,autoGainControl:false,suppressLocalAudioPlayback:false}:false,
@@ -694,9 +719,10 @@
       if(vt(fresh)?.readyState!=='live'||!Object.hasOwn(kinds,kind(fresh))) throw new Error('unavailable');
       if(kind(fresh)!==requested)throw new Error('surfaceMismatch');
       // Even if a picker unexpectedly returns system audio, a window or screen is video-only.
-      if(!tabSound&&!mobile)for(const track of fresh.getAudioTracks()){track.stop();fresh.removeTrack(track);}
+      const gameSound=!!window.FrameAndroid&&requested==='monitor'&&requestedSound===true;
+      if(!tabSound&&!mobile&&!gameSound)for(const track of fresh.getAudioTracks()){track.stop();fresh.removeTrack(track);}
       if(tabSound&&!at(fresh))notice('Вкладка без звука. Выберите звук в микшере или повторите захват со звуком вкладки.');
-      if(requested==='monitor'&&!mixer.manual())mixer.prepareScreen(vt(fresh),screenSound,requestedSound===null);
+      if(requested==='monitor'&&!window.FrameAndroid&&!mixer.manual())mixer.prepareScreen(vt(fresh),screenSound,requestedSound===null);
       if(appSound){
         const warning=await mixer.prepareWindow(vt(fresh));
         if(id!==epoch||request!==shareRequest){release(fresh);return;}
@@ -719,6 +745,9 @@
       if(mobile){phone.close();mode=kind(source)||'window';notice('Связь с телефоном прервана. Подключите его заново.');}
       if(fresh&&fresh!==source&&fresh!==pending) stopTracks(fresh);
       if(id!==epoch||request!==shareRequest) return;
+      if(window.FrameAndroid&&active()&&vt(source)?.readyState==='ended'){
+        stop('Новый источник не выбран. Показ завершён.');return;
+      }
       if(fresh===source||fresh===pending) {stop('Не удалось подготовить источник. Повторите выбор.');return;}
       if(item&&err.message==='noBorder')notice('Не удалось открыть источник без рамки. Включите жёлтую рамку и выберите источник ещё раз.');
       else if(item)notice('Не удалось получить кадры. Обновите список или повторите выбор через системное окно.');
@@ -987,7 +1016,7 @@
       if(!valid()){disconnect(sdk);return;}
       if(roomChoice)social.live(roomChoice,sdk,prefs().fast);
       else invite=makeLink(streamID,password);
-      stage=initialPause?'paused':'live';restoringPause=false;
+      stage=initialPause?'paused':'live';restoringPause=false;applyGate();
       hiddenPreview=kind(source)==='monitor';liveSince=Date.now();
       render();hotkeys();tick();statsTimer=setInterval(tick,1200);
     } catch {
@@ -1752,7 +1781,7 @@
   // messenger never receives a MediaStream or a desktop capture capability.
   function shareState(){
     const cur=current(),q=settings(),p=node?.currentQuality??prefs(q);
-    return {desktop,stage,kind:kind(cur),active:active(),pending:!!pending,busy:busy(),
+    return {desktop,stage,kind:kind(cur),active:active(),pending:!!pending,busy:busy(),byLink:!!invite&&active()&&!social?.active(),
       phoneAvailable:hasHost,phoneSource:phone.has(vt(source)),
       phoneName:phone.has(vt(cur))?phone.platform():'',phoneListening:phone.listening(),
       paused:stage==='paused',held:held(),hidden:hiddenPreview,ready:pictureOK,
@@ -1777,7 +1806,8 @@
       q.videoMode=value.videoMode;
       if(!relay)q.videoBudget=value.videoBudget;
       if(value.videoMode==='manual'){
-        if(![720,1080,1440].includes(value.height)||![30,60].includes(value.fps)||
+        if(!(window.FrameAndroid?[480,720,1080]:[720,1080,1440]).includes(value.height)||
+           !(window.FrameAndroid?[15,30,60]:[30,60]).includes(value.fps)||
            !accept('videoRate',value.videoRate)||!accept('videoCodec',value.videoCodec))throw Error('Проверьте параметры видео.');
         q.height=value.height;q.fps=value.fps;
         q.auto=!relay&&!node?.directOnly&&!!value.auto;
@@ -1850,7 +1880,7 @@
     if(!shareReview)return;
     shareReview=false;shareRequest++;
     if($('phoneBox').open)phone.close();
-    if(!active()||pending&&replacing){stop();return;}
+    if(!active()||pending&&replacing||window.FrameAndroid&&vt(source)?.readyState==='ended'){stop();return;}
     if(picking)opening?.abort();
     if(pending&&!replacing)back();
     shield(false);
@@ -1874,7 +1904,7 @@
       return true;
     },
     protect:shield,reset:resetSelection,cancel:cancelSelection,
-    async pick(requested,item,audioOn,quality){
+    async pick(requested,item,audioOn,quality,screenOptions){
       if(!shareReview||busy()||pending||!['window','monitor','browser','phone'].includes(requested))return false;
       const ticket=shareRequest;
       if(requested==='phone'){
@@ -1887,7 +1917,7 @@
         if(quality!==videoMode())await shareQuality(quality);
         if(ticket!==shareRequest||!shareReview)return false;
       }
-      await selectSource(requested,item,audioOn===true);
+      await selectSource(requested,item,audioOn===true,screenOptions);
       return ticket===shareRequest&&!!(active()?pending:source);
     },
     async browserSound(){
@@ -1914,6 +1944,20 @@
       }finally{
         if(id===epoch){editing=false;render();}
       }
+    },
+    copyShareLink(since){
+      if(!invite||since!==liveSince||!active()||pending||busy()||social.active()||social.private())return;
+      return copy();
+    },
+    async publishLink(key,quality,sound){
+      if(!shareReview||busy()||active()||stage!=='ready'||!pictureOK||!social.selectedLink(key))return false;
+      const ticket=shareRequest;
+      if(videoMode()!==quality)await shareQuality(quality);
+      if(ticket!==shareRequest||!shareReview||busy()||active()||!social.selectedLink(key))return false;
+      muted=!sound||!hasSound(source);
+      await start();
+      if(ticket!==shareRequest||!active()||!invite||social.active())return false;
+      shareReview=false;shield(false);render();return true;
     },
     async publish(key,quality,sound,callSid){
       if(!shareReview||busy())return false;

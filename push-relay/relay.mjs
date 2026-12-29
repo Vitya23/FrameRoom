@@ -11,6 +11,7 @@ const LEGACY_SEND_LIMIT=7*DAY;
 const MAX_ACTIVE=256, MAX_BODY=24576, MAX_MAILBOX=900*1024, MAX_ACK=4096, DESKTOP_PAGE=16;
 const fields={
   ...mediaFields,
+  profileHead:'target grant', profileGet:'target grant', profilePut:'target grant revision body',
   bind:'owner token grants', unbind:'owner',
   check:'owner grantHash id', pull:'owner', ack:'owner grantHash id', discard:'owner grantHash id',
   desktopPut:'owner grantHash id body until', desktopPull:'target grant', desktopAck:'target grant ids',
@@ -23,12 +24,15 @@ function validate(m){
   const direct=m.op==='mediaPut'||m.op==='mediaGet';
   const required=direct&&Object.hasOwn(m,'direct')?['id','secret','index','direct']:fields[m.op].split(' ');
   if(m.op==='mediaStart'&&Object.hasOwn(m,'resume'))required.push('resume');
+  if(m.op==='bind'&&Object.hasOwn(m,'cardHash'))required.push('cardHash');
   if(required.length+1!==Object.keys(m).length)invalid();
   for(const key of required){
     if(!Object.hasOwn(m,key))invalid();
     const v=m[key];
     switch(key){
-      case 'owner':case 'grant':case 'grantHash':case 'target':case 'secret':
+      case 'revision':
+        if(!Number.isSafeInteger(v)||v<1||v>(Date.now()+300000)*2+1)invalid();break;
+      case 'cardHash':case 'owner':case 'grant':case 'grantHash':case 'target':case 'secret':
         if(typeof v!=='string'||!HEX.test(v))invalid();break;
       case 'readers':
         if(!Array.isArray(v)||v.length<1||v.length>3||new Set(v).size!==v.length||
@@ -47,6 +51,7 @@ function validate(m){
            v.some(h=>typeof h!=='string'||!HEX.test(h)))invalid();break;
       case 'body':
         if(m.op==='mediaPut'){if(!validPart(v))invalid();break;}
+        if(m.op==='profilePut'){if(typeof v!=='string'||v.length>65536||!validPart(v))invalid();break;}
         // Unpadded base64url, including an AES-GCM nonce and authentication tag.
         if(typeof v!=='string'||v.length<39||v.length>MAX_BODY||v.length%4===1||!/^[A-Za-z0-9_-]+$/.test(v))invalid();
         break;
@@ -106,11 +111,15 @@ async function mutate(store,target,edit,attempts=5){
   for(let i=0;i<attempts;i++){
     const {value,version}=await store.read(target);
     const now=Date.now();
+    const oldPermit=value?.cardHash;
     const cleaned=value&&prune(value,now);
     const {save=cleaned?remaining(value):undefined,result}=edit(value,now);
     if(save===undefined)return result;
     if(save&&JSON.stringify(save).length>MAX_MAILBOX)full();
-    if(await store.write(target,version,save))return result;
+    // Revocation and the mailbox transition share one Firestore commit.
+    // Pass undefined for ordinary mailbox writes, null for a revocation.
+    const permit=save?.cardHash;
+    if(await store.write(target,version,save,save!==null&&permit===oldPermit?undefined:permit||null))return result;
   }
   retry();
 }
@@ -151,7 +160,7 @@ function desktop(box,now,m,grantHash){
   return {save:box,result:{state:'pending'}};
 }
 function process(box,now,m,grantHash,bindUntil){
-  if(m.op==='unbind')return {save:box?null:undefined,result:{}};
+  if(m.op==='unbind')return {save:box?null:undefined,result:{missing:!box}};
   if(m.op==='bind'){
     // Only initial enrollment is time-limited. Evaluate after every CAS
     // conflict so that an intervening unbind cannot recreate a mailbox.
@@ -160,8 +169,10 @@ function process(box,now,m,grantHash,bindUntil){
       throw new Failure(403,'denied');
     }
     const grants=[...m.grants].sort();
-    if(box&&box.token===m.token&&JSON.stringify(grants)===JSON.stringify(box.grants))return {result:{}};
+    if(m.cardHash&&(!grants.length||grants.includes(m.cardHash)))invalid();
+    if(box&&box.token===m.token&&box.cardHash===m.cardHash&&JSON.stringify(grants)===JSON.stringify(box.grants))return {result:{}};
     box??={events:[],ack:{}};
+    if(m.cardHash)box.cardHash=m.cardHash;else delete box.cardHash;
     box.grants=grants;box.token=m.token;prune(box,now);
     return {save:box,result:{}};
   }
@@ -232,15 +243,44 @@ function transientStoreError(error){
     error?.retryable===true||/network|connection|socket|timed? ?out/i.test(error?.message||'');
 }
 
+// A separate, owner-enrolled capability. Friend and delivery grants are
+// never accepted as a card grant. Only the pair can decrypt the payload.
+async function profileCard(m,store){
+  const permit=await digest(m.grant);
+  for(let i=0;i<4;i++){
+    const doc=await store.cardRead(m.target,false);
+    if(!doc||doc.permit!==permit)denied();
+    const {revision}=doc;
+    if(m.op==='profileGet'&&revision){
+      // Only fetch the large field after the small access check. A
+      // concurrent replacement can revoke access between these reads.
+      const full=await store.cardRead(m.target,true);
+      if(!full||full.permit!==permit)denied();
+      if(full.version!==doc.version)continue;
+      return {revision,body:full.body};
+    }
+    if(m.op!=='profilePut'||revision>=m.revision)return {revision};
+    // A concurrent change of the binding or a newer upload invalidates
+    // the read above. Never recreate a deleted card from an old request.
+    if(await store.cardWrite(m.target,doc.version,permit,m.revision,m.body))return {revision:m.revision};
+  }
+  retry();
+}
+
 export async function handle(m,store,notify,allowlist='*',bindUntil){
   validate(m);
   if(Object.hasOwn(mediaFields,m.op))return media(m,store,allowlist);
   const target=m.owner?await digest(m.owner):m.target;
   // Never prevent the owner from deleting a registration.
   if(m.op!=='unbind'&&!allowed(allowlist,target))denied();
+  if(['profileHead','profileGet','profilePut'].includes(m.op))return profileCard(m,store);
   if(m.op==='send'||m.op==='desktopPut')sendAllowed(m,Date.now());
   const grantHash=m.grant?await digest(m.grant):m.grantHash;
   const result=await mutate(store,target,(box,now)=>process(box,now,m,grantHash,bindUntil));
+  if(m.op==='unbind'){
+    if(result.missing&&store.removeOrphan)await store.removeOrphan(target);
+    return {};
+  }
   if(!result.dispatch)return result;
 
   const {kind,id,until,expires,token,attempt,lease}=result.dispatch;
@@ -261,7 +301,7 @@ export async function handle(m,store,notify,allowlist='*',bindUntil){
     }
     if(recovering&&now>=lease)retry();
     // A token may have rotated while Google processed a request.
-    if(sent==='unregistered'&&box.token===token)box.token='';
+    if(sent==='unregistered'&&box.token===token){box.token='';delete box.cardHash;}
     item.sent=sent===true&&box.token===token;
     delete item.attempt;delete item.lease;
     return {save:box,result:item.sent?{state:kind==='cancel'?'missing':'pending'}:{retry:true}};
@@ -293,7 +333,8 @@ export async function cleanup(store){
   const docs=await store.due(now);
   for(const {target,value,version} of docs){
     if(prune(value,now)){
-      await store.write(target,version,remaining(value));
+      const keep=remaining(value);
+      await store.write(target,version,keep,!keep&&value.cardHash?null:undefined);
     }
   }
   if(store.mediaDue)await cleanMedia(store,now);

@@ -8,11 +8,11 @@ const {openClients}=require('./ClientHarness.cjs');
 const full=process.env.FR_FULL_WEB;
 const ui=(page,selector)=>page.locator('#frameLumo '+selector).first();
 const act=(page,action)=>ui(page,'[data-do="'+action+'"]:visible').click();
-const sheet=(page,action)=>ui(page,'#dialog[open] [data-do="'+action+'"]').click();
-const settings=page=>ui(page,'.rail-profile [data-do=settings]').click();
-const close=p=>ui(p,'#dialog .close-dialog').click();
+const sheet=(page,action)=>ui(page,'#dialog[open] [data-do="'+action+'"]:visible').click();
+const {settings,direct}=require('./StudioRoutes.cjs');
+const close=p=>ui(p,'#dialog .close-dialog:visible').click();
 const devices=async p=>{await settings(p);await sheet(p,'devices');await ui(p,'#deviceList').waitFor({state:'attached'});};
-const login=p=>ui(p,'.welcome [data-do=linkedDesktop]').click();
+const login=p=>ui(p,':is(.frWelcome,.phWelcome) [data-do=linkedDesktop]').click();
 function init(phone){
  if(location.protocol==='about:')return;
  window.frameRoomFriends=window.frameRoomFullMedia=window.frameRoomHybrid=true;
@@ -89,6 +89,7 @@ async function seed(p,name,peer){
  },{name,peer});
  await p.reload();
  await ui(p,'.my-face:has-text("'+name+'")').waitFor();
+ await ui(p,'#frIntro').waitFor({state:'hidden'});
  if(!await p.evaluate(()=>!!window.frameRoomAndroid)){
   await p.fill('#compose','Тестовая переписка');await p.press('#compose','Enter');
   await ui(p,'.history .entry:has-text("Тестовая переписка")').waitFor();
@@ -129,22 +130,25 @@ async function run(){
   const pc=await participant('ПК'),phone=await participant('Телефон',{androidWeb:full});
   for(const p of [pc,phone]){
    await p.addInitScript(init,p===phone);
-   await p.reload();await ui(p,'.welcome [data-do=setup]').waitFor();
+   await p.reload();await ui(p,':is(.frWelcome,.phWelcome) [data-do=setup]').waitFor();
    await p.evaluate(()=>document.fonts.ready);
    await shot(p,p===phone?'phone':'pc');
   }
   for(const p of [phone,pc]){
-   assert(await ui(p,'.welcome [data-do=linkedDesktop]').isVisible(),'Existing-account login must be visible before creating a profile');
-   assert(await ui(p,'.welcome [data-do=restoreBackup]').isVisible());
-   assert.match(await ui(p,'.welcome').innerText(),/QR/);
+   assert(await ui(p,':is(.frWelcome,.phWelcome) [data-do=linkedDesktop]').isVisible(),'Existing-account login must be visible before creating a profile');
+   assert(await ui(p,':is(.frWelcome,.phWelcome) [data-do=restoreBackup]').isVisible());
+   if(p===phone){
+    assert.match(await ui(p,'.phWelcome [data-do=linkedDesktop]').innerText(),/Войти с помощью ПК/);
+    assert(await ui(p,'.phWelcome [data-do=linkedDesktop] [data-icon=qr]').isVisible());
+   }else assert.match(await ui(p,'.frWelcome').innerText(),/QR/);
    await act(p,'setup');await sheet(p,'accountHome');
-   await ui(p,'.welcome [data-do=restoreBackup]').click();
+   await ui(p,':is(.frWelcome,.phWelcome) [data-do=restoreBackup]').click();
    await ui(p,'#backupFile').waitFor();await close(p);
   }
   await phone.setViewportSize({width:320,height:568});
   for(const [width,height] of [[320,568],[640,360],[390,844]]){
    await phone.setViewportSize({width,height});
-   assert(await ui(phone,'.account-start').evaluate(e=>e.scrollWidth<=e.clientWidth&&e.querySelector('h1').getBoundingClientRect().top>=0),'Welcome screen clipped');
+   assert(await ui(phone,':is(.frWelcome,.phWelcome)').evaluate(e=>e.scrollWidth<=e.clientWidth&&e.querySelector('h1').getBoundingClientRect().top>=0),'Welcome screen clipped');
   }
   await login(phone);await ui(phone,'[data-do=scanLogin]').waitFor();
   assert.equal(await phone.evaluate(()=>window.scans),0);
@@ -280,7 +284,7 @@ async function run(){
    const {identity,book}=await profile();book.contacts[id]={name:'Рабочий',state:'friend',face:6};
    await saveProfile(identity,JSON.stringify(book));
   },me);
-  await friend.reload();await ui(friend,'#compose').waitFor();
+  await friend.reload();await ui(friend,'#compose').waitFor();await ui(friend,'#frIntro').waitFor({state:'hidden'});
   await settings(desktop);await sheet(desktop,'alerts');
   await devices(desktop);await sheet(desktop,'showLogin');
   const next=await qr(desktop);assert(next.startsWith('FR3-'));
@@ -295,7 +299,7 @@ async function run(){
   await settings(android);await sheet(android,'alerts');
   await android.waitForFunction(()=>window.asked);await settings(android);
   await sheet(android,'pushToggle');await ui(android,'[data-do=pushToggle][aria-checked=true]').waitFor();
-  await close(android);
+  await close(android);await direct(android);
   await android.evaluate(()=>lifecycle(false));
   await android.waitForFunction(()=>!FrameAndroid.foreground);
   const send=async(p,m)=>{await p.fill('#compose',m);await p.press('#compose','Enter');};
@@ -344,14 +348,14 @@ async function run(){
   await act(desktop,'send');
   await ui(android,'.history .sent-file:has-text("sync.txt")').waitFor();
   await ui(friend,'.history .sent-file:has-text("sync.txt")').waitFor();
-  await ui(friend,'.dial-tools [data-do=join]').click();
+  await ui(friend,'.chatHead [data-do=join]').click();
   await ui(desktop,'#dialog.personal-incoming[open]').waitFor();
   assert.equal(await ui(android,'#dialog.personal-incoming[open]').count(),0);
   assert(!await android.evaluate(()=>notes.includes('call')));
   await sheet(desktop,'accept');
   for(const p of [desktop,friend])await p.waitForFunction(()=>fixture.pcs.some(pc=>pc.connectionState==='connected'&&
    pc.getReceivers().some(r=>r.track.kind==='audio')));
-  await ui(friend,'.dock [data-do=leave]').click();
+  await ui(friend,'.dock [data-do=leave]').click();await sheet(friend,'mediaHang');
   await ui(desktop,'.dock [data-do=leave]').waitFor({state:'hidden'});
   await new Promise(resolve=>setTimeout(resolve,Math.max(0,graceEnds-Date.now())));
   assert.equal(await alerts(android),0,'No second alert after a PC read or reply, even after the grace period');
@@ -425,7 +429,7 @@ async function run(){
    window.FramePush={endpoint:'https://frameroom.invalid',request:v=>sendTest(v)};
   });
   await friend.goto(url);
-  await ui(friend,'#compose').waitFor();
+  await ui(friend,'#compose').waitFor();await ui(friend,'#frIntro').waitFor({state:'hidden'});
   assert(await friend.evaluate(()=>!!window.FramePush&&typeof window.sendTest==='function'));
   await friend.waitForFunction(()=>window.connectedSlots?.()[0]===1);
   const incoming='Сообщение на телефоне',outgoing='С телефона при закрытом ПК';
@@ -444,6 +448,7 @@ async function run(){
   await waitFor(()=>box.events.length===1);
   await shut(friend);
   await android.goto(url);await android.fill('#pinOld','839125');await android.click('#pinSave');
+  await ui(android,'.my-face:has-text("Рабочий")').waitFor();await direct(android);
   await visible(android,offline);
   await waitFor(()=>puts.slice(before+1).some(p=>p.id===puts[before].id));
   assert.deepEqual(puts.slice(before+1).find(p=>p.id===puts[before].id),puts[before]);
@@ -508,7 +513,7 @@ async function run(){
   };
   const openPhone=async()=>{
    await android.goto(url);await android.fill('#pinOld','839125');await android.click('#pinSave');
-   await ui(android,'#compose').waitFor();
+   await ui(android,'.my-face:has-text("Рабочий")').waitFor();await direct(android);
   };
   const starts=()=>mediaCalls.filter(p=>p.op==='mediaStart');
   const mediaAcks=()=>mediaCalls.filter(p=>p.op==='mediaAck').length;
@@ -550,8 +555,8 @@ async function run(){
   await upload(android,mobileFile,raw);
   await upload(android,'Снимок.jpg',picture,'image/jpeg',true);
   await ui(android,'.entry.mine img[alt^="Снимок"]').waitFor();
-  await act(android,'record');await ui(android,'[data-do=sendNote]').waitFor();
-  await android.waitForTimeout(1400);await act(android,'sendNote');
+  await act(android,'record');await act(android,'allowNote');await ui(android,'[data-do=stopNote]:enabled').waitFor();
+  await android.waitForTimeout(1400);await act(android,'stopNote');await act(android,'sendNote');
   await ui(android,'.entry.mine .note-voice').waitFor();
   await android.evaluate(()=>lifecycle(false));
   await waitFor(()=>desktopCopies()>=3);
@@ -588,7 +593,7 @@ async function run(){
   await waitFor(()=>!box.events.length);
   await shut(desktop);await shut(android);
   const sentBefore=starts().length,receivedBefore=mediaAcks();
-  await friend.goto(url);await ui(friend,'#compose').waitFor();
+  await friend.goto(url);await ui(friend,'#compose').waitFor();await ui(friend,'#frIntro').waitFor({state:'hidden'});
   const shared='Получить на обоих устройствах.bin';
   await upload(friend,shared,raw);
   await waitFor(()=>starts().length>sentBefore);
@@ -620,7 +625,10 @@ async function run(){
   await desktop.goto(url);await visible(desktop,shared);
   await waitFor(()=>!storage.mediaChunks.size&&!desktopCopies());
   assert.equal(mediaAcks()-receivedBefore,2);
-  assert.equal(await desktop.locator('.entry:has-text("'+shared+'")').count(),1);
+  // The inbox also renders the latest file name as an .entry. Count only
+  // delivered messages, and independently check the sidebar preview.
+  assert.equal(await desktop.locator('.history article.entry:has-text("'+shared+'")').count(),1);
+  assert.equal(await desktop.locator('.side .thread-row:has-text("'+shared+'")').count(),1);
   console.log('PASS offline friend, one shared attachment, successive phone and PC receipts, cleanup only after both saves');
   async function waitFor(test){
    const until=Date.now()+23000;

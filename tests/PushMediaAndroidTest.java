@@ -231,6 +231,16 @@ public final class PushMediaAndroidTest {
         System.out.println("PASS direct Firestore, pinned routes, one-shot authorization, exact commit, escaped base64, failure isolation and shared deadline");
     }
     public static void main(String[] args)throws Exception{
+        String card="A".repeat(65536);
+        long revision=System.currentTimeMillis()*2;
+        JSONObject getCard=obj("op","profileGet","target",HASH,"grant",SECRET);
+        assert profileRequest(getCard).length()==3;
+        assert profileRequest(obj("op","profilePut","target",HASH,"grant",SECRET,"revision",revision,"body",card)).length()==5;
+        assert profileResponse("profileGet",obj("ok",true,"revision",revision,"body",card)).length()==2;
+        try{profileRequest(getCard.put("owner",SECRET));throw new AssertionError("card extra field");}
+        catch(IllegalArgumentException expected){}
+        try{profileResponse("profileGet",obj("ok",true,"revision",revision,"body",card+"AAAA"));throw new AssertionError("card too large");}
+        catch(IllegalArgumentException expected){}
         String max="A".repeat(699088);
         assert mediaRequest(start(),NOW).length()==9;
         JSONObject resumed=mediaRequest(field(start(),"resume",true),NOW);

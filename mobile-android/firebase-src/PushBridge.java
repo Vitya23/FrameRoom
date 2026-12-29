@@ -287,6 +287,19 @@ public final class PushBridge extends PushPort {
             }
         });
     }
+    // Keep all pending removals in the existing encrypted vault, including
+    // the legacy single-owner record. Rapid offline toggles must not replace
+    // an unacknowledged revocation with the next mailbox.
+    private void queueRemoval(String owner){
+        if(!PushCodec.identity(owner))return;
+        JSONObject old=vault.read("retiring");
+        if(old==null){vault.write("retiring",obj("owner",owner));return;}
+        if(owner.equals(old.optString("owner")))return;
+        JSONArray tail=old.optJSONArray("tail");
+        if(tail==null)tail=new JSONArray();
+        for(int i=0;i<tail.length();i++)if(owner.equals(tail.optString(i)))return;
+        vault.write("retiring",obj("owner",old.optString("owner"),"tail",tail.put(owner)));
+    }
     private void retire(){
         JSONObject old=vault.read("retiring");
         if(old==null||retiring)return;
@@ -301,8 +314,15 @@ public final class PushBridge extends PushPort {
             ui.post(()->{
                 retiring=false;
                 JSONObject latest=vault.read("retiring");
-                if(latest!=null&&ok&&latest.optString("owner").equals(old.optString("owner")))vault.write("retiring",null);
-                else if(latest!=null&&!latest.optString("owner").equals(old.optString("owner")))retire();
+                if(latest==null)return;
+                if(!latest.optString("owner").equals(old.optString("owner"))){retire();return;}
+                JSONArray tail=latest.optJSONArray("tail");
+                if(tail!=null&&tail.length()>0){
+                    String next=tail.optString(0);
+                    tail.remove(0);
+                    if(!ok)tail.put(old.optString("owner"));
+                    if(vault.write("retiring",obj("owner",next,"tail",tail))&&ok)retire();
+                }else if(ok)vault.write("retiring",null);
             });
         });
     }
@@ -312,7 +332,7 @@ public final class PushBridge extends PushPort {
         JSONObject previous=config==null?vault.read("enrollment"):config;
         vault.write("enrollment",null);registrationTry=0;
         config=null;finishOpen("blocked","disabled");bound=binding="";
-        if(previous!=null)vault.write("retiring",obj("owner",previous.optString("owner")));
+        if(previous!=null)queueRemoval(previous.optString("owner"));
         vault.write("subscription",null);
         notices.reset();retire();
         try{
@@ -326,7 +346,7 @@ public final class PushBridge extends PushPort {
     }
     private static String bindingKey(JSONObject c)throws Exception{
         JSONArray list=c.getJSONObject("peers").names();
-        return PushCodec.target(c.getString("owner")+"#"+c.getString("token")+"#"+(list==null?"[]":list.toString()));
+        return PushCodec.target(c.getString("owner")+"#"+c.getString("token")+"#"+(list==null?"[]":list.toString())+c.optString("cardHash",""));
     }
     private void bind(JSONObject c,Consumer<String> done){
         try{
@@ -337,6 +357,7 @@ public final class PushBridge extends PushPort {
             JSONArray grants=c.getJSONObject("peers").names();
             JSONObject post=obj("op","bind","owner",c.getString("owner"),"token",c.getString("token"),
                 "grants",grants==null?new JSONArray():grants);
+            if(c.has("cardHash"))post.put("cardHash",c.getString("cardHash"));
             phase="bind";binding=signature;
             registration.execute(()->{
                 String reason=null;
@@ -390,6 +411,11 @@ public final class PushBridge extends PushPort {
         JSONObject next=capabilitiesFor(c.getString("profile"),c.getString("owner"),c.getString("token"));
         next.put("peers",peers).put("silent",request.optBoolean("silent",true))
             .put("mode",mode).put("caller",request.optBoolean("caller",false)).put("preview",request.optBoolean("preview",false));
+        if(request.has("cardHash")){
+            String permit=request.getString("cardHash");
+            if(!hasHistory||!PushCodec.identity(permit)||peers.has(permit))throw new IllegalArgumentException();
+            next.put("cardHash",permit);
+        }
         JSONObject before=new JSONObject(c.toString());before.remove("bound");
         if(next.toString().equals(before.toString())){bind(c,done);return;}
         if(bindingKey(next).equals(bound))next.put("bound",bound);
@@ -486,6 +512,24 @@ public final class PushBridge extends PushPort {
             switch(op){
                 case "pushDisable":disable();done.accept(true);break;
                 case "pushSync":sync(c,m,result);break;
+                case "pushProfile":{
+                    JSONObject request=m.getJSONObject("request");
+                    if(m.length()!=4||!c.has("cardHash")||!bindingKey(c).equals(bound)||
+                        !c.getString("target").equals(request.getString("target"))||
+                        !c.getString("cardHash").equals(PushCodec.target(request.getString("grant")))){
+                        result.accept("disabled");return;
+                    }
+                    final int issued=attempt;
+                    attachments.execute(()->{
+                        try{
+                            if(c!=config||issued!=attempt||linked(app)){result.accept("disabled");return;}
+                            JSONObject data=relay.profile(request);
+                            if(c!=config||issued!=attempt||linked(app)){result.accept("disabled");return;}
+                            reply.accept(data.put("type","pushResult").put("rid",rid).put("ok",true));
+                        }catch(Exception failed){result.accept(PushRelay.error(failed));}
+                    });
+                    break;
+                }
                 // These four operations are local. Never use a mailbox read
                 // or a network ACK to record or clear a missed call.
                 case "pushMissed":

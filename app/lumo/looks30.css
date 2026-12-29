@@ -1,0 +1,305 @@
+
+/* looks.css */
+/* W06. Оригинал не получает корректирующих правил темы. */
+.lookPanel{display:flex;flex-direction:column;gap:13px;container:looks / inline-size}
+.shell .doc[data-zone=theme]{width:min(100%,988px);max-width:988px}
+.lookPanel h3{font:730 16px/22px var(--font);letter-spacing:-.015em;margin:0}
+.lookPanel small,.lookPanel time{color:var(--sub);font:530 12px/17px var(--font)}
+.lookPanel .paletteHead,.colorSwatches,.ownColors{display:flex;align-items:center;gap:8px}
+.lookPanel .paletteHead{min-height:36px;justify-content:space-between;flex-wrap:wrap}
+.lookPanel .paletteHead button{font-size:13px;min-height:32px;padding:5px 10px}
+.lookPanel .paletteHead button svg{width:16px;height:16px}
+.lookCards,.fontList,.twoLooks{display:grid;gap:12px;min-width:0}
+.lookCards{grid-template-columns:repeat(4,minmax(0,1fr))}
+.lookPanel .lookTile{position:relative;min-width:0;display:flex;flex-direction:column;align-items:stretch;gap:0;padding:0;border-radius:13px;background:var(--surface);overflow:hidden;isolation:isolate;box-shadow:0 0 0 1px var(--line)}
+.lookPanel .coverArt{width:100%;height:clamp(64px,10cqw,108px);background-size:cover;background-position:center;transition:scale .22s var(--curve)}
+.lookPanel .lookTile:hover .coverArt{scale:1.055}
+.lookPanel .styleName{padding:0 11px;height:35px;display:flex;justify-content:space-between;align-items:center;gap:3px;font-size:13px;position:relative;background:var(--surface)}
+.lookPanel .active .styleName,.lookPanel .typeTile.active{background:var(--soft);color:var(--accent)}
+.lookPanel .lookTile.active,.lookPanel .typeTile.active{box-shadow:0 0 0 2px var(--accent)}
+.lookPanel .lookTile:not(.active):hover,.lookPanel .typeTile:not(.active):hover{box-shadow:0 0 0 1px var(--edge)}
+.lookPanel button:focus-visible{outline:2px solid var(--ring);outline-offset:3px}
+.lookPanel button.active:focus-visible{box-shadow:none}
+.twoLooks{grid-template-columns:1fr 1fr;gap:26px;border-block:1px solid var(--line);padding-block:15px}
+.twoLooks>section{display:flex;flex-direction:column;gap:12px;min-width:0}
+.lookPanel .colorSwatches{gap:3px;justify-content:space-between}
+.lookPanel .schemePick{height:34px;min-height:30px;min-width:0;width:34px;padding:0;border-radius:50%;background:none}
+.lookPanel .schemePick span{height:28px;width:28px;background:linear-gradient(135deg,var(--a) 50%,var(--b) 51%);border:1px solid #8886;display:grid;place-items:center;border-radius:50%;color:white}
+.lookPanel .schemePick svg{filter:drop-shadow(0 1px 2px black)}
+.lookPanel .schemePick[aria-pressed=true] span{box-shadow:0 0 0 2px var(--base),0 0 0 4px var(--accent)}
+.lookPanel .schemePick:hover span{scale:1.09}
+.ownColors{flex-wrap:wrap;gap:7px}
+.lookPanel .colorCell{flex:auto;display:flex;flex-direction:row;padding:6px 8px;gap:7px;align-items:center;background:var(--surface);border-radius:8px;font:610 12px/16px var(--font);cursor:pointer}
+.lookPanel .colorCell input[type=color]{display:block;width:24px;min-height:24px;height:24px;border:0;padding:0;border-radius:6px;cursor:pointer}
+.lookPanel input[type=color]::-webkit-color-swatch-wrapper{padding:0}
+.lookPanel input[type=color]::-webkit-color-swatch{border:1px solid #8886;border-radius:6px}
+.fontList{grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.lookPanel .typeTile{flex-direction:column;min-width:0;gap:4px;padding:7px 3px;background:var(--surface);border-radius:10px;font-size:12px}
+.lookPanel .typeTile b{font-size:20px;line-height:24px}
+.lookDemo{display:flex;align-items:center;gap:11px;padding:12px 14px;background:var(--surface);border-radius:12px;font-size:14px}
+.lookDemo b{color:var(--accent);margin-right:6px}
+.lookDemo p{margin:3px 0 0;line-height:21px}
+.demoReply{margin-left:auto;background:var(--outgoing);padding:9px 12px;border-radius:12px;white-space:nowrap}
+@container looks (max-width:680px){.twoLooks{grid-template-columns:minmax(0,1fr);gap:14px}.lookPanel .styleName{font-size:12px;padding:0 7px}.lookCards{gap:8px}.lookPanel .schemePick{width:38px}.lookPanel .colorSwatches{justify-content:flex-start;gap:9px;flex-wrap:wrap}}
+@container looks (max-width:492px){.lookCards{grid-template-columns:repeat(2,minmax(0,1fr))}.lookDemo{flex-wrap:wrap}.lookDemo p{max-width:250px}.lookPanel .paletteHead button{font-size:12px}}
+.lm[data-wall]:not([data-wall=none]) .chat{position:relative;isolation:isolate;background:var(--base)}
+.lm[data-wall]:not([data-wall=none]) .chat:before{content:"";position:absolute;inset:0;z-index:-1;background:linear-gradient(to bottom,var(--base) 0%,transparent 58%),var(--panorama) center bottom/cover no-repeat;opacity:.44;pointer-events:none}
+.lm[data-wall]:not([data-wall=none]) .chat .history{background-color:transparent}
+.lm[data-wall]:not([data-wall=none]) .chat .history .msg>.grow{background:color-mix(in srgb,var(--bubble) 96%,transparent)}
+.lm[data-wall]:not([data-wall=none]) .chat .history .msg.mine>.grow{background:var(--outgoing)}
+.lm[data-wall]:not([data-wall=none]) .chat .chatHead{background:var(--base)}
+.lm[data-wall]:not([data-wall=none]) .shell .side[data-zone=G02] .groupCover{background:linear-gradient(90deg,#0b0d21d6,#0f122777),var(--panorama) center 60%/cover;color:#fff}
+.lm[data-wall]:not([data-wall=none]) .groupCover .ico{color:#fff}
+.lm[data-wall]:not([data-wall=none]) .shell .studio .board .peerTile:not(.showing){background:linear-gradient(155deg,var(--soft),var(--side))}
+.lm[data-wall]:not([data-wall=none]) .shell .studio .stageHead{background:linear-gradient(95deg,color-mix(in srgb,var(--base) 99%,transparent),color-mix(in srgb,var(--base) 82%,transparent),var(--base)),var(--panorama) center 43% / cover}
+.lm[data-wall]:not([data-wall=none]) .shell .stageDock{background:linear-gradient(transparent,color-mix(in srgb,var(--soft) 55%,transparent))}
+.lm[data-wall]:not([data-wall=none]) .chat .history :is(.day,.newMark,.date){color:var(--fg);text-shadow:0 1px 4px var(--base)}
+.lm.light[data-wall]:not([data-wall=none]) .chat:before{opacity:.4}
+.lm[data-skin=winter] .shell .railSpace .addRoom{color:var(--accent)}
+.flakes{position:absolute;overflow:hidden;inset:67px 0 70px;pointer-events:none;z-index:-1}
+.flakes i{position:absolute;top:-6px;width:var(--size);height:var(--size);background:#fff;border-radius:50%;animation:snowDrift var(--time) linear var(--lag) infinite}
+@keyframes snowDrift{0%{opacity:0;transform:translate(0,0)}18%{opacity:.85}68%{transform:translate(-13px,51vh)}100%{transform:translate(20px,94vh);opacity:0}}
+/* Раскладка Discord. Команды и идентификаторы FrameRoom остаются общими. */
+.dcRoster{display:none}
+.lm[data-layout=discord] .shell:not(.alt) .rail{width:72px;min-width:72px;flex:0 0 72px;--navItem:44px;--navPad:12px;--cap:6px}
+.lm[data-layout=discord] .shell:not(.alt) .rail>button:is([data-id^="C01."],.groupSwitch){width:44px;height:42px;min-height:42px;margin:2px auto;gap:0;font-size:0;line-height:0;border-radius:14px;position:relative}
+.lm[data-layout=discord] .shell:not(.alt) .rail>button:is([data-id^="C01."],.groupSwitch):hover{color:#fff;background:var(--highlight)}
+.lm[data-layout=discord] .shell:not(.alt) .rail .server{background:transparent}
+.lm[data-layout=discord] .shell .rail .server>svg{border-radius:50%;transition:border-radius .18s var(--curve)}
+.lm[data-layout=discord] .shell .rail .server:is(.sel,:hover)>svg{border-radius:12px}
+.lm[data-layout=discord] .shell .side[data-zone=G02] .groupCover{height:52px;background:var(--side);color:var(--fg);box-shadow:0 1px 0 #1112}
+.lm[data-layout=discord] .shell .side .groupCover>svg{display:none}
+.lm[data-layout=discord] .shell .chan .branchHead .sectionFold{flex-direction:row-reverse;justify-content:flex-end;font-weight:680;gap:5px}
+.lm[data-layout=discord] .shell .chan .channelRow{border-radius:7px}
+.lm[data-layout=discord] .shell .chan .channelRow .entry b{font-size:15px}
+.lm[data-layout=discord] .shell .chatHead{padding-inline:14px}
+.lm[data-feed=line] .shell .msg{align-items:flex-start;justify-content:flex-start;flex-direction:row;gap:13px;max-width:100%;padding:6px 14px;width:100%;margin:1px 0;border-radius:0}
+.lm[data-feed=line] .shell .msg:hover{background:color-mix(in srgb,var(--chrome) 31%,transparent)}
+.lm[data-feed=line] .shell .msg>.grow{background:none!important;border-radius:0;padding:0;flex:1;min-width:0;max-width:none;box-shadow:none}
+.lm[data-feed=line] .shell .msg .avatarBtn{order:0;margin:2px 0 0}
+.lm[data-feed=line] .shell .msg .grow>.row:first-child{justify-content:flex-start;gap:9px}
+.lm[data-feed=line] .shell .msg .grow>.row:first-child b{color:var(--mint);font-size:15px}
+.lm[data-feed=line] .shell .msg:nth-child(3n) .grow>.row:first-child b{color:var(--accent)}
+.lm[data-feed=line] .shell .msg.mine .grow>.row:first-child b{color:var(--link)}
+.lm[data-feed=line] .shell .msg p{margin-top:3px}
+.lm[data-feed=line] .shell .msg .tools{margin-left:auto}
+.lm[data-feed=line] .shell .msg .file{max-width:370px}
+.lm[data-feed=line] .shell .msg .photo{max-width:440px}
+.lm[data-feed=line] .chat:before{opacity:.14!important}
+.lm[data-layout=discord] .shell .inputbox{border-radius:9px}
+.lm[data-layout=discord] .shell .history{padding-inline:4px}
+.lm[data-layout=discord] .shell .dock .mainDock .dockGlyph{border-radius:50%}
+.lm[data-layout=discord] .shell .dock .mainDock .hang .dockGlyph{border-radius:30px}
+.lm[data-layout=discord] .shell .voiceDeck{background:var(--chrome)}
+@media(min-width:1210px){.lm[data-layout=discord] .dcRoster{display:flex;flex-direction:column;flex:0 0 222px;min-width:0;background:var(--side);padding:14px 9px;gap:1px;overflow:auto}
+.dcRoster h3{font:700 12px/18px var(--font);margin:12px 10px 5px;color:var(--sub)}
+.dcRoster .dcPerson{display:flex;align-items:center;justify-content:flex-start;text-align:left;gap:10px;padding:6px 9px;border-radius:7px;color:var(--sub);font-size:14px;font-weight:600;background:none;min-width:0}
+.dcRoster .dcPerson:hover{color:var(--fg);background:var(--rowHover)}
+.dcRoster .offlineMember{opacity:.75}}
+.lm[data-skin=discord]:not(.light) .shell .titlebar,.lm[data-skin=discord]:not(.light) .shell .rail{background:var(--chrome)}
+.lm[data-skin=discord] .shell .chan .channelRow.selected{background:var(--rowSelected)}
+.lm[data-skin=discord] .shell .chan .channelRow.joined .entry svg{color:var(--mint)}
+/* Локальные переходы не смещают соседние элементы. */
+@media(prefers-reduced-motion:no-preference){
+ .lm:not(.still) :where(button,.entry,.channelRow,.voiceRow,.sourcePick,.switch,.toggle,.dockGlyph,.ico,.server,.bubble){transition:background-color 135ms var(--curve),color 130ms var(--curve),box-shadow 150ms var(--curve),border-color 140ms var(--curve),scale 110ms var(--curve)}
+ .lm:not(.still) button:active:not([aria-disabled=true]):not(:disabled){scale:.974}
+ .lm:not(.still) .dockKey:hover .dockGlyph{translate:0 -2px;transition:translate .14s var(--curve),background-color .14s var(--curve)}
+ .lm:not(.still) :is(.switch,.switch:after,.picture:after,.groupSwitch svg,.server svg,.levelArrow svg){transition:transform .16s var(--curve),background-color .14s var(--curve),box-shadow .14s var(--curve)}
+ .lm:not(.still) .server:hover>svg{scale:1.05}
+}
+.lm.still *,.lm.still *:before,.lm.still *:after{animation:none!important;transition:none!important;scroll-behavior:auto!important}
+@media(prefers-reduced-motion:reduce){*,*:before,*:after{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
+
+
+
+.lm[data-wall]:not([data-wall=none]) .shell .chat .inputbox{background:var(--surface);box-shadow:0 2px 16px #0002}
+.lm[data-wall]:not([data-wall=none]) .shell .chat:before{background-image:linear-gradient(to bottom,var(--base) 0%,transparent 42%,transparent 76%,color-mix(in srgb,var(--base) 66%,transparent)),var(--panorama)}
+.lm[data-wall]:not([data-wall=none]) .shell .chat .history .day span{background:var(--base);border-radius:8px;padding-inline:8px}
+.lm[data-skin=arcade] .shell .chat .inputbox{box-shadow:0 0 0 1px var(--seam),0 6px 32px #c84ff326}
+.lm[data-skin=pines] .shell .chat .msg>.grow,.lm[data-skin=coast] .shell .chat .msg>.grow{border-radius:20px}
+.lm[data-skin=orbit] .shell .chat .msg>.grow{border-radius:6px 18px 18px}
+.lm[data-feed=line] .shell .chat .msg .avatarBtn{align-self:flex-start;display:flex}
+.lm[data-feed=line] .shell .chat .msg.mine>.grow>.row:first-child{margin-block:0}
+.lm[data-feed=line] .shell .chat .msg .tools{right:8px;left:auto}
+.lm[data-feed=line] .shell .chat .msg .file{background:var(--side);border:1px solid var(--line);padding:10px;border-radius:8px}
+.lm[data-feed=line] .shell .chat .msg .grow>.row:first-child b{font-weight:660}
+.lm[data-feed=line] .shell .chat .msg>.grow .photo{max-width:min(440px,100%)}
+.lm[data-feed=line] .shell .chat .msg>.grow .file{max-width:min(370px,100%)}
+.lm[data-feed=line] .shell .chat .msg p{max-width:78ch}
+.lm[data-layout=discord] .shell .rail .servers .server>svg{clip-path:circle(50%)}
+.lm[data-layout=discord] .shell .rail .servers .server:is(.sel,:hover)>svg{clip-path:inset(0 round 12px)}
+.lm[data-layout=discord] .shell .chan .channelRow .entry b{font-weight:520}
+.lm[data-layout=discord] .shell .side .branchHead .sectionFold{text-transform:uppercase;font:650 11px/16px var(--font);letter-spacing:.03em}
+.lm[data-layout=discord] .shell .chat .chatHead.channelHead{height:52px;min-height:52px}
+.lm[data-layout=discord] .chat .chatHead.channelHead .person{padding-block:1px}
+.lm[data-layout=discord] .shell .chat .chatHead.channelHead .av{width:30px!important;height:30px!important;background:none}
+.lm[data-layout=discord] .shell .chat .chatHead.channelHead .av svg{width:22px;height:22px}
+.lm[data-layout=discord] .shell .chat .chatHead.channelHead .person .grow{display:flex;align-items:baseline;gap:12px}
+.lm[data-layout=discord] .shell .chat .chatHead.channelHead .person small{border-left:1px solid var(--edge);padding-left:12px}
+.lm[data-layout=discord] .shell .chat .history>div{max-width:none}
+.lm[data-layout=discord] .shell .rail .servers .server.sel{background:none}
+.lm[data-layout=discord] .shell .rail .servers .server.sel:before{background:var(--fg)}
+.lm[data-layout=discord] .shell .chan .channelRow.selected .entry b{color:var(--fg);font-weight:640}
+.lm[data-font]:not([data-font=manrope]) :is(.msg p,.chat #compose,.side .entry small,.chat small,.note,.chat time,.dcPerson,.chan .voiceRow b,.chat .file small,.chan .channelRow:not(.selected) .entry b,.history .msg .grow p){font-weight:400;letter-spacing:0}
+.lm[data-font]:not([data-font=manrope]) .shell .side .entry small,.lm[data-font]:not([data-font=manrope]) .shell .chan .voiceRow b{font-weight:400}
+.lm[data-layout=discord] .shell .side .entry b{font-weight:600}
+.lm[data-layout=discord] .dcRoster{border-left:1px solid color-mix(in srgb,var(--chrome) 55%,transparent)}
+@media(max-width:960px){
+ .lm[data-layout=discord] .shell .chat .chatHead.channelHead .person .grow{display:block}
+ .lm[data-layout=discord] .shell .chat .chatHead.channelHead .person small{border:none;padding-left:0}
+ .lm[data-layout=discord] .shell .chat .chatHead.channelHead{height:auto;min-height:56px}
+}
+@container chat (max-width:420px){.lm[data-feed=line] .shell .chat .msg .avatarBtn{display:none}}
+
+/* Настройки внешнего вида и независимые слои аватара */
+.av[data-person="2"]>.decal,.wearSample>.decal{position:absolute;pointer-events:none;display:block;inset:-26% -10% -10%;background-size:100% 100%;background-repeat:no-repeat;z-index:1}
+.av[data-person="2"]>.dot{z-index:3}
+.shell .peerTile .peerBody .av[data-person="2"]{overflow:visible}
+.av[data-person="2"]:has(.decal){isolation:isolate}
+.shell .chan .voiceRow .av[data-person="2"]:has(.hat){scale:.92;translate:0 1px}
+.studioTabs{display:flex;align-items:center;flex-wrap:wrap;gap:3px;padding-bottom:7px;border-bottom:1px solid var(--line)}
+.lookPanel .studioTab{padding:7px 13px;background:none;color:var(--sub);font-size:14px;min-height:34px;border-radius:9px}
+.lookPanel .studioTab:hover{background:var(--surface);color:var(--fg)}
+.lookPanel .studioTab[aria-pressed=true]{background:var(--soft);color:var(--accent)}
+.wearPreview,.miniFeed{position:relative;isolation:isolate;overflow:hidden;border-radius:15px;background:var(--side)}
+.wearPreview{display:flex;align-items:center;padding:11px 20px;gap:24px}
+.wearPreview:before,.miniFeed:before{content:"";position:absolute;inset:0;z-index:-1;pointer-events:none;background:var(--panorama) center 67%/cover;opacity:.32}
+.wearFocus,.wearPerson,.samplePerson,.wearTree>b,.savedLook,.saveStudio,.wearVisual{display:flex;align-items:center;gap:10px;min-width:0}
+.wearFocus{flex:1;justify-content:space-evenly;padding-top:15px;gap:14px}
+.wearPerson{flex-direction:column;justify-content:center;font-size:14px}
+.wearTree{width:34%;padding:8px 12px;border-radius:10px;background:var(--side);font-size:13px}
+.wearTree>b{margin-bottom:4px}.samplePerson{height:32px;padding-left:23px;gap:9px}.samplePerson svg{margin-left:auto;color:var(--sub)}
+.wearGrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(76px,1fr));gap:8px;margin:3px}
+.lookPanel .wearChoice{display:flex;flex-direction:column;gap:2px;padding:5px 2px 8px;min-height:80px;background:var(--surface);border-radius:11px;font-size:12px;line-height:17px;color:var(--sub);font-weight:600}
+.lookPanel .wearChoice:hover{background:var(--raised);color:var(--fg)}
+.lookPanel .wearChoice[aria-pressed=true]{box-shadow:0 0 0 2px var(--accent);background:var(--soft);color:var(--accent)}
+.wearVisual{height:48px;justify-content:center;padding-top:5px}
+.wearSample{position:relative;width:32px;height:32px;display:block}
+.wardrobe{min-width:0}.lookPanel .wardrobe h3{font-size:15px}
+.studioFields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 20px}
+.studioFields .studioSelect{display:flex;flex-direction:column;align-items:stretch;gap:6px;font:640 13px/18px var(--font);color:var(--sub)}
+.studioFields .studioSelect select{width:100%;font:580 14px/20px var(--font);height:38px;padding-block:6px}
+.savedLook{border-top:1px solid var(--line);padding-top:14px;flex-wrap:wrap}
+.savedLook img{width:74px;height:48px;object-fit:cover;border-radius:8px}.savedLook small{display:block}
+.saveStudio input{flex:1;width:0}
+.lm[data-wall=none] .miniFeed:before,.lm[data-wall=none] .wearPreview:before{display:none}
+.lm[data-wall]:not([data-wall=none]) .shell .chat:before,.lm[data-wall] .miniFeed:before{opacity:var(--pref-depth,.44);background-position:center bottom}
+.lm[data-feed=line] .miniFeed:before{opacity:.12}
+.lm[data-feed=line] .shell .chat:before{opacity:calc(var(--pref-depth,.44) * .30)!important}
+.miniFeed .flakes{inset:0}
+.miniHistory{display:grid;gap:var(--pref-spacing,10px);padding:20px;position:relative}
+.miniMsg{display:flex;gap:10px;align-items:flex-start;font-size:14px;min-width:0}
+.miniMsg>div{padding:9px 14px;background:var(--bubble);border-radius:var(--pref-radius,15px);min-width:0;overflow-wrap:anywhere}
+.miniMsg p{margin:3px 0 0;font:var(--pref-weight,500) var(--pref-size,15px)/1.4 var(--font)}
+.miniMsg time{margin-left:5px}
+.lm[data-feed=bubbles] .miniMsg.own{flex-direction:row-reverse}
+.lm[data-feed=bubbles] .miniMsg.own>div{background:var(--outgoing)}
+.lm[data-feed=line] .miniMsg>div{padding:0;background:none}.miniMsg b{color:var(--accent)}
+.lm[style*="--pref-size:"] .shell .chat .history .msg .grow p,.lm[style*="--pref-size:"] .shell .chat #compose{font-size:var(--pref-size);line-height:1.4}
+.lm[style*="--pref-weight:"] .shell .chat .history .msg .grow p{font-weight:var(--pref-weight)}
+.lm[style*="--pref-spacing:"] .shell .chat .history .msg{margin-block:var(--pref-spacing)}
+.lm[data-feed=bubbles][style*="--pref-radius:"] .shell .chat .history .msg>.grow{border-radius:var(--pref-radius)}
+.flakes i{animation-duration:calc(var(--time) * var(--tempo,1))}
+.flakes.petal i{width:9px;height:6px;border-radius:85% 0;background:#ffb7cd;rotate:38deg}
+.flakes.flame i{width:5px;height:5px;background:#ecff95;box-shadow:0 0 9px 2px #dffe54ab;animation-direction:reverse}
+.flakes.star i,.flakes.spark i{width:10px;height:10px;clip-path:polygon(50% 0,61% 38%,100% 50%,61% 61%,50% 100%,39% 61%,0 50%,39% 38%);background:#fff8bd}
+.flakes.spark i{background:#ff79dd;rotate:45deg;animation-direction:reverse}
+.flakes.bubble i{width:10px;height:10px;border:1px solid #bffaff;background:#99e4ff2b;animation-direction:reverse}
+.lm.still .flakes{display:none}
+@media(prefers-reduced-motion:reduce){.flakes{display:none}}
+@media(max-width:1180px){.lm[data-layout=discord] .shell .side .branchHead .sectionFold{text-transform:none;letter-spacing:0;font-size:12px}}
+@container looks (max-width:740px){.wearGrid{grid-template-columns:repeat(auto-fill,minmax(77px,1fr))}.wearPreview{gap:8px;padding-inline:10px}.wearTree{width:40%}.lookPanel .studioTab{font-size:13px;padding-inline:8px}.wearFocus{gap:5px}}
+@container looks (max-width:550px){.wearPreview{flex-direction:column}.wearFocus{width:100%}.wearTree{width:100%}.studioFields{grid-template-columns:1fr}.miniHistory{padding:12px}}
+
+.wearPerson{max-width:31%}.wearPerson .cut{max-width:100%}
+
+@container looks (min-width:795px){.wearGrid{grid-template-columns:repeat(auto-fit,minmax(70px,1fr));gap:7px}.lookPanel .wearChoice{font-size:12px}}
+@container looks (min-width:765px) and (max-width:909px){.wardrobe .wearGrid:has(> :nth-child(12)){grid-template-columns:repeat(6,1fr)}}
+@container looks (max-width:540px){.wearPerson .cut{max-width:84px}}
+.wearFocus{align-items:stretch}.wearPerson{justify-content:flex-end;gap:12px}.wearPerson>span:last-child{font-weight:650;font-size:13px;text-shadow:0 1px 5px #0003}
+.wearTree{padding-block:14px}.wearTree>b{margin-bottom:9px}.wearSample>img{width:100%;height:100%;border-radius:50%}
+@container looks (max-width:500px){.wearTree{display:none}.wearPreview{padding-bottom:16px}}
+
+/* A01. Размеры и оформление принадлежат аватару, а не цветовой теме. */
+.av.identityFace{border-radius:50%;background:#485375;color:#fff;isolation:isolate;overflow:visible}
+.av.identityFace[data-shape=soft]{border-radius:32%}
+.av.identityFace[data-shape=square]{border-radius:17%}
+.identityFace .faceClip,.identityFace .faceImage,.identityFace .faceImage>:is(.portrait,img){width:100%;height:100%;min-width:0;min-height:0;display:grid;place-items:center;align-content:stretch;grid-template:100% / 100%;border-radius:0;object-fit:cover}
+.identityFace .faceClip{position:absolute;inset:0;border-radius:inherit;overflow:hidden}
+.identityFace:not([data-shape=round])>.rim{inset:-2px;background:none!important;border:2px solid #988bff;border-radius:inherit}
+.identityFace:not([data-shape=round])>.rim[style*="lights"]{border:3px dotted #ffb966}
+.identityFace:not([data-shape=round])>.rim[style*="laser"]{border-color:#f684de #46e4fb}
+.identityFace:not([data-shape=round])>.rim[style*="leaves"]{border-color:#8de6b1}
+.identityFace:not([data-shape=round])>.rim[style*="petals"]{border-color:#ff90be}
+.identityFace:not([data-shape=round])>.rim[style*="surf"]{border-color:#61dcef}
+.identityFace:not([data-shape=round])>.rim[style*="silver"]{border-color:#c3cfff}
+.identityFace:not([data-shape=round])>.rim[style*="stars"]{border-color:#a693ff #ffe488}
+.shell .doc[data-zone=me]:has(.profileEditor){width:min(100%,988px);max-width:988px;padding-bottom:0}
+.profileEditor.lookPanel{gap:12px}
+.profileEditor .wearPreview{padding:17px 24px;gap:28px;background:linear-gradient(115deg,var(--soft),var(--side) 72%)}
+.profileEditor .wearPreview:before{display:none}
+.profileEditor .wearFocus{flex:0 1 32%;min-width:0;align-items:center;justify-content:flex-start;gap:18px;padding:12px 0 0 8px}
+.profileEditor .wearFocus>div{min-width:0}
+.profileEditor .wearFocus b{font-size:19px}
+.profileEditor .wearFocus small{display:block;margin-top:3px}
+.friendSide{flex:1;min-width:0}
+.friendSide>b{display:block;font-size:13px;margin-bottom:8px;color:var(--sub)}
+.seenBy{display:flex;align-items:center;gap:14px;border-radius:12px;background:var(--base);padding:15px 16px;min-width:0}
+.friendMessage{display:flex;align-items:center;gap:12px;min-width:0;flex:1;font-size:14px}
+.friendMessage>div{min-width:0;overflow-wrap:anywhere}
+.friendMessage time{color:var(--sub);font-size:12px;margin-left:5px}
+.friendMessage p{margin:3px 0 0;line-height:1.4}
+.friendVoice{font-size:13px;font-weight:620;border-left:1px solid var(--seam);padding-left:16px;flex:0 0 34%;min-width:146px}
+.friendVoice>svg{margin-right:4px}
+.friendVoice .samplePerson{margin-top:6px}
+.shapeGlyph{width:15px;height:15px;border:1.75px solid currentColor;border-radius:50%}.shapeGlyph.soft{border-radius:5px}.shapeGlyph.square{border-radius:2px}
+.profileEditor .wearGrid{grid-template-columns:repeat(auto-fit,minmax(74px,1fr))}
+.profileEditor .avatarActions{display:flex;align-items:center;gap:10px;position:sticky;bottom:0;z-index:5;background:var(--base);border-top:1px solid var(--line);padding-block:13px;margin-top:5px}
+.avatarActions small{margin-right:auto}
+.profileEditor .wearChoice{scroll-margin-bottom:92px}
+.doc[data-zone=me]:not(:has(.profileEditor)) .row:has(>.identityFace){padding:24px 0 8px 6px;gap:18px;flex-wrap:wrap}
+.profileEditor .wearFocus{padding-top:20px}
+.observer{display:grid;place-items:center;min-height:100vh;background:var(--chrome);padding:16px;color:var(--fg)}
+.observer>section{width:min(714px,94vw);border-radius:20px;padding:26px;background:var(--side)}
+.observer .row{justify-content:space-between;gap:12px;flex-wrap:wrap}.observer h1{font-size:22px}
+.observerCard{display:flex;align-items:center;gap:26px;padding:52px 22px 35px;background:linear-gradient(115deg,var(--soft),var(--side));border-radius:14px;margin:17px auto}
+.observerCard h2{margin:0 0 6px}.observerCard small{color:var(--sub)}.observer p{font-size:14px}.observer>section>p{margin-top:22px;color:var(--sub)}.observer a{color:var(--accent)}
+@container looks (max-width:790px){.profileEditor .wearPreview{padding:14px;gap:16px}.profileEditor .wearFocus{flex:0 1 23%;flex-direction:column;gap:10px;text-align:center}.wearFocus>div small{display:none!important}.friendVoice{min-width:132px}.profileEditor .wearGrid{grid-template-columns:repeat(auto-fit,minmax(77px,1fr))}.avatarActions small{display:none}.avatarActions{justify-content:flex-end}}
+@container looks (max-width:625px){.profileEditor .wearGrid{grid-template-columns:repeat(auto-fit,minmax(70px,1fr))}.friendVoice{display:none}.profileEditor .wearPreview{flex-direction:row}.profileEditor .wearFocus b{font-size:14px}.profileEditor .wearFocus .av{width:70px!important;height:70px!important}}
+@media(max-width:520px){.observer .seenBy{align-items:stretch;flex-direction:column}.observer .friendVoice{border-left:0;padding:10px 0 0;border-top:1px solid var(--line)}}
+
+.assetButtons,.assetHelp,.fitHead,.fitMini,.personalLayers,.ownLayer{display:flex;align-items:center;gap:9px;min-width:0}
+.personalLayers{flex-wrap:wrap;margin:4px 3px 10px}.ownLayer{background:var(--surface);border-radius:10px;padding:2px 4px}
+.lookPanel .layerPick{display:grid;place-items:center;background:none;width:56px;height:55px;padding:7px 0 0;border-radius:9px}
+.lookPanel .layerPick[aria-pressed=true]{background:var(--soft);box-shadow:0 0 0 2px var(--accent)}
+.assetButtons input[type=file]{display:none!important}
+.assetHelp,.fitHead{justify-content:space-between;flex-wrap:wrap}
+.assetHelp a{font:650 13px/18px var(--font);color:var(--accent)}
+.assetFit{display:grid;grid-template-columns:240px minmax(192px,1fr);gap:24px;align-items:center}
+.assetControls{display:grid;gap:12px;min-width:0}
+.assetControls label{font-size:13px;line-height:18px}
+.assetControls label .row{gap:6px;flex-wrap:nowrap}
+.assetControls label .row input[type=range]{min-width:40px;flex:1;width:0}
+.assetControls output{font-variant-numeric:tabular-nums;min-width:30px;text-align:right}
+.dialog:has(.assetFit){width:min(620px,calc(100vw - 36px))}
+.fitCanvas{width:240px;height:272px;border-radius:12px;overflow:hidden;position:relative;touch-action:none;cursor:grab;user-select:none;background:repeating-conic-gradient(var(--surface) 0 25%,var(--raised) 0 50%) 50%/24px 24px}
+.fitCanvas:active{cursor:grabbing}.fitCanvas>.identityFace{position:absolute;left:20px;top:52px;pointer-events:none}
+.fitMini{justify-content:center;gap:16px;padding:20px 4px 8px}
+.fitMini .identityFace{flex:none}
+.av.identityFace>.decal.local{overflow:hidden;pointer-events:none;border-radius:0}
+.decal.local>.localPicture{display:block;position:absolute;background-size:100% 100%;background-repeat:no-repeat;pointer-events:none}
+.shell .chan .voiceRow .av.identityFace:has(.overlay-hat){scale:.92;translate:0 1px}
+@media(max-height:660px){.assetControls{gap:5px}.fitMini{padding-block:11px 3px}.assetFit{gap:18px}.dialog:has(.assetFit) .modalbody{gap:8px}}
+@media(max-width:592px){.assetFit{grid-template-columns:1fr}.fitCanvas{margin:auto}}
+
+.motionArt,.photoCrop #crop>img{display:block;width:100%;height:100%;object-fit:cover;background-size:cover;background-position:center;background-repeat:no-repeat}
+.photoCrop{height:152px;width:152px;flex:none;overflow:hidden;border-radius:50%;margin:2px auto 8px;background:var(--raised)}
+.cropChoices{display:flex;align-items:center;gap:7px;flex-wrap:wrap;justify-content:center}
+.cropChoices .secondary:has(.av){padding:4px;border-radius:50%}
+.lookPanel .wearFocus button[data-id="A01.editorPhoto"]{padding:6px 0;margin-top:3px;font-size:13px;gap:6px;min-height:28px;white-space:nowrap}
+.lookPanel .wearFocus button[data-id="A01.editorPhoto"] svg{height:16px;width:16px}
+.gifOff{align-self:center}
+@container looks (max-width:740px){.profileEditor .faceShape button{padding-inline:7px;font-size:12px}}
+@media(max-height:660px){.photoCrop{width:108px;height:108px}.dialog:has(.photoCrop) .modalbody>.stack{gap:10px}}
+/* FR • подложка сохраняет исходные цвета на светлом фоне */
+img.frSymbol{flex:none;aspect-ratio:1;object-fit:contain;vertical-align:middle}.light img.frSymbol{background:#1D1936;border-radius:24%;padding:3px;box-sizing:border-box}.light img.frSymbol[width="64"]{padding:8px}

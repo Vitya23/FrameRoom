@@ -128,6 +128,10 @@
                   <button id="approve" class="primary wide"><svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>Коды совпадают</button>
                 </section>
                 <div id="busy" role="status" hidden><div class="spinner"></div><p id="busyText"></p></div>
+                <div id="inviteActions30" hidden>
+                  <button type="button" id="inviteOptions30" aria-expanded="false" aria-controls="revealCode codeBox copyTicket">Вручную</button>
+                  <button type="button" id="newInvite30" data-id="P04.refresh"><svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5v5h5M3.4 10A9 9 0 1 1 5 18"/></svg>Обновить код</button>
+                </div>
                 <button id="cancel" class="plain wide" hidden>Отменить</button>
                 <p id="setupNote" class="notice" role="alert" hidden></p>
                 <p id="pathHint" class="fine" hidden></p>
@@ -192,6 +196,12 @@
     document.body.append(host);
     const $ = id => root.getElementById(id);
     const dialog = $('conversation');
+    const currentDesign = document.body.hasAttribute('data-lumo') || !!document.getElementById('frameLumo');
+    if(currentDesign){
+      const logo=element('img','logo');
+      logo.src='stream/assets/lumo.svg';logo.alt='';
+      $('brand').querySelector('svg').replaceWith(logo);
+    }
     const steps = dialog.querySelector('.steps');
     let state = {}, closed = false;
     let lastTicket = '', previousPhase = '', unsubscribe, timer;
@@ -412,6 +422,23 @@
     });
     click('approve', () => api.approve());
     click('cancel', () => api.reset());
+    click('inviteOptions30',()=>{
+      if(state.phase!=='ticket'||!dialog.classList.contains('simpleMesh30'))return;
+      const expanded=dialog.classList.toggle('ticketTools30');
+      $('inviteOptions30').setAttribute('aria-expanded',String(expanded));
+      text('inviteOptions30',expanded?'Скрыть':'Вручную');
+      if(!expanded)displayTicket(false);
+    });
+    click('newInvite30',()=>{
+      if(closed||!dialog.open||document.hidden||state.phase!=='ticket'||state.meetPaired||
+        state.automatic||!dialog.classList.contains('simpleMesh30'))return;
+      const meeting=state.meeting;
+      api.reset();
+      // A reset may also close an automatic meeting or the whole session.
+      if(!closed&&dialog.open&&state.phase==='setup'&&!document.hidden){
+        if(meeting)api.meet();else api.listen();
+      }
+    });
 
     function displayTicket(visible) {
       const full = visible && lastTicket;
@@ -571,10 +598,23 @@
     function welcome() {
       const {phase,platform,peer} = state;
       const start = phase === 'setup', pc = platform === 'windows', offer = phase === 'ticket';
+      const invite = currentDesign && pc && offer;
+      dialog.classList.toggle('meshInvite30',invite);
+      text('heading',invite?'Привязка Mesh':'Добавить друга');
+      dialog.setAttribute('aria-label',$('heading').textContent);
       const compare = phase === 'confirm' || phase === 'waiting';
       const awaiting = phase === 'connecting' && state.waitingNetwork;
       const meeting = offer && state.meeting === true;
       const reply = meeting && !state.hybrid && !state.meetPaired && !!state.ticket;
+      const simple=invite&&!reply&&!state.meetPaired&&!state.automatic;
+      dialog.classList.toggle('simpleMesh30',simple);
+      show('inviteActions30',simple);
+      if(!simple||state.ticket!==lastTicket){
+        dialog.classList.remove('ticketTools30');
+        $('inviteOptions30').setAttribute('aria-expanded','false');
+        text('inviteOptions30','Вручную');
+      }
+      if(invite)$('close').dataset.id='P04.close';else delete $('close').dataset.id;
       const meetEntry = start && !state.relayOnly && state.meetVersion === 1;
       show('meetEntry',meetEntry);
       $('panel').classList.toggle('meet-entry',meetEntry);
@@ -625,8 +665,14 @@
         text('inviteHelp',meeting && state.hybrid ? 'Передайте код только другу. После сверки он больше не понадобится.' : meeting ? 'Покажите этот код только другу.' :
           pc ? 'Код содержит адреса ПК. Не публикуйте его.' :
           'Код содержит адреса телефона. Приглашение отменится, если свернуть FrameRoom.');
+        if(simple)text('inviteHelp',meeting?'Только одноразовое соединение с другом. Этот код не даёт доступа к аккаунту.':'Код содержит адреса ПК. Передайте его только другу. Доступа к аккаунту он не даёт.');
+        else if(invite)text('inviteHelp',$('inviteHelp').textContent+' Этот код не даёт доступа к аккаунту.');
         $('revealCode').disabled = $('copyTicket').disabled = !state.ticket;
         qr(state.ticket || '');
+        if(simple&&$('qr').hidden&&state.ticket){
+          dialog.classList.add('ticketTools30');
+          $('inviteOptions30').setAttribute('aria-expanded','true');text('inviteOptions30','Скрыть');
+        }
       } else if (compare) {
         text('title',nameOf(peer) || 'Ваш собеседник');
         text('subtitle','Убедитесь, что на обоих устройствах показаны одинаковые цифры.');

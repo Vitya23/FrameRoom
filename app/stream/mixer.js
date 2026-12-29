@@ -453,6 +453,8 @@ window.createFrameMixer=function(api){
       if(num!==request||!box.open)return;
       if(!info.supported||!window.AudioWorkletNode)throw new Error('unsupported');
       maximum=info.max;
+      const caption=box.querySelector('.mixHeading30');
+      if(caption)caption.textContent='Передавать звук программ · до '+maximum;
       choices=info.apps.sort((a,b)=>Number(draft.has(b.key))-Number(draft.has(a.key))||
         Number(chat(a.name))-Number(chat(b.name))||pretty(a.name).localeCompare(pretty(b.name),'ru'));
       for(const key of draft.keys())if(!choices.some(c=>c.key===key))draft.delete(key);

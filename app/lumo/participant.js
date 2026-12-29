@@ -28,24 +28,49 @@ function participantState(m){
   pinned:S.spot===m.i,muted:mix?.volume===0,mic:self&&S.mic,ears:self&&S.ears};
 }
 function participantButton(action,label,symbol,disabled=false){
- return '<button type="button" class="popup-row" data-person-action="'+action+'"'+(disabled?' disabled':'')+'>'+
+ const id=({profile:'card',message:'write',resetLevel:'reset',mute:'local',cancelKick:'cancel',confirmKick:'confirm'})[action]||action;
+ return '<button type="button" class="popup-row entry" data-id="V05.'+id+'" data-person-action="'+action+'"'+(disabled?' disabled':'')+'>'+
   icon(symbol,17)+'<span>'+label+'</span></button>';
 }
+// Live voice cards share the same guarded handlers as the roster menu.
+function activePeerCard30(m,s){
+ const name=displayName(m.i),r=rooms[S.call.key],guest=!!s.kick&&!r?.people?.includes(m.i);
+ const status=guest?'Приглашённый гость':({sent:'Заявка отправлена',incoming:'Входящая заявка',blocked:'Пользователь заблокирован',declined:'Заявка отклонена'})[s.relation]||
+  (s.relation==='friend'&&online(m.i)?people[m.i].status:'В разговоре');
+ const action=(key,id,text,symbol='')=>`<button type="button" class="voiceCardBtn30" data-id="V05.${id}" data-person-action="${key}">${symbol?frIcon(symbol,20):''}<span>${text}</span></button>`;
+ const close=`<button type="button" class="ico" data-id="V05.close" data-person-action="close" aria-label="Закрыть">${frIcon('x',20)}</button>`;
+ const heading=`<h2 class="voiceTitle30"><span class="cut">${m.pendingKick?'Отключить участника?':name}</span>${close}</h2>`;
+ if(m.pendingKick)return `<section class="participant-menu voiceCard30" role="alertdialog" aria-label="Отключить от канала?" aria-describedby="kickInfo">
+  ${heading}<div class="participant-confirm" id="kickInfo">${name} покинет голос. Членство в группе сохранится.</div>
+  <div class="voiceCardActions30 confirm30">${action('cancelKick','cancel','Отмена')}${action('confirmKick','confirm','Отключить')}</div></section>`;
+ const contact=({friend:action('message','write','Написать','chat'),incoming:action('accept','accept','Принять заявку','add'),
+  sent:action('cancel','cancelRequest','Отменить заявку','x'),none:action('add','add','В друзья','add')})[s.relation]||'';
+ return `<section class="participant-menu voiceCard30" data-zone="V05" role="dialog" aria-label="Действия участника">
+  ${heading}
+  <div class="participant-heading">${ava(m.i,48)}<span class="grow"><b class="cut">${name}</b><small class="cut">${esc(status)}</small></span></div>
+  <div class="voiceCardActions30">${action('profile','card','Профиль','user')}${contact}${s.pin?action('pin','pin',s.pinned?'Открепить':'Закрепить','pin'):''}</div>
+  <hr>
+  <div class="participant-volume">
+   <label for="participantVolume">Громкость у меня</label>
+   <div class="voiceRange30"><input data-id="V05.volume" id="participantVolume" type="range" min="0" max="200" aria-label="Громкость собеседника"><output for="participantVolume"></output></div>
+  </div>
+  <div class="voiceCardActions30">${action('mute','local','Отключить звук у меня','head')}${action('resetLevel','reset','Сброс')}</div>
+  ${s.kick?action('kick','kick','Отключить от канала'):''}
+ </section>`;
+}
 function participantContents(m,s){
+ if(!s.self&&s.active&&s.mix)return activePeerCard30(m,s);
  const {self,relation,active,pinned,pin}=s;
  const status=self?'Ваш профиль':({friend:'В друзьях',sent:'Заявка отправлена',incoming:'Входящая заявка',
   blocked:'Пользователь заблокирован',declined:'Заявка отклонена'})[relation]||(active?'В разговоре':'Участник канала');
  const button=participantButton;
  let html='<div class="participant-heading">'+ava(m.i,42)+'<span><b class="truncate">'+displayName(m.i)+
   '</b><small>'+status+'</small></span></div>';
- if(m.pendingKick)return '<section class="participant-menu" role="alertdialog" aria-label="Отключить от канала?" aria-describedby="kickInfo">'+html+
-  '<div class="participant-confirm" id="kickInfo"><b>Отключить от канала?</b><p>Участник выйдет из разговора и сможет вернуться. Доступ к группе не изменится.</p></div>'+
-  button('cancelKick','Отмена','X')+button('confirmKick','Отключить','PhoneOff')+'</section>';
  if(s.mix){
   html+='<div class="participant-volume"><label for="participantVolume">'+icon('Volume2',16)+
    'Громкость<output for="participantVolume"></output></label>'+
    '<button type="button" class="reset-level" data-person-action="resetLevel" aria-label="Вернуть громкость 100%" title="Вернуть громкость 100%">Сброс</button>'+
-   '<input id="participantVolume" type="range" min="0" max="200" aria-label="Громкость собеседника"></div>'+
+   '<input data-id="V05.volume" id="participantVolume" type="range" min="0" max="200" aria-label="Громкость собеседника"></div>'+
    (active?'':'<div class="participant-note">Громкость при входе в разговор</div>')+
    button('mute','','VolumeX')+'<hr>';
  }
@@ -58,11 +83,14 @@ function participantContents(m,s){
  else if(relation==='sent')html+=button('cancel','Отменить заявку','X');
  else if(relation==='none'&&(!m.sid||active))html+=button('add','Добавить в друзья','UserRoundPlus');
  html+=button('profile',self?'Мой профиль':'Посмотреть профиль','UserRound');
- if(s.kick)html+='<hr>'+button('kick','Отключить от канала','LogOut');
- return '<section class="participant-menu" role="dialog" aria-label="Действия участника">'+html+'</section>';
+ return '<section class="participant-menu" data-zone="V05" role="dialog" aria-label="Действия участника">'+html+'</section>';
 }
 function participantPosition(m){
  const w=popup.offsetWidth,h=popup.offsetHeight;
+ if($('.voiceCard30',popup)){
+  popup.style.left=Math.max(0,Math.round((innerWidth-w)/2))+'px';
+  popup.style.top=Math.max(0,frMobile?innerHeight-h:(innerHeight-h)/2)+'px';return;
+ }
  const edge=m.sidebar&&m.anchor?.getBoundingClientRect().right;
  const x=edge&&edge+w+17<=innerWidth?edge+8:m.x+w+9<=innerWidth?m.x:m.x-w;
  const y=m.y+h+9<=innerHeight?m.y:m.y-h;
@@ -72,11 +100,11 @@ function participantGain(m,s){
  const slider=$('#participantVolume',popup);if(!slider||!s.mix)return;
  const level=Math.round(100*(s.mix.volume??1)),percent=level+'%';
  slider.value=level;slider.style.setProperty('--fraction',level/2+'%');
- slider.setAttribute('aria-valuetext',percent);$('output',popup).textContent=percent;
+ slider.setAttribute('aria-valuetext',percent);$('output',popup).textContent=slider.closest('.voiceCard30')?String(level):percent;
  const mute=$('[data-person-action=mute]',popup);
  if(mute.dataset.muted!==String(s.muted)){
   mute.dataset.muted=s.muted;
-  mute.innerHTML=icon(s.muted?'Volume2':'VolumeX',17)+'<span>'+(s.muted?'Вернуть звук у меня':'Отключить звук у меня')+'</span>';
+  mute.innerHTML=(mute.classList.contains('voiceCardBtn30')?frIcon(s.muted?'quiet':'head',20):icon(s.muted?'Volume2':'VolumeX',17))+'<span>'+(s.muted?'Вернуть звук у меня':'Отключить звук у меня')+'</span>';
  }
  for(const el of $$('[data-muted-for="'+m.i+'"]'))el.hidden=!s.muted;
 }
@@ -100,7 +128,7 @@ function syncParticipantMenu(){
   if(!m.anchor)return closeParticipant();
   lastPopup=m.anchor;m.anchor.setAttribute('aria-expanded','true');
  }
- const key=JSON.stringify([s.name,s.relation,s.active,!!s.mix,s.kick,m.pendingKick,s.pin,s.pinned,s.mic,s.ears,api.avatars.version]);
+ const key=JSON.stringify([s.name,people[m.i].status,s.relation,s.active,!!s.mix,s.kick,m.pendingKick,s.pin,s.pinned,s.mic,s.ears,api.avatars.version]);
  if(m.key!==key){
   const focus=root.activeElement,focused=popup.contains(focus),action=focus?.dataset.personAction;
   m.key=key;popup.innerHTML=participantContents(m,s);applyStyles(popup);
@@ -134,6 +162,7 @@ function participantAction(action){
  const m=participantMenu,s=participantState(m);
  if(!s||popup.hidden)return closeParticipant();
  const {i,uid}=m;
+ if(action==='close')return closeParticipant(true);
  if(action==='kick'&&s.kick){
   m.pendingKick=s.kick;syncParticipantMenu();
   $('[data-person-action=cancelKick]',popup)?.focus();return;
@@ -153,7 +182,7 @@ function participantAction(action){
  if(action==='pin'&&s.pin){
   S.spot=s.pinned?null:i;
   if(!surfaceCall())room(S.call.key);else render();
-  $('.tile[data-camera="'+i+'"]')?.focus({preventScroll:true});return;
+  $('.tile[data-camera="'+i+'"] [data-participant]')?.focus({preventScroll:true});return;
  }
  if(s.self){
   if(!s.active)return;
@@ -178,7 +207,7 @@ listen(root,'click',e=>{
  if(action&&popup.contains(action)){e.stopPropagation();participantAction(action.dataset.personAction);}
 },true);
 listen(root,'contextmenu',e=>{
- const button=e.target.closest('[data-participant]');
+ const button=e.target.closest('[data-participant]')||e.target.closest('.tile[data-camera]')?.querySelector('[data-participant]');
  if(button){e.preventDefault();e.stopPropagation();openParticipant(button,e);}
 },true);
 listen(root,'input',e=>{

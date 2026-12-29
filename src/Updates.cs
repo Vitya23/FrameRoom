@@ -71,7 +71,13 @@ internal static class Updates {
     static byte[] Download(string address, int limit) {
         return ReadDownload(address, limit, false);
     }
-    static byte[] ReadDownload(string address, int limit, bool background) {
+    sealed class Transfer {
+        internal string Version;
+        internal int Total;
+        internal volatile int Received;
+    }
+    static volatile Transfer activeDownload;
+    static byte[] ReadDownload(string address, int limit, bool background, Transfer transfer=null) {
 #if TEST
         return TestFeed.Read(address, limit);
 #else
@@ -102,6 +108,7 @@ internal static class Updates {
                     while ((n = stream.Read(temp, 0, temp.Length)) > 0) {
                         if (buf.Length + n > limit) throw new InvalidDataException();
                         buf.Write(temp, 0, n);
+                    if(transfer!=null)transfer.Received=(int)buf.Length;
                         // Pace only the background EXE request at ~4 Mbit/s.
                         // Its worker is independent of the media connections.
                         if (background) {
@@ -293,6 +300,11 @@ internal static class Updates {
     internal static string Request(string action, string target, string prefix, int port, Func<bool> idle, byte[] resumeState, out bool restart) {
         var json = new JavaScriptSerializer();
         restart = false;
+        if (action == "progress") {
+            var transfer=activeDownload;
+            if (transfer==null||transfer.Version!=target)return "{}";
+            return json.Serialize(new {received=transfer.Received,total=transfer.Total});
+        }
         if (action == "version") return json.Serialize(new {current = Current, recoverable = incomingState != null, notes = InstalledNotes()});
         if (action == "recover") {
             var state = target == Current ? Interlocked.Exchange(ref incomingState,null) : null;
@@ -321,10 +333,12 @@ internal static class Updates {
             if (action == "install" || package == null) {
                 if (action == "apply") return json.Serialize(new {error = "stale"});
                 string uri = Downloads + offered.tag_name + "/" + Asset;
+                var transfer=new Transfer {Version=target,Total=(int)asset.size};
+                activeDownload=transfer;
                 package = new Prepared {
                     Tag = offered.tag_name, Digest = asset.digest,
                     Signature = Download(uri + ".sig", 384),
-                    Bytes = ReadDownload(uri, (int)asset.size, prepare)
+                    Bytes = ReadDownload(uri, (int)asset.size, prepare, transfer)
                 };
             }
             if (package.Tag != offered.tag_name || package.Digest != asset.digest)
@@ -353,6 +367,6 @@ internal static class Updates {
                 ? "verification" : action == "install" || action == "apply" ? "storage" : "network";
             if (error == "verification" && (action == "apply" || action == "prepare")) pending = null;
             return json.Serialize(new {current = Current, error = error});
-        } finally { Monitor.Exit(Gate); }
+        } finally { activeDownload=null; Monitor.Exit(Gate); }
     }
 }

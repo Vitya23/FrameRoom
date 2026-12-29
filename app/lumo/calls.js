@@ -94,12 +94,13 @@ async function importMissedCall({uid,sid,at,video}={}){
  const next=[entry,...rows].sort((a,b)=>b.at-a.at).slice(0,100);
  if(!next.includes(entry)||!await saveCalls(next))return false;
  if(!entry.unread)confirmMissedRead(uid,sid);
+ else if(typeof mobileEvent30==='function'&&Date.now()-at<60000)mobileEvent30('missed',{uid,sid,private:true});
  if(!host.hidden)queueVoiceRender();
  return true;
 }
 function recordCall({key,sid,type,video,start=0,answered=false}){
  const r=rooms[key];
- if(!privateCallRoom(r)||!people[SELF]?.uid)return;
+ if(!privateCallRoom(r)||r.guest||!people[SELF]?.uid)return;
  const uid=r.kind==='direct'?people[r.dm]?.uid:'',address=uid?'':chatAddress(key);
  if(!uid&&!address)return;
  const at=Date.now(),seconds=start?Math.max(1,Math.round((at-start)/1000)):0;
@@ -115,6 +116,7 @@ function recordCall({key,sid,type,video,start=0,answered=false}){
   old=old.filter(item=>!callMatch(item,uid,sid));
  }
  const result=saveCalls([row,...old.slice(0,99)]);
+ if(row.unread&&typeof mobileEvent30==='function')result.then(ok=>{if(ok&&unreadMiss(row))mobileEvent30('missed',{uid,sid,private:true});});
  if(row.sid&&callbackReads.has(uid+'/'+sid))result.then(ok=>{if(ok)confirmMissedRead(uid,sid);});
  return result;
 }
@@ -156,6 +158,11 @@ listen(window,'frameroomactivity',journalViewChanged);
 listen(window,'focus',journalViewChanged);
 listen(window,'blur',journalViewChanged);
 listen(dialog,'close',journalViewChanged);
+function journalDuration30(seconds){
+ if(!seconds)return '';
+ const parts=[Math.floor(seconds/3600),Math.floor(seconds/60)%60,seconds%60];
+ return parts.slice(seconds<3600?1:0).map(n=>String(n).padStart(2,'0')).join(':');
+}
 function voiceHistory(){
  const logs=callRows(),rows=[];
  for(const item of logs.slice(0,100)){
@@ -167,7 +174,7 @@ function voiceHistory(){
   const date=new Date(item.at),today=date.toDateString()===new Date().toDateString();
   const time=date.toLocaleString('ru-RU',{hour:'2-digit',minute:'2-digit',...(today?{}:{day:'numeric',month:'short'})});
   const s=Number.isSafeInteger(item.seconds)&&item.seconds>0?item.seconds:0;
-  rows.push({type:item.type,unread:unreadMiss(item),video:item.video===true,key,time,duration:!s?'':s<60?s+' с':Math.ceil(s/60)+' мин'});
+  rows.push({at:item.at,type:item.type,unread:unreadMiss(item),video:item.video===true,key,time,duration:journalDuration30(s)});
  }
  return rows;
 }
@@ -175,12 +182,14 @@ function callChoice(key,where){
  if(inCall(key))return ib('room','CornerUpLeft','Вернуться в разговор',key);
  const quick=where==='quick',past=where==='history';
  const audio=quick?ib('dial','Phone','Позвонить',rooms[key].dm,'',18):
-  ib('join','Phone',past?'Перезвонить':'Аудиозвонок',key,'',past?18:20);
- return audio+(meshRoom(key)?'':ib('video','Video','Видеозвонок',key,'',quick?19:20));
+  ib('join','Phone',past?'Перезвонить':'Аудиозвонок',key,'',20);
+ const video=meshRoom(key)?'':ib('video','Video','Видеозвонок',key,'',quick?19:20);
+ return past?video+audio:audio+video;
 }
 function chooseCall(){
  if(!people[SELF]?.uid)return toast('Сначала создайте профиль');
- present('newCall','Новый звонок',queryField('Найти друга или группу')+'<div id="results" class="picker-list scroll"></div>','','picker');
+ present('newCall','Новый вызов',queryField('Найти друга или группу')+'<div id="results" class="picker-list scroll"></div>',
+  `<button class="listline" data-id="V01.multi" ${act('oneTimeCall')}>${icon('UsersRound',19)}<b>Несколько участников</b></button>`,'picker frDial30');
  const el=$('#query',dialog);
  const fill=()=>{
   const keys=[...new Set([...recent,...friends.map(i=>dm(i))])].filter(k=>{
@@ -200,16 +209,23 @@ function journal(){
   const i=rooms[log.key].dm;
   if(friends.includes(i))scores.set(i,(scores.get(i)||0)+1);
  }
- const quick=friends.filter(id=>!meshOnly||meshPerson(id)).sort((a,b)=>(scores.get(b)||0)-(scores.get(a)||0)||Number(online(b))-Number(online(a))).slice(0,5);
- return `<div class="catalog-inner phonebook"><div class="page-title"><h1>Звонки</h1><span class="grow"></span><button class="btn video-link" ${act('newCall')}>${icon('Phone',18)}Новый звонок</button></div>
- <div class="call-layout"><div class="recent-calls">
- <div class="seg"><button ${act('missed')} class="${!S.missed?'on':''}" ${!S.missed?'disabled':''}>Все</button><button ${act('missed')} class="${S.missed?'on':''}" ${S.missed?'disabled':''}>Пропущенные</button></div>
- <div class="call-paper">${callLog.filter(log=>!S.missed||log.type==='missed').map(log=>{
-  const [ic,caption]=labels[log.type],r=rooms[log.key];
-  return `<div class="past-call${log.unread?' is-new':''}"><button class="identity" ${act('room',log.key)}>${threadImage(log.key,46)}<span><b class="truncate ${log.type==='missed'?'red':''}">${esc(r.name)}</b><small>${icon(ic,14)} ${caption} · ${log.video?'Видео':'Аудио'}${log.duration?' · '+log.duration:''}</small></span></button><span class="grow"></span><time>${esc(log.time)}</time>${callChoice(log.key,'history')}</div>`
-  }).join('')||empty(S.missed?'Нет пропущенных звонков':'Звонков пока нет',S.missed?'Здесь появятся вызовы, на которые вы не ответили.':'Начните разговор из списка друзей или чата.')}</div></div>
- <aside class="call-right"><h2>${scores.size?'Часто на связи':'Друзья'}</h2><section class="quick-calls">
- ${quick.map(id=>`<div class="call-choice"><button ${act('profile',id)}>${ava(id,40,true)}<b class="truncate">${nameOf(id)}</b></button><span class="grow"></span>${callChoice(dm(id),'quick')}</div>`).join('')||
- `<button class="btn quiet" ${act(people[SELF]?.uid?'addfriend':'setup')}>${icon('UserRoundPlus',18)}${people[SELF]?.uid?'Добавить друга':'Создать профиль'}</button>`}
- </section></aside></div></div>`;
+ const quick=[...scores.keys()].filter(id=>!meshOnly||meshPerson(id)).sort((a,b)=>scores.get(b)-scores.get(a)).slice(0,2);
+ const search=(S.search||'').toLocaleLowerCase().trim(),matches=id=>!search||rooms[id]?.name?.toLocaleLowerCase().includes(search);
+ const now=new Date(),yesterday=new Date(now);yesterday.setDate(now.getDate()-1);
+ const dayLabel=d=>d.toDateString()===now.toDateString()?'Сегодня':d.toDateString()===yesterday.toDateString()?'Вчера':d.toLocaleDateString('ru-RU',{day:'numeric',month:'long',year:'numeric'});
+ let lastDay='';
+ const history=callLog.filter(log=>(!S.missed||log.type==='missed')&&matches(log.key)).map(log=>{
+  const [,caption]=labels[log.type],r=rooms[log.key],date=new Date(log.at),day=dayLabel(date);
+  const header=lastDay===day?'':'<h3>'+esc(day)+'</h3>';lastDay=day;
+  return header+`<div class="past-call${log.unread?' is-new':''} logRow row"><button class="entry grow" data-id="V01.row" ${act('room',log.key)}>${r.kind==='direct'?ava(r.dm,44):threadImage(log.key,44)}
+    <div class="grow"><b class="cut">${esc(r.name)}</b><small class="callDetails30"><span class="${log.type==='missed'?'danger':''}">${caption}</span>${frMobile?'<br>':' · '}${log.video?'видео':'аудио'}${log.duration?' · '+log.duration:''}</small></div></button>
+    <time>${esc(date.toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit'}))}</time>${callChoice(log.key,'history')}</div>`;
+ }).join('');
+ const shortcuts=search||S.missed?'':quick.map(i=>`<button data-id="V01.frequent" aria-haspopup="true" ${act('quickCall30',i)}>${ava(i,28)}<span class="cut">${displayName(i)}</span>${frIcon('fold',16)}</button>`).join('');
+ const blank=search?empty('Совпадений нет','Проверьте имя.'):S.missed?empty('Нет пропущенных звонков','Здесь появятся вызовы, на которые вы не ответили.'):'<div class="note">Здесь появятся входящие и исходящие вызовы.</div>';
+ return `<div class="doc scroll stack" data-zone="V01"><div class="row"><h1>Звонки</h1><span class="grow"></span><button class="primary" data-id="V01.start" ${act('newCall')}>${icon('Phone',20)}<span>Новый вызов</span></button></div>
+ <div class="logFilters"><div class="wrap">${['Все','Пропущенные'].map((text,i)=>`<button data-id="V01.filter.${i}" ${act('missed')} class="${!!i===!!S.missed?'sel':'secondary'}" aria-pressed="${!!i===!!S.missed}">${text}</button>`).join('')}</div>
+ <label>${icon('Search',16)}<input id="logQuery" data-key="q" aria-label="Поиск по имени" type="search" placeholder="Поиск по имени" value="${esc(S.search)}"></label></div>
+ ${shortcuts?`<div class="frequent"><small>Часто на связи</small>${shortcuts}</div>`:''}
+ <div class="logHistory">${history||blank}</div></div>`;
 }

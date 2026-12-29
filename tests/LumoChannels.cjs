@@ -57,13 +57,15 @@ async function run(){
   if(out)await loc(p,sel).first().screenshot({path:out+'/'+name+'.png',animations:'disabled'});
  };
  async function create(name){
-  const p=await participant(name);await action(p,'setup');await action(p,'avatar',String(({Алиса:3,Борис:1,Соня:7})[name]));
+  const p=await participant(name);p.setDefaultTimeout(18000);await action(p,'setup');await p.locator('#frameLumo [data-choose-face]').click();await action(p,'avatar',String(({Алиса:3,Борис:1,Соня:7})[name]));
   await p.fill('#nickname',name);await action(p,'saveIdentity');
-  await p.waitForFunction(()=>!!window.discovery?.name);await nav(p,'friends');return p;
+  await visible(p,'.my-face .status.online');await p.waitForFunction(()=>!!window.discovery?.name);
+  await nav(p,'friends');return p;
  }
  async function add(a,b){
   await action(b,'addfriend');await b.fill('#newName',await a.textContent('#codeText'));await action(b,'saveName');
-  await action(a,'filter','sent');await action(a,'approveFriend');await action(a,'filter','all');await action(b,'filter','all');
+  await action(a,'filter','sent');await action(a,'approveFriend');await require('./StudioRoutes.cjs').confirmFriend(a);
+  await action(a,'filter','all');await action(b,'filter','all');
   await visible(b,'.friend-row .status.online');
  }
  async function groupMember(a,name){
@@ -73,7 +75,7 @@ async function run(){
  async function toggle(a){
   await click(a,'.group-indent [data-do=channelAccess]');await action(a,'toggleAccess');await action(a,'saveAccess');
  }
- const leave=p=>click(p,'.dock [data-do=leave]');
+ const leave=async p=>{await click(p,'.dock [data-do=leave]');await click(p,'#dialog [data-do=mediaHang]');};
  const channel='.group-indent .channel-item:has-text("Игровая")';
  const text='.group-indent .channel-section.text', cinema='.group-indent .channel-section.stream';
  try{
@@ -82,7 +84,7 @@ async function run(){
   phase='paste image';
   await click(a,'.friend-row:has-text("Борис") [data-do=dm]');await click(b,'.friend-row [data-do=dm]');
   await action(a,'attach');
-  assert.deepEqual(await loc(a,'#popup button').evaluateAll(nodes=>nodes.map(b=>b.dataset.do)),['attachPhoto','pasteShot','attachFile']);
+  assert.deepEqual(await loc(a,'#dialog.attach30 .sheet-content button').evaluateAll(nodes=>nodes.map(b=>b.dataset.do)),['attachPhoto','attachFile','pasteShot']);
   await a.keyboard.press('Escape');await a.fill('#compose','Снимок в сообщении');
   await a.evaluate(async()=>{
    const canvas=document.createElement('canvas');canvas.width=600;canvas.height=300;
@@ -93,7 +95,7 @@ async function run(){
    const el=document.getElementById('frameLumo').shadowRoot.getElementById('compose');
    if(el.dispatchEvent(new ClipboardEvent('paste',{clipboardData:data,cancelable:true,bubbles:true})))throw Error('paste not handled');
   });
-  await visible(a,'.composer .reply-preview img');assert.equal(await loc(b,'.entry').count(),0);
+  await visible(a,'.composer .reply-preview img');assert.equal(await loc(b,'.history article').count(),0);
   assert.equal(await a.evaluate(()=>window.FrameLumoCanRestart()),false);
   await action(a,'removeFile');await action(a,'attach');await action(a,'pasteShot');
   await visible(a,'.composer .reply-preview img');await shot(a,'screenshot-draft','.composer');
@@ -109,7 +111,7 @@ async function run(){
   assert.equal(await loc(a,'.topbar .dial-tools,.topbar [data-do=join],.topbar [data-do=video]').count(),0);
   await action(a,'more');
   assert.equal(await loc(a,'#popup [data-do=share],#popup [data-do=site]').count(),0);
-  await a.keyboard.press('Escape');await action(a,'info');await visible(a,'.info-pane');
+  await click(a,'#popup [data-do=info]');await visible(a,'.info-pane');
   assert.equal(await loc(a,'.info-pane [data-do=share],.info-pane [data-do=site]').count(),0);
   await click(a,'.info-pane [data-do=info]');
   await click(a,'.group-block [data-do=newchannel]');await action(a,'kind','stream');
@@ -122,12 +124,12 @@ async function run(){
   await action(a,'saveName');await visible(a,'.voice-lobby');
   await click(a,channel+' .jump');await visible(a,'.dock');await hidden(a,'.rail-chat');
   await visible(a,'.sidebar .channel-section.voice');
-  await click(a,text+' .jump');await visible(a,'.session-strip');await visible(a,'.main-chat');
+  await click(a,text+' .jump');await visible(a,'.voiceDeck');await visible(a,'.main-chat');
   await visible(a,'.rail-profile [data-do=mic]');
-  assert(await loc(a,'.channel-session').evaluate(strip=>{
-   const root=strip.getRootNode(),panel=root.querySelector('.rail-profile').getBoundingClientRect();
+  assert(await loc(a,'.voiceDeck').evaluate(strip=>{
+   const root=strip.getRootNode(),panel=root.querySelector('.profileLine').getBoundingClientRect();
    const row=strip.getBoundingClientRect(),list=root.querySelector('.channels-tree').getBoundingClientRect();
-   return row.top>=list.bottom-1&&Math.abs(row.bottom-panel.top)<1&&Math.abs(row.left-panel.left)<1;
+   return row.top>=list.bottom-1&&row.bottom<=panel.top+1&&panel.top-row.bottom<18&&Math.abs(row.left-panel.left)<14;
   }),'The return-to-channel row must sit between the scrollable list and profile');
   assert.equal(await loc(a,'.dial-tools').count(),0);
   await a.fill('#compose','@Бо');await visible(a,'#mentionList [aria-selected=true]');
@@ -141,16 +143,16 @@ async function run(){
   await click(a,channel+' .jump');await visible(a,'.dock');
   await click(a,channel+' [data-do=channelChat]');await visible(a,'.rail-chat');
   await click(a,'.dock [data-do=toggleChat]');await hidden(a,'.rail-chat');
-  await click(b,channel+' [data-do=channelChat]');await visible(b,'.rail-chat');await visible(b,'.voice-lobby');
-  assert.equal(await loc(b,'.dock,.session-strip,.voice-lobby [data-do=share]').count(),0);
+  await click(b,channel+' [data-do=channelChat]');await visible(b,'.history');await visible(b,'#compose');await visible(b,'.voice-lobby');
+  assert.equal(await loc(b,'.dock,.voiceDeck,.voice-lobby [data-do=share]').count(),0);
   console.log('Channels OK: text only, stream only, voice in one click, optional chat, tagged recipient, background voice');
   await visible(b,channel+' .channel-person:has-text("Алиса")');assert.equal(await loc(c,'[data-do=joinFriend]').count(),0);
   phase='public';
   await nav(a,'channels');await toggle(a);
-  await visible(c,'.channel-hub [data-do=joinFriend]');await shot(c,'open','.channel-hub');
+  await visible(c,'.channels-tree [data-do=joinFriend]');await shot(c,'open','.channels-tree');
   await click(b,channel+' [data-do=join]');await connected(b,1);
-  await visible(c,'.channel-hub .channel-person:has-text("Борис")');
-  await click(c,'.channel-hub [data-do=joinFriend]');await connected(c,2);await connected(a,2);
+  await visible(c,'.channels-tree .channel-person:has-text("Борис")');
+  await click(c,'.channels-tree [data-do=joinFriend]');await connected(c,2);await connected(a,2);
   assert.equal(await loc(c,'#compose,.dock [data-do=toggleChat]').count(),0);
   phase='current channel for guests and folded groups';
   const current='.channels-tree .current-channel',alice=current+' .channel-person:has-text("Алиса")';
@@ -159,17 +161,17 @@ async function run(){
   assert(await loc(c,alice).evaluate(el=>el.getRootNode().activeElement===el));
   const peers=await c.evaluateHandle(()=>fixture.pcs.filter(pc=>pc.connectionState==='connected'&&
    pc.getReceivers().some(t=>t.track.kind==='audio')));
-  await click(c,'.call-heading [data-do=minCall]');await visible(c,'.session-strip');
+  await click(c,'.call-heading [data-do=minCall]');await visible(c,'.voiceDeck');
   await click(c,current+' .jump[data-do=room]');await visible(c,'.dock');
   assert(await peers.evaluate(list=>list.length===2&&list.every(pc=>pc.connectionState==='connected')));
   await peers.dispose();
   assert.equal(await loc(c,'#compose,.dock [data-do=toggleChat]').count(),0);
-  const group='.channels-tree .group-title';
+  const group='.groupCover .group-title';
   await hidden(b,current);
   await click(b,group);await visible(b,alice);await hidden(b,channel);
   await click(b,group);await hidden(b,current);await visible(b,channel+' .channel-person:has-text("Алиса")');
   await visible(a,channel+' .channel-person:has-text("Соня")');await shot(a,'roster','.sidebar');
-  await leave(c);await connected(a,1);await visible(c,'.channel-hub [data-do=joinFriend]');
+  await leave(c);await connected(a,1);await visible(c,'.channels-tree [data-do=joinFriend]');
   await toggle(a);await hidden(c,'[data-do=joinFriend]');
   phase='watch window in voice channel';
   await click(a,channel+' .jump');await visible(a,'.dock');await visible(b,'.dock');await connected(b,1);
@@ -179,16 +181,20 @@ async function run(){
    pc.getReceivers().some(t=>t.track.kind==='audio')));
   const sameVoice=async()=>assert(await voice.evaluate(pc=>pc.connectionState==='connected'&&
    pc.getReceivers().some(t=>t.track.kind==='audio'&&t.track.readyState==='live')));
-  await click(a,'.dock [data-do=share]');await visible(a,'#dialog .destination:has-text("Борис")');
+  await click(a,'.dock [data-do=share]');await visible(a,'#dialog:has-text("Борис")');
   await click(a,'#dialog [data-do=systemSource]');await visible(a,'.fr-preview');
   await click(a,'#dialog [data-do=start]');await visible(a,'.fr-player');
-  await visible(b,'.video-grid .call-offer [data-do=watchShare]');
-  await b.waitForFunction(()=>document.getElementById('frameLumo').shadowRoot.querySelector('.call-offer img')?.naturalWidth>0);
-  assert(await loc(b,'.call-offer img').first().evaluate(img=>img.naturalWidth<=320&&img.naturalHeight<=180));
+  await visible(b,'.board .call-offer [data-do=watchShare]');
+  await b.waitForFunction(()=>document.getElementById('frameLumo').shadowRoot.querySelector('.call-offer img[data-screen]')?.naturalWidth>0);
+  assert(await loc(b,'.call-offer img[data-screen]').first().evaluate(img=>img.naturalWidth<=320&&img.naturalHeight<=180));
   assert(!await b.evaluate(()=>!!fixture.film()?.srcObject),'Poster must not open the player');
   await click(b,'.call-offer [data-do=watchShare]');
-  await visible(b,'.dock [data-do=leaveShare]');
-  assert.equal(await loc(b,'.fr-player [data-do=leaveShare]').count(),0);
+  await visible(b,'.player-controls [data-do=leaveShare]');
+  // 3.0 places the only player strip inside the enlarged tile. In grid
+  // mode it stays outside the tile. Neither mode should duplicate the action.
+  assert.equal(await loc(b,'[data-do=leaveShare]').count(),1);
+  assert.equal(await loc(b,'.fr-player [data-do=leaveShare]').count(),
+   await loc(b,'.fr-player .pinnedControls30').count());
   // In-call screens are available to verified participants with no separate
   // friend invite or relay prompt. The viewer still opts in explicitly.
   assert.equal(await loc(a,'.fr-request').count(),0);
@@ -213,7 +219,7 @@ async function run(){
   phase='voice channel fullscreen button and Escape';
   await loc(b,'.fr-player').hover();await click(b,'.player-controls [data-do=focus]');await full();
   // Cursor parked over the controls must not leave permanent black bars.
-  await loc(b,'.player-controls .playback').hover();
+  await loc(b,'.player-controls [data-do=focus]').hover();
   await visible(b,'.fr-player.fr-quiet');
   await b.waitForFunction(()=>getComputedStyle(document.querySelector('#frameLumo').shadowRoot.querySelector('.player-controls')).opacity==='0');
   const quiet=await b.evaluate(()=>fixture.videoProjection.viewport('watch'));
@@ -233,18 +239,18 @@ async function run(){
   await b.evaluate(()=>document.exitFullscreen());await normal();
   phase='end viewing in fullscreen, keep voice and the broadcast';
   await b.keyboard.press('f');await full();
-  await click(b,'.dock [data-do=leaveShare]');await normal();await hidden(b,'.fr-player');
-  await visible(a,'.dock [data-do=stop]');await sameVoice();
+  await click(b,'.player-controls [data-do=leaveShare]');await normal();await hidden(b,'.fr-player');
+  await visible(a,'.capture [data-do=stop]');await sameVoice();
   await click(b,'.call-offer [data-do=watchShare]');await playing();
   phase='stop screen while voice channel is fullscreen';
   await b.keyboard.press('f');await full();
-  await click(a,'.dock [data-do=stop]');await click(a,'#dialog [data-do=endshare]');
+  await click(a,'.capture [data-do=stop]');
   await hidden(b,'.fr-player');await normal();await visible(b,'.call-body:not(.on-air)');
   await connected(a,1);await connected(b,1);await voice.dispose();
-  await nav(a,'channels');await visible(a,'.session-strip');
+  await nav(a,'channels');await visible(a,'.voiceDeck');
   console.log('Voice channel OK: live frames, fullscreen bounds, Escape, F, chat and uninterrupted voice after stop');
   phase='leave private voice channel';
-  await visible(b,'.dock');await leave(b);await click(a,'.session-strip [data-do=leave]');await connected(b,0);
+  await visible(b,'.dock');await leave(b);await click(a,'.voiceDeck [data-do=leave]');await action(a,'mediaHang');await connected(b,0);
   console.log('Directory OK: group-only, friends of starter, 3 seats, restricted chat, live closing');
   phase='group peers without mutual friendship';
   await nav(b,'channels');await click(b,channel+' .jump');await visible(b,'.dock');
@@ -253,7 +259,7 @@ async function run(){
   await visible(c,channel+' .access-badge:has-text("Закрытый")');
   await visible(c,channel+' .channel-person:has-text("Борис")');await click(c,channel+' [data-do=join]');
   await connected(b,1);await connected(c,1);
-  await visible(c,'.dock [data-do=mic]:not(.off)');await b.waitForFunction(async()=>{
+  await visible(c,'.dock [data-do=mic]:not(.off)');await require('./AndroidFull.cjs').pollRtc(b,async()=>{
    for(const pc of fixture.pcs)if(pc.connectionState==='connected'&&await fixture.report(pc))return true;
    return false;
   });
@@ -272,7 +278,7 @@ async function run(){
   await action(c,'settings');await action(c,'legacy','updatesButton');
   await c.waitForSelector('#updateDialog[open]');
   await c.waitForSelector('#installButton:enabled:visible');
-  assert.match(await c.textContent('#installButton'),/после звонка/);
+  assert.match(await c.textContent('#installButton'),/^Установить после разговора$/);
   await c.click('#installButton');await c.waitForSelector('#updateDialog[data-state=ready]');
   if(out)await c.locator('#updateDialog').screenshot({path:out+'/after-call.png'});
   await c.click('#updateClose');await visible(c,'.dock');

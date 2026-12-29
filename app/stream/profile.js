@@ -13,8 +13,9 @@ const valid=x=>typeof x==='string'&&/^[0-9a-f]{32}$/.test(x);
 // The friend protocol only accepts an opaque, single-frame WebP thumbnail.
 // No URLs, animation, colour profiles, EXIF or arbitrary trailing chunks.
 const avatarSize=128;
-function validAvatar(value){
-  if(typeof value!=='string'||value.length<40||value.length>8192||value.length%4||
+function validAvatar(value){return validStill(value,avatarSize,avatarSize,8192);}
+function validStill(value,width,height,limit){
+  if(typeof value!=='string'||value.length<40||value.length>limit||value.length%4||
      !/^[A-Za-z0-9+/]+={0,2}$/.test(value))return false;
   try{
     const bytes=decode(value),v=new DataView(bytes.buffer);
@@ -22,10 +23,18 @@ function validAvatar(value){
     return v.getUint32(0)===0x52494646&&v.getUint32(4,true)===bytes.length-8&&
       v.getUint32(8)===0x57454250&&v.getUint32(12)===0x56503820&&n+(n%2)===bytes.length-20&&
       !(bytes[20]&1)&&bytes[23]===0x9d&&bytes[24]===1&&bytes[25]===0x2a&&
-      v.getUint16(26,true)===avatarSize&&v.getUint16(28,true)===avatarSize;
+      v.getUint16(26,true)===width&&v.getUint16(28,true)===height;
   }catch{return false;}
 }
-const archives=window.createFrameBackup({EC,signature,valid,validAvatar,decode,to64,digest});
+// Optional friend-card art consists of two fixed-size opaque VP8 stills.
+// No remote URLs, animation containers, HTML, CSS, or original files.
+function validArt(a){
+  return !!a&&typeof a==='object'&&!Array.isArray(a)&&Object.keys(a).length===4&&
+    ['none','aurora','orbit','glow','petal'].includes(a.effect)&&
+    (a.banner===''||validStill(a.banner,384,128,10240))&&
+    (a.motion===''?a.ms===0:Number.isInteger(a.ms)&&a.ms>=640&&a.ms<=4800&&validStill(a.motion,768,96,23552));
+}
+const archives=window.createFrameBackup({EC,signature,valid,validAvatar,validArt,decode,to64,digest});
 function database(){
   return new Promise((resolve,reject)=>{
     const req=indexedDB.open('screen-friends-4',1);
@@ -150,6 +159,6 @@ async function profile(newName,face,avatar,createOnly=false){
 
 // Connection code has no use for a profile's local storage or PIN metadata.
 function credential({id,pub,key,trail}){return {id,pub,key,trail};}
-return {random,to64,decode,encoder,EC,signature,digest,clean,valid,avatarSize,validAvatar,archives,credential,
+return {random,to64,decode,encoder,EC,signature,digest,clean,valid,avatarSize,validAvatar,validArt,archives,credential,
   database,storeProfile,finishSession,seal,unseal,saveProfile,profile};
 };

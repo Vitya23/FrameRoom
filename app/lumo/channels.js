@@ -99,19 +99,27 @@ function directoryPeople(key,entry){
 function channelFace(p,size){
  return p.i!=null?ava(p.i,size):'<span class="avatar" style="--size:'+size+'px"><img alt="" src="'+esc(ASSETS['face-'+(p.face??3)])+'"></span>';
 }
-function occupantsHtml(list,local=false){
+function occupantsHtml(list,local=false,key=''){
  if(!list.length)return '';
  return '<div class="channel-people" aria-label="В разговоре">'+list.map(p=>{
   if(p.connecting)return '<span class="channel-person connecting" title="Подключение…">'+channelFace(p,23)+
    '<span class="truncate">'+esc(p.name)+'</span><span aria-label="Подключение…">'+icon('Clock3',14)+'</span></span>';
   const tag=p.i!=null?'button':'span';
-  return '<'+tag+' class="channel-person" '+(p.i!=null?participantTrigger(p.i,local?'seated':'channel')+(local?' data-seated="'+p.i+'"':''):'title="Для настройки звука войдите в разговор"')+'>'+
+  const sharing=key&&p.i!=null&&streamChoices(key).some(o=>o.host===p.i);
+  const activity=sharing?'<span aria-label="Показывает экран">'+frIcon('screen',16)+'</span>':'';
+  const meter=local&&p.i!=null?'<span class="seatMic30" aria-label="'+(p.muted?'Микрофон выключен':p.speaking?'Говорит':'Микрофон включён')+'">'+frIcon(p.muted?'mute':p.speaking?'wave':'mic',16)+'</span>':'';
+  return '<'+tag+' class="channel-person" '+(p.i!=null?'data-id="V05.member" ':'')+(p.i!=null?participantTrigger(p.i,local?'seated':'channel')+(local?' data-seated="'+p.i+'"':''):'title="Для настройки звука войдите в разговор"')+'>'+
    channelFace(p,23)+'<span class="truncate">'+esc(p.name)+'</span>'+
-   (p.muted?icon('MicOff',14):'')+(p.i!=null?participantMutedIcon(p.i)+'<span class="person-more">'+icon('Ellipsis',16)+'</span>':'')+'</'+tag+'>';
+   activity+meter+(p.i!=null?participantMutedIcon(p.i)+'<span class="person-more">'+icon('Ellipsis',16)+'</span>':'')+'</'+tag+'>';
  }).join('')+'</div>';
 }
 let channelPublic=false;
-function accessChoice(){
+function channelHint30(){
+ return channelPublic?'Без приглашения войдут участники группы и друзья того, кто начал разговор.':'Участники останутся в канале. Новым гостям понадобится приглашение.';
+}
+function accessChoice(config=S.dialog==='channelAccess'){
+ if(config)return `<div class="channel-access"><button class="choice gate30" type="button" data-id="G04.gate" role="switch" aria-checked="${!channelPublic}" ${act('toggleAccess')}>
+  <span>Закрыть вход новым гостям</span><span class="switch ${channelPublic?'':'on'}"><i></i></span></button></div>`;
  return '<div class="channel-access">'+compactRadio(channelPublic?'UsersRound':'LockKeyhole',
   channelPublic?'Открытый канал':'Закрытый канал',channelPublic?
    'Без приглашения войдут участники группы и друзья того, кто начнёт разговор.':
@@ -122,16 +130,26 @@ function channelAccessLabel(open){
   (open?'Участники группы и друзья того, кто начал разговор':'Только группа и приглашённые')+'">'+
   icon(open?'UsersRound':'LockKeyhole',13)+(open?'Открытый':'Закрытый')+'</span>';
 }
+const branchFolds30=new Set();
 function channelSections(g,side){
  const categories=g.categories||[],edit=canManageGroup(g.id);
  const create=edit?'<button class="new-category" '+act('newCategory',g.id)+'>'+icon('FolderPlus',16)+'Новая категория</button>':'';
- const tools=edit&&side?'<div class="channel-create"><button class="jump add-channel" '+act('newchannel',g.id)+'>'+
+ // Both trees have a header action for categories. Leave a fallback
+ // when the owner has moved the last text channel into a category.
+ const compactTools=side&&g.channels.some(k=>rooms[k].kind==='text'&&!rooms[k].category);
+ const tools=compactTools?'':edit&&side?'<div class="channel-create"><button class="jump add-channel" '+act('newchannel',g.id)+'>'+
   icon('Plus',17)+'Новый канал</button>'+create+'</div>':create;
  const ungrouped=g.channels.filter(k=>!rooms[k].category);
  const main=[['text','Текстовые каналы'],['voice','Голосовые каналы'],['stream','Трансляции']].map(([kind,label])=>{
   const keys=ungrouped.filter(k=>rooms[k].kind===kind);
-  return keys.length?'<section class="channel-section '+kind+'" aria-label="'+label+'"><h4>'+label+'</h4>'+
-   keys.map(k=>channelRow(k,side)).join('')+'</section>':'';
+  if(!keys.length)return '';
+  const token=g.id+'|'+kind,folded=branchFolds30.has(token);
+  const settings=side&&edit?ib('branchSettings30','Ellipsis','Действия раздела «'+label+'»',token,'ico tiny sectionEdit',16).replace('<button ','<button data-id="G02.editSection" '):'';
+  const baseAction=compactTools&&kind==='text';
+  const plus=edit?ib(baseAction?'newchannel':'branchPlus30','Plus','Добавить канал',baseAction?g.id:token,'ico tiny sectionPlus',16).replace('<button ','<button data-id="G02.manage" '):'';
+  return '<section class="channel-section '+kind+'" aria-label="'+label+'"><div class="branchHead row">'+
+    '<button class="sectionFold grow" data-id="G02.fold" '+act('branchFold30',token)+' aria-expanded="'+!folded+'"><span class="cut">'+label+'</span>'+icon('ChevronDown',14)+'</button>'+settings+plus+'</div>'+
+    (folded?'':'<div class="channelBranch">'+keys.map(k=>channelRow(k,side)).join('')+'</div>')+'</section>';
  }).join('');
  const first='<div class="channel-category uncategorized" data-category="" data-group="'+g.id+'">'+
   (categories.length&&edit&&!ungrouped.length?'<div class="category-home">Без категории</div>':'')+main+'</div>';
@@ -146,7 +164,8 @@ function channelSections(g,side){
    '<div class="category-head"><button class="category-toggle" '+act('toggleCategory',token,c.name)+' aria-expanded="'+!folded+'">'+
     icon(folded?'ChevronRight':'ChevronDown',15)+'<span class="truncate">'+label+'</span>'+
     (live?'<i class="hot"></i>':'')+badge+'<small>'+keys.length+'</small></button>'+
-    (edit?ib('editCategory','Ellipsis','Изменить категорию',token,'',17):'')+'</div>'+
+    (edit?ib('editCategory','Ellipsis','Изменить категорию',token,'tiny ico sectionEdit',17).replace('<button ','<button data-id="G02.editSection" ')+
+     ib('branchPlus30','Plus','Добавить канал',token,'ico tiny sectionPlus',16).replace('<button ','<button data-id="G02.manage" '):'')+'</div>'+
     (folded?'':keys.length?keys.map(k=>'<div class="channel-section '+rooms[k].kind+'">'+channelRow(k,side)+'</div>').join(''):
       '<p class="category-empty">'+(edit?'Перетащите канал сюда':'Нет каналов')+'</p>')+'</section>';
  }).join('')+tools;
@@ -189,13 +208,13 @@ function channelSiblings(key,category){
  const r=rooms[key],g=groups[r?.g];
  return g?.channels.filter(k=>k!==key&&(rooms[k].category||'')===category&&(category||rooms[k].kind===r.kind))||[];
 }
-function moveChannel(key,category,before=''){
+function moveChannel(key,category,before='',saveAccess=false){
  const r=rooms[key],g=groups[r?.g];
  if(!g?.channels.includes(key)||!canManageGroup(g.id)||category&&!g.categories?.some(c=>c.id===category))return false;
  const siblings=channelSiblings(key,category);
  if(before&&!siblings.includes(before))return false;
  const index=g.channels.indexOf(key);
- if((r.category||'')===category&&(g.channels.slice(index+1).find(k=>siblings.includes(k))||'')===before)return true;
+ if((r.category||'')===category&&(g.channels.slice(index+1).find(k=>siblings.includes(k))||'')===before)return !saveAccess||syncGroup(g.id);
  return changeChannelTree(g,()=>{
   const list=g.channels.filter(k=>k!==key);
   const at=before?list.indexOf(before):siblings.length?list.indexOf(siblings.at(-1))+1:list.length;
@@ -226,22 +245,37 @@ function categoryDialog(g,id=''){
  input.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.isComposing){e.preventDefault();submit.click();}});
  input.select();validate();
 }
+function channelPreferences30(v,r){
+ return (canSetChannelAlerts(v)?'<button class="secondary" data-id="G02.pin" '+act('configPin30',v)+'>'+frIcon('pin',16)+(r.pinnedChannel?'Открепить':'Закрепить у меня')+'</button>'+
+   '<button class="secondary" data-id="G06.channel" aria-expanded="false" aria-controls="channelAlerts30" '+act('configBell30',v)+'>'+frIcon('bell',16)+'Уведомления</button><div id="channelAlerts30" hidden></div>':'');
+}
 function channelMoveDialog(key){
  const r=rooms[key],g=groups[r?.g];
  if(!g?.channels.includes(key)||!canManageGroup(g.id))return;
- present('moveChannel','Переместить канал','<h3 class="truncate">'+esc(r.name)+'</h3>'+
+ present('moveChannel',esc(r.name),'<div class="stack" data-zone="G02">'+channelPreferences30(key,r)+
   categorySelect(g,'channelDestination',r.category)+'<label class="category-field">Положение<select id="channelPosition"></select></label>'+
-  '<p class="hint">Вне категорий каналы разделены по типу. Для быстрого перемещения перетащите канал в списке.</p>',
-  actions('saveChannelMove','Переместить'),'form-sheet');
+  '<p class="hint">Вне категорий каналы разделены по типу.</p></div>',
+  actions('saveChannelMove','Сохранить'),'form-sheet detail30 channelConfig30');
+ $('#channelDestination',dialog).dataset.id='G02.destination';
+ $('#channelPosition',dialog).dataset.id='G02.position';
+ $('#submit',dialog).dataset.id='G02.move';
+ bindChannelPosition30(key);
+}
+function bindChannelPosition30(key){
+ const r=rooms[key],g=groups[r.g];
  $('#submit',dialog).dataset.val=key;
  const destination=$('#channelDestination',dialog),position=$('#channelPosition',dialog);
  const refresh=()=>{
   const siblings=channelSiblings(key,destination.value);
-  position.innerHTML=siblings.map(k=>'<option value="'+esc(k)+'">Перед «'+esc(rooms[k].name)+'»</option>').join('')+
-   '<option value="">В конец</option>';
+  const places=Array.from({length:siblings.length+1},(_,i)=>{
+   const label=i===0?'Первая':i===siblings.length?'Последняя':i===1?'Вторая':String(i+1)+'-я';
+   return new Option(label,siblings[i]||'');
+  });
+  position.replaceChildren(...places);
   position.value=destination.value===(r.category||'')&&g.channels.slice(g.channels.indexOf(key)+1).find(k=>siblings.includes(k))||'';
  };
- destination.addEventListener('change',refresh);refresh();destination.focus();
+ destination.addEventListener('change',refresh);refresh();
+ if(S.dialog==='moveChannel')destination.focus();
 }
 function channelRow(key,side){
  const r=rooms[key],on=roomOpen()&&S.room===key;
@@ -253,18 +287,25 @@ function channelRow(key,side){
  const status=(!voice?show:'')+mentionBadge(key)+
   (unread?'<span class="channel-unread" aria-label="Непрочитанных сообщений: '+unread+'">'+(unread>99?'99+':unread)+'</span>':'');
  const edit=voice&&manageChat(r)?ib('channelAccess','Settings','Доступ к каналу',key,'channel-config',15):'';
- const quick=voice?ib('channelChat','MessageCircleMore','Открыть чат канала',key,'channel-chat',16):'';
+ const quick=voice?ib('channelChat','MessageCircleMore','Открыть чат канала',key,'channel-chat',16).replace('<button ','<button data-id="G03.text" '):'';
+ // Each owner sheet provides position, pinning and notifications.
+ const move=canManageGroup(r.g);
+ const config=edit||(!voice&&side&&move?ib('moveChannel','Settings','Настроить канал «'+r.name+'»',key,'channel-config',16):'');
+ const alerts=config&&side?'':channelAlertButton(key,true);
+ const options=config.replace('<button ','<button data-id="G02.options" ');
  const watch=voice&&live&&!inCall(key)?ib('room','MonitorPlay','Открыть показ без входа в разговор',key,'channel-watch',17):'';
  const jump=voice&&!inCall(key)?'join':'room';
  const title=jump==='join'?(n>=6?'Канал заполнен':('Войти в «'+r.name+'» '+(joinWithMic()?'с микрофоном':'без микрофона'))):r.name;
- const move=canManageGroup(r.g);
- return '<div class="channel-item"><div class="channel-row'+(chatStore.alertsMuted(key)?' is-muted':'')+'" data-channel-key="'+esc(key)+'"'+(move?' draggable="true"':'')+'>'+
-  (move?'<button type="button" class="channel-grip" '+act('moveChannel',key,'Переместить канал «'+r.name+'»')+'><i></i></button>':'')+
-  '<button class="jump '+(side?'channel ':'')+(on?'active':'')+'" '+act(jump,key,title)+(on?' aria-current="page"':'')+'>'+
+ const compactVoice=voice&&frMobile&&side;
+ const description=compactVoice?title+' · '+(open?'Открытый':'Закрытый')+' · занято '+n+' из 6':title;
+ const grip=move&&(!side||voice&&(!edit||!frMobile));
+ return '<div class="channel-item"><div class="row channelRow channel-row'+(on?' selected':'')+(chatStore.alertsMuted(key)?' is-muted':'')+'" data-channel-key="'+esc(key)+'"'+(move?' draggable="true"':'')+'>'+
+  (grip?'<button type="button" class="channel-grip" '+act('moveChannel',key,'Переместить канал «'+r.name+'»')+'><i></i></button>':'')+
+  '<button data-id="'+(voice?'G03.room':'G03.channel')+'" class="jump entry grow '+(side?'channel ':'')+(on?'active':'')+'" '+act(jump,key,description)+(on?' aria-current="page"':'')+'>'+
   icon(roomIcon(r),18)+'<span class="channel-summary"><span class="truncate">'+esc(r.name)+'</span>'+
   (status?'<span class="channel-flags">'+status+'</span>':'')+
-  (voice?'<span class="channel-meta">'+channelAccessLabel(open)+(n?'<small class="seat-count">'+n+'/6</small>':'')+show+'</span>':'')+
-  '</span></button>'+watch+quick+edit+channelAlertButton(key,true)+'</div>'+occupantsHtml(list,inCall(key))+'</div>';
+  (compactVoice&&n<6?show:voice?'<span class="channel-meta">'+channelAccessLabel(open)+(n?'<small class="seat-count">'+n+'/6</small>':'')+show+'</span>':'')+
+  '</span></button>'+watch+quick+options+alerts+'</div>'+occupantsHtml(list,inCall(key),key)+'</div>';
 }
 // Drag only a local, currently editable row. Neither file drops nor
 // data from another window can select a channel or a destination group.
@@ -336,6 +377,23 @@ function friendsDirectory(side=false){
 }
 function channelAction(a,v,button){
  switch(a){
+ case 'branchFold30':
+  if(branchFolds30.has(v))branchFolds30.delete(v);else branchFolds30.add(v);
+  render();$$('[data-do=branchFold30]').find(el=>el.dataset.val===v)?.focus({preventScroll:true});break;
+ case 'branchSettings30':{
+  const [id,kind]=v.split('|');
+  if(!canManageGroup(+id)||!Object.hasOwn(formats,kind))break;
+  const folded=branchFolds30.has(v);
+  menu(button,option('branchFold30',folded?'Развернуть раздел':'Свернуть раздел',folded?'ChevronDown':'ChevronRight',v)+
+   option('branchPlus30','Добавить канал','Plus',v)+option('newCategory','Новая категория','FolderPlus',id));break;
+ }
+ case 'branchPlus30':{
+  const [id,f]=v.split('|');if(!canManageGroup(+id))break;
+  editName('newchannel',+id);
+  if(Object.hasOwn(formats,f))conversationAction('kind',f,button);
+  else if($('#channelCategory'))$('#channelCategory').value=f;
+  break;
+ }
  case 'channelAlerts':showChannelAlerts(button,v);break;
  case 'groupAlerts':showGroupAlerts(button,+v);break;
  case 'pinChannel':case 'muteGroup':
@@ -377,19 +435,43 @@ function channelAction(a,v,button){
  case 'toggleAccess':
   channelPublic=!channelPublic;
   button.closest('.channel-access').outerHTML=accessChoice();
+  const hint=$('#accessHint30',dialog);
+  if(hint)hint.textContent=channelHint30();
+  const summary=$('.creationAccess30 summary',dialog);
+  if(summary)summary.textContent='Доступ · '+(channelPublic?'открытый':'закрытый');
   $('.channel-access .choice',dialog)?.focus({preventScroll:true});break;
+ case 'configPin30':case 'configBell30':{
+   if(!['channelAccess','moveChannel'].includes(S.dialog)||!canSetChannelAlerts(v)||$('#submit',dialog)?.dataset.val!==v)break;
+   if(a==='configPin30'){
+    const r=rooms[v];
+    if(!chatStore.pinChannel(v,!r.pinnedChannel))return toast('Не удалось сохранить закрепление.'),true;
+    button.innerHTML=frIcon('pin',16)+(r.pinnedChannel?'Открепить':'Закрепить у меня');render();
+   }else{
+    const list=$('#channelAlerts30',dialog);list.hidden=!list.hidden;
+    list.innerHTML=list.hidden?'':channelAlertMenu(v);
+    button.setAttribute('aria-expanded',String(!list.hidden));
+   }
+   break;
+  }
  case 'channelAccess':{
   const r=rooms[v];if(r?.kind!=='voice'||!manageChat(r))break;
   channelPublic=!!r.friendsOpen;
-  present('channelAccess','Доступ к каналу',`<h3 class="truncate">${esc(r.name)}</h3>`+accessChoice()+
-   '<p class="hint">Переписка доступна только группе. Смена доступа влияет на новые входы. Участники текущего разговора останутся в нём.</p>',
-    actions('saveAccess','Сохранить'),'form-sheet');
-  $('#submit',dialog).dataset.val=v;break;
+  present('channelAccess',esc(r.name),'<div class="stack" data-zone="G02">'+
+   channelPreferences30(v,r)+
+   categorySelect(groups[r.g],'channelDestination',r.category)+'<label class="category-field">Положение<select id="channelPosition"></select></label>'+accessChoice(true)+
+   '<small id="accessHint30" class="sub">'+channelHint30()+'</small></div>',
+    actions('saveAccess','Сохранить'),'form-sheet detail30 channelConfig30');
+  $('#channelDestination',dialog).dataset.id='G02.destination';
+  $('#channelPosition',dialog).dataset.id='G02.position';
+  $('#submit',dialog).dataset.id='G02.move';
+  bindChannelPosition30(v);break;
  }
  case 'saveAccess':{
   const r=rooms[v];if(S.dialog!=='channelAccess'||r?.kind!=='voice'||!manageChat(r))break;
   const old=r.friendsOpen;r.friendsOpen=channelPublic;
-  if(!syncGroup(r.g)){r.friendsOpen=old;break;}
+  if(!moveChannel(v,$('#channelDestination',dialog).value,$('#channelPosition',dialog).value,true)){
+    r.friendsOpen=old;toast('Не удалось сохранить настройки канала.');break;
+   }
   dismiss();render();break;
  }
  case 'joinFriend':{

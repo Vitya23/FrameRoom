@@ -5,20 +5,24 @@ function openAccess(page='protection'){
  if(page==='audience'&&S.share){showViewers();return true;}
  if(page==='history'){openAccessHistory();return true;}
  const s=api.security.snapshot();
- const row=(id,label,symbol,sub,enabled=true)=>'<button class="choice" '+act(id)+(enabled?'':' disabled')+'>'+
-  icon(symbol,20)+'<span class="friend-info"><b>'+label+'</b><small>'+sub+'</small></span>'+icon('ChevronRight',16)+'</button>';
- const text=s.relay?'Только через TURN. Сервер видит ваш IP.':'При прямом соединении участники могут видеть ваш IP.';
- let body=compactRadio('ShieldCheck','Скрывать IP от участников',text,s.relay,'accessRelay');
- if(s.profile){
-  body+=row('accessPin','PIN при входе','LockKeyhole',
-   s.pin?'Включён на этом устройстве · Изменить или отключить':'Выключен · Задать PIN для этого устройства',s.canEdit);
-  if(s.pin)body+=row('accessLock','Заблокировать профиль','Lock','Для входа понадобится PIN',s.canEdit);
- }
- if(!s.canEdit)body+='<p class="hint">Изменения доступны после завершения звонка, показа или просмотра.</p>';
- body+=row('accessHistory','История доступа','Clock','Подключения и события на этом устройстве');
- present('access','Безопасность и доступ','<div class="options">'+body+'</div>',
-  '<button class="btn primary" '+act('close')+'>Готово</button>','access-sheet','settings');
- $('[data-do=accessRelay]',dialog).disabled=!s.canEdit;
+ const command=(action,sym,title)=>'<button type="button" class="secondary" data-id="'+({accessPin:'A02.enable',accessLock:'A02.lock',accessRemovePin:'A02.disable',accessRelay:'P01.turn'})[action]+'" '+act(action)+(!s.canEdit?' disabled':'')+'>'+(sym?frIcon(sym):'')+esc(title)+'</button>';
+ const status=s.pin?'PIN включён':'PIN выключен';
+ let body=s.profile?'<h3>'+status+'</h3><div class="wrap">'+command('accessPin','lock',s.pin?'Изменить PIN':'Включить PIN')+
+  (s.pin?command('accessRemovePin','','Отключить PIN на этом '+(frMobile?'телефоне':'ПК'))+command('accessLock','','Заблокировать'):'')+'</div><hr>':'';
+ body+='<div class="note">Скрытие IP от участников требует TURN. Ретранслятор видит IP. Полной анонимности нет.</div>'+
+  '<div class="wrap">'+command('accessRelay','shield',s.relay?'Только TURN · разрешить прямую связь':'Скрыть IP · только TURN')+'</div>';
+ if(api.security.privateOnly)body+='<button type="button" class="toggle accessChoice30" role="switch" data-id="P01.private" aria-checked="'+!!s.privateOnly+'" '+act('accessPrivate')+'><span class="row"><span class="grow">Приватный режим · скрыть доступ по ссылке</span><span class="switch toggle '+(s.privateOnly?'on':'')+'"></span></span></button>';
+ if(!s.canEdit)body+='<p class="note warn">Изменения доступны после завершения звонка, показа или просмотра.</p>';
+ const last=s.history.at(-1);
+ const stamp=last?new Date(last.time):null;
+ const date=stamp?(stamp.toDateString()===new Date().toDateString()?'Сегодня':stamp.toLocaleDateString('ru-RU'))+' · '+stamp.toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit'}):'';
+ body+='<h3>История доступа на этом '+(frMobile?'телефоне':'ПК')+'</h3><div class="row accessRecent30">'+
+  '<button class="entry grow" '+act('accessHistory')+'><div class="grow"><b class="cut">'+esc(last?.action||'Подключений пока не было')+'</b>'+
+  (last?'<small>'+esc(date)+'</small>':'')+'</div></button>'+
+  (last?'<button type="button" class="secondary" data-id="P01.clear" '+act('confirmClear30')+'>Очистить</button>':'')+'</div>'+
+  '<small class="sub">Журнал хранится на устройстве. Очистка записей не отменяет выданный доступ.</small>';
+ present('access','Приватность и PIN','<div class="stack">'+body+'</div>','','access-sheet','settings');
+ const privacy=$('[data-do=accessPrivate]',dialog);if(privacy)privacy.disabled=!s.canEdit;
  return true;
 }
 function openAccessHistory(){

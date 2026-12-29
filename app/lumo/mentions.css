@@ -1,33 +1,25 @@
-.compose-wrap{position:relative}
-.mention-list{
- position:absolute;z-index:5;bottom:calc(100% - 1px);left:max(14px,calc(var(--inset) - 6px));
- width:min(352px,calc(100% - 2 * max(14px,calc(var(--inset) - 6px))));
- max-height:min(38vh,266px);padding:5px;overflow:auto;overscroll-behavior:contain;
- background:var(--paper);color:var(--text);border:1px solid var(--line);border-radius:16px;
- box-shadow:0 8px 32px #15113924,0 2px 5px #15113911
+/* G05. Keep native profile actions and the inline tag metrics on both surfaces. */
+.lm #app .msg .body-text button.mention{
+ display:inline-block;vertical-align:baseline;max-width:100%;width:auto;height:auto;min-width:0;min-height:0;
+ font:600 12px/18px var(--font);letter-spacing:0;white-space:normal;overflow-wrap:anywhere;text-align:inherit;
+ padding:0;margin:0;border:0;border-radius:6px;box-shadow:none;background:none;color:var(--accent);overflow:visible
 }
-.mention-list[hidden]{display:none}
-.mention-list button{
- display:flex;align-items:center;gap:9px;width:100%;padding:7px 10px;border-radius:11px;
- text-align:left;font-size:14px;min-height:44px
+.lm #app .msg .body-text button.mention>.tag{
+ display:inline;padding:2px 7px;border-radius:6px;font:inherit;letter-spacing:0;color:inherit;background:var(--soft);
+ -webkit-box-decoration-break:clone;box-decoration-break:clone
 }
-.mention-list button[aria-selected=true]{background:var(--accent-bg);color:var(--accent)}
-.mention-list button:hover{background:var(--hover)}
-.mention-list .avatar{flex:none}
-.mention-list b{min-width:0;font-weight:580}
-.mention-list small{margin-left:auto;font-variant-numeric:tabular-nums;font-size:12px;color:var(--muted)}
-.body-text .mention{
- display:inline;background:var(--accent-bg);color:var(--accent);padding:1px 3px;border-radius:5px;
- font:inherit;font-weight:590;white-space:normal;overflow-wrap:anywhere;max-width:100%;text-align:inherit
+.lm #app .msg .body-text button.mention:is(:hover,:focus-visible){text-decoration:underline;text-underline-offset:2px}
+.lm #app .inputbox .mention-list{
+ position:absolute;z-index:5;bottom:100%;width:90%;max-width:100%;max-height:min(48dvh,236px);
+ overflow:auto;overscroll-behavior:contain;scroll-padding-block:8px;padding:8px;border:0;border-radius:12px;
+ color:var(--fg);background:var(--surface);box-shadow:var(--shadow)
 }
-.main-chat .mine .mention{color:white;background:#ffffff29}
-.body-text .mention-self{color:#744000;background:#ffe7a4}
-:host([data-theme=night]) .body-text .mention-self,.calling .rail-chat .mention-self{color:#ffe18a;background:#5c4825}
-.body-text .mention:hover,.body-text .mention:focus-visible{text-decoration:underline;text-underline-offset:2px}
-.mention-badge{
- flex:none;display:inline-flex;align-items:center;justify-content:center;border-radius:10px;
- font-size:12px;font-weight:680;height:20px;padding:0 6px;background:#ffe7a4;color:#744000;
- margin-left:auto;letter-spacing:0;line-height:1
+.lm #app .mention-list .entry{
+ display:flex;align-items:center;justify-content:flex-start;width:100%;gap:12px;min-height:44px;
+ padding:10px 12px;text-align:left;border-radius:var(--r);font:650 14px/20px var(--font);letter-spacing:-.018em
 }
+.lm #app .mention-list .entry[aria-selected=true]{background:var(--soft);color:var(--accent)}
+.lm #app .mention-list .entry .cut{min-width:0}
+.lm #app .mention-list small{margin-left:auto;font-size:12px;font-variant-numeric:tabular-nums;color:var(--sub)}
+.mention-badge{flex:none;margin-left:auto}
 .mention-badge+.unread{margin-left:0}
-:host([data-theme=night]) .mention-badge{background:#f5ce75;color:#543000}

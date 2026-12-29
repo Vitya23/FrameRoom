@@ -361,3 +361,43 @@ main::before { content:""; position:absolute; inset:0; background:url("assets/pa
   #brand span { display:none }
   #networkLog .buttons button { font-size:14px; padding:0 12px }
 }
+
+:host([data-theme=night]) #conversation.meshInvite30{--paper:#242539;--text:#f4f4ff;--ctrl:#292b42;--line:#35364c;--accent:#b6a7ff;--soft:#3d385a}
+#conversation.meshInvite30{width:min(500px,calc(100vw - 32px));height:fit-content;max-height:calc(100dvh - 32px);margin:auto;border-radius:24px;box-shadow:0 24px 80px #08091c52;background:var(--paper);font:550 14px/1.5 Manrope,system-ui,sans-serif;color:var(--text)}
+#conversation.meshInvite30::backdrop{background:#08091e80;backdrop-filter:blur(7px)}
+.meshInvite30 header{min-height:64px;padding:16px 18px 8px 26px;box-shadow:none}
+.meshInvite30 #heading{display:block;font-size:22px;line-height:30px;font-weight:780;letter-spacing:-.04em;color:var(--text);border:none;margin:0;padding:0}
+.meshInvite30 #brand,.meshInvite30 #myStatus,.meshInvite30 #inspectNetwork,.meshInvite30 #hero .art,.meshInvite30 #hero #title,.meshInvite30 #ownProfile,.meshInvite30 main::before{display:none}
+.meshInvite30 #close{background:none;color:var(--muted)}
+.meshInvite30 #close:hover{background:var(--hover)}
+.meshInvite30 main{flex:0 1 auto;background:none;overflow:auto}
+.meshInvite30 #welcome{height:auto;display:block;padding:0}
+.meshInvite30 #panel{display:flex;flex-direction:column;padding:0;gap:0;width:100%;background:none;border:none;box-shadow:none}
+.meshInvite30 #hero,.meshInvite30 #panel .steps{width:100%;padding:0 26px 12px;border-radius:0;box-shadow:none}
+.meshInvite30 #subtitle{margin:0;font-size:14px;color:var(--muted)}
+.meshInvite30 #invitation{display:flex;flex-direction:column;align-items:stretch}
+.meshInvite30 #invitation .row{justify-content:center;gap:10px;color:var(--muted)}
+.meshInvite30 #inviteLabel,.meshInvite30 #expires{font-size:13px;font-weight:650}
+.meshInvite30 #panel #qr{order:-1;width:min(100%,170px);height:auto;aspect-ratio:1;background:white;margin:4px auto 8px;border-radius:14px}
+.meshInvite30 #inviteHelp{margin:10px 0 4px;background:var(--ctrl);color:var(--text);padding:12px 14px;border-radius:12px;text-align:left;font-size:14px;line-height:21px}
+.meshInvite30 #invitation button,.meshInvite30 #cancel{min-height:42px;font-size:14px;font-weight:650;border-radius:12px}
+.meshInvite30 #invitation #copyTicket{background:var(--accent);color:var(--paper);box-shadow:none}
+.meshInvite30 #invitation #revealCode{color:var(--accent);background:var(--soft)}
+.meshInvite30 #cancel{margin:10px 0 0 auto;display:flex;justify-content:flex-end;color:var(--text);border-radius:0;border-top:1px solid var(--line);padding:14px 12px 4px}
+.meshInvite30 #copyFeedback:empty{display:none}
+#conversation.simpleMesh30 header{padding:20px 20px 14px 26px;min-height:66px}
+#conversation.simpleMesh30 #close{width:32px;height:32px;min-height:32px;padding:0}
+#conversation.simpleMesh30 #panel #hero,#conversation.simpleMesh30 #cancel,#conversation.simpleMesh30 #inviteLabel{display:none}
+#conversation.simpleMesh30 #panel .steps{padding:6px 26px 0}
+#conversation.simpleMesh30 #panel #qr{width:min(136px,100%);aspect-ratio:1;margin:0 auto;border-radius:14px 14px 0 0}
+#conversation.simpleMesh30 #invitation .row{width:min(136px,100%);min-height:24px;padding:0;margin:0 auto;background:#fff;border-radius:0 0 14px 14px}
+#conversation.simpleMesh30 #expires{color:#141c15;line-height:18px;height:auto;margin:0;padding:0 4px 4px;background:none}
+#conversation.simpleMesh30 #inviteHelp{margin:16px 0 0;padding:12px 14px;min-height:66px}
+#conversation.simpleMesh30:not(.ticketTools30) :is(#copyTicket,#revealCode,#codeBox,#copyFeedback){display:none}
+#conversation.simpleMesh30 #inviteActions30{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;border-top:1px solid var(--line);margin:24px -26px 0;padding:16px 26px;gap:10px}
+#conversation.simpleMesh30 #inviteActions30 button{display:inline-flex;align-items:center;justify-content:center;gap:8px;padding:9px 16px;background:transparent;color:var(--muted);min-height:42px;font:670 14px/20px Manrope,sans-serif}
+#conversation.simpleMesh30 #inviteActions30 button:hover{background:var(--ctrl);color:var(--text)}
+#conversation.simpleMesh30 #newInvite30 .glyph{width:18px;height:18px}
+#conversation.simpleMesh30 #inviteActions30 #inviteOptions30{margin-right:auto}
+#conversation.simpleMesh30 #setupNote:not([hidden]){margin:0 0 14px}
+#conversation.simpleMesh30.ticketTools30 #cancel:not([hidden]){display:block}

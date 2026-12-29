@@ -4,13 +4,13 @@ function applyStyles(container){
  for(const el of $$('[data-lumo-style]',container)){
   const [key,value]=el.dataset.lumoStyle.split(':');
   el.removeAttribute('data-lumo-style');
-  if(['--person','--size','--cols','--fraction','height'].includes(key)&&value&&!/[;{}]/.test(value))
+  if(['--person','--size','--cols','--fraction','--clip','height'].includes(key)&&value&&!/[;{}]/.test(value))
    el.style.setProperty(key,value);
  }
 }
 const appearance=['paper','dark','reduce','hideSound','defaultQuality','sounds'];
 function saveAppearance(){
- api.savePreferences(Object.fromEntries(appearance.map(k=>[k,S[k]])));
+ api.savePreferences({...api.preferences?.(),...Object.fromEntries(appearance.map(k=>[k,S[k]]))});
 }
 function requests(){navigate('friends');S.filter='sent';render();}
 const oldPanel=document.getElementById('app');
@@ -102,6 +102,7 @@ const canRestartLumo=()=>(!meshSession||meshSession.state().automatic&&meshSessi
  !dialog.open&&!recording&&!posting.size&&!S.call&&!voiceModel?.incoming&&
  !Object.keys(S.pendingFile).length&&chatStore.canRestart();
 function androidBack(){
+ if(frUI.querySelector('.frStartup[open]')&&typeof stopLaunch3==='function'&&stopLaunch3())return true;
  if(dialog.open){dialog.dispatchEvent(new Event('cancel',{cancelable:true}));return true;}
  if(!popup.hidden){closePopup();return true;}
  if(S.focus){toggleFull();return true;}
@@ -114,7 +115,7 @@ function androidBack(){
   S.drawer=false;render();return true;
  }
  if(surfaceCall()){room(S.call.key,true);return true;}
- if(roomOpen()&&isPrivate()){S.drawer=true;render();return true;}
+ if(roomOpen()){showList30(section());return true;}
  if(S.view!=='chats'){navigate('chats');return true;}
  return false;
 }
@@ -139,12 +140,14 @@ try{
  for(const k of appearance)if(typeof prefs[k]===typeof S[k])S[k]=prefs[k];
  if(!qualities[S.defaultQuality])S.defaultQuality=1;
  updateContacts(api.snapshot());
+ if(typeof initAppearance3==="function")initAppearance3(prefs);
  await Promise.all([styled,initMessages()]);
  if(people[SELF]?.uid)await loadSoundChoices();
  await backgroundDelivery.init();
  scheduleChannelAlerts();
  if(rooms[S.activeThread]){S.room=S.activeThread;S.view='room';}
  else if(friends.length){S.room=S.activeThread=dm(friends[0]);promote(S.room);S.view='room';}
+ if(frMobile&&S.view==='room')S.view='chats';
  layoutChanges.observe(root,{childList:true,subtree:true});
  oldPanel.inert=true;document.body.setAttribute('data-lumo','');
  host.hidden=false;
@@ -161,8 +164,8 @@ try{
  }
  wakeMesh();
  if(window.frameRoomAndroid)refreshCallGuide();
- return {update,openAccess,phoneCallAction,canUseMic:meshMic,companion,accountHistory:chatStore.accountHistory,showOffer,openChannelAlert,mutedChannelInvite,
-  pushHello:uid=>backgroundDelivery.hello(uid,true),pushRoute:backgroundDelivery.received,pushChanged:backgroundDelivery.refresh,
+ return {update,openAccess,phoneCallAction,mobileEvent30,nativeNotice30,nativeQuiet30,canUseMic:meshMic,companion,accountHistory:chatStore.accountHistory,showOffer,openChannelAlert,mutedChannelInvite,
+  profileSaved:backgroundDelivery.cards.changed,pushHello:uid=>backgroundDelivery.hello(uid,true),pushRoute:backgroundDelivery.received,pushChanged:backgroundDelivery.refresh,
   screenPosterSource,screenPosterChanged,
   openPhoneNotice(uid,channelKey){
    if(signal.aborted||host.hidden||dialog.open||S.writing||S.call||voiceModel?.incoming)return;

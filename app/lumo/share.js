@@ -8,14 +8,24 @@ const sources=[
 ];
 const getSource=id=>sources.find(x=>x.id===id)||sources[1];
 const shareModes=['auto','balanced','cinema','economy','games','movies'];
-const qualities=['Авто','1080p · 60 FPS','1080p · 30 FPS','720p · 60 FPS','1440p · 60 FPS','1440p · 30 FPS'];
+const qualities=['Авто','1080p · 60 FPS','1080p · 30 FPS','720p · 60 FPS','1440p · 60 FPS','1440p · 30 FPS','Вручную'];
+// Keep the user's next-show defaults separate from the live encoder. The
+// media panel validates every value again with the current device limits.
+function videoDefault30(){
+ const saved=api.preferences?.()?.videoDefaults;
+ const mode=S.defaultQuality===6?'manual':shareModes[S.defaultQuality||1]||'balanced';
+ if(saved?.videoMode===mode){
+  try{return capture.qualityInfo(saved).q;}catch{}
+ }
+ return mode==='manual'?'balanced':mode;
+}
 const capture=window.FrameLumoShare,watcher=window.FrameLumoWatch;
 let draft,pickerJob,ownShow,watchedRoom,shareAttached=false,shareDisposed=false;
 const offersByRoom=new Map(),shareTimes=new Map(),mediaNodes=[];
 let shareState={},sharePending=0,shareLayoutId=0,shareIdleId,shareQuiet=false;
 function formatTime(start){
  const n=Math.max(0,Math.floor((Date.now()-start)/1000));
- return [Math.floor(n/3600),Math.floor(n/60)%60,n%60].map(i=>String(i).padStart(2,'0')).join(':');
+ return [Math.floor(n/3600),Math.floor(n/60)%60,n%60].slice(n<3600?1:0).map(i=>String(i).padStart(2,'0')).join(':');
 }
 function syncShare(){
  const s=shareState=api.state(),p=capture.state();
@@ -57,7 +67,7 @@ function syncShare(){
   }
   if(key&&rooms[key]){
    const viewers=(s.voiceSid?s.callViewers:s.people).filter(f=>f.watching||f.invited||f.admitted).map(f=>personIndex(f));
-   S.share={room:key,callSid:s.voiceSid,host:SELF,start:p.since,source:ownShow?.source||p.kind,people:viewers,
+   S.share={room:key,callSid:s.voiceSid,byLink:!!p.byLink,host:SELF,start:p.since,source:ownShow?.source||p.kind,people:viewers,hideCards30:ownShow?.hideCards30,
     paused:p.paused,hidden:p.hidden,sound:p.sound,quality:p.height+'p · '+p.fps+' FPS',count:p.viewers};
   }
  }else if(p.stage==='idle')ownShow=null;
@@ -88,6 +98,7 @@ function screenPosterSource(){
 }
 function screenPosterChanged(id,session){
  if(shareDisposed||shareSuspended||host.hidden)return;
+ if(S.dialog==='streams30')refreshStreamPosters30();
  for(const image of $$('.call-offer img[data-screen]')){
   if(image.dataset.screen!==id||image.dataset.session!==session)continue;
   const item=offersByRoom.get(S.room)?.find(o=>o.id===id&&o.session===session);
@@ -101,23 +112,29 @@ function screenPosterChanged(id,session){
   image.hidden=false;
  }
 }
-function screenCard(item){
- const waiting=shareState.grant===item.id,who=people[item.host]?.display||'Участник';
- const state=waiting?'Подключение…':item.paused?'Пауза':'В эфире';
- const verb=waiting?'Отменить':'Смотреть';
- const action=waiting?'cancelWatch':'watchShare';
- return `<div class="call-offer">
-  <button class="screen-card" ${act(action,item.id)} data-session="${esc(item.session)}" aria-label="${verb} · ${esc(who)} · ${state}">
-   ${item.voiceSid&&!item.paused?`<img data-screen="${esc(item.id)}" data-session="${esc(item.session)}" alt="" draggable="false" hidden>`:''}
-   <span class="offer-state ${waiting||item.paused?'idle':''}">${state}</span>
-   <span class="offer-play">${icon(waiting?'CircleStop':'Play',20)}${verb}</span>
-   <span class="offer-author">${icon('ScreenShare',18)}<b class="truncate">${esc(who)}</b></span>
-  </button>
-  ${item.invite&&!waiting?ib('declineShare','X','Отклонить приглашение на показ',item.id):''}
- </div>`;
-}
 function endWatchButton(){
  return `<button type="button" class="watch-end" ${act('leaveShare')}>${icon('EyeOff',19)}<span>Завершить просмотр</span></button>`;
+}
+function pickStream30(){
+ const list=screenSelector(true);
+ if(!list||meshCall()||directMesh30())return;
+ present('streams30','Сменить показ',`<section class="stack" data-zone="S06">${list}
+ <div class="note">Воспроизводится один показ. Разговор продолжится.</div></section>`,'','form-sheet streams30');
+ refreshStreamPosters30();
+}
+function refreshStreamPosters30(){
+ if(S.dialog!=='streams30')return;
+ const choices=streamChoices();
+ if(choices.length<2||meshCall()||directMesh30()){dismiss();return;}
+ for(const img of $$('img.streamPoster30[data-screen]',dialog)){
+  const item=choices.find(c=>c.id===img.dataset.screen&&c.session===img.dataset.session);
+  const allowed=item&&!item.paused&&item.host!==SELF&&item.voiceSid&&item.voiceSid===S.call?.sid;
+  const src=allowed&&api.screenPoster?.(item.id,item.session);
+  if(typeof src==='string'&&src.startsWith('data:image/jpeg;base64,')){
+   if(img.getAttribute('src')!==src)img.src=src;
+   img.hidden=false;
+  }else{img.hidden=true;img.removeAttribute('src');}
+ }
 }
 function screenSelector(compact=false){
  const choices=streamChoices();
@@ -129,9 +146,12 @@ function screenSelector(compact=false){
   const label=own?'Мой экран':nameOf(item.host);
   const state=pending?'Отменить':item.paused?'На паузе':active?own?'Предпросмотр':'Смотрите':own?'Вернуться':'Смотреть';
   const action=pending?'cancelWatch':own?'myScreen':'watchShare';
+  const available=!own&&!item.paused&&(!item.voiceSid||item.voiceSid===S.call?.sid);
+  const poster=available&&compact&&item.voiceSid?`<img class="streamPoster30" hidden data-screen="${esc(item.id)}" data-session="${esc(item.session)}" alt="">`:
+   available&&item.poster&&/^data:image\/(?:webp|png|jpeg);base64,/.test(item.poster)?`<img class="streamPoster30" alt="" src="${esc(item.poster)}">`:'';
   return `<button class="screen-choice${compact?' popup-row':''}" ${act(action,item.id||'')}
    data-session="${esc(item.session||item.callSid||'')}" aria-pressed="${active}" ${active?'disabled':''}>
-   ${ava(item.host,28)}<span><b class="truncate">${label}</b><small>${state}</small></span>
+   ${poster}${!poster||compact&&item.voiceSid?ava(item.host,compact?36:28):''}<span><b class="truncate">${label}</b><small>${state}</small></span>
    ${icon(pending?'X':active?'Check':item.paused?'Pause':'Play',15)}
   </button>`;
  }).join('');
@@ -142,6 +162,7 @@ function screenSelector(compact=false){
 function selectScreen(id,session,confirmed=false){
  const item=offersByRoom.get(S.room)?.find(o=>o.id===id);
  if(!item||item.joined||session&&item.session!==session)return;
+ if(directMesh30()||meshCall())return toast('Просмотр недоступен в прямом Mesh. Выберите другой режим в настройках соединения.');
  const state=api.state(),callSid=item.voiceSid;
  const available=(callSid?state.callOffers:state.offers)?.some(o=>o.id===id&&o.session===item.session);
  if(!available||callSid&&S.call?.sid!==callSid){toast('Этот показ уже завершён');return;}
@@ -204,7 +225,7 @@ function player(){
  const live=stream();
  if(!live)return `<div class="no-stream"><div class="idle-icon">${icon('MonitorPlay',40)}</div><h2>В этом канале пока нет трансляций</h2>
  <p>Выберите, что увидят участники группы.</p><div class="start-tools">${S.share?`<button ${act('room',S.share.room)} class="btn primary">К моему показу</button>`:shareTools()}</div></div>`;
- const own=live.host===SELF,remote=!own&&watcher.info();
+ const own=live.host===SELF;
  if(!own&&!live.joined){
   const waiting=shareState.grant===live.id;
   return `<div class="no-stream preflight">${ava(live.host,64)}<h2>${nameOf(live.host)} · ${esc(getSource(live.source).title)}</h2>
@@ -212,45 +233,27 @@ function player(){
    <div class="start-tools">${waiting?`<button class="btn quiet" ${act('cancelWatch')}>Отменить запрос</button>`:
    `<button class="btn primary" ${act('watchShare',live.id)}>${icon('Play',17)}Смотреть</button>${live.invite?`<button class="btn quiet" ${act('declineShare',live.id)}>Отклонить</button>`:''}`}</div></div>`;
  }
- const paused=live.paused||remote?.stopped||remote?.paused,hidden=own&&live.hidden&&!paused;
- return `<article class="player fr-player ${paused?'paused':''} ${shareQuiet&&!paused&&!hidden?'fr-quiet':''}" aria-label="${own?'Ваш показ':'Трансляция · '+nameOf(live.host)}">
- ${shareView(live)}
- <div class="shade"></div>
- <div class="onair"><span class="live-pill ${paused?'onpause':''}"><i></i>${paused?'ПАУЗА':own?'ВЫ В ЭФИРЕ':'В ЭФИРЕ'}</span>
- <span class="timer" data-start="${live.start}">${formatTime(live.start)}</span>
- ${own?`<button class="fr-preview-label timer" ${act('previewRetry')} hidden></button>`:''}</div>
- <button class="views" ${act('viewers','','Кто смотрит')}>${icon('Eye',17)} ${shareCount()}</button>
- ${paused||hidden?`<div class="paused-overlay">${icon(own?'EyeOff':'Pause',34)}<h3>${hidden?'Предпросмотр скрыт только у вас':own?'Показ скрыт от зрителей':remote?.stopped?'Просмотр на паузе':'Ведущий приостановил показ'}</h3>
- ${hidden?`<button class="btn quiet" ${act('revealShare')}>Показать у меня</button>`:own||remote?.stopped?`<button class="btn quiet" ${act('pause')}>${icon('Play',16)}Продолжить</button>`:''}</div>`:''}
- <div class="player-controls"><div class="player-cluster playback">
- ${ib('pause',own?live.paused?'Play':'Pause':remote?.stopped?'Play':'Pause',own?paused?'Продолжить показ':'Скрыть экран от зрителей':remote?.stopped?'Продолжить просмотр':'Пауза только у меня','','pausebtn',19)}
- ${own?`<button class="source-change" ${act('edit')}>${icon('ArrowRightLeft',17)}<span>Сменить источник</span></button>`:`
- ${ib('volume',!S.vol?'VolumeX':S.vol>40?'Volume2':'Volume1',S.vol?'Выключить звук эфира':'Включить звук эфира','','volbtn',21)}
- <input aria-label="Громкость эфира" type="range" class="volslide" min="0" max="100" value="${S.vol}">`}
- </div><span class="grow"></span><div class="player-cluster display-tools">
- <button class="quality" ${act('quality','',own?'Быстрый выбор качества':'Качество входящего видео')}><span class="bars"><i></i><i></i><i></i><i></i></span><span class="fr-quality">${esc(own?live.quality:remote?.dimensions||'Авто')}</span></button>
- ${S.focus&&streamChoices().length>1?ib('screenMenu','ScreenShare','Выбрать показ'):''}
- ${ib('streamSettings','Settings',own?'Настройки трансляции':'Настройки плеера','','pset',20)}
- ${ib('pip','PictureInPicture2','Мини-плеер','','mini-btn',21)}
- ${ib('focus',S.focus?'Minimize':'Maximize',S.focus?'Выйти из полноэкранного режима (Esc)':'На весь экран (F)','','',20)}
- ${own?ib('stop','ScreenShareOff','Остановить показ'):''}
- </div></div></article>`;
-}
-function streamInfo(){
- const live=stream();if(!live)return '';
- const own=live.host===SELF,src=getSource(live.source),watchers=audience();
- const title=own?live.paused?'Показ приостановлен':src.type===2?'Вы показываете сайт':src.type===1?'Вы показываете окно':src.type===3?'Вы показываете телефон':'Вы показываете экран':nameOf(live.host);
- const sub=esc(src.title)+(own?' · '+(live.sound?'Со звуком':'Без звука'):'');
- return `<section class="stream-info">
- <button class="identity" ${act(own?'edit':'profile',live.host)}>${ava(live.host,48)}<span><b>${title} ${icon('Radio',18)}</b><small>${icon(src.icon,16)}<span class="truncate">${sub}</span></small></span></button>
- <span class="grow"></span><button class="watchers" ${act('viewers','','Кто смотрит')}>${watchers.length?`<span class="avatar-stack">${watchers.slice(0,4).map(i=>ava(i,32)).join('')}</span>`:''}
- <span>${countName(shareCount(),['зритель','зрителя','зрителей'])}</span></button>
- ${own&&!live.callSid?`<span class="vert"></span><button class="btn invite" ${act('invite')} aria-label="Пригласить зрителей">${icon('UserRoundPlus',18)}<span>Пригласить</span></button>`:''}</section>`;
+ return mediaFrame(live)+(live.joined?mediaStrip(live):mediaCapture(live));
 }
 function miniPlayer(){
  const live=stream(S.pip);
  if(!live||live.host!==SELF&&!live.joined)return '';
  const hidden=live.paused||(live.host===SELF?live.hidden:watcher.info()?.stopped);
+ if(!frMobile&&live.joined){
+  const stopped=watcher.info()?.stopped;
+  return `<section class="mini fr-mini viewerMini30" data-zone="S07">
+   <button type="button" class="miniHead30" ${act('room',S.pip,'Вернуться к показу')}>${ava(live.host,32)}${mediaTitle(people[live.host].display||people[live.host].name,esc(getSource(live.source).title))}</button>
+   <div class="miniScreen30">${hidden?'<div class="paused-overlay">'+(stopped?'Пауза у вас':'Пауза у ведущего')+'</div>':shareView(live)}
+    <button type="button" class="return-pip" ${act('room',S.pip,'Вернуться к показу')}></button></div>
+   <div class="viewControls glassTools player-controls">
+    <div class="mediaIsland playGroup">${mediaKey('S07.pause','miniPause30',stopped?'play':'pause',stopped?'Продолжить у меня':'На паузу у меня','playLocal')}
+    ${mediaKey('S07.mute','volume',S.vol?'sound':'soundOff',S.vol?'Выключить звук показа':'Включить звук показа','volbtn')}
+    ${mediaKey('S07.volume','miniLevel30','fold','Громкость показа','tiny')}</div>
+    <div class="mediaIsland displayGroup">${mediaKey('S07.stats','miniStats30','stats','Статистика просмотра')}
+    ${mediaKey('S07.mini','room','restore','Вернуться к показу','',S.pip)}${mediaKey('S07.full','miniFull30','full','Во весь экран')}
+    ${mediaKey('S11.end','leaveShare','leaveView','Завершить просмотр','endViewing watch-end')}</div>
+   </div></section>`;
+ }
  return `<section class="mini fr-mini">${hidden?'<div class="paused-overlay">Показ скрыт</div>':shareView(live)}
  <button class="return-pip" ${act('room',S.pip,'Вернуться к показу')}>${icon('Maximize',22)}</button>
  ${live.joined?endWatchButton():ib('closepip','ChevronDown','Свернуть мини-плеер','','close-pip',17)}<b>${roomLabel(S.pip)}</b></section>`;
@@ -268,15 +271,34 @@ function shareRecipients(key){
  const r=rooms[key];
  return r?conversationMembers(r).filter(id=>id!==SELF&&friends.includes(id)):[];
 }
-function openShare(type=1,id='',edit=false,fromPhone=false){
+const mobileModes30={height:[480,720,1080],fps:[15,30,60],rate:[2700,4300,6800,14000]};
+function mobilePlan30(){
+ const saved=api.preferences?.()?.mobileShare||{},q={height:720,fps:15,rate:2700};
+ for(const [k,list] of Object.entries(mobileModes30))if(list.includes(saved[k]))q[k]=saved[k];
+ return q;
+}
+function mobileRate30(q){return q.height+'p · '+q.fps+' FPS · '+(q.rate/1000).toLocaleString('ru-RU')+' Мбит/с';}
+function mobileFields30(q){
+ return '<div class="stack mobileFields30">'+Object.entries(mobileModes30).map(([k,values],i)=>
+  '<label>'+['Разрешение','Частота кадров','Битрейт видео'][i]+'<select data-mobile-field="'+k+'">'+values.map(n=>'<option value="'+n+'" '+(q[k]===n?'selected':'')+'>'+[n+'p',n+' FPS',(n/1000).toLocaleString('ru-RU')+' Мбит/с'][i]+'</option>').join('')+'</select></label>').join('')+
+  '<small>Целевое качество зависит от экрана, нагрузки и сети. При слабой связи оно снизится автоматически.</small></div>';
+}
+function bindMobileFields30(q){
+ for(const field of $$('[data-mobile-field]',dialog))field.onchange=()=>{
+  if(!mobileModes30[field.dataset.mobileField]?.includes(+field.value))return;
+  q[field.dataset.mobileField]=+field.value;
+  const caption=$('.phoneQuality61 summary small',dialog);
+  if(caption)caption.textContent=mobileRate30(q);
+ };
+}
+function openShare(type=1,id='',edit=false,fromPhone=false,chooseAudience=false){
  if(window.frameRoomAndroid){
-  if(edit){toast('Чтобы сменить источник, остановите показ и выберите экран заново.');return;}
   type=0;fromPhone=false;
  }
  if(draft||meshOnly||meshCall()||id!==''&&meshPerson(+id))return;
- if(!fromPhone&&!edit&&id===''&&roomOpen()&&!canPresentTo(S.room))return;
+ if(!chooseAudience&&!fromPhone&&!edit&&id===''&&roomOpen()&&!canPresentTo(S.room))return;
  if(S.share&&!edit){room(S.share.room);return;}
- const key=fromPhone?S.call?.key||'':edit?S.share?.room:id!==''?dm(+id):roomOpen()?S.room:'';
+ const key=chooseAudience?'':fromPhone?S.call?.key||'':edit?S.share?.room:id!==''?dm(+id):roomOpen()?S.room:'';
  const callSid=fromPhone?S.call?.sid:edit?S.share?.callSid:id===''&&surfaceCall()&&S.call.key===key?S.call.sid:null;
  if(shareState.grant||watchedRoom&&(!callSid||stream(watchedRoom)?.voiceSid!==callSid)){
   toast('Завершите просмотр перед началом своего показа.');return;
@@ -288,10 +310,12 @@ function openShare(type=1,id='',edit=false,fromPhone=false){
   edit?[...S.share.people]:shareRecipients(key);
  // The local preference applies to a new show only. A replacement can
  // expose a different process or the whole system, so never inherit audio.
- const initialSound=!window.frameRoomAndroid&&!edit&&!S.hideSound;
- draft={room:key,callSid,originSid:callSid,people:selected,edit,source:edit?(S.share.source==='phone'?'window':S.share.source):sources[type].id,
-  quality:window.frameRoomAndroid?'economy':edit?p.quality:shareModes[S.defaultQuality||1]||'balanced',sound:initialSound,initialSound,
-  url:'',selected:false,busy:false,error:''};
+ const initialSound=!window.frameRoomAndroid&&!edit&&(takePhone?receiverSoundChoice30(!S.hideSound):!S.hideSound);
+ const quality=window.frameRoomAndroid?'economy':edit?p.quality:videoDefault30();
+ draft={room:key,callSid,originSid:callSid,people:selected,edit,byLink:!!(edit&&S.share.byLink),source:edit?(S.share.source==='phone'?'window':S.share.source):sources[type].id,
+  quality:typeof quality==='string'?quality:quality.videoMode,plan:typeof quality==='object'?quality:null,sound:initialSound,initialSound,
+  url:'',selected:false,busy:false,error:'',hideCards30:edit?S.share?.hideCards30:undefined};
+ if(window.frameRoomAndroid)draft.mobilePlan=mobilePlan30();
  if(takePhone){pickSource();return true;}
  if(!selected.length&&!edit&&!callSid){recipients('friends');return;}
  showShare();
@@ -301,6 +325,7 @@ function phoneReady(picker){
  if(shareDisposed||shareSuspended||host.hidden||signal.aborted)return false;
  if(!picker)return openShare(3,'',false,true)===true;
  if(S.dialog!=='share'||draft?.source!=='phone'||draft.busy||draft.selected)return false;
+ draft.sound=receiverSoundChoice30(draft.sound);
  pickSource();return true;
 }
 async function phoneWindow(picker){
@@ -320,11 +345,16 @@ function phonePicker(){
  </section>`;
 }
 function siteSelection(){
- const desktop=capture.state().desktop;
- return `<div class="site-picker"><div class="fr-url"><label class="field">${icon('Link',18)}
- <input type="text" id="url" aria-label="Адрес сайта" value="${esc(draft.url)}" placeholder="Введите адрес сайта" autocomplete="off" spellcheck="false" maxlength="2048"></label>
- <button class="btn quiet" ${act('openSite')} ${draft.url?'':'disabled'}>Открыть ${icon('ArrowUpRight',16)}</button></div>
- <p class="notice" id="webNotice">${icon('Info',16)}${desktop?'Откройте сайт в отдельном окне браузера и выберите его ниже. Будут видны все вкладки, на которые вы переключитесь в этом окне.':'Откройте сайт или выберите уже открытую вкладку. Зрители увидят прокрутку и переходы в ней.'}</p></div>`;
+ const d=draft;
+ present('share','Сайт в отдельном окне',`<div class="stack" data-zone="S03">
+  <label for="url">Адрес HTTPS<input type="text" id="url" data-id="S03.url" inputmode="url" autocomplete="off"
+   spellcheck="false" value="${esc(d.url)}" maxlength="2048" placeholder="Введите адрес сайта" aria-describedby="webNotice" autofocus></label>
+  <p class="note warn" id="webNotice">В кадр могут попасть адрес, другие вкладки и данные форм. После открытия выберите ${capture.state().desktop?'окно браузера':'вкладку браузера'}.</p>
+  <p class="note warn" role="status" id="shareWarning" hidden></p></div>`,
+  `<button class="btn quiet" data-id="S03.back" ${act('sourceTab',1)}>Назад</button>
+  <button class="btn primary" id="submit" data-id="S03.launch" ${act('openSite')} disabled>Открыть отдельно</button>`,
+  'form-sheet siteEntry30');
+ checkURL();updateShareDialog();renderShare();
 }
 function shareStatus(text){
  if(draft)draft.error=text;
@@ -339,8 +369,8 @@ function shareBorderLine(){
  const border=window.FrameSources?.border;
  if(!border?.state().local||!['monitor','window'].includes(displayShareMode()))return '';
  if(draft.selected&&!draft.nativeId)return '<p class="notice">При системном выборе рамкой управляет Windows или браузер.</p>';
- return `<div class="fr-border-line"><label class="quality-choice">Жёлтая рамка
- <select id="shareCaptureBorder" aria-describedby="frBorderNote" disabled><option value="auto">Авто</option>
+ return `<div class="fr-border-line captureEdge"><label class="quality-choice">Жёлтая рамка
+ <select id="shareCaptureBorder" data-id="S02.border" aria-describedby="frBorderNote" disabled><option value="auto">Авто</option>
  <option value="off">Выкл.</option><option value="on">Вкл.</option></select></label>
  <small id="frBorderNote" role="status"></small></div>`;
 }
@@ -372,58 +402,143 @@ async function selectShareBorder(mode){
   d.busy=false;if(d===draft)updateShareDialog();
  }
 }
+function canChooseLink30(d){
+ return !!d&&!d.edit&&!d.bound&&!d.selected&&!d.busy&&!d.originSid&&!d.callSid&&!d.byLink&&
+  !S.share&&!S.call&&!meshOnly&&!meshRoom(d.room)&&rooms[d.room]?.kind==='direct'&&
+  capture.state().stage==='idle'&&api.security?.snapshot()?.privateOnly===false&&api.canSelectLink?.()===true;
+}
+function reviewLimit30(d){
+ const label=$('#reviewLimit30',dialog);
+ const name=$('[data-id="Q01.set"] span',dialog);
+ if(name)name.textContent=$('#shareQuality',dialog)?.selectedOptions[0]?.textContent||'Качество';
+ if(!label)return;
+ try{
+  const plan=capture.qualityInfo(d.plan||d.quality);
+  label.textContent='Предел · '+shareTargetText(plan);
+  label.hidden=false;
+ }catch{label.hidden=true;}
+}
 function showShare(){
  if(!draft)return;
  clearSources();
  const d=draft,r=rooms[d.room],src=getSource(d.source),desktop=src.type===0,web=src.type===2;
  const p=capture.state(),tab=web&&!p.desktop,mobile=src.id==='phone';
  const contacts=d.people.map(nameOf).join(', ');
- const title=d.callSid?(r?.kind==='voice'?roomLabel(d.room):'Текущий разговор'):r&&r.kind!=='direct'?roomLabel(d.room):contacts||'Выберите получателей';
- const fixed=d.edit||d.callSid;
+ const title=d.byLink?'Все, у кого есть ссылка':d.callSid?(r?.kind==='voice'?roomLabel(d.room):'Текущий разговор'):r&&r.kind!=='direct'?roomLabel(d.room):contacts||'Выберите получателей';
+ const fixed=d.edit||d.callSid||d.byLink;
+ const linkNotice='Ссылку можно переслать. Чтобы отозвать доступ, завершите показ.';
+ const linkChoice=canChooseLink30(d)?`<button class="secondary linkMode30" data-id="S09.invite" ${act('shareByLink')}>${icon('Link',18)}Отдельный показ по ссылке</button>`:'';
  const audienceChoice=d.originSid&&!d.bound&&!d.edit&&friends.length&&!watchedRoom&&!rooms[S.call?.key]?.guest;
- const detail=d.callSid?(contacts?contacts+' · ':'')+'Всем участникам, включая тех, кто войдёт позже':
+ const detail=d.byLink?linkNotice:d.callSid?(contacts?contacts+' · ':'')+'Всем участникам, включая тех, кто войдёт позже':
   r&&r.kind!=='direct'?contacts||'Выберите друзей':d.people.length===1?'Только этот друг':'Только выбранные друзья';
  const changing=d.edit&&d.selected;
- const soundLabel=mobile?'Звук для зрителей':desktop?'Звук системы':tab?'Звук вкладки':web?'Звук браузера':'Звук приложения';
+ const soundLabel=mobile?'Звук для зрителей':desktop?'Звук системы':tab?'Звук вкладки':web?'Звук браузера':'Звук окна';
  const tabRow=[['AppWindow','Окно',1],['Monitor','Весь экран',0],['Globe','Сайт',2]];
  if(p.phoneAvailable&&!(d.edit&&p.phoneSource))tabRow.push(['Smartphone','Телефон',3]);
- const preview=`<div class="fr-preview"><slot name="fr-preview"></slot></div>
+ const android=!!window.frameRoomAndroid;
+ const review=d.selected&&!android;
+ const gallery=!d.selected&&!android&&!web&&!mobile;
+ const preview=review?`<div class="fr-preview thumb" data-zone="S04"><slot name="fr-preview"></slot>
+  <div class="fr-preview-caption frameBadge30"><span class="truncate">${esc(d.title||src.title)}</span> · <b class="fr-preview-mode"></b>
+   ${mobile&&p.hasSound?ib('phoneMonitor',p.phoneListening?'Volume2':'VolumeX',p.phoneListening?'Выключить звук на ПК':'Включить звук на ПК'):''}</div></div>`:`<div class="fr-preview thumb" data-zone="S04"><slot name="fr-preview"></slot></div>
  <div class="fr-preview-caption">${icon(src.icon,18)}<span class="truncate">${esc(d.title||src.title)}</span>
  <b class="fr-preview-mode"></b>
  ${mobile&&p.hasSound?ib('phoneMonitor',p.phoneListening?'Volume2':'VolumeX',p.phoneListening?'Выключить звук на ПК':'Включить звук на ПК'):''}
  <button class="btn quiet" ${act('resetSource')}>${icon('ArrowRightLeft',15)}Другой источник</button></div>`;
- const android=!!window.frameRoomAndroid;
- const pick=android?`<div class="fr-picker-tools"><button class="btn primary" ${act('systemSource')}>${icon('ScreenShare',18)}Выбрать экран или приложение</button></div>`:mobile?phonePicker():`${web?siteSelection():''}
- <div class="fr-picker-tools">${tab?'':`<button class="btn quiet" ${act('refreshSources')}>Обновить список</button>`}
- <span class="grow"></span><button class="btn quiet" ${act('systemSource')}>${icon(src.icon,16)}
+ if(android&&!d.selected){
+  const personal=!d.callSid&&d.people.length;
+  present('share','Показать экран',`<div class="shareMobile" data-zone="S01">
+   <label>Кто увидит<select id="mediaRecipients" data-id="S01.to" ${!audienceChoice&&fixed?'disabled':''}>
+    ${d.callSid||audienceChoice?'<option value="call" '+(d.callSid?'selected':'')+'>Весь разговор</option>':''}
+    ${!d.callSid?'<option value="current" selected>'+title+'</option>':''}
+    ${!fixed||audienceChoice?'<option value="friends">Выбранные друзья</option>':''}
+    ${!fixed&&!d.originSid?'<option value="channels">Канал группы</option>':''}
+   </select></label><small>${d.byLink?linkNotice:d.callSid?'Включает гостей и тех, кто войдёт позже.':personal?detail:'Выберите получателей.'}</small>${linkChoice}
+   ${!d.callSid&&d.originSid?'<small>Личный показ продолжится после выхода из разговора.</small>':''}
+   ${!d.byLink&&d.callSid?'<small>В приватном режиме доступ по ссылке скрыт.</small>':''}
+   <hr><label>Что показать<select data-id="M04.what" id="mobileSurface30" ${window.FrameAndroid?.capabilities?.displayApi>=34?'':'disabled'}>
+    ${window.FrameAndroid?.capabilities?.displayApi>=34?'<option value="ask">Экран или приложение</option>':''}
+    <option value="all" ${d.wholeScreen?'selected':''}>Весь экран</option></select></label>
+   ${d.edit?'<p class="notice warn">Android завершит текущий захват перед выбором нового. Отмена после этого остановит показ. До подтверждения новый экран видите только вы.</p>':''}
+   <small>Могут быть видны уведомления. Включите «Не беспокоить».</small>
+   <label class="row gameSound30"><b>Звук игр и медиа</b><input type="checkbox" role="switch" class="switch" data-id="M04.sound" id="gameSound30" ${d.sound?'checked':''}></label>
+   <small id="gameNotice30" ${d.sound?'':'hidden'}>Может быть слышен звук других приложений, даже если выбрано одно окно. Некоторые приложения запрещают захват. Микрофон настраивается отдельно.</small>
+   <details class="phoneQuality61"><summary data-id="Q01.open" class="entry">${frIcon('tune',20)}${mediaTitle('Качество',mobileRate30(d.mobilePlan))}${frIcon('next',16)}</summary>
+    ${mobileFields30(d.mobilePlan)}</details>
+   <p class="notice warn" role="status" id="shareWarning" ${d.error?'':'hidden'}>${esc(d.error)}</p></div>`,
+    actions('systemSource',frIcon('share',18)+(d.edit?'Заменить захват':'Продолжить'),false),'share-sheet');
+  bindMobileFields30(d.mobilePlan);
+  const choose=$('#mobileSurface30',dialog),media=$('#gameSound30',dialog);
+  if(choose.options.length>1&&!d.surfaceSet)choose.value='ask';
+  choose.onchange=()=>{d.surfaceSet=true;d.wholeScreen=choose.value==='all';};
+  media.onchange=()=>{d.sound=media.checked;$('#gameNotice30',dialog).hidden=!d.sound;};
+  updateShareDialog();renderShare();return;
+ }
+ if(web&&!d.selected&&!d.siteOpened)return siteSelection();
+ const pick=mobile?phonePicker():`${web?'<button class="btn quiet" '+act('sourceTab',2)+'>Другой адрес сайта</button>':''}
+ <div class="fr-picker-tools sourceTools">${tab?'':`<button class="btn secondary" data-id="S02.refresh" ${act('refreshSources')}>Обновить список</button>`}
+ <span class="grow"></span><button class="btn secondary" data-id="S02.os" ${act('systemSource')}>${icon(src.icon,16)}
  ${tab?'Выбрать вкладку':window.FrameSources?.border?.state().local?'Системный выбор · возможна рамка':desktop?'Выбрать монитор':'Выбрать окно'}</button></div>
  ${shareBorderLine()}
- <div id="frSources" class="source-grid scroll"></div>`;
- present('share',d.edit?'Сменить источник':mobile?'Показать экран телефона':web?'Показать сайт':'Показать экран',`
- ${audienceChoice?`<div class="seg recipient-tabs share-audience" role="group" aria-label="Кто увидит экран">
-  <button ${act('shareScope','call')} class="${d.callSid?'on':''}" aria-pressed="${!!d.callSid}">${icon('Headphones',17)}Весь разговор</button>
-  <button ${act('shareScope','private')} class="${d.callSid?'':'on'}" aria-pressed="${!d.callSid}">${icon('UsersRound',17)}Только друзьям</button>
+ <div id="frSources" class="windowGrid source-grid scroll"></div>`;
+ present('share',d.selected?d.edit?'Заменить источник':'Проверка передачи':d.edit?'Сменить источник':mobile?'Показать экран телефона':web?'Сайт в отдельном окне':'Показать экран',`
+ ${audienceChoice?`<div class="seg recipient-tabs share-audience audModes" data-zone="S01" role="group" aria-label="Кто увидит экран">
+  <button data-id="S01.roomQuick" ${act('shareScope','call')} class="${d.callSid?'on current':''}" aria-pressed="${!!d.callSid}">${icon('Headphones',17)}Весь разговор</button>
+  <button data-id="S01.friendsQuick" ${act('shareScope','private')} class="${d.callSid?'':'on current'}" aria-pressed="${!d.callSid}">${icon('UsersRound',17)}Только друзьям</button>
  </div>`:''}
- <button class="destination" ${act(fixed?'':'recipients',r?.g!=null?'channels':'friends')} ${fixed?'disabled':''}>
- ${r?.g!=null?groupMark(r.g,38):`<span class="avatar-stack">${d.people.slice(0,3).map(i=>ava(i,36)).join('')}</span>`}
- <span class="friend-info"><b class="truncate">${title}</b><small>${detail}</small></span>${fixed?'':`<span class="change">Изменить ${icon('ChevronRight',16)}</span>`}</button>
+ ${review?`<button class="destination audCard reviewNotice30" ${act(fixed?'':'recipients',r?.g!=null?'channels':'friends')} ${fixed?'disabled':''}>
+  ${icon('ShieldCheck',18)}<span class="friend-info"><b>Кому · ${title}</b>
+  <small>${detail}</small><small>${d.sound?soundLabel+' включён':'Без звука источника'}</small></span>
+  ${fixed?'':`<span class="change">Изменить ${icon('ChevronRight',16)}</span>`}</button>`:`<button class="destination audCard" ${act(fixed?'':'recipients',r?.g!=null?'channels':'friends')} ${fixed?'disabled':''}>
+ ${d.byLink?icon('Link',20):r?.g!=null?groupMark(r.g,38):`<span class="avatar-stack">${d.people.slice(0,3).map(i=>ava(i,36)).join('')}</span>`}
+ <span class="friend-info"><b class="truncate">${title}</b><small>${detail}</small></span>${fixed?'':`<span class="change">Изменить ${icon('ChevronRight',16)}</span>`}</button>`}
+ ${linkChoice}
  ${!d.callSid&&d.originSid?'<p class="notice">Личный показ продолжится после выхода из разговора.</p>':''}
- ${android?'':`<div class="source-tabs">${tabRow.map(([ic,l,t])=>`<button ${act('sourceTab',t)} class="${t===src.type?'on':''}">${icon(ic,18)}${l}</button>`).join('')}</div>`}
+ ${android||d.selected?'':`<div class="source-tabs sourceTabs" data-zone="S02">${tabRow.map(([ic,l,t])=>`<button ${act('sourceTab',t)} data-id="${['S02.screen','S02.windows','S03.site','S05.mobile'][t]}" class="${t===src.type?'on active':''}" aria-current="${t===src.type}">${icon(ic,18)}${l}</button>`).join('')}</div>`}
  ${d.selected?preview+(android?'':shareBorderLine()):pick}
  ${mobile&&d.selected?`<p class="notice warn">${icon('Info',16)}${p.hasSound?'':'Телефон не передаёт звук. '}В кадр могут попасть уведомления. Включите «Не беспокоить» на телефоне.</p>`:''}
  ${d.callSid&&watchedRoom?`<p class="notice warn">${icon('Info',16)}Вы смотрите другой показ. Его видео или звук могут попасть в вашу трансляцию.</p>`:''}
- ${android?`<p class="notice">${icon('Info',17)}После разрешения Android нажмите «Начать показ» и откройте нужное приложение. Окно FrameRoom защищено и может выглядеть чёрным. Звук других приложений не передаётся. При переходе в другое приложение камера выключится.</p>`:desktop?`<p class="notice warn">${icon('TriangleAlert',18)}Зрители увидят другие окна и уведомления на этом мониторе.</p>`:''}
+ ${android?`<p class="notice">${icon('Info',17)}После разрешения Android нажмите «Начать показ» и откройте нужное приложение. Окно FrameRoom защищено и может выглядеть чёрным. ${d.sound?'Звук игр и медиа включён. Возможен звук других приложений.':'Звук приложений выключен.'} При переходе в другое приложение камера выключится.</p>`:desktop?`<p class="notice warn">${icon('TriangleAlert',18)}Зрители увидят другие окна и уведомления на этом мониторе.</p>${typeof nativeCaptureControl30==='function'?nativeCaptureControl30(d):''}`:''}
  ${web&&!tab&&d.selected?`<p class="notice warn">${icon('Info',17)}Видно всё окно браузера, включая смену вкладок.</p>`:''}
- ${android?'':`<div class="share-prefs"><div class="fr-quality-group"><label class="quality-choice">Качество <select id="shareQuality" aria-label="Качество показа">
+ ${android?'':`<div class="share-prefs sourceBottom"><div class="fr-quality-group"><label class="quality-choice">Качество <select id="shareQuality" data-id="Q01.quick" aria-label="Качество показа">
  ${shareModes.slice(1).map((m,i)=>`<option value="${m}" ${m===d.quality?'selected':''}>${qualities[i+1]}</option>`).join('')}
- ${d.quality==='manual'?'<option value="manual" selected>Вручную · '+(d.plan?.height||p.height)+'p · '+(d.plan?.fps||p.fps)+' FPS</option>':''}</select></label>
+ <option value="manual" ${d.quality==='manual'?'selected':''}>Вручную${d.quality==='manual'?' · '+(d.plan?.height||p.height)+'p · '+(d.plan?.fps||p.fps)+' FPS':''}</option></select></label>
  ${ib('streamSettings','Settings','Настройки трансляции','','fr-gear',19)}</div>
- ${compactRadio(d.sound?'Volume2':'VolumeX',soundLabel,'',d.sound,'sounds')}</div>`}
+ ${compactRadio(d.sound?'Volume2':'VolumeX',soundLabel,'',d.sound,'sounds')}${d.selected&&!mobile&&!d.edit?`<button class="secondary" data-id="Q05.open" ${act('mediaMixer')}>${frIcon('tune',18)}Звук для зрителей</button>`:''}</div>`}
+ ${review?'<small id="reviewLimit30" hidden></small>':''}
  ${d.sound&&!tab&&!mobile?`<p class="notice warn">${icon('Info',16)}${desktop?'Проверьте, что в системный звук не попадают приватные разговоры.':'Звук приложения включает другие его окна, вкладки и звонки.'}</p>`:''}
  ${d.selected&&p.browser&&p.browser.state==='off'?`<button class="btn quiet fr-browser-audio" ${act('browserAudio')}>${icon('Volume2',16)}Подключить звук всех вкладок браузера</button>`:''}
  <p class="notice warn" role="status" id="shareWarning" ${d.error?'':'hidden'}>${esc(d.error)}</p>`,
- actions('start',icon(d.edit?'Check':web?'Globe':'ScreenShare',19)+(changing?'Заменить источник':'Начать показ'),true,'close','primary',
- `<div class="private">${icon('ShieldCheck',17)}${d.edit?'Эфир на паузе':android?'Android':mobile?'Только телефон':desktop?'Весь монитор':tab?'Только вкладка':'Только окно'}</div>`),'share-sheet');
+ review?`<div class="reviewWaiting30" role="status" hidden><progress aria-label="Получение видео"></progress><span>Ждём первого кадра…</span></div>
+ <button class="btn cancelbtn" ${act('resetSource')}><span class="reviewBack30">${frIcon('back',18)}К источникам</span><span class="reviewCancel30">Отменить</span></button>
+ <button class="btn primary" id="submit" ${act('start')} disabled><span class="reviewAction30">${icon(changing?'Check':'ScreenShare',19)}${changing?'Заменить источник':'Начать показ'}</span></button>`:
+ actions(d.selected||android||mobile?'start':'inspectSource',icon(d.edit?'Check':web?'Globe':'ScreenShare',19)+(changing?'Заменить источник':!d.selected&&!android&&!mobile?'Предпросмотр':'Начать показ'),true,'close','primary',
+ `<div class="private">${icon('ShieldCheck',17)}${d.edit?'Эфир на паузе':android?'Android':mobile?'Только телефон':desktop?'Весь монитор':tab?'Только вкладка' :'Только окно'}</div>`),'share-sheet'+(review?' reviewStage30':gallery?' sourceStage30':!android&&web?' siteStage30':''));
+ if(review){
+  // Changing the audience is still possible from the visible recipient card.
+  // The same controls keep their state and validation while the panel is folded.
+  const body=$('.sheet-content',dialog),card=$('.reviewNotice30',body);
+  const options=document.createElement('details');
+  options.className='reviewOptions30';
+  options.innerHTML='<summary aria-label="Дополнительные параметры показа" title="Дополнительные параметры показа">'+frIcon('more',18)+'</summary>';
+  const image=$('.fr-preview',body);
+  if(image)body.prepend(image);
+  const prefs=$('.sourceBottom',body),mixer=prefs?.querySelector('[data-do="mediaMixer"]');
+  if(card&&prefs){
+   const line=document.createElement('div');line.className='reviewTools30';
+   card.after(line);if(mixer)line.append(mixer);
+   const quality=$('.fr-gear',prefs);
+   if(quality){
+    quality.className='secondary';quality.dataset.id='Q01.set';
+    quality.innerHTML=frIcon('stats',18)+'<span></span>';line.append(quality);
+   }
+   const sound=$('[data-do=sounds]',prefs);
+   if(sound&&(mobile||d.sound||d.edit))line.append(sound);
+   line.append(options);
+   for(const control of body.querySelectorAll('.share-audience,.linkMode30,.sourceBottom'))options.append(control);
+  }
+  reviewLimit30(d);
+ }
  if(!android&&!d.selected&&!tab&&!mobile)loadSources();
  if($('#shareCaptureBorder',dialog))window.FrameSources.border.check().then(updateShareDialog);
  updateShareDialog();renderShare();
@@ -433,8 +548,25 @@ function updateShareDialog(){
  const p=capture.state(),d=draft,block=d.busy||p.busy;
  paintShareBorder(block);
  const submit=$('#submit',dialog);
- submit.disabled=block||!d.selected||!p.ready||(!d.edit&&!d.callSid&&!d.people.length);
- for(const b of $$('.source-tabs button,.share-audience button,.fr-picker-tools button,.fr-preview-caption button,.share-prefs button,.share-prefs select,.source-card,.fr-browser-audio',dialog))b.disabled=block;
+ if(submit.dataset.do==='openSite'){
+  submit.disabled=block||!checkURL();
+  $('[data-id="S03.back"]',dialog).disabled=block;
+  return;
+ }
+ if(submit.dataset.do==='systemSource'){
+  submit.dataset.id='S01.next';
+  for(const field of $$('.shareMobile [data-mobile-field],#gameSound30',dialog))field.disabled=block;
+  const surface=$('#mobileSurface30',dialog);
+  if(surface)surface.disabled=block||!(window.FrameAndroid?.capabilities?.displayApi>=34);
+  submit.disabled=block||!d.byLink&&!d.callSid&&!d.people.length;
+  const recipients=$('#mediaRecipients',dialog);
+  if(recipients&&recipients.options.length>1)recipients.disabled=block;
+  return;
+ }
+ const inspect=submit.dataset.do==='inspectSource';
+ submit.disabled=block||(inspect?!pickerJob?.items[pickerJob?.selected]:!d.selected||!p.ready)||(!d.byLink&&!d.edit&&!d.callSid&&!d.people.length);
+ submit.dataset.id=inspect?'S02.inspect':'S04.begin';
+ for(const b of $$('.reviewStage30 [data-do=resetSource],.source-tabs button,.share-audience button,.fr-picker-tools button,.fr-preview-caption button,.reviewTools30 button,.share-prefs button,.share-prefs select,.source-card,.fr-browser-audio',dialog))b.disabled=block;
  if(d.source==='phone'&&d.selected&&!p.hasSound){
   const sound=$('[data-do=sounds]',dialog);
   sound.disabled=true;sound.setAttribute('aria-checked','false');d.sound=false;
@@ -442,7 +574,12 @@ function updateShareDialog(){
  const status=$('.fr-preview-mode',dialog);
  if(status){
   const engine=document.getElementById('previewEngine');
-  status.textContent=!p.ready?'Ждём кадр…':engine?.textContent==='D3D11'&&!engine.hidden?'D3D11':'Только у вас';
+  if(dialog.classList.contains('reviewStage30')){
+   const waiting=$('.reviewWaiting30',dialog);
+   waiting.hidden=p.ready||!!d.error;
+   submit.hidden=!waiting.hidden;
+   status.textContent='Видите только вы';
+  }else status.textContent=!p.ready?'Ждём кадр…':engine?.textContent==='D3D11'&&!engine.hidden?'D3D11':'Только у вас';
  }
 }
 function checkURL(){
@@ -452,23 +589,53 @@ function checkURL(){
  try{
   const address=new URL(/^[a-z][a-z0-9+.-]*:/i.test(draft.url)?draft.url:'https://'+draft.url);
   const local=/^(localhost\.?|127\.|0\.|\[::1\]$)/i.test(address.hostname);
-  if(!local&&!address.username&&!address.password&&address.protocol==='https:'&&address.href.length<=4096)url=address;
+  if(draft.url&&!local&&!address.username&&!address.password&&address.protocol==='https:'&&address.href.length<=4096)url=address;
  }catch{}
- $('[data-do=openSite]',dialog).disabled=!url;
+ $('[data-do=openSite]',dialog).disabled=!url||draft.busy||capture.state().busy;
  input.setAttribute('aria-invalid',String(!!draft.url&&!url));
  return url;
 }
 function recipients(tab='channels'){
- if(!draft||draft.edit||draft.callSid||draft.busy)return;
+ const d=draft;
+ if(!d||d.edit||d.callSid||d.byLink||d.busy)return;
+ const linked=canChooseLink30(d);
+ if(tab==='link'&&!linked)return;
+ const entering=!['channels','tofriends','linkAudience30','allFriends30'].includes(S.dialog);
+ if(entering)S.selected=new Set(d.people);
+ const eligible=friends.filter(i=>!meshPerson(i));
+ const choices=[['friends','Только друзьям'],['all','Все мои друзья']];
+ if(groups.some(g=>!g.retired&&g.channels.some(k=>canPresentTo(k))))choices.push(['channels','Каналы групп']);
+ if(linked)choices.push(['link','Ссылка']);
+ if(!choices.some(([id])=>id===tab))tab='friends';
  clearSources();
- if(!['channels','tofriends'].includes(S.dialog))S.selected=new Set(draft.people);
- const peopleTab=tab==='friends';
- const tabs=`<div class="seg recipient-tabs"><button ${act('recipients','friends')} class="${peopleTab?'on':''}">${icon('UsersRound',17)}Друзья</button>
- <button ${act('recipients','channels')} class="${!peopleTab?'on':''}">${icon('MonitorPlay',17)}Каналы групп</button></div>`;
- present(peopleTab?'tofriends':'channels','Кто увидит показ',tabs+queryField(peopleTab?'Найти друга':'Найти группу или канал')+
-  `<div class="picker-list scroll" id="results">${peopleTab?pickList('','tofriends'):channelResults('','target')}</div>`,
-  peopleTab?actions('selectedFriends','Выбрать',true,draft.people.length?'backshare':'close'):'','picker',draft.people.length?'backshare':'');
- selectionCount();renderShare();
+ const mode=({channels:'channels',friends:'tofriends',all:'allFriends30',link:'linkAudience30'})[tab];
+ const tabs=`<div class="wrap audienceTabs30" role="group" aria-label="Кто увидит показ">${choices.map(([id,label],idx)=>`<button type="button" class="${tab===id?'sel':'secondary'}" data-id="S01.access.${idx}" ${act('recipients',id)} aria-pressed="${tab===id}">${label}</button>`).join('')}</div>`;
+ const channel=tab==='channels',personal=tab==='friends',link=tab==='link';
+ const caption=link?'Любой получатель может открыть и переслать ссылку. Для отзыва остановите показ. Распределение недоступно.':
+  personal?'Личное приглашение · выберите друзей':channel?'Участники выбранного канала смогут смотреть без входа в голос.':
+  'Всем доступным друзьям будут отправлены личные приглашения. Показ продолжится после выхода из разговора.';
+ const hint=link?'Доступ разрешённым зрителям предоставляется автоматически.':
+   'Доступ разрешённым зрителям предоставляется автоматически.'+(api.security?.snapshot()?.privateOnly===false?'':' Приватный режим скрывает вариант «Ссылка».');
+ const people=personal||channel?((channel||eligible.length>6?queryField(channel?'Найти группу или канал':'Найти друга'):'')+
+    `<div class="picker-list scroll" id="results">${personal?pickList('','tofriends'):channelResults('','target')}</div>`):'';
+ const back=d.people.length?'backshare':'close';
+ const submit=link?'chooseLink30':personal?'selectedFriends':'allFriends30';
+ const foot=`<button class="btn quiet" data-id="S01.cancel" ${act(back)}>Отмена</button>`+(channel?'':`<button class="btn primary" id="submit" data-id="S01.next" ${act(submit)} ${!eligible.length&&!link?'disabled':''}>${frIcon('next',18)}${d.selected?'К предпросмотру':'Выбрать источник'}</button>`);
+ present(mode,'Кто увидит показ?',`<section data-zone="S01" class="stack${link?' linkAudience61':''}">${tabs}<div class="note ${personal?'':'warn'}">${caption}</div>${people}<small class="sub">${hint}</small></section>`,foot,'picker detail30 audience30');
+ if(personal)selectionCount();
+ if(tab==='all'){
+  // Freeze the set displayed on this screen. A new friendship cannot
+  // silently extend a pending grant.
+  const confirm=$('#submit',dialog);
+  confirm.onclick=e=>{
+   e.stopPropagation();
+   if(S.dialog!=='allFriends30'||draft!==d||d.busy||!eligible.length)return;
+   S.selected=new Set(eligible.filter(i=>friends.includes(i)&&!meshPerson(i)));
+   if(S.selected.size!==eligible.length){recipients('all');return;}
+   shareAction('selectedFriends','',confirm);
+  };
+ }
+ renderShare();
 }
 function clearSources(){
  const old=pickerJob;pickerJob=null;
@@ -482,10 +649,11 @@ async function loadSources(){
  clearSources();list.replaceChildren();
  const mode=displayShareMode();
  if(mode==='browser'||location.hostname!=='127.0.0.1'||!window.MediaStreamTrackGenerator||!window.VideoFrame)return;
- const j=pickerJob={abort:new AbortController(),urls:[],items:[],queue:[]};
+ const j=pickerJob={abort:new AbortController(),urls:[],items:[],queue:[],selected:null};
+ updateShareDialog();
  const get=(key,value,ms)=>fetch('./video-'+key,{method:'POST',headers:{'X-Frame-Video':value},
   cache:'no-store',redirect:'error',signal:AbortSignal.any([j.abort.signal,AbortSignal.timeout(ms)])});
- const notice=msg=>{list.innerHTML=`<p class="hint">${esc(msg)}</p>`;};
+ const notice=(msg,warn=false)=>{list.innerHTML=`<p role="status" class="${warn?'note warn emptySource30':'hint'}">${esc(msg)}</p>`;};
  // Single-use offers and stills are scoped to this sheet. Only visible
  // sources are thumbnailed, sequentially, and never stored in chat data.
  async function drain(){
@@ -515,20 +683,25 @@ async function loadSources(){
   const browser=/^(chrome|msedge|firefox|brave|opera|vivaldi|browser|yandex|chromium|zen|librewolf|arc|waterfox)$/i;
   j.items=data.items.filter(item=>/^[a-f0-9]{32}$/.test(item?.id)&&typeof item.title==='string'&&
    (draft.source!=='browser'||browser.test(item.app)));
-  if(!j.items.length)return notice(draft.source==='browser'?'Откройте окно браузера и обновите список.':'Источников пока нет. Разверните нужное окно и обновите список.');
+  if(!j.items.length)return notice(draft.source==='browser'?'Откройте окно браузера и обновите список.':'Окон нет. Откройте окно и обновите список.',true);
   const src=getSource(draft.source);
-  list.innerHTML=j.items.map((item,i)=>`<button class="source-card" ${act('source',i)} aria-label="${esc(item.title)}">
-   <span class="shot"><span class="scene fr-shot">${icon(src.icon,26)}</span></span>
-   <span class="shot-label">${icon(src.icon,16)}<span class="truncate" dir="auto">${esc(item.title)}</span><small>${+item.width}×${+item.height}</small></span></button>`).join('');
+  list.innerHTML=j.items.map((item,i)=>`<button class="source-card sourcePick" data-id="S02.source${i}" aria-pressed="false" ${act('source',i)} aria-label="${esc(item.title)}">
+   <span class="shot picture"><span class="scene fr-shot">${icon(src.icon,26)}</span></span>
+   <span class="shot-label pictureTitle">${icon(src.icon,16)}<b class="cut truncate" dir="auto">${esc(item.title)}</b><small>${+item.width}×${+item.height}</small></span></button>`).join('');
   j.observer=new IntersectionObserver(entries=>{
    for(const entry of entries)if(entry.isIntersecting&&!j.queue.includes(entry.target))j.queue.push(entry.target);
    drain();
   },{root:list});
   for(const card of list.children)j.observer.observe(card);
- }catch{if(j===pickerJob)notice('Список недоступен. Повторите попытку или откройте системное окно выбора.');}
+ }catch{if(j===pickerJob)notice('Список недоступен. Повторите попытку или откройте системное окно выбора.',true);}
 }
 
 function shareTarget(d){
+ if(d.byLink){
+  if(d.edit)return !!S.share?.byLink&&capture.state().byLink;
+  if(!d.callSid&&!d.originSid&&!S.call&&api.security?.snapshot()?.privateOnly===false&&api.chooseLinkShare?.(d.room))return true;
+  shareStatus('Показ по ссылке недоступен. Закройте выбор и проверьте приватность.');return false;
+ }
  if(d.callSid){
   if(S.call?.sid!==d.callSid||S.call.key!==d.room||!api.chooseCallShare(d.room,d.callSid)){
    shareStatus('Разговор изменился. Выберите источник заново.');return false;
@@ -556,10 +729,21 @@ async function pickSource(item=null){
  const mode=displayShareMode();
  clearSources();
  try{
-  const picked=await capture.pick(mode,item,d.sound,d.plan||d.quality);
+  const q=d.mobilePlan;
+  if(q){
+   d.quality='manual';
+   d.plan={videoMode:'manual',height:q.height,fps:q.fps,videoRate:String(q.rate),videoBudget:'auto',
+    auto:true,fast:true,videoCodec:'auto',priority60:false,steady:false};
+  }
+  const picked=await capture.pick(mode,item,d.sound,d.plan||d.quality,q&&{height:q.height,fps:q.fps,wholeScreen:!!d.wholeScreen});
   if(d!==draft)return;
   d.selected=picked;d.title=item?.title||'';d.nativeId=picked&&item?.id||'';
-  if(!picked){d.error||='Выбор отменён. Повторите выбор источника.';return;}
+  if(!picked){
+   if(d.edit&&window.FrameAndroid&&!capture.state().active){
+    draft=null;dismiss();render();toast('Новый источник не выбран. Показ завершён.');return;
+   }
+   d.error||='Выбор отменён. Повторите выбор источника.';return;
+  }
   d.initialSound=false;
   const p=capture.state();
   if(window.frameRoomAndroid)d.title='Экран телефона';
@@ -572,7 +756,7 @@ async function pickSource(item=null){
  finally{
   d.busy=false;
   if(d===draft){
-   if(!d.edit&&!d.callSid&&!d.people.length)recipients('friends');
+   if(!d.byLink&&!d.edit&&!d.callSid&&!d.people.length)recipients('friends');
    else showShare();
   }
  }
@@ -585,8 +769,11 @@ async function changeSource(type){
  try{
   await capture.reset();
   if(d!==draft)return;
+  if(d.edit&&window.FrameAndroid&&!capture.state().active){
+   draft=null;dismiss();render();toast('Захват завершён. Начните новый показ.');return;
+  }
   d.error='';d.title='';d.nativeId='';d.selected=false;d.sound=d.initialSound;
-  if(type!==undefined)d.source=sources[type]?.id||'window';
+  if(type!==undefined){d.source=sources[type]?.id||'window';d.siteOpened=false;}
  }finally{d.busy=false;if(d===draft)showShare();}
 }
 async function shareSound(browser=false){
@@ -619,12 +806,14 @@ async function startShare(){
  if(!d||d.busy||!d.selected||!capture.state().ready||!shareTarget(d))return;
  d.busy=true;updateShareDialog();
  try{
-  ownShow={room:d.room,source:d.source};
-  const started=await capture.publish(d.room,d.plan||d.quality,d.sound,d.callSid);
+  ownShow={room:d.room,source:d.source,hideCards30:d.source==='monitor'?d.hideCards30:undefined};
+  const started=d.byLink&&!d.edit?await capture.publishLink(d.room,d.plan||d.quality,d.sound):
+   await capture.publish(d.room,d.plan||d.quality,d.sound,d.callSid);
   if(d!==draft)return;
   if(!started)throw Error(capture.state().error||'Не удалось начать показ. Проверьте источник и получателей.');
   draft=null;clearSources();dismiss();S.info=false;room(d.room);
-  toast(d.edit?'Источник изменён':'Показ начат');
+  if(d.byLink&&!d.edit)showViewers(S.share?.start);
+  else toast(d.edit?'Источник изменён':'Показ начат');
  }catch(err){
   if(d!==draft)return;
   const p=capture.state();
@@ -647,52 +836,111 @@ function cancelShareDialog(){
  if(draft){
   draft=null;clearSources();capture.cancel();
  }
- if(['end','viewers','invite'].includes(S.dialog))capture.protect(false);
- layoutShare();
-}
-function confirmEnd(){
- if(!S.share)return;
- capture.protect(true);
- present('end','Остановить показ?',`<p class="hint">Трансляция завершится для всех зрителей.${S.call?' Разговор продолжится.':''}</p>`,
-  actions('endshare','Остановить',false,'close','halt'),'form-sheet');
+ if(['viewers','viewerConfirm','invite'].includes(S.dialog)){
+  capture.protect(false);const video=document.getElementById('video');
+  if(video?.slot==='fr-control')video.slot='fr-host';
+ }
  layoutShare();
 }
 function finishShare(){
  if(!capture.state().active)return;
- capture.stop();S.share=null;S.focus=false;S.pip=false;
+ const keepView=!!watchedRoom&&stream(watchedRoom)?.joined;
+ capture.stop();S.share=null;
+ if(!keepView){if(fullView?.video)releaseFull();S.pip=false;}
  dismiss();render({bottom:true});toast('Показ завершён');
 }
 function invite(){
- if(!S.share||S.share.callSid)return;
+ if(!S.share||S.share.callSid||S.share.byLink)return;
  if(capture.state().kind==='monitor')capture.protect(true);
  S.selected.clear();
- present('invite','Пригласить зрителей',`<div class="notice">${icon('MonitorPlay',19)}${roomLabel(S.share.room)}</div>
-  ${queryField('Имя друга')}<div class="picker-list scroll" id="results">${pickList('','invite')}</div>`,actions('inviteSelected','Пригласить',true),'picker');
+ const direct=friends.filter(i=>!meshPerson(i)&&!audience().includes(i)&&i!==stream()?.host);
+ const one=direct.map(i=>`<button class="listline" type="button" data-id="S09.send" ${act('inviteOne',i,'Пригласить на показ · '+nameOf(i))}>
+  ${icon('UserRoundPlus',19)}<span class="friend-info"><b>${displayName(i)}</b><small>${people[i].status||'@'+esc(people[i].tag)}</small></span>${frIcon('next',17)}</button>`).join('');
+ present('invite','Личное приглашение',`<div data-zone="S09" class="stack newConversation30">
+  <div class="note">Показ без доступа к переписке.</div>
+  <div id="results" class="picker-list">${one||empty('Пригласить пока некого','Здесь появятся друзья, которые ещё не смотрят показ.')}</div>
+ </div>`,'','picker inviteSheet30');
+ if(!direct.length)return;
+ const toggle=document.createElement('button');
+ toggle.type='button';toggle.className='ico tiny';toggle.title='Поиск и выбор нескольких друзей';
+ toggle.setAttribute('aria-label',toggle.title);toggle.innerHTML=frIcon('search',18);
+ toggle.className='secondary inviteMulti30';
+ toggle.innerHTML=frIcon('search',18)+'Поиск и выбор нескольких друзей';
+ $('#results',dialog).append(toggle);
+ toggle.onclick=()=>{
+  if(S.dialog!=='invite'||!S.share||S.share.callSid||S.share.byLink)return;
+  present('invite','Выберите друзей',`${queryField('Имя друга')}<div class="picker-list scroll" id="results">${pickList('','invite')}</div>`,
+   actions('inviteSelected','Пригласить',true,'invite'),'picker','invite');
+ };
 }
 function inviteViewers(ids){
- if(!S.share||S.share.callSid)return;
+ if(!S.share||S.share.callSid||S.share.byLink)return;
  const accepted=ids.filter(id=>friends.includes(id)&&!audience(S.share.room).includes(id));
  if(!accepted.length){toast('Выберите друзей, которые ещё не смотрят показ.');return;}
  for(const id of accepted)api.invite(people[id].uid);
  dismiss();render();toast('Приглашение для '+accepted.map(i=>people[i].name).join(', '));
 }
+let viewerSession=null;
+function viewerSessionValid(){
+ const s=capture.state();
+ return s.active&&viewerSession!=null&&s.since===viewerSession&&S.share?.start===viewerSession;
+}
+function viewerAction(id,action){
+ if(!viewerSessionValid()||S.share.byLink)return null;
+ const s=api.state(),f=(s.voiceSid?s.callViewers:s.people).find(row=>row.id===id);
+ if(!f||f.excluded)return null;
+ return (action==='withdraw'?f.invited&&!f.admitted&&!f.watching:f.admitted||f.watching)?f:null;
+}
+function confirmViewer(id){
+ const who=viewerAction(id,'exclude');
+ if(S.dialog!=='viewers'||!who)return;
+ present('viewerConfirm','Отключить зрителя?',`<p class="hint" data-zone="S08">${nameOf(personIndex(who))} не сможет вернуться до конца этого показа. В голосовом разговоре ничего не изменится.</p>`,
+  `<button class="btn secondary" data-id="S08.cancel" ${act('cancelViewer')}>Отмена</button>
+   <button class="btn red halt" data-id="S08.confirm" ${act('confirmViewer',id)}>Отключить</button>`,'form-sheet');
+}
 function viewerList(){
  const s=api.state();
- if(stream()?.host!==SELF)return `<p class="hint">${countName(shareCount(),['зритель','зрителя','зрителей'])}. Имена зрителей доступны только ведущему.</p>`;
+ if(!viewerSessionValid())return `<p class="hint">${countName(shareCount(),['зритель','зрителя','зрителей'])}. Имена зрителей доступны только ведущему.</p>`;
+ if(S.share.byLink)return `<div class="stack" data-zone="S09">
+  <p class="note warn">Любой получатель ссылки может смотреть эфир и переслать ссылку. Для отзыва доступа остановите показ.</p></div>`;
  const rows=(s.voiceSid?s.callViewers:s.people).filter(f=>f.watching||f.admitted||f.invited);
+ rows.sort((a,b)=>Number(!!(b.admitted||b.watching))-Number(!!(a.admitted||a.watching)));
  return rows.map(f=>{
   const id=personIndex(f);
   const state=f.watching?'Смотрит эфир':f.admitted?'Подключается':'Приглашение отправлено';
-  return `<div class="listline fr-viewer">${ava(id,37,true)}<span class="friend-info"><b>${nameOf(id)}</b><small>${state}</small></span>
-   ${f.admitted||f.watching?`<button class="btn quiet" ${act('excludeShare',f.id)}>Отключить</button>`:
-    `<button class="btn quiet" ${act('withdrawShare',f.id)}>Отозвать</button>`}</div>`;
+  return `<div class="listline fr-viewer${f.admitted||f.watching?'':' pending30'}">${ava(id,32)}<span class="friend-info"><b>${nameOf(id)}</b><small>${state}</small></span>
+   ${f.admitted||f.watching?`<button class="btn quiet" data-id="S08.remove" ${act('excludeShare',f.id)}>Отключить</button>`:
+    `<button class="btn quiet" data-id="S08.recall" ${act('withdrawShare',f.id)}>Отозвать</button>`}</div>`;
  }).join('')||'<p class="hint">Пока никто не подключился.</p>';
 }
-function showViewers(){
+function hostActions30(){
+ const s=S.share;
+ return `<section class="stack" data-zone="S08">
+ <div class="hostPreview30"><button type="button" class="ico previewPause30" data-id="S08.pause" ${act('mediaPauseOwn','',s.paused?'Продолжить показ':'Пауза для всех')}>${frIcon(s.paused?'play':'pause',18)}</button>${s.hidden?'<span>Предпросмотр скрыт только у вас</span>':`<slot name="fr-control"></slot><span class="frameBadge30">${esc(getSource(s.source).title)} · ${s.paused?'пауза':'в эфире'}</span>`}</div>
+ <div class="wrap hostCommands30">
+ <button class="secondary" ${act('revealShare')}>${s.hidden?'Показать у себя':'Скрыть у себя'}</button>
+ <button class="secondary" ${act('edit')}>Сменить источник</button>
+ <button class="secondary" ${act('hostQuality')}>Качество</button>
+ ${!frMobile&&document.getElementById('stats')&&document.getElementById('details')?
+ `<button class="secondary" data-id="Q04.open" ${act('hostStats30')}>Статистика</button>`:''}</div>
+ <b>Доступ · ${s.byLink?'Ссылка · '+countName(s.count||0,['зритель','зрителя','зрителей']):s.callSid?'Разговор':'Только друзьям'}</b></section>`;
+}
+function showViewers(start=''){
  if(S.share&&capture.state().kind==='monitor')capture.protect(true);
- const own=stream()?.host===SELF;
- present('viewers',own?'Зрители и доступ':'Зрители',`<div id="frViewers" class="picker-list scroll">${viewerList()}</div>`,
-  own&&!S.share.callSid?`<button class="btn primary" ${act('invite')}>${icon('UserRoundPlus',18)}Пригласить зрителей</button>`:'','picker');
+ viewerSession=S.share&&(start?String(S.share.start)===String(start):S.share.room===S.room)?S.share.start:null;
+ const own=viewerSessionValid();
+ const controls=own?(S.share.byLink?`<button class="secondary" data-id="S09.copy" ${act('copyShareLink')}>${icon('Copy',18)}Копировать ссылку</button>`:
+  !S.share.callSid?`<button class="secondary" data-id="S08.add" ${act('invite')}>${frIcon('add',18)}Пригласить зрителя</button>`:''):'';
+ present('viewers',own?'Ваш показ · '+esc(getSource(S.share.source).title):'Зрители',`<div class="stack">${own?hostActions30():''}
+  <div id="frViewers" class="picker-list scroll">${viewerList()}</div>${controls}</div>`,
+  own?`<button class="btn red" data-id="S08.stop" ${act('stop')}>${frIcon('stop',18)}Остановить показ</button>`:'','picker hostPanel30');
+ if(own){renderShare();placeInvite30();}
+}
+function placeInvite30(){
+ const list=$('#frViewers',dialog),invite=$('[data-id="S08.add"]',dialog);
+ if(!list||!invite)return;
+ const pending=$('.pending30',list);
+ if(pending)pending.before(invite);else list.after(invite);
 }
 function togglePause(){
  const live=stream();
@@ -708,11 +956,11 @@ function setVol(value){
 }
 function paintVolume(){
  const button=$('.volbtn'),slider=$('.volslide');
- if(!button||!slider)return;
+ if(!button)return;
  const label=S.vol?'Выключить звук эфира':'Включить звук эфира';
- button.innerHTML=icon(S.vol>40?'Volume2':S.vol?'Volume1':'VolumeX',21);
+ button.innerHTML=frIcon(S.vol?'sound':'soundOff',16);
  button.dataset.tip=label;button.setAttribute('aria-label',label);
- slider.style.setProperty('--fraction',S.vol+'%');slider.value=S.vol;
+ if(slider){slider.style.setProperty('--fraction',S.vol+'%');slider.value=S.vol;}
 }
 // Render replaces the player and the call grid. Keep the document as the
 // stable fullscreen element. WebView2 then also removes the Windows chrome.
@@ -764,8 +1012,8 @@ listen(document,'fullscreenchange',()=>{
 let qualityEditor=null;
 const shareRate=n=>n===Infinity?'Без лимита':n.toLocaleString('ru-RU',{maximumFractionDigits:2})+' Мбит/с';
 const shareTargetText=p=>p.actualHeight+'p · '+p.fps+' FPS · '+shareRate(p.rate/1000);
-function shareQualityMenu(button,playerSettings=false){
- const p=capture.state(),live=stream();
+function shareQualityMenu(button,playerSettings=false,key=S.room){
+ const p=capture.state(),live=stream(key);
  if(!live)return;
  if(live.host===SELF){
   const status=p.rate?'Цель · '+p.height+'p · '+shareRate(p.rate/1000):'Быстрый выбор качества';
@@ -781,7 +1029,7 @@ function shareQualityMenu(button,playerSettings=false){
   if(!playerSettings){
    menu(button,'<div class="popup-title">Входящее видео</div><div class="popup-title">'+esc(label)+'</div>'+
     '<div class="popup-title">Качество задаёт ведущий</div><hr>'+
-    option('shareStats','Скопировать статистику','Copy')+option('streamSettings','Настройки плеера','Settings'));
+    option('shareStats','Скопировать статистику','Copy')+option(key===S.pip?'miniPreferences30':'streamSettings','Настройки плеера','Settings'));
   }else{
    menu(button,'<div class="popup-title">Только у вас</div>'+
     (v.engine?option('shareEngine',v.native?'Перейти на Web':'Включить Direct3D 11','MonitorPlay'):'')+
@@ -807,33 +1055,111 @@ function videoSelect(field,label,choices){
 function videoToggle(field,label){
  return '<label class="fr-video-toggle"><span>'+label+'</span><input data-video="'+field+'" id="frVideo-'+field+'" type="checkbox" role="switch"></label>';
 }
-function videoForm(){
- return '<div class="fr-video-editor">'+
-  '<div class="fr-video-goal">'+icon('MonitorPlay',21)+'<span><small id="frPlanLabel"></small><b id="frVideoSummary"></b></span></div>'+
-  '<div class="fr-video-grid">'+
+function videoForm(defaults=false){
+ const profile='<label class="videoProfile30">Профиль<select id="frVideoPreset"><option value="auto" disabled>Авто</option>'+shareModes.slice(1).map((m,i)=>'<option value="'+m+'">'+['Игры','Видео','Экономный','Игры 2K','Фильмы 2K'][i]+'</option>').join('')+'<option value="manual">Вручную</option></select></label>';
+ return '<div class="fr-video-editor qualityForm" data-zone="Q02">'+
+  '<div class="fr-video-goal qualityTarget">'+icon('MonitorPlay',21)+'<span><small id="frPlanLabel"></small><b id="frVideoSummary"></b></span>'+profile+'</div>'+
+  '<div class="fr-video-grid qualityGrid">'+
    videoSelect('height','Разрешение',[[720,'1280 × 720'],[1080,'1920 × 1080'],[1440,'2560 × 1440']])+
    videoSelect('fps','Частота кадров',[[30,'30 FPS'],[60,'60 FPS']])+
    videoSelect('videoRate','Битрейт видео',[['profile','По профилю'],...[2700,4300,6800,14000,22000].map(v=>[v,shareRate(v/1000)])])+
    videoSelect('videoBudget','Общая отдача',[['auto','Авто'],['off','Без лимита'],...[5,10,15,20,30,40,60,80,100].map(v=>[v,shareRate(v)])])+
   '</div><div class="fr-video-switches">'+videoToggle('auto','Автокачество')+videoToggle('priority60','Приоритет 60 FPS')+'</div>'+
-  '<p class="fr-video-note" id="frQualityHint"></p><div class="fr-video-grid">'+
+  '<p class="fr-video-note" id="frQualityHint"></p><div class="fr-video-grid qualityGrid bottomGrid" data-zone="Q03">'+
    videoSelect('steady','Режим передачи',[['yes','Стабильный битрейт'],['no','Обычный WebRTC']])+
    videoSelect('videoCodec','Видеокодек',[['auto','Авто'],['h264','H.264 / AVC'],['hevc','H.265 / HEVC'],['av1','AV1'],['vp9','VP9']])+
   '</div>'+videoToggle('fast','Минимальная задержка')+
-  '<p class="fr-video-note" id="frVideoHint"></p><p class="fr-video-feedback" role="status" id="frVideoFeedback" hidden></p></div>';
+  (defaults?relayEditor30():'')+'<p class="fr-video-note" id="frVideoHint"></p>'+'<p class="fr-video-feedback" role="status" id="frVideoFeedback" hidden></p></div>';
 }
-function editStreamQuality(own=false){
+function relayEditor30(){
+ const rows=[['relayCast','Распределённый показ · эксперимент','relayHostLimit','Отдача видео с моего ПК'],['relayHelp','Помогать с раздачей','relayUpload','Лимит отдачи при просмотре']];
+ return rows.map(([id,text,budget,label])=>{
+  const field=document.getElementById(id),limit=document.getElementById(budget);
+  if(!field||!limit)return '';
+   const rate=budget==='relayUpload'&&!!window.FrameRelaySettings?.setPercent;
+   const control=`<select data-relay30="${budget}" ${limit.disabled?'disabled':''}>${Array.from(limit.options,o=>`<option value="${esc(o.value)}" ${o.selected?'selected':''}>${esc(o.textContent)}</option>`).join('')}</select>`;
+   const percent=rate?`<div class="videoLimit30 percent30" ${field.checked?'':'hidden'}><div class="row"><label for="relayFraction30">Доля отдачи</label><label class="ceiling30">Лимит ${control}</label></div><span class="rateControl30"><input id="relayFraction30" type="range" min="0" max="100" step="1" value="${FrameRelaySettings.percent()}" data-id="Q03.percent" ${limit.disabled?'disabled':''}><output for="relayFraction30"></output></span></div>`:'';
+  return `<label class="fr-video-toggle"><span>${text}</span><input type="checkbox" role="switch" data-relay30="${id}" ${field.checked?'checked':''} ${field.disabled?'disabled':''}></label>
+   ${percent||`<label class="videoLimit30" ${field.checked?'':'hidden'}>${label}${control}</label>`}`;
+ }).join('')+'<p class="fr-video-note">Раздача меняется сразу. При прямой связи ваш IP виден зрителям, включая гостей.</p>';
+}
+function qualitySettings30(initial){
+ const e=qualityEditor;
+ if(!e?.defaults||e.busy)return;
+ presentSetting30('streamQuality','Качество показа',videoForm(true),'quality',
+  '<button type="button" class="btn primary" id="submit" '+act('applyVideo')+'>Сохранить профиль</button>');
+ for(const range of $$('.rateControl30 input',dialog)){
+  const host=document.getElementById('relayUpload');
+  range.oninput=()=>{
+   const percent=Number(range.value),amount=Number(host.value)*percent/100;
+   const label=percent+' % · '+amount.toLocaleString('ru-RU')+' Мбит/с';
+   range.setAttribute('aria-valuetext',label);
+   range.title=label;
+   range.nextElementSibling.textContent=percent+' %';
+   range.nextElementSibling.title=label;
+   range.style.setProperty('--fraction',percent+'%');
+  };
+  range.onchange=()=>{
+   if(e!==qualityEditor||e.busy||host.disabled)return;
+   if(!FrameRelaySettings.setPercent(Number(range.value)))toast('Не удалось сохранить долю отдачи');
+   range.value=FrameRelaySettings.percent();range.oninput();
+  };
+  range.oninput();
+ }
+ for(const item of $$('[data-relay30]',dialog))item.onchange=()=>{
+  if(e!==qualityEditor||e.busy)return;
+  const target=document.getElementById(item.dataset.relay30);
+  if(!target)return;
+  if(!target.disabled){
+   if(item.type==='checkbox')target.click();
+   else{
+    target.value=item.value;target.dispatchEvent(new Event('change'));
+   }
+  }
+  openQualityEditor30(capture.qualityInfo(videoSelection(e)),null,capture.state(),true);
+ };
+}
+function editStreamQuality(own=false,defaults=false){
  const d=draft||null,p=capture.state();
- if(!d&&!(p.active&&(own?S.share?.host===SELF:stream()?.host===SELF)))return;
+ if(defaults&&window.frameRoomAndroid){
+  const q=mobilePlan30();
+  presentSetting30('videoLimits','Качество показа',mobileFields30(q)+'<button type="button" class="primary" data-save-mobile>Сохранить профиль</button>','quality');
+  bindMobileFields30(q);
+  $('[data-save-mobile]',dialog).onclick=async()=>{
+   const saved=await api.savePreferences({...api.preferences(),mobileShare:{...q}});
+   if(!signal.aborted)toast(saved?'Качество сохранено для следующих показов':'Не удалось сохранить качество');
+  };
+  return;
+ }
+ if(defaults&&p.active)defaults=false;
+ if(!defaults&&!d&&!(p.active&&(own?S.share?.host===SELF:stream()?.host===SELF)))return;
  if(p.busy||d?.busy||qualityEditor)return;
- const initial=capture.qualityInfo(d?.plan||(d?.quality!=='manual'?d?.quality:undefined));
+ const initial=capture.qualityInfo(defaults?videoDefault30():d?.plan||(d?.quality!=='manual'?d?.quality:undefined));
+ openQualityEditor30(initial,d,p,defaults);
+}
+function openQualityEditor30(initial,d,p,defaults){
  const fields={height:initial.height,fps:initial.fps,videoBudget:initial.q.videoBudget,
   videoRate:initial.relay&&initial.live?String(initial.goal):initial.q.videoMode==='manual'?initial.q.videoRate:'profile',
   auto:initial.automatic,priority60:!!initial.priority&&initial.encoded&&!initial.automatic,
   steady:initial.encoded,fast:initial.fast,videoCodec:initial.q.videoMode==='manual'?initial.q.videoCodec:'auto'};
- qualityEditor={draft:d,initial,fields,original:{...fields},since:p.since,busy:false};
+ qualityEditor={draft:d,initial,fields,original:{...fields},since:p.since,busy:false,defaults};
  if(d)clearSources();
- present('streamQuality','Настройки трансляции',videoForm(),actions('applyVideo','Применить'),'fr-quality-sheet');
+ if(defaults)qualitySettings30(initial);
+ else present('streamQuality','Настройки трансляции',videoForm(),actions('applyVideo','Применить'),'fr-quality-sheet');
+ const editor=qualityEditor,preset=$('#frVideoPreset',dialog);
+ preset.onchange=()=>{
+  if(editor!==qualityEditor||editor.busy||S.dialog!=='streamQuality')return;
+  const mode=preset.value,state=capture.state();
+  if(state.active!==p.active||state.since!==editor.since||d&&d!==draft)return;
+  if(mode!=='manual'&&!shareModes.slice(1).includes(mode))return;
+  const plan=mode==='manual'?{...initial.q,...editor.fields,videoMode:mode,auto:false}:
+   {...initial.q,videoMode:mode,videoBudget:editor.fields.videoBudget};
+  // Changing this control only previews the plan. Apply still checks the live
+  // session and runs the same relay, budget and codec checks as manual edits.
+  const next=capture.qualityInfo(plan);
+  openQualityEditor30(next,d,state,defaults);
+  $('#frVideoPreset',dialog).focus?.({preventScroll:true});
+ };
  refreshQualityEditor();layoutShare();
 }
 function automaticMode(fields){
@@ -868,12 +1194,15 @@ function refreshQualityEditor(message=''){
   videoCodec:p.live||!f.steady||f.auto,steady:frozen||!p.supported};
  for(const t of $$('[data-video]',dialog)){
   const id=t.dataset.video;
+  if(id==='priority60')t.closest('label').hidden=!!locked.priority60;
   if(t.type==='checkbox')t.checked=id==='priority60'&&f.auto&&f.steady?f.fps===60:f[id];
   else t.value=id==='steady'?(f.steady?'yes':'no'):String(f[id]);
   t.disabled=e.busy||!!locked[id];
  }
  const plan=capture.qualityInfo(videoSelection(e));
- $('#frPlanLabel').textContent=(e.draft?'После подтверждения':'Цель в эфире')+(plan.encoded?' · один поток':' · на зрителя');
+ $('#frPlanLabel').textContent=e.defaults?'Цель показа':(e.draft?'После подтверждения':'Цель в эфире')+(plan.encoded?' · один поток':' · на зрителя');
+ const preset=$('#frVideoPreset',dialog);
+ preset.value=plan.q.videoMode;preset.disabled=e.busy;
  $('#frVideoSummary').textContent=shareTargetText(plan);
  $('#frVideo-videoRate').options[0].textContent='По профилю · '+shareRate(plan.recommended/1000);
  if(plan.automatic)$('#frVideo-videoRate').value='profile';
@@ -882,8 +1211,9 @@ function refreshQualityEditor(message=''){
  if(p.relay)$('#frVideo-videoBudget').value='auto';
  $('#frQualityHint').textContent=p.relay?(p.live?'При раздаче через зрителей сохраняются битрейт и общий лимит.':'Общий лимит задан в настройках раздачи через зрителей.'):
   locked.auto?(!p.rtp?'Для автокачества выберите обычный WebRTC до начала показа.':'Для автокачества выберите 1080p или 720p при 60 FPS.'):
-  f.auto?(f.steady?'Если связь ухудшится, снизим разрешение и битрейт для всех и позже восстановим качество.':'Разрешение и битрейт подстраиваются под соединение каждого зрителя.'):
-  f.steady?'Битрейт задан для одного потока. При большем числе зрителей потребуется больше отдачи.':'Битрейт ограничивает видео для одного зрителя. Общая отдача делится между активными зрителями.';
+  f.auto?(f.steady?'При слабой связи временно снизим разрешение и битрейт для всех.':'Разрешение и битрейт подстраиваются под соединение каждого зрителя.'):
+  f.steady?'Битрейт задан для одного потока. При большем числе зрителей потребуется больше отдачи.':'Битрейт указан на зрителя. Общая отдача делится между зрителями.';
+ $('#frVideoHint').hidden=!!(e.defaults&&!p.live&&p.supported&&!f.steady);
  $('#frVideoHint').textContent=p.live?(p.codec?'Сейчас · '+p.codec+'. ':'')+'Кодек, режим передачи и задержку можно сменить перед следующим показом.':
   !p.supported?'Доступен обычный режим WebRTC.':f.steady?'При несовместимости кодека возможен переход на H.264.':'Кодек согласует WebRTC.';
  const error=message||plan.problem;
@@ -891,7 +1221,7 @@ function refreshQualityEditor(message=''){
  note.classList.toggle('problem',!!error);
  note.textContent=e.busy?'Применяем настройки…':error;
  const submit=$('#submit',dialog);
- submit.textContent=e.busy?'Применяем…':e.draft?'Применить':'Применить в эфире';
+ submit.textContent=e.busy?'Применяем…':e.defaults?'Сохранить профиль':e.draft?'Применить':'Применить в эфире';
  submit.disabled=e.busy||!!plan.problem;
  for(const b of $$('[data-do="close"]',dialog))b.disabled=e.busy;
 }
@@ -906,6 +1236,15 @@ async function applyStreamQuality(){
   const plan=capture.qualityInfo(videoSelection(e));
   if(plan.problem){refreshQualityEditor();return;}
   e.busy=true;if(d)d.busy=true;refreshQualityEditor();
+  if(e.defaults){
+   const keys=['videoMode','videoBudget','height','fps','videoRate','videoCodec','auto','steady','priority60','fast'];
+   const saved=Object.fromEntries(keys.map(k=>[k,plan.q[k]]));
+   const num=saved.videoMode==='manual'?6:shareModes.indexOf(saved.videoMode);
+   const ok=await api.savePreferences({...api.preferences(),defaultQuality:num,videoDefaults:saved});
+   if(shareDisposed||qualityEditor!==e||S.dialog!=='streamQuality')return;
+   if(!ok)throw Error('Не удалось сохранить профиль качества.');
+   S.defaultQuality=num;qualityEditor=null;dismiss();toast('Сохранено · '+shareTargetText(plan));return;
+  }
   if(!d||d.selected&&!d.edit)await capture.quality(plan.q);
   if(shareDisposed||qualityEditor!==e||S.dialog!=='streamQuality')return;
   if(d){
@@ -923,11 +1262,21 @@ async function applyStreamQuality(){
 }
 function shareInput(t){
  if(t.matches?.('.volslide'))setVol(t.value);
+ else if(t.id==='mediaRecipients'&&draft&&t.isConnected&&!draft.busy&&!t.disabled){
+  if(t.value==='call')shareAction('shareScope','call',t);
+  if(t.value==='friends'){
+   if(draft.callSid)shareAction('shareScope','private',t);
+   if(draft&&!draft.callSid&&S.dialog==='share')recipients('friends');
+  }
+  if(t.value==='channels'&&!draft.callSid)recipients('channels');
+ }
  else if(t.id==='shareCaptureBorder')selectShareBorder(t.value);
  else if(t.id==='url')checkURL();
  else if(t.id==='shareQuality'&&draft){
+  if(t.value==='manual'){t.value=draft.quality;editStreamQuality();return true;}
   draft.quality=t.value;
   if(draft.plan)draft.plan={...draft.plan,videoMode:t.value};
+  reviewLimit30(draft);
  }
  else if(t.dataset?.video&&qualityEditor)changeQualityField(t);
  else return false;
@@ -936,11 +1285,27 @@ function shareInput(t){
 function shareAction(a,v,button){
  const id=+v;
  switch(a){
+  case 'mediaVideoSettings':editStreamQuality(true,true);break;
   case 'share':openShare(1,v);break;
   case 'site':openShare(2,v);break;
-  case 'edit':openShare(1,'',true);break;
-  case 'stop':confirmEnd();break;
-  case 'endshare':finishShare();break;
+  case 'edit':
+   if(S.dialog==='viewers'){const active=viewerSessionValid();dismiss();if(!active)break;}
+   openShare(1,'',true);break;
+  case 'stop':if(S.dialog==='viewers'&&!viewerSessionValid()){dismiss();break;}if(S.share)finishShare();break;
+  case 'shareByLink':
+   if(S.dialog==='share'&&canChooseLink30(draft))recipients('link');
+   break;
+  case 'threadAudience30':
+   if(!S.call&&!S.share&&roomOpen()&&here().g!=null&&!here().guest)openShare(1,'',false,false,true);
+   break;
+  case 'chooseLink30':
+   if(S.dialog==='linkAudience30'&&canChooseLink30(draft)){
+    draft.byLink=true;draft.people=[];draft.sound=false;draft.initialSound=false;showShare();
+   }
+   break;
+  case 'copyShareLink':
+   if(S.dialog==='viewers'&&viewerSessionValid()&&S.share.byLink)capture.copyShareLink(viewerSession);
+   break;
   case 'shareScope':{
    const d=draft;
    if(!d?.originSid||d.originSid!==S.call?.sid||d.busy||d.bound||d.edit||watchedRoom||rooms[S.call.key]?.guest)break;
@@ -956,15 +1321,15 @@ function shareAction(a,v,button){
   }
   case 'recipients':recipients(v);break;
   case 'target':{
-   if(!draft||draft.callSid||!canPresentTo(v))break;
+   if(!draft||draft.byLink||draft.callSid||!canPresentTo(v))break;
    const ids=shareRecipients(v);
    if(!ids.length){toast('В этом канале нет друзей. Выберите получателей вручную.');break;}
    draft.room=v;draft.people=ids;showShare();break;
   }
   case 'selectedFriends':{
-   if(!draft||draft.callSid||!S.selected.size)break;
-   const ids=[...S.selected].filter(i=>friends.includes(i));
-   if(!ids.length)break;
+   if(!draft||draft.byLink||draft.callSid||!S.selected.size)break;
+   const ids=[...S.selected].filter(i=>friends.includes(i)&&!meshPerson(i));
+   if(!ids.length||ids.length!==S.selected.size){recipients('friends');break;}
    const match=recent.find(k=>rooms[k]?.people?.length===ids.length&&ids.every(i=>rooms[k].people.includes(i)));
    // Selecting recipients never creates a group chat or grants access to
    // the history of an existing one. Extra guests get an individual offer.
@@ -972,46 +1337,103 @@ function shareAction(a,v,button){
    draft.room=origin||match||dm(ids[0]);draft.people=ids;showShare();break;
   }
   case 'backshare':showShare();break;
+  case 'pickAgain30':if(S.dialog==='sourceLost30'){dismiss();openShare(1,'',false,false,true);}break;
   case 'sourceTab':changeSource(id);break;
-  case 'source':if(pickerJob?.items[id])pickSource(pickerJob.items[id]);break;
+  case 'source':
+   if(!draft?.busy&&pickerJob?.items[id]&&button.isConnected){
+    pickerJob.selected=id;
+    for(const b of $$('.sourcePick',dialog)){b.classList.toggle('picked',b===button);b.setAttribute('aria-pressed',String(b===button));}
+    updateShareDialog();
+   }
+   break;
+  case 'inspectSource':if(pickerJob?.items[pickerJob.selected])pickSource(pickerJob.items[pickerJob.selected]);break;
   case 'resetSource':changeSource();break;
   case 'refreshSources':loadSources();break;
   case 'connectPhone':
-   if(draft?.source==='phone'&&!draft.busy&&!draft.selected&&!capture.openPhone())shareStatus('Не удалось открыть приём телефона. Проверьте текущее подключение.');
+   if(draft?.source==='phone'&&!draft.busy&&!draft.selected)phoneSettings30(true);
    break;
+  case 'soloOptions30':{
+   if(!stream()?.joined||!roomOpen()||surfaceCall())break;
+   menu(button,(here()?.guest?'':option('toggleChat',mediaChat()?'Скрыть чат':'Показать чат','MessageSquare'))+
+     option('quality','Статистика просмотра','Settings')+option('streamSettings','Настройки плеера','Settings')+
+     option('pip','Мини-плеер','PictureInPicture2')+option('leaveShare','Завершить просмотр','ScreenShare'));
+   break;
+  }
+  case 'phoneMixer30':{
+   const p=capture.state();
+   if(!S.share||!p.active||!p.phoneSource||draft)break;
+   menu(button,'<div class="popup-title">Микшер · Экран телефона</div>'+
+    (p.hasSound?option('phoneMonitor','Звук у меня на ПК','Headphones','',p.phoneListening)+
+      option('shareMute','Звук для зрителей','Volume2','',p.sound):
+      '<div class="popup-title">Телефон не передаёт звук.</div>'));
+   break;
+  }
   case 'phoneMonitor':
    capture.phoneMonitor(!capture.state().phoneListening);
    if(draft?.source==='phone')showShare();
    break;
-  case 'systemSource':if(draft?.source!=='phone')pickSource();break;
+  case 'systemSource':
+   if(draft&&draft.source!=='phone'){
+    if(!frMobile&&desktop30&&capture.state().desktop&&draft.source!=='browser')systemPicker30();
+    else pickSource();
+   }
+   break;
   case 'sounds':shareSound();break;
   case 'browserAudio':shareSound(true);break;
   case 'openSite':{
+   if(!draft||draft.busy||capture.state().busy||!dialog.classList.contains('siteEntry30'))break;
    const url=checkURL();
    if(!url){shareStatus('Введите адрес сайта вида https://example.org');break;}
+   const d=draft;
    api.openSite(url.href);
+   if(d!==draft||S.dialog!=='share')break;
+   d.siteOpened=true;showShare();
    shareStatus(capture.state().desktop?'Вернитесь сюда, обновите список и выберите окно с нужным сайтом.':'Нажмите «Выбрать вкладку» и подтвердите нужный сайт.');
    break;
   }
   case 'start':startShare();break;
-  case 'viewers':showViewers();break;
-  case 'invite':invite();break;
+  case 'viewers':showViewers(v);break;
+  case 'invite':if(S.dialog!=='viewers'||viewerSessionValid())invite();break;
   case 'inviteOne':inviteViewers([id]);break;
   case 'inviteSelected':inviteViewers([...S.selected]);break;
-  case 'excludeShare':api.exclude(v);break;
-  case 'withdrawShare':api.withdraw(v);break;
-  case 'screenMenu':menu(button,screenSelector(true));break;
-  case 'watchShare':selectScreen(v,button.dataset.session);break;
+  case 'excludeShare':confirmViewer(v);break;
+  case 'cancelViewer':case 'confirmViewer':
+   if(S.dialog==='viewerConfirm'){
+    if(!viewerSessionValid()){dismiss();break;}
+    if(a==='confirmViewer'&&viewerAction(v,'exclude'))api.exclude(v);
+    showViewers(viewerSession);
+   }
+   break;
+  case 'withdrawShare':if(S.dialog==='viewers'&&viewerAction(v,'withdraw'))api.withdraw(v);break;
+  case 'resumeView30':{
+   const live=stream();
+   if(lostView30(live)&&v===String(live.session||'')){
+    watcher.retryVideo?.();button.disabled=true;
+    setTimeout(()=>{if(button.isConnected)button.disabled=false;},1400);
+   }
+   break;
+  }
+  case 'friendWatch30':{
+   if(!friends.includes(id)||directMesh30()||meshCall())break;
+   const uid=people[id].uid,session=button.dataset.session;
+   const pair=[...offersByRoom].find(([,items])=>items.some(item=>item.id===uid&&item.session===session&&!item.voiceSid));
+   if(!pair){toast('Этот показ уже завершён.');break;}
+   room(pair[0]);if(S.room===pair[0])selectScreen(uid,session);
+   break;
+  }
+  case 'screenMenu':pickStream30();break;
+  case 'watchShare':if(S.dialog==='streams30')dismiss();selectScreen(v,button.dataset.session);break;
   case 'confirmWatch':
    if(S.dialog==='watchWhileSharing'){dismiss();selectScreen(v,button.dataset.session,true);}
    break;
   case 'myScreen':
+   if(S.dialog==='streams30')dismiss();
    if(S.share?.room===S.room&&(!button.dataset.session||button.dataset.session===S.share.callSid)){
     if(shareState.grant)api.cancel();
     if(watchedRoom===S.room)api.leave();
    }
    break;
-  case 'cancelWatch':api.cancel();break;
+  case 'cancelWatch':if(S.dialog==='streams30')dismiss();api.cancel();break;
   case 'declineShare':api.decline(v);break;
   case 'leaveShare':
    if(watchedRoom){
@@ -1020,14 +1442,44 @@ function shareAction(a,v,button){
     api.leave();
    }
    break;
+  case 'miniPause30':case 'miniLevel30':case 'miniStats30':case 'miniPreferences30':case 'miniFull30':{
+   if(!S.pip||S.pip!==watchedRoom||!stream(S.pip)?.joined)break;
+   if(a==='miniPause30'){watcher.pause();render();}
+   else if(a==='miniFull30'){room(S.pip);toggleFull();}
+   else if(a==='miniLevel30'){
+    menu(button,`<label class="frQuickLevel">Громкость показа<input aria-label="Громкость просмотра" type="range" class="volslide" min="0" max="100" value="${S.vol}"></label>`);
+    paintVolume();
+   }else shareQualityMenu(a==='miniPreferences30'?$('.viewerMini30 [data-do=miniStats30]'):button,a==='miniPreferences30',S.pip);
+   break;
+  }
   case 'pause':togglePause();break;
   case 'volume':setVol(S.vol?0:S.lastVol||100);break;
   case 'shareMute':capture.sound();render();break;
-  case 'revealShare':capture.reveal();render();break;
+  case 'revealShare':{
+   if(S.dialog==='viewers'&&!viewerSessionValid()){dismiss();break;}
+   capture.reveal();render();if(S.dialog==='viewers'&&viewerSessionValid())showViewers(viewerSession);
+   break;
+  }
   case 'previewRetry':document.getElementById('previewEngine')?.click();break;
   case 'quality':shareQualityMenu(button);break;
   case 'setquality':quickShareQuality(v);break;
-  case 'hostQuality':editStreamQuality(true);break;
+  case 'hostStats30':{
+   if(S.dialog!=='viewers'||!viewerSessionValid()||frMobile)break;
+   const stats=document.getElementById('stats'),details=document.getElementById('details');
+   if(!stats||stats.disabled||!details||details.open)break;
+   const palette=getComputedStyle(frUI);
+   for(const role of ['panel','font','fg','sub','seam','base','raised','accent','onAccent','veil','shadow']){
+    const value=palette.getPropertyValue('--'+role).trim();
+    if(value)details.style.setProperty('--fr-'+role,value);
+   }
+   details.classList.add('shareStats30');
+   details.addEventListener('close',()=>details.classList.remove('shareStats30'),{once:true});
+   stats.click();
+   break;
+  }
+  case 'hostQuality':
+   if(S.dialog==='viewers'){const active=viewerSessionValid();dismiss();if(!active)break;}
+   editStreamQuality(true);break;
   case 'streamSettings':
    if(!draft&&stream()?.host!==SELF)shareQualityMenu($('.fr-player .pset')||button,true);
    else editStreamQuality();
@@ -1086,7 +1538,7 @@ function shareViewport(which){
  }
  if(r.width<8||r.height<8||r.left<-.5||r.right>innerWidth+1)return null;
  let top=Math.max(0,r.top),bottom=Math.min(innerHeight,r.bottom);
- const banner=$('.call-waiting')?.getBoundingClientRect();
+ const banner=$('.call-waiting,.frIncoming')?.getBoundingClientRect();
  if(banner&&banner.right>r.left&&banner.left<r.right)top=Math.max(top,banner.bottom+4);
  const picker=which==='preview'&&!player&&!mini;
  const start=picker?top:r.top,end=picker?bottom:r.bottom;
@@ -1103,10 +1555,16 @@ function shareViewport(which){
  // five cuts a small rounded hole for just one interactive WebView control.
  const overlays=mini?$$('.close-pip,.watch-end,b,.return-pip svg',mini):
   player&&!player.classList.contains('fr-quiet')?$$('.onair,.views,.player-cluster',player):[];
- if(S.focus&&player&&!player.classList.contains('fr-quiet')){
-  const endWatch=$('.watch-end');
-  if(endWatch)overlays.push(endWatch);
+ if(player){
+  const tile=player.closest('.tile');
+  if(tile)overlays.push(...$$('.tagName,.phMore,.phLabel,.tileTag,.paired,.peerTools .ico',tile));
+  overlays.push(...$$('.fr-preview-label,.pinnedControls30 .mediaIsland',player));
+  const board=player.closest('.board');
+  if(board)overlays.push(...$$('.cinema .mediaIsland:not(.pinnedControls30 .mediaIsland)',board));
  }
+ if(S.focus&&player&&!player.classList.contains('fr-quiet'))
+  overlays.push(...$$('.theaterBars .mediaIsland,.theaterBars .capture,.theaterBars .phPlayer:not(.capture)'));
+ if(picker)overlays.push(...$$('.frameBadge30,.previewPause30',area));
  const masks=[];
  for(const el of overlays){
   const box=el.getBoundingClientRect();
@@ -1147,7 +1605,7 @@ function shareMotion(){
  shareIdleId=setTimeout(()=>{
   const player=$('.fr-player');
   shareIdleId=0;
-  if(!player||!popup.hidden||dialog.open||player.querySelector('.paused-overlay,.fr-request,input:active'))return;
+  if(!player||!popup.hidden||dialog.open||player.querySelector('.paused-overlay,.fr-request,input:active')||$('.theaterBars input:active'))return;
   shareQuiet=true;player.classList.add('fr-quiet');layoutShare();
  },2200);
 }
@@ -1179,8 +1637,13 @@ function shareChanged(){
   else layoutShare();
  });
 }
+function sourceLost30(){
+ if(dialog.open||S.share||draft||host.hidden||signal.aborted||voiceModel?.incoming)return;
+ present('sourceLost30','Окно закрыто','<div class="note warn">Доступ больше не передаётся. Разговор продолжится. Показ нового окна потребует подтверждения.</div>',
+  `<button class="btn quiet" ${act('close')}>Закрыть</button><button class="btn primary" data-id="S02.again" ${act('pickAgain30')}>Выбрать заново</button>`,'form-sheet');
+}
 function shareSignature(p,v){
- return [p.active,p.paused,p.hidden,p.sound,p.quality,p.height,p.fps,p.viewers,v?.paused,v?.stopped].join('/');
+ return [p.active,p.paused,p.hidden,p.sound,p.quality,p.height,p.fps,p.viewers,v?.paused,v?.stopped,v?.lost,v?.retry].join('/');
 }
 function attachShare(){
  if(shareAttached||shareDisposed||shareSuspended)return;
@@ -1189,12 +1652,38 @@ function attachShare(){
   const node=document.getElementById(id),marker=document.createComment('FrameRoom '+id);
   node.before(marker);node.slot=slot;host.append(node);mediaNodes.push({node,marker});
  }
- capture.project({changed:shareChanged,phoneReady,phoneWindow,viewport:shareViewport,motion:shareMotion,tell:shareStatus,fullscreen:()=>{
+ capture.project({changed:shareChanged,sourceLost:()=>requestAnimationFrame(()=>{
+  if(!shareDisposed&&!shareSuspended&&!capture.state().active){render();sourceLost30();}
+ }),phoneReady,phoneWindow,viewport:shareViewport,motion:shareMotion,tell:shareStatus,fullscreen:()=>{
   if(S.pip&&activeShow(stream(S.pip)))room(S.pip);
   if($('.fr-player')&&!dialog.open)toggleFull(true);
  }});
 }
+// Preserve the room link and stop action already rendered by sessionStrip().
+function compactCapture30(){
+ if(frMobile||!S.share)return;
+ const strip=$('.workspace>.session-strip:not(.compactCapture30)');
+ const back=strip&&$('.back-call:first-child',strip),stop=strip&&$('[data-do=stop]',strip);
+ if(!back||!stop||back.nextElementSibling!==stop)return;
+ const live=S.share,source=getSource(live.source),name=back.textContent.trim();
+ const audience=live.byLink?'По ссылке · ':'';
+ const viewers=live.count?countName(live.count,['зритель','зрителя','зрителей']):'Зрителей нет';
+ strip.classList.add('compactCapture30');strip.dataset.zone='S10';
+ // This strip is shared by the whole desktop, including the side deck.
+ // Keep the original action nodes and route clicks through the app.
+ app.append(strip);
+ back.dataset.id='S08.host';stop.dataset.id='S10.stop';
+ back.title=name;
+ back.innerHTML=frIcon('share',20)+mediaTitle((live.paused?'Пауза · ':'Показываете · ')+source.title,
+  esc(audience+viewers+(live.sound?' · Со звуком':' · Без звука')));
+ stop.innerHTML=frIcon('stop',20)+'<span>Остановить показ</span>';
+ const mixer=source.type===3||capture.state().phoneSource?'phoneMixer30':'mediaMixer';
+ stop.insertAdjacentHTML('beforebegin',
+  `<button class="secondary" data-id="Q05.mix" ${act(mixer,'','Микшер')}>${frIcon('tune',20)}<span>Микшер</span></button>
+   ${mediaKey('S08.pause','mediaPauseOwn',live.paused?'play':'pause',live.paused?'Продолжить показ':'Пауза для всех','tiny')}`);
+}
 function renderShare(){
+ compactCapture30();
  if(shareDisposed||shareSuspended)return;
  if(S.dialog!=='streamQuality')qualityEditor=null;
  attachShare();
@@ -1204,18 +1693,26 @@ function renderShare(){
  if(v){S.vol=v.muted?0:Math.round(v.volume*100);if(S.vol)S.lastVol=S.vol;}
  paintVolume();
  const video=document.getElementById('video');
- const slot=draft?.selected&&S.dialog==='share'?'fr-preview':'fr-host';
+ if(S.dialog==='viewers'&&viewerSession!=null&&!viewerSessionValid())dismiss();
+ if(S.dialog==='streams30')refreshStreamPosters30();
+ const statsBox=document.querySelector('#details.shareStats30[open]');
+ if(statsBox&&(S.dialog!=='viewers'||!viewerSessionValid()))statsBox.close();
+ const slot=draft?.selected&&S.dialog==='share'?'fr-preview':S.dialog==='viewers'&&viewerSessionValid()?'fr-control':'fr-host';
  if(video.slot!==slot)video.slot=slot;
  if(S.dialog==='viewers'&&$('#frViewers')){
   const value=viewerList();
-  if(viewersMarkup!==value){const list=$('#frViewers');list.innerHTML=value;applyStyles(list);viewersMarkup=value;}
+  if(viewersMarkup!==value){
+   const list=$('#frViewers'),invite=$('[data-id="S08.add"]',list);
+   if(invite)list.after(invite);
+   list.innerHTML=value;applyStyles(list);viewersMarkup=value;placeInvite30();
+  }
  }else viewersMarkup='';
  updateShareDialog();previewLabel();
  shareResize.disconnect();
- for(const node of $$('.share-video,.fr-preview,.fr-player,.fr-player .onair,.fr-player .views,.player-cluster,.watch-end,.fr-mini'))shareResize.observe(node);
+ for(const node of $$('.share-video,.fr-preview,.frameBadge30,.previewPause30,.fr-player,.fr-player .onair,.fr-player .views,.player-cluster,.watch-end,.fr-mini,.theaterBars .mediaIsland,.theaterBars .player-controls,.pinnedControls30 .mediaIsland'))shareResize.observe(node);
  const player=$('.fr-player');
  if(!player){clearTimeout(shareIdleId);shareIdleId=0;shareQuiet=false;}
- else if(player.querySelector('.fr-request')&&shareQuiet)shareMotion();
+ else if(shareQuiet&&(!player.classList.contains('fr-quiet')||player.querySelector('.fr-request')))shareMotion();
  else if(!shareQuiet&&!shareIdleId)shareMotion();
  layoutShare();
 }
@@ -1249,12 +1746,226 @@ listen(dialog,'click',e=>{if(e.target===dialog&&qualityEditor?.busy&&S.dialog===
 listen(root,'scroll',layoutShare,true);
 listen(window,'resize',layoutShare);
 listen(root,'pointermove',e=>{
- if(e.target.closest?.('.fr-player')&&(e.movementX||e.movementY||e.pointerType!=='mouse'))shareMotion();
+ if(e.target.closest?.('.fr-player,.theaterBars')&&(e.movementX||e.movementY||e.pointerType!=='mouse'))shareMotion();
 });
 for(const name of ['pointerdown','pointerup','pointercancel','keydown'])listen(root,name,e=>{
- if(e.target.closest?.('.fr-player'))shareMotion();
+ if(e.target.closest?.('.fr-player,.theaterBars'))shareMotion();
 });
-listen(root,'focusin',e=>{if(e.target.closest?.('.fr-player,.watch-end'))shareMotion();});
+listen(root,'focusin',e=>{if(e.target.closest?.('.fr-player,.theaterBars'))shareMotion();});
 listen(root,'keydown',e=>{
  if(e.key==='Enter'&&e.target.id==='url'){e.preventDefault();$('[data-do=openSite]',dialog)?.click();}
 });
+
+
+// The panel retains ownership of the real receiver, QR, OS permissions
+// and live tracks. Choosing a transport here cannot initiate capture.
+// A receiver never publishes audio. The switch is read once when the user
+// chooses to open the preview. The panel still checks the track and audience.
+function receiverSoundChoice30(fallback){
+ const box=document.getElementById('phoneBox');
+ const choice=box?.querySelector('.receiverSound30');
+ if(!box?.open||box.dataset.phase!=='play'||!choice)return fallback;
+ return !choice.disabled&&choice.getAttribute('aria-checked')==='true';
+}
+function receiverSound30(box,initial){
+ const screen=box.querySelector('#phoneScreen'),local=box.querySelector('#phoneListen');
+ if(!screen||!local)return;
+ const choice=document.createElement('button');
+ choice.type='button';choice.className='receiverSound30';choice.dataset.id='S05.audio';
+ choice.setAttribute('role','switch');
+ choice.textContent='Звук для зрителей';
+ const set=enabled=>choice.setAttribute('aria-checked',String(!!enabled));
+ const state=()=>{
+  choice.disabled=local.disabled;
+  choice.title=local.disabled?'Телефон не передаёт звук':'Выбор применится при переходе к предпросмотру';
+  if(local.disabled)set(false);
+ };
+ set(initial);state();
+ choice.onclick=()=>set(choice.getAttribute('aria-checked')!=='true');
+ screen.append(choice);
+ const watch=new MutationObserver(state);
+ watch.observe(local,{attributes:true,attributeFilter:['disabled']});
+ const dispose=()=>{
+  choice.remove();watch.disconnect();
+  box.removeEventListener('close',dispose);signal.removeEventListener('abort',dispose);
+ };
+ box.addEventListener('close',dispose);signal.addEventListener('abort',dispose,{once:true});
+}
+let receiverMethod30='usb',airLabel30='',preferredNetwork30='';
+async function phoneItems30(action){
+ try{
+  const r=await fetch(action==='adapters'?'./video-phone-options':'./video-android',{
+   method:'POST',headers:{'X-Frame-Video':action},cache:'no-store',redirect:'error',
+   signal:AbortSignal.any([signal,AbortSignal.timeout(12500)])});
+  if(r.ok)return await r.json();
+ }catch{}
+ return [];
+}
+function phoneSettings30(picker=false){
+ if(frMobile||signal.aborted)return;
+ const pending=draft;
+ const title='Экран телефона';
+ const body='<section class="stack receiver30" data-zone="S05">'+
+  '<div class="note">Подключение даёт только локальный просмотр. Звонок остаётся на текущем устройстве.</div>'+
+  '<label class="category-field">Способ подключения<select id="method30" data-id="S05.type">'+
+  '<option value="usb">Android · USB</option><option value="qr">Android · Wi-Fi</option>'+
+  '<option value="adb">Android · ADB по Wi-Fi</option><option value="air">iPhone · AirPlay</option>'+
+  '<option value="cast">Беспроводной дисплей Windows</option></select></label>'+
+  '<div class="receiverHelp30 stack"></div><button type="button" class="primary" data-open-receiver data-id="S05.connect"></button></section>';
+ if(picker)present('receiving30',title,body,'<button class="btn quiet" '+act('backshare')+'>К источникам</button>','form-sheet receiverPicker30');
+ else presentSetting30('receiving30',title,body,'phone');
+ let selectedUsb='';
+ const method=$('#method30',dialog),details=$('.receiverHelp30',dialog),go=$('[data-open-receiver]',dialog);
+ method.value=receiverMethod30;
+ const update=()=>{
+  const mode=method.value;
+  receiverMethod30=mode;
+  const hint={
+   air:'Подключите iPhone и ПК к одной сети. Выберите сеть приёмника и откройте «Повтор экрана» на iPhone.',
+   qr:'На телефоне откройте «Экран телефона». Одноразовый QR-код появится после включения приёма.',
+   usb:'Подключите кабель и подтвердите доступ на Android.',
+   adb:'Выберите доверенную сеть и подтвердите сопряжение с телефоном.',
+   cast:'Откройте «Беспроводной дисплей» в Windows и выберите его окно.'
+  }[mode];
+  details.innerHTML='<div class="note">'+esc(hint)+'</div>';
+  if(mode==='air'){
+   details.innerHTML=`<label class="category-field">Сеть<select data-id="S05.net" class="receiverNetwork30"><option value="">Поиск сети…</option></select></label>
+    <label class="category-field">Имя приёмника<input data-id="S05.receiver" class="receiverName30" maxlength="20" placeholder="Например, Дом" autocomplete="off"></label>
+    <div class="note">Выберите «Повтор экрана» на iPhone. Имя видно в этой сети. Код появится при подключении.</div>`;
+   const input=$('.receiverName30',details),network=$('.receiverNetwork30',details);
+   input.value=airLabel30;
+   input.oninput=()=>{input.setCustomValidity('');airLabel30=input.value.trim();};
+   network.onchange=()=>{preferredNetwork30=network.value;};
+   phoneItems30('adapters').then(rows=>{
+    if(!network.isConnected)return;
+    network.replaceChildren();
+    for(const row of Array.isArray(rows)?rows:[])network.add(new Option(row.label,row.address));
+    if(!network.options.length)network.add(new Option('Выбрать сеть при запуске',''));
+    if(preferredNetwork30&&Array.from(network.options).some(o=>o.value===preferredNetwork30))network.value=preferredNetwork30;
+   });
+  }
+  selectedUsb='';
+  if(mode!=='cast'){
+   const device=document.createElement('select'),field=document.createElement('label');
+   field.className='category-field';field.textContent='Устройство';device.dataset.id='S05.device';
+   device.add(new Option(({usb:'Мой телефон',air:'Выбор на iPhone',adb:'Выбрать после поиска в сети',qr:'Телефон, который отсканирует QR'})[mode],''));
+   if(mode==='usb'){
+    const search=()=>new Option('Найти подключённые телефоны…','search');
+    device.add(search());
+    device.onchange=async()=>{
+     if(device.value!=='search'){selectedUsb=device.value;go.disabled=!selectedUsb&&device.options.length>3;return;}
+     selectedUsb='';device.disabled=go.disabled=true;
+     device.replaceChildren(new Option('Поиск по USB…',''));
+     const rows=await phoneItems30('usbList');
+     if(!device.isConnected)return;
+     device.disabled=go.disabled=false;
+     device.replaceChildren(new Option('Один телефон по USB',''));
+     for(const row of Array.isArray(rows)?rows:[])if(/^usb[0-9A-F]{24}$/.test(row.key))device.add(new Option(row.label,row.key));
+     if(device.options.length===1)device.options[0].textContent='Нет подтверждённых · подключить по USB';
+     else if(device.options.length===2){device.selectedIndex=1;selectedUsb=device.value;}
+     else{device.options[0].textContent='Выберите телефон';go.disabled=true;}
+     device.add(search());device.focus();
+    };
+   }else device.disabled=true;
+   field.append(device);details.append(field);
+  }
+  go.disabled=false;
+  go.classList.toggle('primary',mode!=='cast');
+  go.classList.toggle('secondary',mode==='cast');
+  go.textContent=mode==='cast'?'Выбрать окно':mode==='qr'?'Настроить приём':'Подключить';
+ };
+ method.onchange=update;update();
+ go.onclick=()=>{
+  if(signal.aborted||S.dialog!=='receiving30'||!dialog.open||draft!==pending)return;
+  const value=method.value;
+  const name=$('.receiverName30',details),network=$('.receiverNetwork30',details)?.value||'';
+  if(value==='air'&&name){
+   airLabel30=name.value.trim();
+   if(!/^[a-zA-Zа-яА-ЯёЁ0-9 _-]{0,20}$/.test(airLabel30)||new TextEncoder().encode(airLabel30).length>35){
+    name.setCustomValidity('Используйте буквы, цифры, пробелы и дефис. До 20 символов и 35 байт.');name.reportValidity();return;
+   }
+  }
+  const usbChoice=selectedUsb;
+  if(picker){
+   if(!draft||draft.source!=='phone'||draft.busy)return;
+   showShare();
+   if(!capture.openPhone()){shareStatus('Не удалось открыть приём телефона. Проверьте текущее подключение.');return;}
+  }else{
+   const button=document.getElementById('showPhone');
+   if(!button||button.hidden||button.disabled)return toast('Сейчас приём недоступен.');
+   button.click();
+  }
+  const box=document.getElementById('phoneBox');
+  if(!box?.open)return toast('Приём телефона сейчас недоступен.');
+  if(value==='air'){box.dataset.airLabel=airLabel30;box.dataset.preferredNetwork=network;}
+  if(value==='usb')box.dataset.usbChoice=usbChoice;
+  // The receiver stays in the document so its focus, video, QR and cleanup
+  // are owned by the same dialog throughout the session.
+  if(!picker){
+   receiverSound30(box,!S.hideSound);
+   const place=()=>{
+    const active=box.open&&dialog.open&&method.isConnected&&S.dialog==='receiving30'&&
+     (box.dataset.phase==='qr'||box.dataset.phase==='play');
+    if(active&&box.dataset.receiverMethod&&method.value!==box.dataset.receiverMethod){
+     method.value=box.dataset.receiverMethod;update();
+    }
+    const receiver=$('.receiverName30',details);
+    if(receiver&&box.dataset.receiverMethod==='air'){
+     const ready=['ready','pair','paired','connected'].includes(box.dataset.phase);
+     receiver.readOnly=ready;receiver.value=ready?box.querySelector('#phoneName').textContent:airLabel30;
+    }
+    const rect=active&&method.getBoundingClientRect();
+    const top=active?Math.ceil(rect.bottom)+12:0;
+    const fits=active&&rect.width>=440&&rect.left>=0&&rect.right<=innerWidth&&top>=80&&top+360<innerHeight;
+    box.classList.toggle('receivingInline30',!!fits);
+    if(fits){
+     box.style.setProperty('--receiver-top',top+'px');
+     box.style.setProperty('--receiver-left',Math.round(rect.left)+'px');
+     box.style.setProperty('--receiver-width',Math.floor(rect.width)+'px');
+    }
+    details.hidden=go.hidden=!!fits;
+   };
+   const phase=new MutationObserver(place),size=new ResizeObserver(place);
+   const dispose=()=>{
+    phase.disconnect();size.disconnect();
+    window.removeEventListener('resize',place);
+    box.removeEventListener('close',dispose);signal.removeEventListener('abort',dispose);
+    box.classList.remove('receivingInline30');details.hidden=go.hidden=false;
+    if(method.isConnected&&method.value==='air')update();
+   };
+   phase.observe(box,{attributes:true,attributeFilter:['data-phase']});size.observe(method);
+   box.addEventListener('close',dispose);signal.addEventListener('abort',dispose,{once:true});
+   window.addEventListener('resize',place);place();
+  }
+  const palette=getComputedStyle(frUI);
+  for(const role of ['panel','fg','soft','sub','seam','base','raised','accent','onAccent']){
+   const color=palette.getPropertyValue('--'+role).trim();
+   if(color)box.style.setProperty('--fr-phone-'+role,color);
+  }
+  if(value==='air')document.getElementById('phoneApple').click();
+  else{
+   document.getElementById('phoneDroid').click();
+   if(value==='usb'||value==='adb')document.getElementById(value==='usb'?'bridgeUsb':'bridgeWifi').click();
+   else box.querySelector('[data-droid="'+value+'"]')?.click();
+  }
+ };
+}
+function systemPicker30(){
+ const d=draft;
+ if(!d||d.busy||d.selected||frMobile)return;
+ clearSources();
+ const row=(mode,sym,label,sub)=>'<button type="button" class="entry" data-pick-mode="'+mode+'">'+frIcon(sym,20)+
+  '<div class="grow"><b>'+label+'</b><small class="sub">'+sub+'</small></div>'+frIcon('next',16)+'</button>';
+ present('windowsPicker30','Выбор источника Windows',
+  '<section class="stack" data-zone="S02"><div class="note">Системное окно выбора. Подтвердите нужное окно или экран в Windows.</div>'+
+  row('window','window','Окно программы','Выберите одно окно')+row('monitor','screen','Весь экран','На экране могут быть личные данные')+'</section>',
+  '<button class="btn quiet" '+act('backshare')+'>Назад</button>','form-sheet windowsPicker30');
+ for(const button of $$('[data-pick-mode]',dialog))button.onclick=()=>{
+  if(draft!==d||d.busy||d.selected||signal.aborted||S.dialog!=='windowsPicker30')return;
+  if(d.source!==button.dataset.pickMode){
+   // Never carry consent for a window's sound into system sound.
+   d.source=button.dataset.pickMode;d.sound=false;d.nativeId='';d.title='';d.error='';
+  }
+  showShare();pickSource();
+ };
+}

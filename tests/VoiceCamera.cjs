@@ -91,7 +91,8 @@ async function main(){
   run("voiceAction('previewCam')");
   const denied=Error();denied.name='NotAllowedError';
   requests.shift().reject(denied);await tick();
-  assert.match(run('voicePreview.message'),/запрещён/);
+  assert.match(run('voicePreview.message'),/^Нет доступа к камере\./);
+  assert.equal(requests.length,0,'A denial must not start another camera request automatically');
   run("voiceAction('previewCam')");
   const next=trackStream();requests.shift().resolve(next);await tick();
   el.onloadeddata();

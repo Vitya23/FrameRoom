@@ -10,9 +10,17 @@ const voiceRoom=r=>privateCallRoom(r)||r?.kind==='voice';
 const meshPerson=i=>!!api.voice()?.mesh?.(people[i]?.uid);
 const meshRoom=k=>rooms[k]?.kind==='direct'&&meshPerson(rooms[k].dm);
 const meshCall=()=>!!voiceModel?.call?.mesh;
+// A selected direct-only route is distinct from an automatic route that
+// happens to use Mesh for a personal call. Never change the user's mode.
+const directMesh30=()=>meshOnly||api.transportSettings?.()?.mode==='udp';
+function groupMeshBlocked30(allowSwitch=false){
+ if(!directMesh30()&&(allowSwitch||!meshCall()))return false;
+ toast('В прямом Mesh можно говорить только вдвоём.');
+ return true;
+}
 const voiceUids=k=>[...new Set((rooms[k]?.people||[]).filter(i=>!meshPerson(i)).map(i=>people[i]?.uid).filter(uid=>uid&&uid!==people[SELF]?.uid))];
 const voiceOpenChannel=k=>findChannel(k);
-const voiceSeats=()=>voiceModel?.call?.canInvite&&voiceModel.call.phase==='active'?voiceModel.call.free:0;
+const voiceSeats=()=>voiceModel?.call?.canInvite&&voiceModel.call.phase==='active'&&!meshCall()&&!directMesh30()?voiceModel.call.free:0;
 const voicePeer=i=>i===SELF?voiceModel:voicePeers.get(i);
 const voiceMuted=i=>!!voicePeer(i)?.muted||!!voicePeer(i)?.deaf;
 const joinWithMic=()=>S.call?!!S.mic:!S.initialMute;
@@ -27,6 +35,7 @@ function dialTools(k){
 }
 function voiceMemberStatus(id){
  const p=voicePeer(id);
+ if(p?.recovering)return 'Восстановление…';
  if(p?.phase==='invited')return 'Вызываем…';
  if(p?.phase==='connecting')return 'Подключение…';
  if(p?.deaf)return 'Звук выключен';
@@ -56,92 +65,8 @@ function callMembers(){
  present('callList','В разговоре · '+members.length,`<div class="picker-list scroll">${rows}</div>`,
   active&&!meshCall()?`<button class="btn primary" ${act('voiceInvite')} ${voiceSeats()?'':'disabled'}>${icon('UserRoundPlus',17)}Пригласить</button>`:'','picker');
 }
-function tile(id,small=false){
- const selected=S.spot===id,p=voicePeer(id),waiting=p?.phase&&p.phase!=='active';
- const info=waiting?voiceMemberStatus(id):S.cam&&id!==SELF&&p?.video===false?'Только звук':'';
- return `<button class="tile sound ${selected?'pinned':''} tone-${id%6}" data-camera="${id}" ${participantTrigger(id,'tile')}>
-  ${ava(id,small?40:94)}
-  ${info?`<span class="camera-wait">${info}</span>`:''}
-  <span class="tile-id">${icon(p?.deaf?'HeadphoneOff':voiceMuted(id)?'MicOff':'Mic',15)}<b class="truncate">${id===SELF?'Вы':nameOf(id)}</b>${participantMutedIcon(id)}</span>
-  <span class="tile-bars">${levels()}</span>
-  ${S.call?.others.length?`<span class="tile-pin" ${act('spot',id,selected?'Открепить':'Закрепить')}>${icon(selected?'PinOff':'Pin',17)}</span>`:''}
- </button>`;
-}
-function videoGrid(small=false,offers=[]){
- const preview=!small&&joiningPeople();
- if(preview?.length){
-  const n=preview.length+1;
-  const cards=preview.map((p,i)=>'<div class="tile sound tone-'+((p.i??i+1)%6)+'">'+channelFace(p,94)+
-   '<span class="camera-wait">Подключение…</span><span class="tile-id"><b class="truncate">'+esc(p.name)+'</b></span></div>');
-  return '<div class="video-grid count-'+n+'" style="--cols:'+(n>=5?3:2)+'">'+cards.join('')+tile(SELF)+'</div>';
- }
- const ids=listeners(),n=ids.length,cap=small?5:6;
- if(!n)return '';
- if(small&&S.spot!=null&&ids.includes(S.spot))ids.unshift(...ids.splice(ids.indexOf(S.spot),1));
- const cards=offers.map(item=>screenCard(item)).join('');
- if(S.spot!=null&&!small&&n>1)return `<div class="speaker-grid">${tile(S.spot)}<div class="strip">${cards}${ids.filter(i=>i!==S.spot).map(id=>tile(id)).join('')}</div></div>`;
- if(cards){
-  const count=n+offers.length;
-  return `<div class="video-grid with-screens count-${count}" style="--cols:${count>=5?3:2}">${cards}${ids.map(id=>tile(id)).join('')}</div>`;
- }
- return `<div class="${small?'filmstrip':'video-grid'} count-${n}" style="--cols:${n>=5?3:n===1?1:2}">${ids.slice(0,n>cap?cap-1:cap).map(id=>tile(id,small)).join('')}${n>cap?`<button class="tile more-tile" ${act('callList')}>+${n-cap+1}</button>`:''}</div>`;
-}
-function callHeading(){
- const r=here();
- return `<header class="call-heading">
- ${r.g!=null||S.call.channel?ib('collapse','PanelLeftOpen','Открыть список каналов','','open-side',20):''}
- ${ib('minCall','ChevronDown',S.call.channel?'Свернуть канал':'Свернуть звонок','','',23)}
- <button class="call-context" ${act('callList')}><b class="truncate">${r.kind==='direct'&&S.call.others.length>1?'Групповой звонок':esc(r.name)}</b><span><i></i>${S.call.connected?`<time data-start="${S.call.start}">${formatTime(S.call.start)}</time>`:'Подключение…'}</span></button><span class="grow"></span>
- <button ${act('callList','','Участники разговора')} class="party">${icon('UsersRound',18)} ${S.call.channel?rosterFor(S.call.key).length:1+S.call.others.filter(i=>voicePeer(i)?.phase==='active').length}</button>
- ${!activeShow(stream())&&listeners().length>1?ib('layout',S.spot!=null?'Grid2X2':'LayoutPanelTop',S.spot!=null?'Показать сетку':'Выделить участника') :''}
- ${window.FrameAndroid?.watchRoutes?ib('routeCall','Volume2','Вывод звука'):''}
- ${channelAlertButton(S.room)}
- ${meshCall()?ib('voicePrivacy',voiceModel.call.privacy.secure?'ShieldCheck':'Shield',window.frameRoomFriends?'Проверить соединение':'Защита звонка Mesh · Проверить соединение'):
-  ib('voicePrivacy','Shield','Защита звонка')+ib('voiceSettings','Settings','Настройки звонка')}
- ${ib('focus',S.focus?'Minimize':'Maximize',S.focus?'Вернуть размер':'На весь экран (F)')}
- </header>`
-}
 function compactButtons(){
  return `<div class="compact-tools">${ib('mic',S.mic?'Mic':'MicOff',S.mic?'Выключить микрофон':'Включить микрофон','','',17)}${meshCall()||rooms[S.call.key].kind==='voice'?ib('ears',S.ears?'Headphones':'HeadphoneOff',S.ears?'Отключить звук':'Включить звук','','',18):ib('cam',S.cam?'Video':'VideoOff',S.cam?'Выключить камеру':'Включить камеру','','',18)}${ib('leave','PhoneOff','Выйти из разговора','','hang',16)}</div>`
-}
-function dockKey(action,sym,title,tip,tone=''){
- if(meshCall()&&['cam','share','stop','voiceInvite'].includes(action))return '';
- // Audio and video can start arriving before the local connection state
- // is confirmed. Never preselect someone whose invitation is still pending.
- const waiting=action==='share'&&voiceModel?.call?.phase==='connecting';
- const disabled=waiting||action==='voiceInvite'&&!voiceSeats();
- return `<button class="dock-key ${tone}" ${disabled?'disabled':''} ${act(action,'',waiting?'Дождитесь подключения собеседника':tip)}><span>${icon(sym,21)}</span>${title}</button>`
-}
-function callDock(){
- return `${voiceModel?.needsResume?`<button class="btn primary voice-resume" ${act('voiceResume')}>Включить звук</button>`:'' }<div class="dock-wrap"><div class="dock">
- ${dockKey('mic',S.mic?'Mic':'MicOff','Микрофон',S.mic?'Выключить микрофон (M)':'Включить микрофон (M)',S.mic?'':'off')}
- ${dockKey('cam',S.cam?'Video':'VideoOff','Камера',S.cam?'Выключить камеру (V)':'Включить камеру (V)',S.cam?'':'off')}
- ${dockKey('ears',S.ears?'Headphones':'HeadphoneOff','Звук',S.ears?'Отключить звук разговора':'Включить звук разговора',S.ears?'':'off')}
- <i></i>
- ${S.share?.room===S.call.key?dockKey('stop','ScreenShareOff','Остановить','Остановить показ','sharing'):dockKey('share','ScreenShare','Экран',window.frameRoomAndroid?'Показать экран телефона':'Показать окно, экран или сайт')}
- ${stream()?.joined?endWatchButton():''}
- ${dockKey('voiceInvite','UserRoundPlus','Пригласить',voiceSeats()?'Пригласить в разговор':'Нет свободных мест или идёт подключение')}
- ${here()?.guest?'':dockKey('toggleChat','MessageCircleMore','Чат',S.callChat?'Скрыть чат':'Открыть чат',S.callChat?'active':'')}
- <i></i>
- ${dockKey('leave','PhoneOff',here().kind==='voice'?'Выйти':'Завершить','Выйти из разговора','danger')}
- </div></div>`
-}
-function waitingCall(){
- const ring=voiceModel?.incoming;
- if(!ring?.waiting||!S.call)return '';
- const label=S.call.channel?'Пригласить в канал':'Подключить к разговору';
- return `<aside class="call-waiting" role="alert" aria-label="Входящий звонок">
-  ${ava(personIndex(ring),40)}<span><b class="truncate">${esc(ring.name)}</b>
-   <small>${ring.video?'Входящий видеозвонок':'Входящий звонок'}</small></span>
-  <button class="btn primary" ${act('connectCaller',ring.sid)}>${icon('UserRoundPlus',17)}${label}</button>
-  ${ib('declineCaller','PhoneOff','Отклонить',ring.sid,'reject-caller',19)}
- </aside>`;
-}
-function callRoom(){
- if(meshCall())return `<div class="call-body">${videoGrid()}</div>${callDock()}`;
- const playing=activeShow(stream());
- return `<div class="call-body ${playing?'on-air':''}">${playing?`${screenSelector()}<div class="shared-frame"><div class="stage-media">${player()}</div></div>${videoGrid(true)}`:
-   videoGrid(false,streamChoices())}</div>${callDock()}`
 }
 function lobby(){
  const entry=findChannel(S.room),list=rosterFor(S.room,entry),n=entry?.count||0,full=n>=6;
@@ -152,16 +77,6 @@ function lobby(){
  <div class="lobby-tools"><button class="btn primary" ${act('join',S.room)} ${full?'disabled':''}>${icon('Headphones',18)}${full?'Канал заполнен':'Войти в разговор'}</button>${full?'':ib('video','Video','Войти с видео',S.room,'lobby-video')}</div>
  <small>${joinWithMic()?'При входе включится микрофон':'Вы войдёте с выключенным микрофоном'}</small></div></div>`
 }
-function sharedStage(){
- const live=stream(),own=live.host===SELF,voice=here().kind==='voice';
- const media='<div class="stage-media">'+player()+'</div>';
- return `<div class="shared-wrap scroll ${activeShow(live)?'playing':''}"><div class="shared-box">${screenSelector()}${activeShow(live)?'<div class="shared-frame">'+media+'</div>':media}${streamInfo()}
- <div class="shared-controls">${voice?`<button class="identity" ${act('callList')}><span class="avatar-stack">${listeners().slice(0,4).map(id=>ava(id,32)).join('')}</span>${voiceOpenChannel(S.room)?.count||0} в разговоре</button>`:''}
- <span class="grow"></span>${own?`<button class="btn halt" ${act('stop')}>${icon('ScreenShareOff',18)}Остановить показ</button>`:live.joined?endWatchButton():''}
- ${voice?`<button class="btn primary" ${act('join',S.room)}>${icon('Headphones',18)}Войти в разговор</button>${ib('video','Video','Войти с видео',S.room,'lobby-video')}`:''}</div></div></div>`
-}
-
-
 // Requesting a camera and publishing it are separate user gestures. A stale
 // permission response is discarded even after cancel, hangup or profile swap.
 function discardCamera(p){
@@ -192,7 +107,7 @@ async function openPreviewCamera(p,device=''){
   p.device=track.getSettings?.().deviceId||device;
   track.onended=()=>{
    if(!current())return;
-   discardCamera(p);p.message='Камера отключена. Можно продолжить без видео.';previewContent();
+   previewFailure30(p,'Камера отключена.');
   };
   previewContent();
   const devices=await navigator.mediaDevices.enumerateDevices().catch(()=>[]);
@@ -201,24 +116,48 @@ async function openPreviewCamera(p,device=''){
   cameraChoices(p);
  }catch(e){
   if(!current())return;
-  discardCamera(p);
-  p.message=e.name==='NotAllowedError'?'Доступ к камере запрещён. Проверьте разрешения на камеру.':
-   e.name==='NotFoundError'||e.name==='OverconstrainedError'?'Камера не найдена. Проверьте подключение.':
-   'Не удалось открыть камеру. Возможно, её использует другая программа.';
-  previewContent();
+  previewFailure30(p,['NotAllowedError','SecurityError'].includes(e.name)?'Нет доступа к камере.':
+   ['NotFoundError','OverconstrainedError'].includes(e.name)?'Камера отключена.':
+   e.name==='NotReadableError'?'Возможно, камеру использует другая программа.':'Не удалось открыть камеру.');
  }
+}
+async function previewFailure30(p,reason){
+ discardCamera(p);
+ const epoch=p.epoch;
+ p.message=reason+' Выберите доступное устройство и повторите.';
+ p.cameras=[];p.device='';
+ previewContent();
+ try{
+  const found=await navigator.mediaDevices.enumerateDevices();
+  if(p!==voicePreview||p.epoch!==epoch||voiceDestroyed)return;
+  p.cameras=found.filter(d=>d.kind==='videoinput'&&d.deviceId);
+  cameraChoices(p);
+ }catch{}
 }
 function cameraChoices(p){
  const box=$('[data-camera-list]',dialog);
  if(!box)return;
- box.hidden=p.cameras.length<2;
+ const retry=!!p.message&&!p.incoming;
+ const singlePreview=dialog.classList.contains('localPreview30');
+ box.hidden=!retry&&!singlePreview&&p.cameras.length<2;
  const select=$('select',box);
  select.replaceChildren(...p.cameras.map((d,i)=>new Option(d.label||'Камера '+(i+1),d.deviceId,false,d.deviceId===p.device)));
- select.onchange=()=>{if(p===voicePreview)openPreviewCamera(p,select.value);};
+ if(singlePreview&&!retry){
+  if(!p.cameras.length)select.add(new Option('Камера по умолчанию',''));
+  select.disabled=p.cameras.length<2;
+ }
+ if(retry){
+  if(!p.cameras.length)select.add(new Option('Камера по умолчанию',''));
+  p.device=select.value;
+ }
+ select.onchange=()=>{
+  if(p!==voicePreview)return;
+  if(retry)p.device=select.value;else openPreviewCamera(p,select.value);
+ };
 }
-function dialPreview(key,direction='out',incoming=null,ids=null){
+function dialPreview(key,direction='out',incoming=null,ids=null,withMic=joinWithMic()){
  const inProgress=direction==='current';
- const p=voicePreview={key,direction,ids,incoming,mic:!inProgress&&joinWithMic(),loading:false,message:'',epoch:0,stream:null,
+ const p=voicePreview={key,direction,ids,incoming,mic:!inProgress&&withMic,loading:false,message:'',epoch:0,stream:null,
   cameras:[],device:'',ready:false,sid:incoming?.sid||voiceModel?.call?.sid};
  if(incoming)previewContent();
  else openPreviewCamera(p);
@@ -227,8 +166,16 @@ function previewContent(){
  const p=voicePreview;
  if(!p||!rooms[p.key])return;
  const {key,incoming,mic,stream,loading}=p,r=rooms[key],channel=r.kind==='voice',current=p.direction==='current';
+ if(p.message&&!stream&&!loading&&!incoming){
+  present('preview','Предпросмотр камеры',
+   `<div class="note warn" role="alert">${esc(p.message)}</div>
+    <label class="category-field" data-camera-list>Камера<select></select></label>`,
+   `<button class="btn quiet" ${act('close')}>Отмена</button>
+    <button class="btn primary" ${act('previewCam')}>${icon('Video',18)}Проверить снова</button>`,'form-sheet cameraProblem30');
+  cameraChoices(p);return;
+ }
  const cam=!!stream||loading,video=!!incoming?.video||!incoming||cam;
- const heading=incoming?.redirected?(incoming.channel?'Вас приглашают в канал':'Вас приглашают в разговор'):incoming?(incoming.video?'Входящий видеозвонок':'Входящий звонок'):current?'Включить камеру':channel?'Войти с видео':'Видеозвонок';
+ const heading=incoming?.redirected?(incoming.channel?'Вас приглашают в канал':'Вас приглашают в разговор'):incoming?(incoming.video?'Входящий видеозвонок':'Входящий звонок'):current?'Предпросмотр камеры':channel?'Войти с видео':'Видеозвонок';
  const caption=incoming?.mesh&&!window.frameRoomFriends?'Личный звонок · Mesh':incoming?incoming.group?(incoming.title||'Групповой звонок'):'Личный звонок':
   channel?'Голосовой канал':r.kind==='direct'?esc(people[r.dm].status):countName(r.people.length+1);
  const who=incoming?ava(personIndex(incoming),48):threadImage(key,44);
@@ -237,7 +184,7 @@ function previewContent(){
  const controls=`${current?'':ib('previewMic',mic?'Mic':'MicOff',mic?'Войти без микрофона':'Войти с микрофоном','',mic?'':'off')}
   ${incoming?.mesh?'':ib('previewCam',cam?'Video':'VideoOff',cam?'Выключить камеру':'Открыть предпросмотр камеры','',cam?'':'off')}`;
  const image=stream?'<video muted autoplay playsinline class="feed mirror" data-local-camera></video>':ava(SELF,74);
- const stage=video?`${info}<div class="my-preview">${image}
+ const stage=video?`${current?'':info}<div class="my-preview">${image}
   <span class="camera-local">${loading?'Подключаем камеру…':stream?'Предпросмотр · Видите только вы':'Камера выключена'}</span>
   <div>${controls}</div></div>`:
   `<div class="outgoing">${ava(personIndex(incoming),90)}<h2>${esc(title)}</h2><small>${esc(caption)}</small><div class="ring-tools">${controls}</div></div>`;
@@ -247,10 +194,10 @@ function previewContent(){
  const start=current?'Включить камеру':incoming?.redirected?(cam?'Войти с видео':'Присоединиться'):incoming?cam?'Принять с видео':'Принять':channel?'Войти':'Позвонить';
  present(incoming?'incoming':'preview',heading,`<div class="before-call">${stage}
   <label class="camera-device" data-camera-list hidden>Камера<select></select></label>
-  <div class="preview-state">${state}</div>${p.message?`<p class="notice" role="alert">${esc(p.message)}</p>`:''}${warning}</div>`,
+  ${current?'':`<div class="preview-state">${state}</div>`}${p.message?`<p class="notice" role="alert">${esc(p.message)}</p>`:''}${warning}</div>`,
   `<button class="btn ${incoming?'halt':'quiet'}" ${act(incoming?'decline':'close')}>${incoming?'Отклонить':'Отмена'}</button>
    <button class="btn primary" ${act(incoming?'accept':'startVideo')} data-camera-confirm ${loading||cam&&!p.ready||current&&!stream?'disabled':''}>${icon(cam?'Video':'Phone',18)}${start}</button>`,
-  (video?'preview-sheet':'form-sheet')+(incoming&&!incoming.group&&!incoming.channel&&!incoming.redirected?' personal-incoming':''));
+  (video?'preview-sheet':'form-sheet')+(current?' detail30 localPreview30':'')+(incoming&&!incoming.group&&!incoming.channel&&!incoming.redirected?' personal-incoming':''));
  cameraChoices(p);
  if(stream){
   const view=$('[data-local-camera]',dialog);
@@ -262,13 +209,15 @@ function previewContent(){
   view.srcObject=stream;
   view.play().catch(()=>{
    if(voicePreview!==p||p.stream!==stream||!view.isConnected)return;
-   discardCamera(p);p.message='Не удалось открыть предпросмотр. Попробуйте ещё раз.';previewContent();
+   previewFailure30(p,'Не удалось открыть предпросмотр.');
   });
  }
 }
 // Only the native alert associated with this exact pending call may respond.
 function phoneCallAction(sid,action){
- if(!window.frameRoomAndroid||signal.aborted||!sid||voiceModel?.incoming?.sid!==sid||
+ if(!window.frameRoomAndroid&&!window.chrome?.webview)return;
+ if(typeof mediaAnswer30==='function'&&mediaAnswer30(sid,action))return true;
+ if(signal.aborted||!sid||voiceModel?.incoming?.sid!==sid||
     !voicePreview?.incoming||voicePreview.sid!==sid||S.dialog!=='incoming')return;
  if(action==='decline'){dismiss();return;}
  if(action!=='answer'||voiceModel.call)return;
@@ -308,7 +257,7 @@ function voiceDismiss(){
  if(S.dialog==='voiceSettings'||S.dialog==='routeCall')window.FrameAndroid?.watchRoutes?.(false);
  if(voiceMeter){clearTimeout(voiceMeter.timer);voiceMeter=null;}
  stopMicCheck();
- if(S.dialog==='voicePrivacy')window.FrameVoicePrivacy.clear($('.voice-privacy',dialog));
+ if(S.dialog==='voicePrivacy'){reportMismatch30=false;window.FrameVoicePrivacy.clear($('.voice-privacy',dialog));}
  if(voiceClosing)return;
  voiceClosing=true;
  const preview=voicePreview;
@@ -328,14 +277,31 @@ function voiceCloseDialog(){
  voiceClosing=true;
  try{dismiss();}finally{voiceClosing=false;}
 }
+let retryDial30=null;
+function pendingDial30(){
+ const call=voiceModel?.call;
+ if(!call||call.phase!=='outgoing'||call.channel||S.call?.sid!==call.sid)return null;
+ return call;
+}
+function ringBar30(){
+ const call=pendingDial30();
+ const failed=!call&&!S.call&&!voiceModel?.incoming&&!voiceModel?.elsewhere&&retryDial30;
+ if(!call&&!failed)return '';
+ const key=call?S.call.key:failed.key,r=rooms[key];
+ if(!r||r.retired)return '';
+ const video=call?S.call.video:failed.video;
+ const caption=failed?failed.reason:(video?'Видеозвонок':'Аудиозвонок')+' · Ждём ответа…';
+ const name=r.adhoc?call.peers.map(p=>p.name).join(', '):r.name;
+ return `<div class="callbar ringing frRinging30" data-zone="V02">${threadImage(key,40)}
+  <div class="grow" role="status"><b class="cut">${esc(name)}</b><small class="cut">${esc(caption)}</small></div>
+  ${failed?`<button class="secondary" data-id="V02.retry" ${act('retryDial30',key)}>${frIcon('retry',20)}Повторить</button>`:''}
+  <button class="red" data-id="V02.cancel" ${act('cancelDial30',call?.sid||key)}>${frIcon(failed?'x':'end',20)}${failed?'Закрыть':'Отменить вызов'}</button></div>`;
+}
 function outgoing(key,video,offline){
- const r=rooms[key];
+ if(dialog.open)voiceCloseDialog();
  const unknown=offline&&api.state().discovery==='retry';
- present('outgoing',unknown?'Нет связи с сервером':offline?'Сейчас не в сети':video?'Видеозвонок':'Аудиозвонок',`<div class="outgoing">
-  ${threadImage(key,88)}<h2>${esc(r.name)}</h2><p>${unknown?'Статус друга пока неизвестен. FrameRoom повторит подключение.':offline?'Попробуйте позже или напишите сообщение.':'Вызываем…'}</p>
-  ${offline?`<button class="btn primary" ${act('room',key)}>${icon('MessageSquare',17)}Написать</button>`:
-  `<button class="btn halt" ${act('close')}>${icon('PhoneOff',18)}Отменить</button>`}
- </div>`,'','form-sheet');
+ retryDial30=offline?{key,video,reason:unknown?'Нет связи с сервером':'Сейчас не в сети'}:null;
+ queueVoiceRender();
 }
 function requestCall(key,video=false,selected=null,callback=null){
  const r=rooms[key];
@@ -346,6 +312,7 @@ function requestCall(key,video=false,selected=null,callback=null){
   toast(voiceModel.taking?'Подключение…':'Чтобы продолжить разговор здесь, нажмите «Перейти» вверху.');return;
  }
  if(inCall(key)){room(key);return;}
+ if(r.kind!=='direct'&&groupMeshBlocked30(true))return;
  if(video&&meshRoom(key))return toast('В Mesh доступен только голосовой звонок.');
  if(r.kind==='voice'&&voiceOpenChannel(key)?.count>=6){toast('Канал заполнен. В разговоре уже 6 человек.');return;}
  if(voiceModel.incoming)return;
@@ -382,7 +349,8 @@ function beginVoice(key,video,incoming,ids,mic=joinWithMic(),wakeId){
 function openVoice(key,video,incoming,ids,mic,wakeId){
  const r=rooms[key],control=api.voice();
  if(!voiceRoom(r)||r.retired||!control||S.call||meshOnly&&!meshRoom(key))return false;
- voiceIntent={key,direction:incoming&&!incoming.redirected?'in':'out',video:video||!!incoming?.video};
+ if((r.kind!=='direct'||incoming?.group||incoming?.channel)&&groupMeshBlocked30())return false;
+ voiceIntent={key,adhoc:!!(incoming?.group&&!incoming.channel&&!incoming.roomKey),direction:incoming&&!incoming.redirected?'in':'out',video:video||!!incoming?.video};
  try{
   if(incoming){
    // accept() can synchronously replace voiceModel and clear incoming.
@@ -426,16 +394,58 @@ function toggleEars(){if(S.call)voiceActions.deafen(!voiceModel.deaf);}
 function paintSpeakers(){
  for(const el of $$('.channel-person[data-seated]')){
   const i=+el.dataset.seated;
-  el.classList.toggle('says',!!voicePeer(i)?.speaking&&!voiceMuted(i));
+  const muted=voiceMuted(i),active=!!voicePeer(i)?.speaking&&!muted;
+  el.classList.toggle('says',active);
+  const mic=$('.seatMic30',el),state=muted?'mute':active?'wave':'mic';
+  if(mic&&mic.dataset.state!==state){mic.dataset.state=state;mic.innerHTML=frIcon(state,16);}
  }
  for(const tile of $$('.tile[data-camera]')){
   const i=+tile.dataset.camera;
-  tile.classList.toggle('says',!!voicePeer(i)?.speaking&&!voiceMuted(i));
+  const p=voicePeer(i),active=!!p?.speaking&&!voiceMuted(i);
+  tile.classList.toggle('says',active);
+  tile.classList.toggle('talk',active);
+  const badge=$('.frPeerMic',tile);
+  const state=p?.phase&&p.phase!=='active'?'retry':voiceMuted(i)?'mute':active?'wave':'mic';
+  if(badge&&badge.dataset.state!==state){
+   badge.dataset.state=state;
+   badge.innerHTML=frIcon(state,mediaPhone()?14:16);
+  }
  }
  for(const el of $$('[data-voice-person]',dialog)){
   const status=voiceMemberStatus(+el.dataset.voicePerson);
   const text=$('small',el);if(text.textContent!==status)text.textContent=status;
  }
+}
+// A manual comparison applies only to this live roster. Retain no verification codes.
+let checkedRoster30=false,reportMismatch30=false;
+function canCompare30(call){
+ return !!(call&&!call.mesh&&call.privacy?.secure&&call.privacy.code&&
+  call.peers.some(p=>p.phase==='active')&&call.peers.every(p=>p.phase!=='connecting'&&
+  (p.phase!=='active'||p.secure&&p.verificationCode)));
+}
+function compareRefresh30(before,after){
+ if(!canCompare30(after)||before?.sid!==after.sid||before.privacy?.code!==after.privacy.code||
+   before.peers.length!==after.peers.length||after.peers.some(p=>!before.peers.some(q=>
+    p.id===q.id&&p.phase===q.phase&&p.verificationCode===q.verificationCode))){
+  checkedRoster30=false;reportMismatch30=false;
+ }
+}
+function comparison30(call){
+ const zone=$('[data-comparison]',dialog),controls=$('[data-verify-actions]',dialog);
+ if(!zone||!controls)return;
+ const state=!canCompare30(call)?'wait':reportMismatch30?'warning':checkedRoster30?'checked':'ready';
+ if(zone.dataset.comparison===state)return;
+ zone.dataset.comparison=state;
+ const body=zone.parentNode;
+ if(state==='warning')body.append(zone);else body.prepend(zone);
+ zone.hidden=state==='wait';
+ zone.textContent=state==='warning'?'Коды расходятся. Выйдите и свяжитесь с участниками другим способом.':
+  state==='checked'?'Состав сверен':'Сверьте коды по независимому каналу.';
+ controls.innerHTML=state==='warning'?
+  `<button class="btn red halt" data-id="P02.leave" ${act('mismatchLeave30')}>${frIcon('end',17)}Выйти из разговора</button>`:
+  `<button class="btn secondary" data-id="P02.mismatch" ${act('mismatch30')}>Есть расхождение</button>
+  <button class="btn primary" data-id="P02.verify" ${act('verify30')} ${state==='wait'?'disabled':''}>Коды совпали</button>`;
+ controls.parentElement.hidden=state==='wait';
 }
 function updateVoicePrivacy(){
  const call=voiceModel?.call;
@@ -450,7 +460,26 @@ function updateVoicePrivacy(){
  }
  const privacy=window.FrameVoicePrivacy;
  privacy.shield(button,call,icon);
- if(S.dialog==='voicePrivacy')privacy.draw($('.voice-privacy',dialog),call);
+ if(S.dialog==='voicePrivacy'){
+  const box=$('.voice-privacy',dialog);
+  privacy.draw(box,call);
+  comparison30(call);
+  if(box?.dataset.privacy==='secure'&&!$('details',box)){
+   const summary=$('.privacy-summary',box),ip=$('.privacy-ip',box),common=$('.privacy-common',box);
+   $('b',common).textContent='Состав ·';
+   const help=$('.privacy-help',box);
+   help.textContent='Сверьте состав со всеми, а код пары с каждым отдельно.';
+   const details=document.createElement('details'),label=document.createElement('summary');
+   label.textContent='О защите разговора';details.append(label,summary,$('p',common),ip);box.append(details);
+   for(const row of $$('[data-privacy-peer]',box)){
+    const id=byUid.get(row.dataset.privacyPeer);
+    const info=document.createElement('div'),role=document.createElement('small'),name=$('bdi',row);
+    info.className='grow';name.className='cut';
+    role.textContent=people[id]?.friend?'В разговоре':'Гость';info.append(name,role);row.prepend(info);
+    if(people[id])row.insertAdjacentHTML('afterbegin',ava(id,30));
+   }
+  }
+ }
 }
 function releaseFeed(i,v){
  v.pause();v.srcObject=null;v.remove();voiceFeeds.delete(i);
@@ -463,7 +492,7 @@ function renderVoice(){
  const keep=new Set();
  for(const el of $$('.tile[data-camera]')){
   const i=+el.dataset.camera,p=voicePeer(i);
-  const stream=i===SELF?voiceModel?.call?.camera:p?.phase==='active'&&p.camera;
+  const stream=el.hasAttribute('data-screen-tile')?null:i===SELF?voiceModel?.call?.camera:p?.phase==='active'&&p.camera;
   el.classList.toggle('camera',!!stream);el.classList.toggle('sound',!stream);
   if(!stream)continue;
   keep.add(i);
@@ -515,17 +544,27 @@ function voiceUpdate(model,control,command=''){
  const previous=voiceModel;
  voiceModel=model;voiceActions=control;
  const {call,incoming}=model;
- if(model.taking!==previous?.taking||model.elsewhere!==previous?.elsewhere)queueVoiceRender();
+ compareRefresh30(previous?.call,call);
+ if(model.taking!==previous?.taking||model.canCancelTake!==previous?.canCancelTake||model.elsewhere!==previous?.elsewhere)queueVoiceRender();
+ if(typeof mediaTransfer30==='function')mediaTransfer30(previous,model,command);
+ if(S.dialog==='voiceFull30'&&(!call||call.free>0))dismiss();
+ if(typeof relayUpdate30==='function')relayUpdate30(model,previous);
  backgroundDelivery.voiceState(call);
  soundVoice(backgroundDelivery.approved(incoming)?{...model,incoming:null}:model);
- if(call||incoming)stopMicCheck();
+ if(call||incoming){
+  retryDial30=null;
+  if(typeof stopLaunch3==='function')stopLaunch3();
+  stopMicCheck();
+ }
+ if(typeof mediaRelease==='function'&&mediaHold&&(!model.mic||model.deaf||!model.settings?.ptt||mediaHold.sid!==call?.sid))mediaRelease();
  if(!!call!==!!previous?.call)globalThis.FrameAndroid?.keepCallAwake(!!call);
  if(model.error&&model.error!==previous?.error){
   if(S.dialog==='voiceSettings')voiceSettingsError(model.error);
-  else toast(model.error);
+  else if(command!=='inputLost'||dialog.open)toast(model.error);
  }
  if(previous?.incoming&&previous.incoming.sid!==incoming?.sid){
   const ring=previous.incoming;
+  if(typeof clearIncoming30==='function')clearIncoming30();
   if(call?.sid!==ring.sid&&voiceForwarded!==ring.sid){
    recordCall({key:voiceIncomingKey,sid:ring.sid,type:voiceDeclined===ring.sid?'declined':'missed',video:ring.video});
    queueVoiceRender();
@@ -541,13 +580,18 @@ function voiceUpdate(model,control,command=''){
   liveIncomingCall(incoming);
   if(incoming.waiting)queueVoiceRender();
   else{
-   if(dialog.open)dismiss();
-   dialPreview(voiceIncomingKey,'in',incoming);
+   if(typeof mediaIncoming30!=='function'||!mediaIncoming30(incoming)){
+    if(dialog.open)dismiss();
+    dialPreview(voiceIncomingKey,'in',incoming);
+   }
    backgroundDelivery.onRing(incoming);
   }
  }
  if(!call&&S.call){
   const prev=S.call;
+  if(previous?.call?.phase==='outgoing'&&!prev.answered&&model.error&&!rooms[prev.key]?.guest&&!model.transferred){
+   retryDial30={key:prev.key,video:prev.video,reason:model.error};
+  }
   if(!incoming?.redirected&&!model.transferred)recordCall({key:prev.key,sid:prev.sid,type:prev.direction,answered:prev.answered,start:prev.connected?prev.start:0,video:prev.video});
   S.call=null;S.mic=false;S.cam=false;S.ears=true;S.spot=null;
   if(draft?.callSid===prev.sid){
@@ -555,16 +599,17 @@ function voiceUpdate(model,control,command=''){
    if(draft?.callSid===prev.sid)cancelShareDialog();
   }
   if(rooms[prev.key]?.guest){
-   if(S.room===prev.key){S.room='';if(roomOpen())S.view='channels';}
+   if(S.room===prev.key){S.room='';if(roomOpen())S.view=rooms[prev.key].adhoc?'calls':'channels';}
    delete rooms[prev.key];
   }
   S.miniCall=false;S.callChat=false;S.focus=false;voiceRoster='';voiceAudience='';voicePeers.clear();
-  if(['outgoing','callList','voiceInvite','switchCall','voicePrivacy','routeCall'].includes(S.dialog)||voicePreview?.direction==='current'){
+  if(['outgoing','callList','voiceInvite','switchCall','voicePrivacy','routeCall','mediaLeave'].includes(S.dialog)||voicePreview?.direction==='current'){
    discardCamera(voicePreview);voicePreview=null;voiceSwitch=null;voiceCloseDialog();
   }
   for(const [i,v] of voiceFeeds)releaseFeed(i,v);
   queueVoiceRender();
  }
+ if(!call&&typeof nativeSync30==='function')nativeSync30();
  if(command==='settings')return voiceSettings();
  if(command==='choose')return chooseCall();
  if(!call)return;
@@ -574,6 +619,11 @@ function voiceUpdate(model,control,command=''){
   const contact=call.peers[0];
   const target=call.roomKey&&chatLookup(call.roomKey);
   let key=voiceIntent?.key||(voiceRoom(rooms[target])&&target);
+  if(!call.channel&&!call.roomKey&&(voiceIntent?.adhoc||call.moved&&call.title)){
+   key='adhoc'+call.sid;
+   rooms[key]={name:call.title||'Групповой вызов',kind:'group',adhoc:true,guest:{sid:call.sid},
+    people:call.peers.map(personIndex),messages:[]};
+  }
   if(!key&&call.moved&&call.channel){
    key='guest'+call.sid;
    rooms[key]={name:call.title||'Голосовой канал',kind:'voice',people:call.peers.map(personIndex),
@@ -584,7 +634,7 @@ function voiceUpdate(model,control,command=''){
   S.call={sid:call.sid,key,start:Date.now(),connected:false,direction:voiceIntent?.direction||(call.moved&&!call.owner?'in':'out'),
    video:!!voiceIntent?.video||call.video,others:[],channel:call.channel};
   S.miniCall=false;S.spot=null;
-  S.callChat=rooms[key].kind==='group'&&innerWidth>=1270&&(!stream(key)||innerWidth>=1400);
+  S.callChat=!rooms[key].guest&&rooms[key].kind==='group'&&innerWidth>=1270&&(!stream(key)||innerWidth>=1400);
  }
  // Answer and media readiness are separate events. Preserve the answer
  // if the other person hangs up before the protected tracks become active.
@@ -605,10 +655,11 @@ function voiceUpdate(model,control,command=''){
  if(S.spot!=null&&S.spot!==SELF&&!voicePeers.has(S.spot))S.spot=null;
  if(S.cam||call.peers.some(p=>p.camera))S.call.video=true;
  const next=JSON.stringify([call.sid,call.phase,call.host,call.owner,call.awaitingRoster,call.canInvite,call.free,model.mic,model.muted,model.deaf,model.busy,
-  model.needsResume,S.cam,...call.peers.map(p=>[p.id,p.name,p.face,p.phase,p.admitted,p.kickToken,p.muted,p.deaf,!!p.camera])]);
+  model.needsResume,model.giving,model.settings?.ptt,model.settings?.micVolume,S.cam,...call.peers.map(p=>[p.id,p.name,p.face,p.phase,p.recovering,p.admitted,p.kickToken,p.muted,p.deaf,!!p.camera])]);
  const changed=voiceRoster!==next;voiceRoster=next;
- if(command==='open'||S.dialog==='outgoing'&&call.phase!=='outgoing'){
-  if(call.phase==='outgoing')outgoing(S.call.key,S.call.video,false);
+ if((changed||previous?.incoming?.sid!==incoming?.sid)&&typeof nativeSync30==='function')nativeSync30();
+ if(command==='open'||(S.dialog==='outgoing'||previous?.call?.sid===call.sid&&previous.call.phase==='outgoing')&&call.phase!=='outgoing'){
+  if(pendingDial30())outgoing(S.call.key,S.call.video,false);
   else{
    if(S.dialog==='outgoing')voiceCloseDialog();
    room(S.call.key);
@@ -620,11 +671,12 @@ function voiceUpdate(model,control,command=''){
  }else paintSpeakers();
 }
 function voiceDispose(){
+ if(typeof mediaRelease==='function'){mediaRelease();clearIncoming30();}
  if(voiceMeter){clearTimeout(voiceMeter.timer);voiceMeter=null;}
  stopMicCheck();
  if(voiceModel?.call)globalThis.FrameAndroid?.keepCallAwake(false);
  soundVoice(null);
- voiceDestroyed=true;
+ voiceDestroyed=true;retryDial30=null;checkedRoster30=false;reportMismatch30=false;
  discardCamera(voicePreview);voicePreview=null;voiceIntent=null;voiceSwitch=null;voiceOptions=null;
  for(const [i,v] of voiceFeeds)releaseFeed(i,v);
  voicePeers.clear();voiceModel=null;voiceActions=null;
@@ -633,26 +685,74 @@ function voiceDispose(){
 }
 
 
+function groupDialReason30(){
+ if(directMesh30()||meshCall())return 'В прямом Mesh можно говорить только вдвоём.';
+ if(voiceModel?.elsewhere)return 'Сначала перейдите в разговор на этом устройстве или завершите его.';
+ if(S.call||voiceModel?.call)return 'Завершите текущий разговор.';
+ if(voiceModel?.incoming||voiceModel?.taking)return 'Дождитесь завершения текущего вызова.';
+ if(!voiceActions||!api.voice())return 'Откройте профиль для звонка.';
+ return '';
+}
+function dialOnce30(){
+ const blocked=groupDialReason30();
+ if(blocked)return toast(blocked);
+ if(S.dialog!=='voiceGroup'||!voiceDialList?.adhoc)return;
+ const ids=[...S.selected];
+ if(!ids.length||ids.length>5||ids.some(i=>i===SELF||!friends.includes(i)||!online(i)||meshPerson(i))){
+  refreshVoiceInvite();return toast('Проверьте, кто сейчас в сети, и выберите участников заново.');
+ }
+ const mic=joinWithMic();
+ dismiss();
+ if(ids.length===1)return requestCall(dm(ids[0]));
+ // The existing group-call controller accepts an empty chat address. Its
+ // temporary surface is created only on successful dial, never persisted.
+ voiceIntent={adhoc:true,direction:'out',video:false};
+ try{
+  if(!voiceActions.call(ids.map(i=>people[i].uid),'Групповой вызов',false,'',false,mic)){
+   if(!voiceModel?.error)toast('Не удалось начать вызов. Проверьте подключение.');
+   return;
+  }
+  if(mic&&voiceModel?.call)voiceActions.mic(true);
+ }finally{voiceIntent=null;}
+}
 function selectVoiceGroup(key,video){
  voiceDialList={key,video};
  showVoicePicker(true);
 }
+const inviteAvailable30=()=>!!voiceSeats()||voiceModel?.call?.phase==='active'&&voiceModel.call.free===0&&!meshCall()&&!directMesh30();
 function showVoicePicker(group=false){
- if(!group&&!voiceSeats())return;
+ if(groupMeshBlocked30())return;
+ if(!group&&!voiceSeats()){
+  if(inviteAvailable30())present('voiceFull30','Пригласить в разговор','<div class="note warn" role="status">Все 6 мест заняты. Пригласите друга, когда кто-то выйдет.</div>','','form-sheet');
+  return;
+ }
  S.selected=new Set();
- const limit=group?5:voiceSeats();
- const caption=group?'Выберите до пяти друзей из этой беседы.':'Каждый участник может пригласить своих друзей. Приглашение не открывает переписку или показ экрана.';
- present(group?'voiceGroup':'voiceInvite',group?'Участники разговора':'Пригласить в разговор',
-  `<p class="notice">${caption}</p>${queryField('Найти друга')}<div id="results" class="picker-list scroll"></div>`,
-  actions('addToVoice',group?'Далее':'Пригласить',true,'close','primary',`<small id="seatCount">0 из ${limit}</small>`),'picker');
+ const limit=group?5:voiceSeats(),once=group&&voiceDialList?.adhoc;
+ const caption=group?'Выберите до пяти друзей из этой беседы.':'Участник услышит разговор после подтверждения. Приглашение не открывает переписку или показ экрана.';
+ const search=queryField('Найти друга');
+ const lookup=group?search:`<details class="inviteSearch30" ${friends.length>8?'open':''}><summary aria-label="Найти друга">${frIcon('search',18)}</summary>${search.replace(' autofocus','')}</details>`;
+ present(group?'voiceGroup':'voiceInvite',once?'Групповой вызов':group?'Участники разговора':'Пригласить в разговор',
+  `<p class="${group?'notice':'note'}">${once?'Выберите до пяти друзей. Вызов не создаст новую беседу.':caption}</p>${lookup}<div id="results" class="picker-list scroll"></div>`,
+  actions('addToVoice',once?(joinWithMic()?'Позвонить с микрофоном':'Позвонить без микрофона'):group?'Далее':'Пригласить',true,'close','primary',`<small id="seatCount">0 из ${limit}</small>`),group?'picker':'picker voiceInvite30');
+ const details=$('.inviteSearch30',dialog);
+ if(details)details.ontoggle=()=>{
+  if(!details.isConnected)return;
+  const input=$('#query',details);
+  if(details.open)input.focus({preventScroll:true});
+  else if(input.value){input.value='';refreshVoiceInvite();}
+ };
  refreshVoiceInvite();
 }
+// Blurring a changed search field can fire change between pointerdown and
+// click. Comparing browser-serialized HTML replaces the pressed row even if
+// no result changed. Keep the exact markup for this picker only.
+const voiceInviteMarkup30=new WeakMap();
 function refreshVoiceInvite(){
  if(!['voiceGroup','voiceInvite'].includes(S.dialog)||!$('#results',dialog))return;
  const group=S.dialog==='voiceGroup';
  if(group&&!voiceDialList)return;
  const space=group?5:voiceSeats();
- const ids=group?voiceCandidates(voiceDialList.key):friends.filter(i=>online(i)&&!meshPerson(i)&&!voicePeers.has(i));
+ const ids=group&&!voiceDialList.adhoc?voiceCandidates(voiceDialList.key):friends.filter(i=>online(i)&&!meshPerson(i)&&!voicePeers.has(i));
  const valid=new Set(ids);
  let n=0;
  for(const i of S.selected){
@@ -663,14 +763,15 @@ function refreshVoiceInvite(){
  const html=ids.filter(i=>matches([people[i].display,people[i].tag],query)).map(i=>{
   const selected=S.selected.has(i);
   return `<button class="listline" ${act('voicePick',i)} aria-pressed="${selected}" ${!selected&&n>=space?'disabled':''}>
-    ${ava(i,36,true)}<span class="friend-info"><b>${displayName(i)}</b><small>${esc(people[i].status)}</small></span>${selectLine(i,selected)}</button>`;
+    ${ava(i,group?36:32,group)}<span class="friend-info"><b class="cut">${displayName(i)}</b><small>${esc(people[i].status)}</small></span>${group?selectLine(i,selected):frIcon(selected?'done':'add',18)}</button>`;
  }).join('')||empty('Нет доступных друзей',query?'Попробуйте другое имя.':'Дождитесь, пока друзья появятся в сети.');
  const results=$('#results',dialog);
- if(results.innerHTML!==html){
+ if(voiceInviteMarkup30.get(results)!==html){
   const focus=root.activeElement?.dataset,top=results.scrollTop;
-  results.innerHTML=html;results.scrollTop=top;
+  results.innerHTML=html;voiceInviteMarkup30.set(results,html);results.scrollTop=top;
   if(focus?.do==='voicePick')$(`[data-val="${+focus.val}"]`,results)?.focus({preventScroll:true});
  }
+ if(!group)dialog.classList.toggle('voiceSelected30',n>0);
  $('#submit',dialog).disabled=!n||n>space;
  $('#seatCount',dialog).textContent=space?`Выбрано ${n} из ${space}`:'Нет свободных мест';
 }
@@ -704,19 +805,27 @@ function updateMicLevel(){
  if(meter.db!==db||meter.text!==text){
   meter.text=text;
   meter.db=db;bar.style.setProperty('--mic-level',micPosition(db));
+  const percent=$('#voicePercent30',dialog);
+  if(percent)percent.textContent=live?Math.floor(parseFloat(micPosition(db)))+'%':'0%';
   bar.setAttribute('aria-valuenow',String(Math.round(db)));bar.setAttribute('aria-valuetext',live?level+' · '+text:text);
  }
  if(meter.limit!==limit||meter.manual!==manual){
   meter.limit=limit;meter.manual=manual;
   panel.style.setProperty('--gate',micPosition(limit??-47));
   auto.setAttribute('aria-pressed',String(!manual));
+  if(meter.choice){
+   meter.choice.setAttribute('aria-checked',String(!manual));
+   $('.toggle',meter.choice).classList.toggle('on',!manual);
+   meter.scale.hidden=!manual;
+   meter.scale.style.setProperty('--gate',micPosition(limit??-47));
+  }
   gate.setAttribute('aria-valuetext',manual?label:limit==null?'Автоматически':'Автоматически, '+label);
   if(threshold.textContent!==label)threshold.textContent=label;
  }
  const tip=changed?'В звонке новый порог начнёт действовать после сохранения.':
   manual?'Сдвигайте метку вправо, пока щелчки остаются слева, а речь проходит.':
   'Авто подстраивает порог под фон. Для ручной настройки сдвиньте метку на шкале.';
- if(meter.tip.textContent!==tip)meter.tip.textContent=tip;
+ if(meter.tip.textContent!==tip){meter.tip.textContent=tip;gate.title=tip;}
 }
 function watchMicLevel(){
  const meter=voiceMeter;
@@ -732,6 +841,11 @@ function mountMicLevel(options){
  voiceMeter={options,gate,auto,panel:$('.mic-signal',dialog),bar:$('#micCheckLevel',dialog),
   value:$('#micDb',dialog),state:$('#micGateState',dialog),threshold:$('#voiceLevel',dialog),tip:$('#micGateTip',dialog)};
  auto.onclick=()=>{gate.value=0;voiceInput(gate);};
+ const choice=$('#voiceAutomatic30',dialog);
+ if(choice){
+  voiceMeter.choice=choice;voiceMeter.scale=$('.manualGate30',dialog);
+  choice.onclick=()=>{gate.value=+gate.value?0:Math.max(1,Math.round(((voiceMeter.limit??-47)+66)/.54));voiceInput(gate);};
+ }
  // The display marker follows the automatic threshold. Arrow adjustments
  // start from that mark, instead of jumping all the way to minimum.
  gate.onkeydown=e=>{
@@ -759,6 +873,11 @@ function voiceInput(el){
   voiceOptions.micVolume=+el.value;el.style.setProperty('--fraction',el.value/2+'%');
   $('#voiceMicLevel').textContent=el.value+'%';previewMicSettings();
   el.setAttribute('aria-valuetext',el.value==='0'?'0%, без звука':el.value+'%');return true;
+ }
+ if(el.id==='voiceOutputVolume'&&voiceOptions){
+  voiceOptions.outputVolume=+el.value;el.style.setProperty('--fraction',el.value+'%');
+  $('#voiceOutputLevel',dialog).textContent=el.value+'%';
+  el.setAttribute('aria-valuetext',el.value+'%');return true;
  }
  if(el.id==='voiceThreshold'&&voiceOptions){
   voiceOptions.threshold=+el.value;previewMicSettings();return true;
@@ -793,6 +912,7 @@ async function testMic(button){
  }
  voiceSettingsError('');
  const hint=$('#micCheckHint',dialog);
+ hint.hidden=false;
  const check=micCheck={button,hint,heard:false};
  button.textContent='Остановить проверку';
  hint.textContent='Подключаем микрофон…';hint.dataset.result='opening';
@@ -876,58 +996,72 @@ function openRoutes(){
  drawRoutes();window.FrameAndroid.watchRoutes(true);
 }
 listen(window,'frameroomroutes',drawRoutes);
+// The full settings window can switch pages without a dialog close event.
+listen(dialog,'click',event=>{
+ if(event.target.closest('.settingRail30.showList [aria-current]')||!event.target.closest('.settingRail30 .entry,.rail [data-do]'))return;
+ if(S.dialog==='voiceSettings')voiceDismiss();
+ if(S.dialog==='streamQuality'&&qualityEditor?.defaults)qualityEditor=null;
+},true);
 async function voiceSettings(deviceId=''){
  stopMicCheck();
  if(!voiceActions||!voiceModel)return toast('Откройте профиль для настройки звука');
- const options=voiceOptions={micVolume:100,...voiceModel.settings};
- const device=(id,label)=>`<label class="camera-device${deviceId===id?' requested-device':''}">${label}<select id="${id}" disabled><option>По умолчанию</option></select></label>`;
- const switches=[['noise','AudioLines','Шумоподавление'],['echo','Volume2','Эхоподавление'],
-  ['agc','Mic','Автогромкость микрофона']];
- // A previously enabled keyboard gate stays closed until the owner opts out.
- if(!window.frameRoomAndroid||options.ptt)switches.push(['ptt','MicOff','Говорить по нажатию',
-  window.frameRoomAndroid?'Для речи без клавиатуры выключите этот режим и сохраните настройки.':'Удерживайте Ctrl + Пробел']);
+ const options=voiceOptions={micVolume:100,outputVolume:100,...voiceModel.settings};
+ const mobile=!!window.frameRoomAndroid;
+ const device=(id,label)=>`<label class="camera-device${deviceId===id?' requested-device':''}">${label}<select id="${id}" disabled><option>Системное устройство</option></select></label>`;
+ const gain=(id,out,label,max,value)=>`<label class="gain30" for="${id}">${label}<span>
+  <input type="range" id="${id}" min="0" max="${max}" value="${value}"><output id="${out}" for="${id}"></output></span></label>`;
+ const switches=[['noise','Шумоподавление'],['echo','Эхоподавление'],['agc','Автогромкость']];
+ const toggle=(k,t)=>`<button type="button" class="audioToggle30" ${k==='auto'?'id="voiceAutomatic30"':act('voice-'+k)}
+  role="switch" aria-checked="${k==='auto'?!options.threshold:!!options[k]}"><span>${t}</span>
+  <span class="switch toggle ${options[k]?'on':''}" aria-hidden="true"></span></button>`;
  const actual=voiceActions.processing();
+ const notices=actual?switches.filter(([k])=>actual[k]!==options[k]).map(([k,t])=>t+' · '+(actual[k]==null?'нет данных':actual[k]?'сейчас включено':'сейчас выключено')):[];
  const testingAllowed=!S.call&&!recording&&!S.share;
- present('voiceSettings','Голос и звук',`<div class="audio-prefs">
+ const settings=`<div class="audio-prefs audioPage30" data-zone="V08">
   ${meshCall()?'<small class="audio-notice">В Mesh используются системные устройства. Здесь настраиваются обычные звонки.</small>':''}
-  <section class="mic-main">
-   ${device('voiceIn','Микрофон')}
-   <div class="mic-signal" data-tone="idle">
-    <div class="mic-reading"><b>Вход</b><span id="micGateState">Нет замера</span><strong id="micDb">— дБ</strong></div>
-    <div class="mic-scale">
-     <div id="micCheckLevel" role="meter" aria-label="Уровень входа до усиления" aria-valuemin="-100" aria-valuemax="0" aria-valuenow="-100"><i></i></div>
-     <span class="mic-mark" aria-hidden="true"></span>
+  <div class="devices30">${device('voiceIn','Микрофон')}${device('voiceOut',mobile?'Вывод при ответе':'Наушники')}</div>
+  ${window.FrameAndroid?.watchRoutes?'<small id="routeNote"></small>':''}
+  ${gain('voiceOutputVolume','voiceOutputLevel','Громкость собеседников у меня',100,options.outputVolume)}
+  <div class="mic-signal" data-tone="idle">
+   ${testingAllowed?`<button type="button" class="secondary" ${act('testMic')}>${frIcon('mic',18)}Проверить микрофон</button>`:''}
+   <div class="meterTrack30"><div id="micCheckLevel" role="meter" aria-label="Уровень входа до усиления" aria-valuemin="-100" aria-valuemax="0" aria-valuenow="-100"><i></i></div>
+    <output id="voicePercent30">0%</output></div>
+   <div class="reading30"><span id="micGateState"></span><span id="micDb"></span></div>
+   ${testingAllowed?'<small id="micCheckHint" role="status" aria-label="Проверка 5 секунд. Без записи и отправки." hidden></small>':''}
+  </div>
+  ${gain('voiceMicVolume','voiceMicLevel','Громкость микрофона',200,options.micVolume)}
+  <button type="button" id="voiceMicReset">Сбросить до 100%</button>
+  <div class="processing30">
+   ${toggle('auto','Автоматический порог')}
+   <div class="manualGate30" hidden>
+    <div class="mic-scale"><span class="mic-mark" aria-hidden="true"></span>
      <input id="voiceThreshold" type="range" min="0" max="100" step="1" value="${options.threshold}" aria-describedby="micGateTip">
      <div class="mic-ticks" aria-hidden="true"><span>−66</span><span>−48</span><span>−36</span><span>−24</span><span>−12</span><span>0</span></div>
     </div>
-    <div class="mic-limit"><label for="voiceThreshold">Порог речи</label><output id="voiceLevel" for="voiceThreshold" aria-live="off"></output>
+    <div class="mic-limit"><label for="voiceThreshold">Отсечение тихого звука</label><output id="voiceLevel" for="voiceThreshold"></output>
      <button type="button" id="voiceAuto" aria-label="Автоматический порог речи" aria-pressed="false">Авто</button></div>
     <small id="micGateTip"></small>
-    ${testingAllowed?`<button type="button" class="btn" ${act('testMic')}>Проверить микрофон</button>
-     <small id="micCheckHint" role="status">5 секунд. Без записи и отправки.</small>`:S.call&&!meshCall()?'<small class="mic-live">Уровень виден при включённом микрофоне в звонке.</small>':''}
    </div>
-   <div class="mic-volume">
-    <div class="volume-line"><label for="voiceMicVolume">Громкость микрофона</label><output id="voiceMicLevel" for="voiceMicVolume"></output></div>
-    <input type="range" id="voiceMicVolume" min="0" max="200" value="${options.micVolume}" aria-describedby="micVolumeHelp">
-    <div class="mic-gain-scale"><span>0%</span><button type="button" id="voiceMicReset" aria-label="Вернуть громкость микрофона на 100%">100%</button><span>200%</span></div>
-    <small id="micVolumeHelp">Усиление после порога. 100% — исходная громкость.</small>
-   </div>
-  </section>
-  <section class="mic-side">
-   ${device('voiceOut','Вывод звука')}
-   ${window.FrameAndroid?.watchRoutes?'<small class="hint" id="routeNote"></small>':''}
-   <div class="voice-switches">${switches.map(([key,sym,name,note])=>{
-    if(actual&&key!=='ptt'&&actual[key]!==options[key]){
-     note=actual[key]==null?'Устройство не сообщает состояние':actual[key]?'Сейчас включено':'Сейчас выключено';
-    }
-    return compactRadio(sym,name,note,options[key],'voice-'+key);
-   }).join('')}</div>
-   <div class="mic-advice"><b>Как убрать стук клавиш</b>
-    <small>Включите шумоподавление. Наберите текст, затем скажите фразу. Порог должен быть выше щелчков и ниже тихих слов.</small>
-    <small>Во время речи щелчки могут оставаться слышны.</small></div>
-  </section>
-  <small id="voiceSettingsError" class="danger-text audio-notice" role="alert" hidden></small></div>`,
-  actions('voiceSave','Сохранить'),'form-sheet voice-sheet');
+   ${switches.map(([k,t])=>toggle(k,t)).join('')}
+   <small>${notices.length?notices.join(' · '):actual?'Обработка соответствует выбранным параметрам.':'Фактическая поддержка зависит от устройства. Сейчас нет данных.'}</small>
+   ${!mobile||voiceActions.hold||options.ptt?toggle('ptt',mobile?'Говорить по нажатию':'Говорить по Ctrl+Пробел')+
+    '<small>'+(mobile?'Удерживайте кнопку в разговоре, чтобы вас слышали.':'Удерживайте для передачи, отпустите для паузы.')+'</small>':''}
+  </div>
+  ${mobile?'':'<small id="audioApply30">Изменения вступят в силу после сохранения.</small>'}
+  <small id="voiceSettingsError"  class="danger-text" role="alert" hidden></small></div>`;
+ presentSetting30('voiceSettings','Микрофон и звук',settings,'voice',actions('voiceSave','Сохранить'));
+ if(!mobile){
+  // Do not change the live input, push-to-talk or routing on preview.
+  const panel=$('.audioPage30',dialog),footer=$('.settingFoot30',dialog),note=$('#audioApply30',dialog);
+  footer.hidden=true;
+  const dirty=()=>{footer.hidden=false;note.hidden=true;};
+  panel.addEventListener('input',dirty);
+  panel.addEventListener('change',dirty);
+  panel.addEventListener('click',e=>{
+   if(e.target.closest('.audioToggle30,#voiceMicReset,#voiceAuto'))dirty();
+  });
+ }
+ voiceInput($('#voiceOutputVolume',dialog));
  if(window.FrameAndroid?.watchRoutes){
   options.output='';drawRoutes();window.FrameAndroid.watchRoutes(true);
  }
@@ -941,7 +1075,7 @@ async function voiceSettings(deviceId=''){
   for(const [selector,items,key] of [['#voiceIn',list.inputs,'input'],['#voiceOut',list.outputs,'output']]){
    if(key==='output'&&window.FrameAndroid?.watchRoutes)continue;
    const select=$(selector,dialog);
-   select.replaceChildren(new Option('По умолчанию',''));
+   select.replaceChildren(new Option(mobile?'По выбору Android':'Системное устройство',''));
    for(const item of items)if(item.deviceId)select.add(new Option(item.label||'Устройство '+select.options.length,item.deviceId));
    if(options[key]&&!items.some(o=>o.deviceId===options[key]))select.add(new Option('Ранее выбранное устройство',options[key]));
    select.value=options[key];select.disabled=select.options.length<2;
@@ -971,6 +1105,7 @@ async function saveVoiceSettings(button){
  finally{button.disabled=false;form.inert=false;}
 }
 function voiceAction(a,v,button){
+ if(typeof media30Action==='function'&&media30Action(a,v,button))return true;
  switch(a){
  case 'connectCaller':
  case 'declineCaller':{
@@ -985,7 +1120,12 @@ function voiceAction(a,v,button){
   break;
  }
  case 'takeCall':
+ case 'mediaGrant':
+  if(directMesh30()||S.call||voiceModel?.taking||!voiceModel?.elsewhere?.available||voiceModel.elsewhere.sid!==v)break;
   if(recording||S.writing||S.share){toast('Сначала завершите запись или показ.');break;}
+  if(a==='takeCall'){mediaMoveConfirm30(voiceModel.elsewhere);break;}
+  if(S.dialog!=='mediaMove'||dialog.dataset.moveSid!==v)break;
+  dismiss();
   stopMicCheck();voiceActions.take(v);break;
  case 'join':requestCall(v);break;
  case 'video':requestCall(v,true);break;
@@ -998,16 +1138,43 @@ function voiceAction(a,v,button){
   else openPreviewCamera(p,p.device);
   break;
  }
- case 'previewMic':if(voicePreview){voicePreview.mic=!voicePreview.mic;voicePreview.micChanged=true;previewContent();}break;
- case 'minCall':if(S.call.channel||!isPrivate())navigate('channels');else if(!stream())room(S.call.key,true);else navigate('calls');break;
+ case 'previewMic':if(voicePreview){voicePreview.mic=!voicePreview.mic;voicePreview.micChanged=true;previewContent();if(typeof nativeSync30==='function')nativeSync30();}break;
+ case 'minCall':{
+  if(!S.call)break;
+  const key=S.call.key,r=rooms[key];
+  if(!r||r.adhoc)navigate('calls');
+  else if(S.call.channel&&!frMobile&&!r.guest&&r.kind==='voice'&&!stream(key))room(key,true);
+  else if(S.call.channel||!isPrivate())navigate('channels');
+  else if(!stream())room(key,true);
+  else navigate('calls');
+  break;
+ }
  case 'spot':if(listeners().length>1){S.spot=S.spot===+v?null:+v;render();}break;
  case 'layout':S.spot=S.spot==null?listeners()[0]:null;render();break;
  case 'missed':S.missed=!S.missed;render();break;
+ case 'retryDial30':{
+  const prev=retryDial30;
+  if(!prev||v!==prev.key||S.call||voiceModel?.incoming||voiceModel?.elsewhere)break;
+  retryDial30=null;queueVoiceRender();requestCall(prev.key,prev.video);break;
+ }
+ case 'cancelDial30':{
+  if(pendingDial30()?.sid===v)leaveVoice();
+  else if(retryDial30?.key===v){retryDial30=null;queueVoiceRender();}
+  break;
+ }
  case 'newCall':chooseCall();break;
+ case 'oneTimeCall':{
+  if(S.dialog!=='newCall')break;
+  const reason=groupDialReason30();
+  if(reason){toast(reason);break;}
+  voiceDialList={adhoc:true};
+  showVoicePicker(true);
+  break;
+ }
  case 'dialContact':case 'dial':requestCall(dm(+v));break;
  case 'mic':toggleMic();break;
  case 'ears':toggleEars();break;
- case 'leave':leaveVoice();break;
+ case 'leave':mediaLeave();break;
  case 'callList':callMembers();break;
  case 'switchCall':{
   if(!voiceSwitch)break;
@@ -1016,8 +1183,12 @@ function voiceAction(a,v,button){
   dismiss();leaveVoice();requestCall(key,video);break;
  }
  case 'historyCalls':historyCalls();break;
- case 'accept':if(S.dialog!=='incoming')return false;voiceConfirm();break;
- case 'decline':if(S.dialog!=='incoming')return false;dismiss();break;
+ case 'mediaRingMic':mediaAnswer30(v,'mic');break;
+ case 'mediaRingCamera':mediaAnswer30(v,'camera');break;
+ case 'accept':if(v&&v===voiceModel?.incoming?.sid&&typeof mediaAnswer30==='function'){mediaAnswer30(v,'answer');break;}
+  if(S.dialog!=='incoming')return false;voiceConfirm();break;
+ case 'decline':if(v&&typeof mediaAnswer30==='function'){mediaAnswer30(v,'decline');break;}
+  if(S.dialog!=='incoming')return false;dismiss();break;
  case 'routeCall':openRoutes();break;
  case 'selectRoute':
   if(S.dialog==='routeCall'&&S.call){
@@ -1027,10 +1198,17 @@ function voiceAction(a,v,button){
   break;
  case 'voiceSettings':voiceSettings(v);break;
  case 'testMic':testMic(button);break;
+ case 'verify30':case 'mismatch30':case 'mismatchLeave30':{
+  if(S.dialog!=='voicePrivacy'||!canCompare30(voiceModel?.call))break;
+  if(a==='verify30'&&!reportMismatch30){checkedRoster30=true;dismiss();toast('Состав сверен');}
+  else if(a==='mismatch30'){checkedRoster30=false;reportMismatch30=true;updateVoicePrivacy();}
+  else if(a==='mismatchLeave30'&&reportMismatch30){dismiss();mediaLeave();}
+  break;
+ }
  case 'voicePrivacy':
   if(meshCall()){if(api.transportSettings)showTransportSettings();else voiceActions.details();break;}
   if(voiceModel?.call){
-   present('voicePrivacy','Защита звонка','<section class="voice-privacy"></section>','','voice-security');
+   present('voicePrivacy','Защита звонка','<div role="status" class="notice" data-comparison=""></div><section data-zone="P02" class="voice-privacy"></section>','<div class="wrap" data-verify-actions></div>','voice-security');
    updateVoicePrivacy();
   }
   break;
@@ -1043,9 +1221,20 @@ function voiceAction(a,v,button){
   const on=voiceOptions[key]=!voiceOptions[key];
   button.setAttribute('aria-checked',String(on));$('.toggle',button).classList.toggle('on',on);break;
  }
+ case 'inviteFromThread30':{
+  if(!S.call||S.call.sid!==v||here()?.kind!=='direct'||!inviteAvailable30())break;
+  const i=here().dm;
+  showVoicePicker();
+  if(S.dialog==='voiceInvite'&&voiceSeats()&&friends.includes(i)&&online(i)&&!meshPerson(i)&&!voicePeers.has(i)){
+   S.selected.add(i);refreshVoiceInvite();
+  }
+  break;
+ }
  case 'voiceInvite':showVoicePicker();break;
  case 'voicePick':S.selected.has(+v)?S.selected.delete(+v):S.selected.add(+v);refreshVoiceInvite();break;
  case 'addToVoice':{
+  if(groupMeshBlocked30())break;
+  if(S.dialog==='voiceGroup'&&voiceDialList?.adhoc){dialOnce30();break;}
   refreshVoiceInvite();
   if(!S.selected.size)break;
   if(S.dialog==='voiceGroup'){

@@ -83,6 +83,7 @@ window.createFrameVoice=function(api){
     publishCall();
     const peers=call&&Array.from(call.peers.values(),p=>({
       ...profile(p.id),id:p.id,phase:p.phase,admitted:!!p.joined,muted:p.muted,deaf:p.deaf,
+      recovering:!!p.recovering||!!p.established&&p.phase==='connecting',
       volume:p.volume,restoreVolume:p.restoreVolume,speaking:p.speaking,screen:p.phase==='active'&&api.screen(p.id),
       secure:!!p.secure,verificationCode:p.secure?p.verificationCode:'',kickToken:kickHandle(p),
       video:p.video,camera:p.secure&&p.showCamera&&!p.videoTrack?.muted?p.remoteCamera:null
@@ -92,7 +93,8 @@ window.createFrameVoice=function(api){
     }
     const active=call&&(call.channel&&owner()||peers.some(p=>p.phase==='active'));
     const model={self:api.self(),friends:api.friends(),
-      elsewhere:!call&&!direct&&elsewhere,taking:!!taking,transferred,
+      elsewhere:!call&&!direct&&elsewhere,taking:!!taking,canCancelTake:!!taking&&!taking.sent,giving:!!giving,transferred,
+      giveRequest:giving?.pending?{sid:giving.sid,move:giving.move}:null,
       call:call&&{moved:call.moved,title:call.title||(peers.length>1?'Групповой звонок':''),channel:call.channel,
         sid:call.sid,roomKey:call.roomKey,host:call.host,video:call.video,camera:call.camera,
         owner:owner(),canInvite:canInvite(),free:freeSeats(),peers,startedAt:call.startedAt,privacy:callPrivacy(),
@@ -124,7 +126,11 @@ window.createFrameVoice=function(api){
   function makeAudio(){
     const a=new FrameVoiceAudio({
       changed:()=>{if(!a.closed)change();},
-      error:msg=>{if(!a.closed)problem(msg);},
+      error:(msg,reason)=>{
+        if(a.closed)return;
+        if(reason==='inputLost'&&call&&surface){error=msg;refresh('inputLost');}
+        else problem(msg);
+      },
       speaking:(id,on)=>{
         if(!call||a.closed)return;
         if(id==='self')call.speaking=on;
@@ -793,6 +799,7 @@ window.createFrameVoice=function(api){
     const g=giving;giving=null;clearTimeout(g.timer);
     if(restore&&g.paused&&call?.sid===g.sid)audio.deafen(g.deaf);
     if(notify)api.account({type:'abort',move:g.move,sid:g.sid});
+    if(restore&&call?.sid===g.sid)queueMicrotask(()=>{if(!closed&&call?.sid===g.sid&&!giving)refresh();});
   }
   function released(){
     clearGive(false,false);finish('',false,true);
@@ -835,6 +842,7 @@ window.createFrameVoice=function(api){
     if(t.mic&&!audio.mic)return cancelTake(moveError);
     t.sent=true;
     if(!api.account({type:'prepared',sid:t.sid,move:t.move}))cancelTake(moveError);
+    else if(taking===t)refresh();
   }
   function installPeer(p){
     const old=call.peers.get(p.id);
@@ -874,14 +882,19 @@ window.createFrameVoice=function(api){
     const {sid,move}=m;
     if(m.type==='request'){
       const snapshot=call?.sid===sid&&!giving&&snapshotCall();
-      if(!snapshot||!api.account({type:'snapshot',sid,move,snapshot})){
-        api.account({type:'abort',sid,move});return;
-      }
-      giving={sid,move,stamp:JSON.stringify(snapshot),timer:setTimeout(()=>clearGive(true),30000)};
+      if(!snapshot){api.account({type:'abort',sid,move});return;}
+      // Keep using the active session until the phone owner confirms.
+      // The existing request/snapshot messages are unchanged on the wire.
+      const pending=!!window.frameRoomAndroid;
+      const g=giving={sid,move,pending,stamp:JSON.stringify(snapshot)};
+      g.timer=setTimeout(()=>{if(giving===g)clearGive(true);},pending?20000:30000);
+      if(!pending&&!api.account({type:'snapshot',sid,move,snapshot}))return clearGive(true);
+      refresh();
       return;
     }
     if(giving?.move===move&&giving.sid===sid){
       if(m.type==='abort')return clearGive();
+      if(giving.pending)return;
       if(m.type==='accepted'&&giving.paused)return released();
       if(m.type!=='prepared'||giving.paused)return;
       if(giving.stamp!==JSON.stringify(snapshotCall()))return clearGive(true);
@@ -1351,6 +1364,30 @@ window.createFrameVoice=function(api){
     const previous=surface;surface=null;previous?.(null,null,'destroy');
   }
   const actions={
+    // A manual retry only nudges the same unfinished handshake. It cannot
+    // extend the recovery deadline, call a new peer or create another SID.
+    retryPath:sid=>{
+      if(!call||call.sid!==sid||closed)return;
+      for(const p of call.peers.values())if(p.recovering&&!p.ready)ensureLink(p);
+    },
+    // Touch and keyboard share the pre-existing PTT gate. A touch may not
+    // open the microphone or switch the gate of a replacement session.
+    hold:(on,sid)=>{if(call?.sid===sid&&!direct&&ptt)audio.hold(on===true);},
+    answerGive:(sid,move,allow)=>{
+      const g=giving;
+      if(!g?.pending||g.sid!==sid||g.move!==move||closed)return false;
+      const snapshot=allow===true&&paired&&call?.sid===sid&&snapshotCall();
+      if(!snapshot||JSON.stringify(snapshot)!==g.stamp){clearGive(true);return false;}
+      clearTimeout(g.timer);
+      g.pending=false;
+      g.timer=setTimeout(()=>{if(giving===g)clearGive(true);},26000);
+      if(!api.account({type:'snapshot',sid,move,snapshot})){clearGive(true);return false;}
+      refresh();return true;
+    },
+    cancelTake:sid=>{
+      if(!taking||taking.sid!==sid||taking.sent)return false;
+      cancelTake();return true;
+    },
     take,call:dial,invite,accept,decline,answerWaiting,camera,kick,hangup:()=>direct?endMesh():finish(),
     details:()=>currentMesh()?.details(),
     mic:on=>{

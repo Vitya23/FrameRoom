@@ -35,7 +35,16 @@ const chatStore=(()=>{
   const r=rooms[k],g=groups[r?.g];
   return r?.g!=null&&!r.retired&&g&&!g.retired&&g.channels.includes(k)?r:null;
  };
- const alertMode=k=>modes.includes(channel(k)?.alertMode)?rooms[k].alertMode:'mentions';
+ const groupAlertMode=id=>modes.includes(groups[id]?.defaultAlerts)?groups[id].defaultAlerts:'mentions';
+ const alertMode=k=>modes.includes(channel(k)?.alertMode)?rooms[k].alertMode:groupAlertMode(channel(k)?.g);
+ function setGroupAlertMode(id,value){
+  const g=groups[id];
+  if(!ready||dead||damaged||!Number.isInteger(id)||!g?.gid||g.retired||!modes.includes(value))return false;
+  // Local default for channels without an explicit preference, including future ones.
+  g.defaultAlerts=value==='mentions'?undefined:value;
+  for(const k of g.channels)if(!rooms[k]?.alertMode)api.clearChannelNotice?.(k);
+  commit();return true;
+ }
  const muteTime=until=>until===-1||Number.isSafeInteger(until)&&until>Date.now()?until:0;
  const snoozeUntil=k=>muteTime(channel(k)?.snoozeUntil);
  const groupMuteUntil=id=>groups[id]?.retired?0:muteTime(groups[id]?.muteUntil);
@@ -141,8 +150,8 @@ const chatStore=(()=>{
     })});
   }
   return JSON.stringify({version:1,importedMobile:importedMobile||undefined,people:people.map((_,i)=>profile(i)),histories,
-   groups:groups.map(({id,name,members,channels,owner,gid,version,retired,audience,categories,collapsed,muteUntil})=>
-    ({id,name,members,channels,owner,gid,version,retired,audience,categories,collapsed,muteUntil:muteTime(muteUntil)||undefined})),
+   groups:groups.map(({id,name,members,channels,owner,gid,version,retired,audience,categories,collapsed,defaultAlerts,muteUntil})=>
+    ({id,name,members,channels,owner,gid,version,retired,audience,categories,collapsed,defaultAlerts,muteUntil:muteTime(muteUntil)||undefined})),
    recent,active:S.activeThread,seen:[...seen],pending:[...pending.values()]});
  }
  function restore(data){
@@ -706,6 +715,10 @@ const chatStore=(()=>{
   if(!channel(k)||alertsMuted(k)||!mention&&mode!=='all')return;
   // mark() may already have read this message during a foreground render.
   if(!m.unread)return;
+  if(window.frameRoomAndroid&&wasForeground&&foregroundCues()&&peerLive&&uid(m.user)===from&&
+     friend(from)&&m.targets?.includes(self())&&typeof mobileEvent30==='function'){
+   mobileEvent30('channel',{key:k,uid:from,private:true});
+  }
   if(window.frameRoomAndroid&&(!wasForeground||!foregroundCues())){
    // Only a message arriving directly from its author can notify Android.
    // A forwarded copy, even from the room owner, still updates the chat.
@@ -1192,7 +1205,7 @@ const chatStore=(()=>{
    },
    pushed,pushSending,
    stillPending:q=>pending.get(q.tag)===q&&saved.has(q.tag)&&friend(q.to)&&!dead,
-   alertMode,setAlertMode,snoozeUntil,snooze,groupMuteUntil,muteGroup,alertsMuted,pinChannel,
+   alertMode,setAlertMode,groupAlertMode,setGroupAlertMode,snoozeUntil,snooze,groupMuteUntil,muteGroup,alertsMuted,pinChannel,
    onlineChanged,schedule,commit,post,react,retry,sync,address,lookup,
    queued:id=>id?[...pending.values()].filter(q=>q.to===id&&q.body.kind==='message').length:0,
    waitingGroup:(to,gid)=>{

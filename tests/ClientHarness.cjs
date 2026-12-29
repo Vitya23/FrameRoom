@@ -242,7 +242,7 @@ async function openClients(lumo=true,internet=false){
            .replace("'https://appassets.androidplatform.net/'", "location.origin+'/'");
           return r.fulfill({contentType:'text/javascript',body});
         }
-        if(!/^\/(?:stream\/(?:assets\/)?)?[\w-][\w.-]*\.(?:html|js|css|svg|woff2|png|webp)$/.test(file))return r.fulfill({status:403});
+        if(!/^\/(?:stream\/(?:assets\/)?)?[\w-][\w.-]*\.(?:html|js|css|svg|woff2|ttf|png|webp)$/.test(file))return r.fulfill({status:403});
         return r.fulfill({path:path.join(androidWeb,file)});
       }
       if(hybrid&&u.pathname==='/'){
@@ -254,13 +254,13 @@ async function openClients(lumo=true,internet=false){
       }
       if(mobileWeb){
         const file=u.pathname==='/'?'/index.html':u.pathname;
-        if(!/^\/(?:assets\/)?[\w-][\w.-]*\.(?:html|js|css|svg|woff2|png|webp)$/.test(file))return r.abort();
+        if(!/^\/(?:assets\/)?[\w-][\w.-]*\.(?:html|js|css|svg|woff2|ttf|png|webp)$/.test(file))return r.abort();
         return r.fulfill({path:path.join(mobileWeb,file)});
       }
       if(worklets.has(u.pathname))return r.continue();
       if(!lumo&&u.pathname==='/stream/lumo-v3.js')return r.fulfill({contentType:'text/javascript',body:''});
       if(u.pathname==='/')return r.fulfill({path:path.join(app,'index.html')});
-      if(/^\/stream\/(assets\/)?[\w.-]+\.(js|css|svg|woff2|webp)$/.test(u.pathname))
+      if(/^\/stream\/(assets\/)?[\w.-]+\.(js|css|svg|woff2|ttf|webp)$/.test(u.pathname))
         return r.fulfill({path:path.join(app,u.pathname)});
       if(u.pathname==='/hotkeys'||u.pathname==='/session')return r.fulfill({status:204,body:''});
       return r.fulfill({json:{supported:false,available:false,version:'test',current:'test'}});

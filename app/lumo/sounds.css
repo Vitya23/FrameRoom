@@ -1,4 +1,12 @@
 .ui-sounds{display:grid;gap:15px}
+#signalMore30{min-width:0;font-size:14px}
+#signalMore30 summary{color:var(--sub);padding-block:10px;min-height:40px}
+#signalMore30 .ui-sounds{padding-block:10px}
+#signalTrack30 [data-id="V11.file"]{width:100%;text-align:left;min-width:0}
+#signalTrack30 [data-id="V11.file"] .grow{min-width:0;text-align:left}
+#signalRange30 output{font-variant-numeric:tabular-nums}
+#signalRange30 .wave i{opacity:1}
+#signalStatus30{overflow-wrap:anywhere}
 .ui-sounds .choice{display:flex;width:100%;min-width:0;align-items:center;gap:12px;min-height:36px}
 .ui-sounds .choice .friend-info{flex:auto;white-space:normal}
 .ui-sounds .choice b{font-size:14px;font-weight:510;white-space:normal}

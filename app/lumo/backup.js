@@ -7,14 +7,15 @@ function clearBackup(){
  dialog.replaceChildren();
 }
 function backupField(id,label,placeholder,pin=false){
- return '<label class="inputwrap">'+label+'<span class="field">'+icon('LockKeyhole',17)+
+ const mark={confirmKey:'A05.confirmKey',backupPin:'A02.old',restoreKey:'A06.key'}[id];
+ return '<label class="accountField30">'+label+
   '<input type="password" autocomplete="off" spellcheck="false" id="'+id+'" placeholder="'+placeholder+'" '+
-  (pin?'inputmode="numeric" maxlength="12"':'maxlength="110"')+'></span></label>';
+  (mark?'data-id="'+mark+'" ':'')+(pin?'inputmode="numeric" maxlength="12"':'maxlength="110"')+'></label>';
 }
 // This is a new local profile, never a request to remove an existing PIN.
 function optionalProfilePin(id,repeat){
  return '<label class="backup-history"><input id="useProfilePin" type="checkbox" aria-controls="profilePinFields">Запрашивать PIN при входе</label>'+
-  '<p class="hint">Только на этом устройстве. Изменить можно в настройках «Безопасность и доступ».</p>'+
+  '<p class="hint">Только на этом устройстве. Изменить можно в настройках «Приватность и PIN».</p>'+
   '<div id="profilePinFields" class="backup-pins" hidden>'+backupField(id,'Новый PIN','6–12 цифр',true)+
   backupField(repeat,'Повторите PIN','Ещё раз',true)+'</div>';
 }
@@ -28,7 +29,11 @@ function bindProfilePin(){
 }
 function backupDialog(title,body,action,label,back=''){
  present('backup',title,body+'<div id="backupError" role="alert"></div><div id="backupProgress" role="status"></div>',
-  actions(action,label),'backup-sheet',back);
+  actions(action,label),'backup-sheet backup30',back);
+ const section=action==='saveBackup'?'A05':'A06';
+ $('.close-dialog',dialog).dataset.id=section+'.close';
+ $('.cancelbtn',dialog).dataset.id=section+'.cancel';
+ $('#submit',dialog).dataset.id=section+(action==='saveBackup'?'.save':action==='readBackup'?'.read':'.apply');
  backupFlow={};
 }
 function backupError(message){
@@ -36,35 +41,51 @@ function backupError(message){
  field.textContent=message;
  field.scrollIntoView({block:'nearest'});
 }
+function backupEstimate30(){
+ // A preview of the available payload only. Actual capacity and contents
+ // are determined by the existing exporter at confirmation time.
+ let bytes=0;
+ const files=new Set(),encoder=new TextEncoder();
+ for(const room of Object.values(rooms)){
+  if(room.guest)continue;
+  for(const m of room.messages||[]){
+   if(m.fileId&&m.file?.size&&!files.has(m.fileId)){files.add(m.fileId);bytes+=m.file.size;}
+   if(m.text)bytes+=encoder.encode(m.text).length;
+  }
+ }
+ return bytes?' · около '+chatStore.channelFiles.size(bytes):'';
+}
 function startBackup(){
  try{api.backup.requireIdle();}catch(e){return toast(e.userMessage);}
  if(S.writing||posting.size||Object.keys(S.pendingFile).length)return toast('Завершите запись или отправку вложения.');
  const pin=api.backup.pin();
  backupDialog('Резервная копия',
-  '<p class="hint">В зашифрованный файл войдут профиль, друзья, оформление и журнал звонков.</p>'+
-  '<label class="backup-history"><input id="backupHistory" type="checkbox" checked>Добавить группы, переписку и вложения</label>'+
-  '<div class="backup-key"><div><b>Новый ключ восстановления</b>'+
-  '<button aria-controls="recoveryKey" aria-expanded="false" '+act('revealRecovery')+'>'+icon('Eye',16)+'Показать</button>'+
-  '<button '+act('copyRecovery')+'>'+icon('Copy',15)+'Копировать</button></div>'+
-  '<textarea id="recoveryKey" aria-label="Ключ восстановления" readonly hidden rows="2" spellcheck="false"></textarea></div>'+
-  '<p class="hint">У каждой копии свой ключ. Сохраните его отдельно от файла. Вместе они дают полный доступ к профилю.</p>'+
-  backupField('confirmKey','Подтвердите ключ','Вставьте сохранённый ключ')+
+  '<label class="backup-history"><input data-id="A05.history" id="backupHistory" type="checkbox" checked>Включить историю, группы и вложения'+backupEstimate30()+'</label>'+
+  '<small>До 192 МиБ зашифрованной истории и 32 МиБ каталога.</small>'+
   (pin?backupField('backupPin','Текущий PIN профиля','От 6 до 12 цифр',true):'')+
-  '<button class="backup-check" '+act('checkBackup')+'>'+icon('ShieldCheck',17)+'Проверить готовую копию</button>',
-  'saveBackup','Сохранить копию','settings');
+  '<div class="note recoveryNote30">Ключ скрыт · • • • •  • • • •</div>'+
+  '<textarea id="recoveryKey" aria-label="Ключ восстановления" readonly hidden rows="3" spellcheck="false"></textarea>'+
+  '<div class="recoveryButtons30"><button type="button" class="secondary" data-id="A05.show" aria-controls="recoveryKey" aria-expanded="false" '+
+  act('revealRecovery')+'>Показать ключ</button><button type="button" class="secondary" '+act('copyRecovery')+'>'+frIcon('copy',16)+'Копировать</button></div>'+
+  backupField('confirmKey','Повторите ключ для проверки','')+
+  '<label class="backup-history"><input data-id="A05.safe" id="backupKeySafe" type="checkbox">Ключ сохранён отдельно</label>'+
+  '<small>Профиль, друзья, оформление и журнал звонков сохраняются в файле. Храните ключ отдельно. Вместе с файлом он даёт доступ к профилю.</small>'+
+  '<button type="button" class="backup-check ico" title="Проверить готовую копию" '+act('checkBackup','','Проверить готовую копию')+'>'+frIcon('shield',18)+'</button>',
+  'saveBackup','Сохранить .frbackup','settings');
+ $('.close-dialog',dialog).before($('.backup-check',dialog));
  const key=$('#recoveryKey',dialog);
  backupFlow.code=key.value=api.backup.newCode();
  key.onclick=()=>key.select();
 }
 function chooseBackup(){
  const verify=!!people[SELF].uid;
- backupDialog(verify?'Проверка копии':'Восстановление профиля',
-  '<p class="hint">'+(verify?'Проверим ключ, профиль, историю и вложения. Данные на этом устройстве останутся без изменений.':
-  'На прежнем устройстве откройте «Настройки» → «Резервная копия профиля». Перенесите файл и сохраните его ключ отдельно. Перед восстановлением вы увидите имя и код профиля.')+'</p>'+
-  (verify?'':'<p class="hint">По имени, коду друга или PIN открыть профиль на другом устройстве нельзя.</p>')+
-  '<label class="backup-file"><input id="backupFile" type="file" accept=".frbackup" aria-label="Выберите резервную копию">'+
-  icon('FolderOpen',26)+'<span><b class="truncate">Выбрать файл</b><small>FrameRoom · .frbackup</small></span></label>'+
-  backupField('restoreKey','Ключ восстановления','Вставьте ключ от этой копии'),
+ backupDialog(verify?'Проверка копии':'Восстановление',
+  '<label class="accountField30">Файл<span class="backup-file">'+
+  '<input id="backupFile" data-id="A06.file" type="file" accept=".frbackup" aria-label="Выберите резервную копию">'+
+  '<b class="cut grow">Выбрать файл .frbackup</b>'+frIcon('down',16)+'</span></label>'+
+  '<div class="note">'+(verify?'Проверим ключ, профиль, историю и вложения. Данные на этом устройстве останутся без изменений.':
+  'Перенесите файл с прежнего устройства и введите ключ. Кода друга или PIN недостаточно. До восстановления вы увидите имя и код профиля.')+'</div>'+
+  backupField('restoreKey','Ключ копии',''),
   'readBackup','Проверить файл',verify?'backup':'');
  const file=$('#backupFile',dialog);
  file.onchange=()=>{
@@ -82,7 +103,7 @@ function previewBackup(info){
   '</b><small>'+codeOf(info.id)+'</small></span></div>'+rows.map(([label,value])=>'<p>'+label+'<b>'+esc(value)+'</b></p>').join('')+'</div>';
  if(verify){
   present('backup','Копия проверена',details+'<p class="hint">Ключ подходит, все данные прочитаны. Текущий профиль не изменён.</p>',
-   '<button class="btn primary" '+act('close')+'>Готово</button>','backup-sheet');
+   '<button class="btn primary" '+act('close')+'>Готово</button>','backup-sheet backup30');
   return;
  }
  backupDialog('Восстановить профиль?',details+
@@ -107,7 +128,7 @@ async function downloadBackup(blob){
    (blob.size<1048576?Math.ceil(blob.size/1024)+' КБ':(blob.size/1048576).toLocaleString('ru-RU',{maximumFractionDigits:2})+' МБ')+'</small></span></div>'+
   '<p class="hint">Дождитесь завершения загрузки и проверьте файл с сохранённым ключом. Перед переустановкой приложения перенесите копию на другой носитель. Ключ храните отдельно.</p>',
   '<button class="btn quiet" '+act('close')+'>Закрыть</button><button class="btn primary" '+act('checkBackup')+'>Проверить файл</button>',
-  'backup-sheet');
+  'backup-sheet backup30');
 }
 async function runBackup(action){
  const flow=backupFlow;
@@ -117,6 +138,7 @@ async function runBackup(action){
  const protect=install&&$('#useProfilePin',dialog)?.checked;
  const pin=save?input('backupPin'):protect?input('restorePin'):'',code=input('restoreKey'),file=$('#backupFile',dialog)?.files[0];
  if(save&&api.backup.normalize(input('confirmKey'))!==api.backup.normalize(flow.code))return backupError('Вставьте ключ, показанный выше, полностью.');
+ if(save&&!$('#backupKeySafe',dialog)?.checked)return backupError('Сохраните ключ отдельно от файла и подтвердите это.');
  if((protect||save&&api.backup.pin())&&!/^\d{6,12}$/.test(pin))return backupError('Нужен PIN от 6 до 12 цифр.');
  if(protect&&pin!==input('repeatPin'))return backupError('PIN-коды не совпадают.');
  if(!save&&!install&&!file)return backupError('Сначала выберите файл .frbackup.');
@@ -160,7 +182,7 @@ function backupAction(a,button){
   const key=$('#recoveryKey',dialog);
   key.hidden=!key.hidden;
   button.setAttribute('aria-expanded',String(!key.hidden));
-  button.innerHTML=key.hidden?icon('Eye',16)+'Показать':icon('EyeOff',16)+'Скрыть';
+  button.textContent=key.hidden?'Показать ключ':'Скрыть ключ';
   break;
  }
  case 'copyRecovery':{

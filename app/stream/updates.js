@@ -11,7 +11,16 @@ window.setupUpdates = function({idle, inCall=()=>false, notify, snapshot, interr
   // This tab holds only a version and a status. The signed package remains
   // in the host's memory. A call never creates a session recovery payload.
   let afterCall=null;
-  const cancel=$('cancelUpdate');
+  const cancel=$('cancelUpdate'),later=$('deferUpdate');
+  function displayTheme(){
+    const ui=$('frameLumo')?.shadowRoot?.querySelector('#frUI');
+    if(!ui)return;
+    const style=getComputedStyle(ui);
+    for(const key of ['fg','sub','base','surface','raised','line','accent','onAccent','link','focus','veil','r','rl','font','body','shadow']){
+      dialog.style.setProperty('--fr-'+key,style.getPropertyValue('--'+key));
+    }
+    dialog.style.colorScheme=style.colorScheme;
+  }
   const messages = {
     network:'Нет ответа от GitHub. Проверьте интернет и повторите попытку.',
     limit:'GitHub временно ограничил проверки. Попробуйте позже.',
@@ -31,8 +40,25 @@ window.setupUpdates = function({idle, inCall=()=>false, notify, snapshot, interr
     if(!res.ok)throw new Error();
     return res.json();
   }
+  async function download(action,version){
+    let active=true,timer;
+    const meter=$('downloadMeter30');
+    async function poll(){
+      try{
+        const {received,total}=await request('progress',version);
+        if(!active||!Number.isInteger(total)||!Number.isInteger(received)||total<=0||received<0||received>total)return;
+        const n=Math.floor(100*received/total);
+        dialog.dataset.progress=String(n);
+        if(meter){meter.value=n;meter.hidden=false;}
+      }catch{}finally{if(active)timer=setTimeout(poll,350);}
+    }
+    if(meter)timer=setTimeout(poll,250);
+    try{return await request(action,version);}
+    finally{active=false;clearTimeout(timer);delete dialog.dataset.progress;if(meter)meter.hidden=true;}
+  }
   function status(kind, title, hint, notes='') {
     dialog.dataset.state = kind;
+    dialog.dataset.release=offer?.latest||current||"";
     $('updateTitle').textContent = title;
     $('updateHint').textContent = hint;
     $('updateNotes').textContent = notes;
@@ -53,7 +79,15 @@ window.setupUpdates = function({idle, inCall=()=>false, notify, snapshot, interr
     install.hidden = !offer || installing || preparing || !!afterCall;
     install.disabled = checking || restoring || (!voice&&!free&&!session) || error==='restart';
     install.dataset.afterCall=voice?'1':'0';
-    install.textContent=voice?'Скачать и установить после звонка':free?'Обновить и перезапустить':'Обновить';
+    install.dataset.id=voice?'P05.defer':'P05.install';
+    later.hidden=install.hidden||free||voice;
+    later.disabled=checking||restoring||error==='restart';
+    const deferred=afterCall?'1':'0';
+    if(rail.dataset.deferred!==deferred){
+      rail.dataset.deferred=deferred;
+      window.dispatchEvent?.(new Event('frameupdatedeferred'));
+    }
+    install.textContent=voice?'Установить после разговора':free?'Обновить и перезапустить':'Обновить';
     cancel.hidden=installing||(!preparing&&!afterCall)||cancelled;
     close.disabled = installing;
     if(installing)return;
@@ -66,8 +100,8 @@ window.setupUpdates = function({idle, inCall=()=>false, notify, snapshot, interr
       'FrameRoom перезапустится после звонка, показа и сохранения данных чата.');
     else if(checking)status('loading','Проверяем обновления','Ищем последний выпуск на GitHub…');
     else if(error)status('error',error==='restart'?'Перезапустите приложение':'Не удалось обновить',messages[error]||messages.network,installedNotes);
-    else if(offer)status('available','Доступна версия '+offer.latest,voice?
-      'Скачаем обновление и проверим подпись во время разговора. После завершения звонка и показа FrameRoom перезапустится. До установки можно отменить обновление.':free?
+    else if(offer)status('available',voice?'FrameRoom '+offer.latest+' · Windows':'Доступна версия '+offer.latest,voice?
+      'Скачаем обновление и проверим подпись. FrameRoom перезапустится после звонка и показа. До установки обновление можно отменить.':free?
       'Проверим подпись и перезапустим панель. Друзья и комнаты сохранятся.':
       session?.role==='viewer'?'После загрузки плеер ненадолго закроется и попробует вернуться в этот эфир. Старый клиент ведущего может запросить подтверждение.':
       session?.role==='host'?'После загрузки показ ненадолго прервётся. Вернём прежний источник и комнату.'+
@@ -100,11 +134,11 @@ window.setupUpdates = function({idle, inCall=()=>false, notify, snapshot, interr
       told=offer.latest;
       if($('flashAction').textContent==='Обновления')$('flash').hidden=true;
     }
-    dialog.showModal();
+    displayTheme();dialog.showModal();
     render();
     if(!offer)refresh();
   }
-  async function apply(queued=false) {
+  async function apply(queued=false,explicitLater=false) {
     if(!offer||checking||installing||preparing||restoring)return;
     if(queued){
       // Check again for every retry, including an incoming call, a pending
@@ -112,7 +146,7 @@ window.setupUpdates = function({idle, inCall=()=>false, notify, snapshot, interr
       if(!afterCall||afterCall.version!==offer.latest||cancelled||inCall()||!idle()||
         document.querySelector('dialog[open]'))return;
     }else if(!dialog.open||afterCall)return;
-    const defer=!queued&&(inCall()||install.dataset.afterCall==='1');
+    const defer=!queued&&(explicitLater||inCall()||install.dataset.afterCall==='1');
     const free=idle(),first=queued||defer||free?null:snapshot(),version=offer.latest;
     if(!defer&&!free&&!first)return;
     let saved=null,body,interrupted=false;
@@ -121,7 +155,7 @@ window.setupUpdates = function({idle, inCall=()=>false, notify, snapshot, interr
       if(first||defer){
         if(defer)afterCall={version,busy:false};
         preparing=true;render();
-        const ready=await request('prepare',version);
+        const ready=await download('prepare',version);
         if(ready.prepared!==true||ready.version!==version){error=ready.error||'stale';return;}
         if(cancelled)return;
         if(defer){preparing=false;render();return;}
@@ -159,7 +193,7 @@ window.setupUpdates = function({idle, inCall=()=>false, notify, snapshot, interr
           if(result.error!=='busy')break;
         }
         if(!result){error='busy';return;}
-      }else result=await request('install',version);
+      }else result=await download('install',version);
       if(!result.restarting){error=result.error||'network';return;}
       interrupted=false;
       status('loading','Перезапускаем FrameRoom','Возвращаемся в приложение…');
@@ -208,6 +242,7 @@ window.setupUpdates = function({idle, inCall=()=>false, notify, snapshot, interr
     afterCall=null;preparing=cancelled=false;render();
   };
   rail.hidden=false;rail.onclick=show;
+  later.onclick=()=>{if(!later.hidden&&!later.disabled)return apply(false,true);};
   check.onclick=refresh;install.onclick=()=>apply();close.onclick=()=>dialog.close();
   dialog.oncancel=e=>{if(installing)e.preventDefault();};
   const updateOnIdle=()=>{

@@ -1,0 +1,37 @@
+.shell>.frTitle{display:flex;align-items:center;app-region:drag;-webkit-app-region:drag;user-select:none;z-index:2}
+.shell>.frTitle[hidden]{display:none!important}
+.shell>.frTitle button,.shell>.frTitle button *{app-region:no-drag;-webkit-app-region:no-drag}
+.shell>.frTitle>div{display:flex;flex:none}
+.shell>.frTitle .space{flex:1}
+.shell>.frTitle>.universal{display:flex;align-items:center;gap:10px;padding:0 10px;color:var(--sub)}
+.shell>.frTitle>.universal kbd{margin-left:auto}
+.shell>.frTitle>.deskDeferred{color:var(--accent);white-space:nowrap;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.shell>.frTitle:has(.deskDeferred)>.universal{min-width:0;overflow:hidden;white-space:nowrap}
+@media(max-width:780px){.shell>.frTitle:has(.deskDeferred)>.universal{width:36px;flex:none;font-size:0;padding:0 10px}.shell>.frTitle:has(.deskDeferred)>.universal>svg{flex:none}}
+.shell>.frTitle [data-id="W05.close"]:hover{background:#c93649;color:#fff}
+.shell>.frTitle:has([data-id="W05.close"])>div button{border-radius:0}
+.shell>.frTitle:not(:has([data-id="W05.close"])){padding-right:12px}
+.shell>.frTitle .deskCallLabel{min-width:0;color:var(--sub);font-size:13px}
+.shell>.frTitle .deskCallLabel:empty{display:none}
+.deskOptions{display:flex;flex-direction:column;gap:12px;width:100%}
+.lm #dialog #lookPanel3+hr:has(+.deskOptions){margin-block:0}
+.deskOptions small{font-size:13px;line-height:18px;color:var(--sub)}
+.deskCheck{display:flex;align-items:center;justify-content:space-between;text-align:left;font:inherit;color:var(--fg);width:100%;background:none;border:0}
+.lm #dialog .deskOptions .deskChoice{display:flex;flex-direction:column;align-items:stretch;text-align:left;gap:8px}
+.lm #dialog .deskChoice select{width:100%;min-width:0}
+.lm #dialog .deskCheck{font-size:15px;font-weight:500;line-height:20px;letter-spacing:-.018em;min-height:36px;padding:6px 0;gap:8px;border-radius:10px}
+.deskCheck>.switch{display:block;flex:none}
+.deskCheck:hover:not(:disabled){background:var(--raised)}
+.deskCheck:disabled{opacity:.62}
+#dialog.frSettings30.android.updatePage30 #mobileVersion{font-size:16px;line-height:22px}
+#dialog.frSettings30.android.updatePage30 .phScroll.doc{gap:12px}
+#dialog.frSettings30.android.updatePage30 .phLive [data-id="S05.stop"]{gap:8px;font-weight:650;letter-spacing:-.018em;min-width:116px}
+#dialog.frSettings30.android.updatePage30 .doc>.note{padding:12px 14px;color:var(--fg);background:var(--surface);border-radius:12px;font-size:14px;line-height:21px;overflow-wrap:anywhere}
+#dialog.frSettings30.android.updatePage30 .doc>.note.danger-text{color:var(--danger);background:var(--negative)}
+#dialog.frSettings30.android.updatePage30 .doc>button{width:100%;min-height:44px;height:auto;padding:6px 12px;white-space:normal}
+#dialog.frSettings30.android.updatePage30 .doc [hidden]{display:none}
+#dialog.frSettings30.android.updatePage30 #mobileUpdateBusy{color:inherit}
+#dialog.frSettings30.android.updatePage30 #mobileUpdateBusy::after{content:" "}
+#dialog.frSettings30.android.updatePage30 .mobile-progress{display:flex;align-items:center;gap:10px}
+#dialog.frSettings30.android.updatePage30 .mobile-progress progress{min-width:0;flex:1}
+#dialog.frSettings30.android.updatePage30 .phBar.sheet-heading{border:0;padding:6px 8px 6px 4px;border-radius:0}

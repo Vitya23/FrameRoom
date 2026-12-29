@@ -112,6 +112,7 @@ async function run(){
   await pc.click('#dialog .close-dialog');await settings(pc);await btn(pc,'backup');
   await pc.evaluate(()=>{
    const root=document.getElementById('frameLumo').shadowRoot;
+   root.getElementById('backupKeySafe').checked=true;
    root.getElementById('confirmKey').value=root.getElementById('recoveryKey').value;
    window.showSaveFilePicker=undefined;
   });

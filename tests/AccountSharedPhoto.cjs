@@ -13,8 +13,8 @@ const hash=s=>createHash('sha256').update(s).digest('hex');
 const ui=(p,sel)=>p.locator('#frameLumo '+sel).first();
 const act=(p,action)=>ui(p,'[data-do="'+action+'"]:visible').click();
 const sheet=(p,action)=>ui(p,'#dialog[open] [data-do="'+action+'"]:visible').click();
-const settings=p=>ui(p,'.rail-profile [data-do=settings]').click();
-const close=p=>ui(p,'#dialog .close-dialog').click();
+const {settings,listIfNeeded,direct}=require('./StudioRoutes.cjs');
+const close=p=>ui(p,'#dialog .close-dialog:visible').click();
 const shut=p=>Promise.all([p.waitForURL('about:blank'),p.evaluate(()=>location.replace('about:blank'))]);
 async function wait(reason,test,ms=16000){
  const until=Date.now()+ms;
@@ -115,7 +115,7 @@ async function pair({pc,phone,name}){
  const ticket=await ui(pc,'#deviceToken').inputValue();
  assert(/^FR3-[\w-]{43}$/.test(ticket));
  await phone.evaluate(ticket=>{window.ticket=ticket;},ticket);
- await ui(phone,'.welcome [data-do=linkedDesktop]').click();await sheet(phone,'scanLogin');
+ await ui(phone,':is(.welcome,.phWelcome,.frWelcome) [data-do=linkedDesktop]').click();await sheet(phone,'scanLogin');
  for(const p of [pc,phone])await ui(p,'#deviceDigits').waitFor();
  assert(await ui(pc,'#deviceDigits').textContent()===await ui(phone,'#deviceDigits').textContent());
  await sheet(phone,'matchLogin');await sheet(pc,'approveLogin');
@@ -124,7 +124,7 @@ async function pair({pc,phone,name}){
  await sheet(phone,'installLogin');await chat(phone,name);await close(pc);
  await settings(phone);await sheet(phone,'alerts');await phone.waitForFunction(()=>window.asked);
  await settings(phone);await sheet(phone,'pushToggle');
- await ui(phone,'[data-do=pushToggle][aria-checked=true]').waitFor();await close(phone);
+ await ui(phone,'[data-do=pushToggle][aria-checked=true]').waitFor();await close(phone);await direct(phone);
 }
 async function photo(p,name,color){
  const data=await p.evaluate(color=>{
@@ -153,7 +153,7 @@ async function saved(p,name,mine,data){
 async function channelAccounts(a,b){
  const all=[a.pc,a.phone,b.pc,b.phone];
  await Promise.all(all.map(async p=>{
-  await p.setViewportSize({width:1100,height:710});
+  await p.setViewportSize({width:1100,height:710});await listIfNeeded(p);
   await ui(p,'.navlist [data-val=channels]').click();
  }));
  const p=a.pc;
@@ -161,7 +161,7 @@ async function channelAccounts(a,b){
  await act(p,'more');await act(p,'addMembers');
  await ui(p,'#dialog [data-do=select]:has-text("Борис")').click();await sheet(p,'saveMembers');
  await Promise.all(all.map(async s=>{
-  const channel=ui(s,'.channels-tree .channel-row[data-channel-key]:has-text("Общий") .jump');
+  const channel=ui(s,':is(.channels-tree,.phTree) .channel-row[data-channel-key]:has-text("Общий") .jump');
   await channel.waitFor({timeout:25000});await channel.click();
   await ui(s,'#compose').waitFor();
  }));
@@ -174,6 +174,7 @@ async function channelAccounts(a,b){
   await delay(600);
   assert.deepEqual(await activity(),before,'Offer unexpectedly transferred bytes');
   await to.bringToFront();await row(to).locator('[data-do=channelDownload]').click();
+  await to.locator('#frameLumo #dialog [data-id="C07.begin"]').click();
   await to.waitForFunction(name=>savedFiles.some(f=>f.name===name&&f.done),name,{timeout:16000});
   const bytes=Buffer.from(encoded,'base64').length;
   assert.deepEqual(await to.evaluate(()=>savedFiles.at(-1)),{name,size:bytes,bytes,done:true});
@@ -187,6 +188,7 @@ async function channelAccounts(a,b){
  const encoded=await photo(a.pc,name,'#3256ef');
  const download=ui(b.pc,'.entry .channel-file:has-text("'+name+'") [data-do=channelDownload]');
  await download.waitFor();await b.pc.bringToFront();await download.click();
+ await b.pc.locator('#frameLumo #dialog [data-id="C07.begin"]').click();
  await b.pc.waitForFunction(name=>savedFiles.some(f=>f.name===name&&f.done),name);
  const bytes=Buffer.from(encoded,'base64').length;
  assert.deepEqual(await b.pc.evaluate(()=>savedFiles.at(-1)),{name,bytes,size:bytes,done:true});
@@ -256,7 +258,7 @@ async function run(){
      }
     });
     await p.addInitScript(native,{phone:p===phone,endpoint,channels});await p.reload();
-    await ui(p,'.welcome [data-do=setup]').waitFor();
+    await ui(p,':is(.welcome,.phWelcome,.frWelcome) [data-do=setup]').waitFor();
    }
    const id=await pc.evaluate(async name=>(await createFrameProfiles().profile(name,2,null,true)).identity.id,name);
    return {pc,phone,name,id,target};
@@ -437,4 +439,5 @@ async function run(){
   assert.deepEqual(errors,[]);
  }finally{await browser.close();server.close();}
 }
-run().catch(e=>{console.error(e);process.exitCode=1;});
+module.exports={native,shut,chat,pair};
+if(require.main===module)run().catch(e=>{console.error(e);process.exitCode=1;});

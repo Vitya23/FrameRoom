@@ -67,7 +67,7 @@ function videoProfile({height,fps,kbits,mode},level,share=Infinity){
   const weights=high?[1,.63,.37,.27,.19]:[1,.63,.37,.19];
   const target=Math.min(height,sizes[level]);
   return {maxBitrate:Math.min(share,Math.round(kbits*1000*weights[level])),
-    maxFramerate:level===sizes.length-1?24:level===3?30:fps,
+    maxFramerate:Math.min(fps,level===sizes.length-1?24:level===3?30:fps),
     scaleResolutionDownBy:height/target};
 }
 

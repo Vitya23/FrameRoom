@@ -135,7 +135,7 @@ async function run(){
   const info=await phone.evaluate(()=>({rings:trace.rings.length,media:trace.media,inputs:fixture.noise.length}));
   assert.deepEqual(info,{rings:0,media:0,inputs:0},'Unexpected call or media capture');
  }
- const journal='.phonebook .call-paper',missed=()=>phone.locator('#frameLumo '+journal+' .past-call:has-text("Пропущенный")');
+ const journal=baseline?'.phonebook .call-paper':'.logHistory',missed=()=>phone.locator('#frameLumo '+journal+' .past-call:has-text("Пропущенный")');
  const badge=()=>ui(phone,'.navlist [data-val=calls] .missed-badge');
  const open=(kind,item)=>({type:'pushOpen',kind,id:item.id,grantHash:item.grantHash,delivery:random(),profile,until:Date.now()+30000});
  const ready=()=>phone.evaluate(()=>{notify({type:'pushMissedReady'});notify({type:'pushMissedReady'});});
@@ -158,14 +158,16 @@ async function run(){
   }),28000)));
  }
  async function hangup(){
-  await click(phone,'.dock [data-do=leave]');
-  for(const p of [pc,phone])await ui(p,'.dock').waitFor({state:'hidden'});
+  await click(phone,baseline?'.dock [data-do=leave]':'.phActions [data-do=leave]');if(!baseline)await modal(phone,'mediaHang');
+  for(const p of [pc,phone])await ui(p,p===phone&&!baseline?'.phActions':'.dock').waitFor({state:'hidden'});
+  if(!baseline&&!await ui(phone,'.navlist').isVisible())await click(phone,'[data-do=list30]:visible');
+  await ui(phone,'.navlist').waitFor();
  }
  async function directIncoming(answer){
   stage='direct call, '+answer;
   await delay(2700);
   const total=await pc.evaluate(()=>trace.rings.length);
-  await click(pc,'.dial-tools [data-do=join]');await incoming(phone).waitFor();
+  await click(pc,baseline?'.dial-tools [data-do=join]':'.chatHead [data-do=join]');await incoming(phone).waitFor();
   const sid=await pc.evaluate(n=>trace.rings[n],total);
   assert.match(sid,/^[a-f0-9]{32}$/);
   await modal(phone,answer);
@@ -177,7 +179,7 @@ async function run(){
   const previous=call?.id;
   await shut(phone);assert.equal(await phone.locator('#frameLumo').count(),0);
   await ui(pc,'.friend-row .status.online').waitFor({state:'hidden',timeout:24000});
-  await click(pc,'.friend-row [data-do=dm]');await click(pc,'.dial-tools [data-do=join]');
+  await click(pc,'.friend-row [data-do=dm]');await click(pc,baseline?'.dial-tools [data-do=join]':'.chatHead [data-do=join]');
   await wait('PC did not send a new offline call',()=>!!call&&call.id!==previous);
   await modal(pc,'close');await wait('No matching cancel from PC',()=>inbox.has(call.id));
  }
@@ -196,17 +198,17 @@ async function run(){
   stage='add two real contacts';
   for(const p of [other,pc]){
    await action(phone,'addfriend');await phone.fill('#newName',await p.textContent('#codeText'));await modal(phone,'saveName');
-   await click(p,'[data-val=sent]');await action(p,'approveFriend');
+   await click(p,'[data-val=sent]');await action(p,'approveFriend');if(!baseline)await require('./StudioRoutes.cjs').confirmFriend(p);
    await click(p,'[data-val=all]');await ui(p,'.friend-row .status.online').waitFor();
   }
   await click(phone,'[data-val=all]');await wait('Two contacts not online',()=>phone.locator('#frameLumo .friend-row .status.online').count().then(n=>n===2));
   stage='push opt-in';
-  await action(phone,'settings');await modal(phone,'alerts');
-  await ui(phone,'#dialog[open]').waitFor({state:'hidden'});await action(phone,'settings');await modal(phone,'pushToggle');
+  if(!baseline)await nav(phone,'account');await action(phone,'settings');await modal(phone,'alerts');
+  await ui(phone,'#dialog[open]').waitFor({state:'hidden'});if(!baseline)await nav(phone,'account');await action(phone,'settings');await modal(phone,'pushToggle');
   await wait('Missing caller grant',()=>!!grantHash);await phone.waitForFunction(()=>trace.routes>=2);
   await modal(phone,'close');
   stage='enable local PIN';
-  await action(phone,'settings');await modal(phone,'access');await modal(phone,'accessPin');
+  if(!baseline)await nav(phone,'account');await action(phone,'settings');await modal(phone,'access');await modal(phone,'accessPin');
   await phone.fill('#pinNew',pin);await phone.fill('#pinRepeat',pin);await phone.click('#pinSave');
   await ui(phone,'[data-do=accessLock]').waitFor();await modal(phone,'close');
   stage='phone unloaded, caller cancels';
@@ -229,7 +231,7 @@ async function run(){
    await ui(phone,journal).waitFor();await wait('Missed tap not acknowledged',()=>!pending);
    assert.equal(await missed().count(),1);
    assert.match(await missed().first().innerText(),/Борис/);
-   assert.match(await missed().first().innerText(),/Аудио/);
+   assert.match(await missed().first().innerText(),/Аудио/i);
    await wait('No read receipt after journal opened',()=>count('pushMissedRead',call.id)>0);
    await badge().waitFor({state:'detached'});await quiet();
    assert.equal(await incoming(pc).count(),0);assert.equal(await incoming(other).count(),0);
@@ -271,7 +273,7 @@ async function run(){
    stage='journal survives another restart';
    await shut(phone);await restore();await nav(phone,'calls');await ui(phone,journal).waitFor();
    assert.equal(await missed().count(),3);
-   assert.equal(await missed().filter({hasText:'Видео'}).count(),1);
+   assert.equal(await missed().filter({hasText:/Видео/i}).count(),1);
    assert.equal(await phone.locator('#frameLumo .past-call:has-text("Отклонённый")').count(),1);
    assert.equal(await phone.locator('#frameLumo .past-call:has-text("Входящий")').count(),1);
    await badge().waitFor({state:'detached'});await quiet();
@@ -304,7 +306,7 @@ async function run(){
    const root=document.querySelector('#frameLumo')?.shadowRoot;
    return {rings:window.trace?.rings.length,media:window.trace?.media,callbackAudio:window.trace?.callbackAudio.length,
     tracks:fixture.noise.map(x=>x.track.readyState),voice:fixture.pcs.filter(pc=>pc.getTransceivers().length).map(pc=>pc.connectionState),
-    dock:!!root?.querySelector('.dock'),dialog:root?.querySelector('#dialog[open]')?.className};
+    dock:!!root?.querySelector('.dock,.phActions'),dialog:root?.querySelector('#dialog[open]')?.className};
   }).catch(()=>null));
   throw e;
  }finally{await browser.close();server.close();}

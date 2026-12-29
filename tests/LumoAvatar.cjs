@@ -53,7 +53,7 @@ async function run(){
  let phase='profiles';
  try{
   const [a,b]=await Promise.all(['Alpha','Bravo'].map(participant));
-  await click(a,'setup');await click(a,'avatar',4);await a.fill('#nickname','Alpha');
+  await click(a,'setup');await a.locator('#frameLumo [data-choose-face]').click();await click(a,'avatar',4);await a.fill('#nickname','Alpha');
   const first=await pick(a,await file(a,'jpeg','#12bc32'));
   assert(await a.locator('#frameLumo '+preview).evaluate(img=>{
    const c=document.createElement('canvas');c.width=c.height=128;
@@ -80,9 +80,12 @@ async function run(){
   });
   await nav(a);await nav(b);await click(b,'filter','sent');
   await click(a,'addfriend');await a.fill('#newName',await b.textContent('#codeText'));await click(a,'saveName');
-  await image(b,other,'stream/assets/face-4.webp');
-  assert(await a.evaluate(()=>fixture.avatarMessages.some(m=>m.op==='request')&&fixture.avatarMessages.every(m=>!m.hasPhoto)));
-  await click(b,'approveFriend');await click(b,'filter','all');
+  await b.locator('#frameLumo #friendList [data-do=approveFriend]').waitFor();
+  // F02 requests expose the code suffix only. No local picture or custom
+  // peer avatar should be loaded until the relationship is confirmed.
+  assert.equal(await b.locator('#frameLumo '+other).count(),0);
+  assert(await a.evaluate(()=>fixture.avatarMessages.some(m=>m.op==='request'&&m.face===4)&&fixture.avatarMessages.every(m=>!m.hasPhoto)));
+  await click(b,'approveFriend');await require('./StudioRoutes.cjs').confirmFriend(b);await click(b,'filter','all');
   await image(b,other,first);
   assert(await a.evaluate(()=>fixture.avatarMessages.some(m=>m.op==='friend'&&m.hasPhoto&&m.face===4)));
   await click(b,'profile',1);await image(b,'.profile-view img',first);await click(b,'close');

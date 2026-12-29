@@ -18,19 +18,29 @@ async function run(){
  const menu='#popup .channel-alerts',choice=v=>menu+' [data-do=setChannelAlerts][data-val='+v+']';
  const general='Общий',plans='Планы',voice='Игровая';
  async function setup(name,avatar){
-  const p=await participant(name);
-  await act(p,'setup');await act(p,'avatar',avatar);await p.fill('#nickname',name);
+  const p=await participant(name);p.setDefaultTimeout(15000);
+  await act(p,'setup');await p.locator('#frameLumo [data-choose-face]').click();await act(p,'avatar',avatar);await p.fill('#nickname',name);
   await act(p,'saveIdentity');await p.waitForFunction(()=>!!window.discovery?.name);
-  await nav(p,'friends');return p;
+  await show(p,'.my-face .status.online');await nav(p,'friends');return p;
  }
  async function open(p,name,expected,header=''){
-  if(header)await click(p,header+' [data-do=channelAlerts]');
+  if(header){
+   await click(p,header+' [data-do=channelAlerts]');
+   const select=el(p,'#dialog [data-id="G06.mode"]');
+   assert.equal(await select.inputValue(),expected);
+   assert.deepEqual(await select.locator('option').evaluateAll(opts=>opts.map(o=>o.value)),['all','mentions','silent']);
+   return;
+  }
   else await el(p,jump(name)).click({button:'right'});
   await show(p,choice(expected)+'[aria-checked=true]');
   assert.equal(await p.locator('#frameLumo '+menu+' [data-do=setChannelAlerts][aria-checked=true]').count(),1);
   for(const v of ['all','mentions','silent'])await show(p,choice(v));
  }
  async function close(p,mode){
+  if(await el(p,'#dialog[open] [data-zone=G06]').isVisible()){
+   if(mode)await el(p,'#dialog [data-id="G06.mode"]').selectOption(mode);
+   await click(p,'#dialog [data-id="G06.done"]');await hide(p,'#dialog[open] [data-zone=G06]');return;
+  }
   if(mode)await click(p,choice(mode));else await p.keyboard.press('Escape');
   await hide(p,menu);
  }
@@ -41,7 +51,7 @@ async function run(){
  try{
   const [a,b]=await Promise.all([setup('Маша','3'),setup('Максим','7')]);
   await act(b,'addfriend');await b.fill('#newName',await a.textContent('#codeText'));await act(b,'saveName');
-  await act(a,'filter','sent');await act(a,'approveFriend');
+  await act(a,'filter','sent');await act(a,'approveFriend');await require('./StudioRoutes.cjs').confirmFriend(a);
   for(const p of [a,b])await act(p,'filter','all');
   await show(b,'.friend-row .status.online');
   phase='group and channels';
@@ -68,12 +78,17 @@ async function run(){
   await click(b,menu+' [data-do=snoozeChannel][data-val="60"]');await hide(b,menu);
   await show(b,row(plans)+' [data-alert=snoozed]');
   phase='group override and pinned shortcut';
-  const groupButton=tree+'.group-head [data-do=groupAlerts]';
+  const groupButton='.groupCover [data-do=groupMenu30]';
   const mute=n=>menu+' [data-do=muteGroup][data-val="'+n+'"]';
+  const pause=n=>'#dialog[open] [data-zone=G06] [data-pause="'+n+'"]';
+  async function muteSheet(n){
+   await click(b,groupButton);await click(b,'#dialog [data-do=groupAlerts30]');
+   await show(b,pause(n));await click(b,pause(n));await close(b);
+  }
   const pin=menu+' [data-do=pinChannel]';
   await open(b,plans,'mentions');await click(b,pin);await hide(b,menu);
   await show(b,'.pinned-channels .jump:has-text("Планы")');await hide(a,'.pinned-channels');
-  await el(b,tree+'.group-title').click({button:'right'});await show(b,mute(-1));
+  await el(b,'.groupCover .group-title').click({button:'right'});await show(b,mute(-1));
   await click(b,mute(-1));await hide(b,menu);await show(b,groupButton+'[data-alert=silent]');
   await show(a,groupButton+'[data-alert=group]');
   phase='profile reload';
@@ -81,9 +96,9 @@ async function run(){
   await nav(b,'friends');await show(b,'.friend-row .status.online');await nav(b,'channels');
   await show(b,groupButton+'[data-alert=silent]');
   await show(b,'.pinned-channels [data-alert=silent]');
-  await click(b,tree+'.group-title');await hide(b,tree+'.group-indent');
+  await click(b,'.groupCover .group-title');await hide(b,tree+'.group-indent');
   await click(b,'.pinned-channels .jump');await show(b,tree+'.group-indent');
-  await click(b,groupButton);await show(b,mute(0));await click(b,mute(0));
+  await muteSheet(0);
   await show(b,groupButton+'[data-alert=group]');await show(b,row(general)+' [data-alert=all]');
   await show(b,'.pinned-channels [data-alert=snoozed]');await verify(b,general,'all');
   await verify(b,voice,'silent');await open(b,plans,'mentions');
@@ -163,13 +178,13 @@ async function run(){
    await open(b,plans,'mentions');
    await b.screenshot({path:path.join(out,'channel-pause.png'),animations:'disabled'});
    await close(b);
-   await nav(b,'channels');await show(b,'.channel-hub .group-card');
-   await click(b,groupButton);await show(b,mute(-1));
+   await show(b,'.groupCover');
+   await click(b,groupButton);await click(b,"#dialog [data-do=groupAlerts30]");await show(b,pause(-1));
    await b.screenshot({path:path.join(out,'group-alerts.png'),animations:'disabled'});
    await close(b);
-   await click(b,'.channel-hub [data-do=groupAlerts]');await click(b,mute(15));
+   await muteSheet(15);
    await show(b,groupButton+'[data-alert=snoozed]');
-   await click(b,groupButton);await click(b,mute(0));
+   await muteSheet(0);
    await b.screenshot({path:path.join(out,'channel-overview.png'),animations:'disabled'});
   }
   await open(b,plans,'mentions');await click(b,pin);await hide(b,'.pinned-channels');
@@ -181,9 +196,9 @@ async function run(){
    pc.getReceivers().some(r=>r.track.kind==='audio')));
   await open(b,voice,'silent');await close(b,'all');
   await open(b,voice,'all','.call-heading');await close(b,'mentions');
-  await click(b,groupButton);await click(b,mute(-1));
+  await muteSheet(-1);
   await show(b,'.call-heading [data-alert=silent]');
-  await click(b,groupButton);await click(b,mute(0));
+  await muteSheet(0);
   await show(b,'.call-heading [data-alert=mentions]');
   await verify(b,voice,'mentions');await verify(b,general,'silent');await verify(a,general,'mentions');
   assert(await pc.evaluate(connection=>connection.connectionState==='connected'));
@@ -191,30 +206,33 @@ async function run(){
   for(const p of [a,b]){
    await show(p,'.dock [data-do=mic]:not(.off)');assert.equal(await p.evaluate(()=>fixture.noise.length),1);
   }
-  await click(b,'.dock [data-do=leave]');await click(a,'.dock [data-do=leave]');
+  for(const p of [b,a]){await click(p,'.dock [data-do=leave]');await click(p,'#dialog [data-do=mediaHang]');}
   phase='multi-group overview and pin across collapsed sections';
   await nav(b,'channels');await open(b,plans,'mentions');await click(b,pin);
   for(const [group,kind,name] of [['Вечер кино','stream','Кинозал'],['Команда','voice','Тренировочная комната']]){
    await act(b,'newgroup');await b.fill('#newName',group);await act(b,'saveName');
-   await click(b,tree+'.group-block:has-text("'+group+'") [data-do=newchannel]');
+   await show(b,'.groupCover:has-text("'+group+'")');await click(b,groupButton);await click(b,'#dialog [data-do=newchannel]');
    await act(b,'kind',kind);await b.fill('#newName',name);await act(b,'saveName');
   }
-  await nav(b,'channels');
+  if(!await el(b,'#roomRail').isVisible())await nav(b,'channels');
+  await click(b,'#roomRail [data-do=server30][aria-label="Вечер кино"]');
   await open(b,'Кинозал','mentions');await click(b,pin);
-  await click(b,tree+'.group-block:has-text("Команда") [data-do=groupAlerts]');await click(b,mute(-1));
-  await show(b,'.channel-hub .group-card.is-muted:has-text("Команда")');
+  await click(b,'#roomRail [data-do=server30][aria-label="Команда"]');
+  await muteSheet(-1);
+  await show(b,'.groupCover:has-text("Команда") [data-alert=silent]');
   await show(b,'.pinned-channels .jump:has-text("Кинозал")');
   for(const width of [1440,1120]){
    await b.setViewportSize({width,height:960});
    await b.mouse.move(width-15,940);
    assert(await el(b,'.channels-tree').evaluate(e=>e.scrollWidth<=e.clientWidth+1),'overflow in sidebar');
-   assert(await el(b,'.channel-hub').evaluate(e=>e.scrollWidth<=e.clientWidth+1),'overflow in overview');
+   assert(await el(b,'.workspace').evaluate(e=>e.scrollWidth<=e.clientWidth+1),'overflow in overview');
    if(out){
     await b.screenshot({path:path.join(out,'overview-'+width+'.png'),animations:'disabled'});
     if(width===1440)await act(b,'theme');
    }
   }
   phase='offline history is delivered silently after a real disconnect';
+  await click(b,'#roomRail [data-do=server30][data-room="0"]');
   await open(b,general,'silent');await close(b,'all');
   await click(b,jump(plans));await nav(a,'friends');
   await show(a,'.friend-row .status.online');

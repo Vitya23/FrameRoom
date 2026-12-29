@@ -54,7 +54,7 @@ foreach($item in $entries){
     $name=[IO.Path]::GetRelativePath($WebRoot,$item.FullName).Replace('\','/')
     if($item.Attributes -band [IO.FileAttributes]::ReparsePoint){throw "Unsupported link in WebRoot: $name"}
     if($item.PSIsContainer){continue}
-    if($name -cne 'index.html' -and $name -cnotmatch '^(?:assets/(?:[a-zA-Z0-9_-]+/)*)?[a-zA-Z0-9_-][a-zA-Z0-9_.-]*\.(?:css|js|svg|webp|png|woff2|txt|webmanifest)$'){
+    if($name -cne 'index.html' -and $name -cnotmatch '^(?:assets/(?:[a-zA-Z0-9_-]+/)*)?[a-zA-Z0-9_-][a-zA-Z0-9_.-]*\.(?:css|js|svg|webp|png|woff2|ttf|txt|webmanifest)$'){
         throw "Unexpected file in WebRoot: $name"
     }
     if($MeshOnly -and $name -in 'vdoninja-sdk.js','mesh-vdo.js'){continue}
@@ -94,6 +94,11 @@ $html=$html.Insert($before.Index,'<script src="/companion-port.js"></script>')
 if(!$MeshOnly -and !$Hybrid -and !$Compact){& "$PSScriptRoot/StageFull.ps1" -Web $web -Version $displayVersion}
 
 $files=@((Get-ChildItem -LiteralPath "$PSScriptRoot/src" -Filter '*.java' -File).FullName)
+# Same local Wi-Fi screen sender as the standalone Android companion.
+# Its QR parser and one-way, pinned TLS transport are shared verbatim.
+foreach($shared in 'Pair','Mirror'){
+    $files+=(Resolve-Path -LiteralPath "$PSScriptRoot/../android/src/$shared.java").Path
+}
 # Reuse the same pinned TLS transport and route validation as the Mesh diagnostics APK.
 foreach($shared in 'CellularRoute','MeshLink','Ticket','VpnRoute','Nat64','SystemClat'){
     $files+=(Resolve-Path -LiteralPath "$PSScriptRoot/../mesh/android/src/$shared.java").Path

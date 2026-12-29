@@ -62,7 +62,7 @@ function harness(restored,{blocked=false,missing=false}={}){
  const listen=(node,event,fn)=>{listeners[event]=fn;};
  const api={savePreferences:v=>env.writes.push(JSON.parse(JSON.stringify(v)))};
  const present=(id,title,body)=>{S.dialog=id;env.form=body;};
- const icon=()=>'',ib=(id,symbol,label,kind)=>id+'-'+kind,act=(id,kind)=>id+'-'+kind;
+ const icon=()=>'',frIcon=icon,ib=(id,symbol,label,kind)=>id+'-'+kind,act=(id,kind)=>id+'-'+kind;
  const toast=t=>env.errors.push(t);
  ${src}
  ${save}
@@ -109,6 +109,7 @@ async function channelSignals(){
  assert.equal(s.played.length,5);
  send('toggle');s.button('uiSounds');
  assert(s.form.includes('uiSoundToggle-message')&&s.form.includes('uiSoundPreview-message'));
+ for(const id of ['event','mute','sound','play','save','file','from','to'])assert(s.form.includes('V11.'+id));
  assert(s.form.includes('Сообщение в канале'));
  s.button('uiSoundToggle','message');s.tick(150);
  assert.equal(s.played.length,5,'toggle cancels a pending tap');

@@ -44,7 +44,7 @@ const mentions=(()=>{
  }
  function badge(k){
   const n=unread.get(k)||0;
-  return n?'<span class="mention-badge" aria-label="Непрочитанные упоминания · '+n+'" title="Упоминания · '+n+'">@'+(n>99?'99+':n)+'</span>':'';
+  return n?'<span class="badge mention-badge" aria-label="Непрочитанные упоминания · '+n+'" title="Упоминания · '+n+'">@</span>':'';
  }
  function html(m){
   if(!m.mentions?.length)return esc(m.text);
@@ -54,7 +54,7 @@ const mentions=(()=>{
    if(i===undefined||pos<at||pos+n>m.text.length)continue;
    const tip=i===SELF?'Упомянули вас':people[i].display+' · @'+people[i].tag;
    s+=esc(m.text.slice(at,pos))+'<button type="button" class="mention'+(i===SELF?' mention-self':'')+'" '+
-     act('profile',i,tip)+'>'+esc(m.text.slice(pos,pos+n))+'</button>';
+     act('profile',i,tip)+'><span class="tag">'+esc(m.text.slice(pos,pos+n))+'</span></button>';
    at=pos+n;
   }
   return s+esc(m.text.slice(at));
@@ -97,14 +97,22 @@ const mentions=(()=>{
    bound.add(el);
    el.setAttribute('aria-controls','mentionList');
    el.setAttribute('aria-autocomplete','list');
+   // Replace only the separator just added by pick(), in the original draft.
+   // A paste, composition or moving the caret must preserve literal whitespace.
    el.addEventListener('beforeinput',e=>{
+    const gap=el.mentionGap;
+    el.mentionGap=null;
+    if(gap&&gap.room===S.room&&gap.value===el.value&&gap.pos===el.selectionStart&&
+       gap.pos===el.selectionEnd&&!e.isComposing&&e.inputType==='insertText'&&/^[.,!?;:…)\]}»]$/u.test(e.data||'')){
+     el.selectionStart=gap.pos-1;
+    }
     el.mentionSelection=[el.selectionStart,el.selectionEnd];
     el.mentionPlain=['insertFromPaste','insertFromDrop'].includes(e.inputType);
    });
    el.addEventListener('focus',()=>render(el));
-   el.addEventListener('click',()=>{suppressed=null;render(el);});
-   el.addEventListener('keyup',e=>{if(['ArrowLeft','ArrowRight','Home','End'].includes(e.key))render(el);});
-   el.addEventListener('blur',()=>{if(el===$('#compose'))hide();});
+   el.addEventListener('click',()=>{el.mentionGap=null;suppressed=null;render(el);});
+   el.addEventListener('keyup',e=>{if(['ArrowLeft','ArrowRight','Home','End'].includes(e.key)){el.mentionGap=null;render(el);}});
+   el.addEventListener('blur',()=>{el.mentionGap=null;if(el===$('#compose'))hide();});
    // Keep focus and the textarea selection while a mouse chooses an option.
    list.addEventListener('mousedown',e=>e.preventDefault());
   }
@@ -114,8 +122,18 @@ const mentions=(()=>{
   suppressed=null;
   const prior=menu?.k===q.k&&menu.at===q.at?menu.ids[menu.selected]:null;
   menu=q;
-  list.innerHTML=q.ids.map(i=>'<button type="button" role="option" tabindex="-1" id="mention-'+i+'" '+
-    act('mention',i)+'>'+ava(i,30)+'<b class="truncate">'+esc(label(i))+'</b><small>@'+esc(people[i].tag)+'</small></button>').join('');
+  const names=new Set(),duplicates=new Set();
+  for(const i of q.ids){
+   const name=label(i);
+   if(names.has(name))duplicates.add(name);
+   names.add(name);
+  }
+  list.innerHTML=q.ids.map(i=>{
+   const name=label(i),tag=people[i].tag;
+   return '<button type="button" class="entry" data-id="G05.claim" role="option" tabindex="-1" id="mention-'+i+'" '+
+    act('mention',i,name+' · @'+tag)+'>'+ava(i,24)+'<span class="cut">'+esc(name)+'</span>'+
+    (duplicates.has(name)?'<small>@'+esc(tag)+'</small>':'')+'</button>';
+  }).join('');
   list.hidden=false;el.setAttribute('aria-expanded','true');
   applyStyles(list);choose(Math.max(0,q.ids.indexOf(prior)));
  }
@@ -156,6 +174,7 @@ const mentions=(()=>{
   hide();
   el.mentionSelection=[q.at,q.pos];
   el.setRangeText(value+space,q.at,q.pos,'end');
+  el.mentionGap=space&&el.selectionEnd===el.value.length?{room:k,value:el.value,pos:el.selectionEnd}:null;
   saveDraft(el);
   const list=drafts.get(k)||[];
   list.push({id:people[i].uid,at:q.at,n:value.length});list.sort((a,b)=>a.at-b.at);

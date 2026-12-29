@@ -14,19 +14,29 @@ function refreshAudio(){
  const node=$('.note-voice[data-id="'+idx+'"]');
  if(!node)return;
  const n=audio.currentTime||0;
+ const seek=$('.voiceSeek input',node);
+ if(seek){seek.value=n;seek.setAttribute('aria-valuetext',duration(n)+' из '+duration(m.voice));}
  $('.voice-time',node).textContent=duration(n||m.voice);
- $$('.wave i',node).forEach((bar,j)=>bar.style.opacity=j/47<n/m.voice?'1':'.52');
+ const bars=$$('.voiceBars i',node);
+ bars.forEach((bar,j)=>bar.classList.toggle('past',j/bars.length<n/m.voice));
  const b=$('button',node),state=audio.paused?'Play':'Pause';
  if(b.dataset.state!==state){b.innerHTML=icon(state,17);b.dataset.state=state;b.ariaLabel=state==='Pause'?'Пауза':'Воспроизвести';}
 }
-async function togglePlayback(idx){
- const m=here()?.messages[idx];if(!m?.voice)return;
- if(playing?.m===m&&playing.audio&&!playing.audio.paused){playing.audio.pause();refreshAudio();return;}
+async function togglePlayback(idx,seek=null){
+ const m=idx==='draft'?S.pendingFile[S.room]:here()?.messages[idx];if(!m?.voice)return;
+ const wasPlaying=playing?.m===m&&playing.audio&&!playing.audio.paused;
+ const adjust=audio=>{
+  if(seek==null||!Number.isFinite(seek))return;
+  const at=Math.max(0,Math.min(m.voice,seek));
+  const set=()=>{if(playing?.audio===audio){audio.currentTime=at;refreshAudio();}};
+  if(audio.readyState)set();else audio.addEventListener('loadedmetadata',set,{once:true});
+ };
+ if(wasPlaying&&seek===null){playing.audio.pause();refreshAudio();return;}
  if(playing?.m!==m){
   stopAudio();
   const p=playing={idx,m};
   try{
-   const blob=await chatStore.file(m);
+   const blob=idx==='draft'?m.file:await chatStore.file(m);
    if(playing!==p)return;
    p.url=chatStore.objectUrl(blob);
    const audio=p.audio=new Audio(p.url);
@@ -35,6 +45,7 @@ async function togglePlayback(idx){
    audio.onerror=()=>{if(playing===p){stopAudio();toast('Запись недоступна.');}};
   }catch{if(playing===p){stopAudio();toast('Не удалось открыть запись.');}return;}
  }
+ if(playing?.audio&&seek!==null){adjust(playing.audio);return;}
  try{await playing?.audio?.play();}catch{if(playing?.m===m)toast('Нажмите ещё раз для воспроизведения.');}
 }
 function endCapture(p){
@@ -71,7 +82,7 @@ async function transcribeNote(){
   };
   recognition.onerror=()=>{if(recording===p)toast('Локальная расшифровка недоступна.');};
   recognition.start(p.stream.getAudioTracks()[0]);
-  toast('Локально распознанный текст будет приложен к записи.');
+  toast('После остановки можно приложить распознанный текст к записи.');
  }catch{if(recording===p)toast('Для расшифровки нужна локальная поддержка русского языка.');}
 }
 async function beginRecording(){
@@ -98,7 +109,7 @@ async function beginRecording(){
    const file=new File(p.chunks,['Запись',new Date().toISOString().slice(0,10)].join(' ')+'.'+(mimeType.includes('mp4')?'m4a':mimeType.includes('ogg')?'ogg':'webm'),{type:mimeType.split(';')[0]});
    if(!file.size||file.size>chatStore.fileLimit){render();toast('Запись пуста или слишком велика.');return;}
    const levels=Array.from({length:47},(_,i)=>p.samples[Math.floor(i*p.samples.length/47)]||0);
-   S.pendingFile[key]={file,voice:n,transcript:p.transcript||'',levels};
+   S.pendingFile[key]={file,voice:n,transcript:p.transcript||'',includeTranscript:!!p.transcript,levels};
    render();if(p.send)sendMessage();
   };
   rec.start(1000);p.start=S.writing=Date.now();
@@ -113,6 +124,8 @@ async function beginRecording(){
    const el=$('.record-length');
    if(el)el.textContent=duration((Date.now()-p.start)/1000);
    p.sample?.();
+   const bars=$$('.audioDraft .recDot+.voiceBars i');
+   if(bars.length)bars.forEach((bar,j)=>bar.style.height=(4+(p.samples[p.samples.length-bars.length+j]||0))+'px');
   },100);
   p.until=setTimeout(()=>{if(recording===p)finishRecording(false);},180000);
   render();
@@ -126,75 +139,216 @@ function finishRecording(send){
  try{p.recorder.stop();}catch{captureError(p);}
 }
 function soundWave(m){
- const bars=Array.from({length:47},(_,j)=>'<i style="height:'+(4+(m.levels?.[j]||0))+'px"></i>');
- return '<span class="wave">'+bars.join('')+'</span>';
+ // The design has 90 columns. Keep the compact 47-sample message format.
+ const bars=Array.from({length:90},(_,j)=>{
+  const level=m.levels?.[Math.round(j*((m.levels?.length||1)-1)/89)]||0;
+  return '<i style="height:'+(4+level)+'px"></i>';
+ });
+ return '<span class="voiceBars" aria-hidden="true">'+bars.join('')+'</span>';
 }
-function messageStatus(m,i){
+function deliveryState30(m){
  const n=m.targets.length;
  const state=!n?'local':m.read.length>=n?'read':m.delivered.length>=n?'delivered':m.failed?'failed':m.sent?'sent':'queued';
+ return {n,state};
+}
+function messageStatus(m,i){
+ const {state,n}=deliveryState30(m);
  const label={failed:'Ошибка отправки. Повторить',local:'Сохранено у вас',read:'Прочитано',delivered:'Доставлено',sent:'Отправлено',queued:'Ожидает подключения'}[state];
  const tip=label+(n>1?' · доставлено '+m.delivered.length+' из '+n+', прочитано '+m.read.length:'');
  if(state==='failed')return ib('retryMessage','RotateCw',tip,i,'retry-message',15);
  if(m.delayed&&(state==='sent'||state==='queued'))return ib('retryMessage','RotateCw','Нет подтверждения доставки. Повторить сейчас',i,'retry-message',15);
- return '<span class="msg-state '+state+'" data-tip="'+esc(tip)+'" aria-label="'+esc(tip)+'">'+
-   icon(state==='read'||state==='delivered'?'CheckCheck':state==='queued'?'Clock3':'Check',15)+'</span>';
+ return '<button type="button" data-id="C04.state" data-do="delivery30" data-val="'+i+'" class="ico tiny msg-state '+state+'" data-tip="'+esc(tip)+'" aria-label="'+esc(tip)+'">'+
+   icon(state==='read'||state==='delivered'?'CheckCheck':state==='queued'?'Clock3':'Check',15)+'</button>';
 }
+function delivery30(r,m){
+ if(!m||m.user!==SELF||!r.messages.includes(m))return;
+ const {state,n}=deliveryState30(m);
+ const steps=[['local','Сохранено у вас','На диске'],['queued','Ожидает подключения','В очереди'],
+  ['sent','Отправлено','Ждём ответ'],['delivered','Доставлено','На устройстве'],['read','Прочитано','Открыто']];
+ const note=r.g!=null?'Канал без облачной очереди. Для передачи нужен подключённый владелец.':
+  r.kind==='direct'&&!meshRoom(S.room)?'Подтверждение приходит с устройства собеседника.':'Для доставки нужна связь с участниками.';
+ const items=steps.map(([key,name,hint])=>`<div class="row" ${state===key?'aria-current="step"':''}>${frIcon(key===state?'done':'history',16)}
+   <span class="grow">${name}</span><small class="sub">${hint}</small></div>`).join('');
+ const key=S.room;
+ present('delivery30',steps.find(t=>t[0]===state)?.[1]||'Ошибка отправки',
+  `<section class="stack" data-zone="C04"><div class="note">${note}</div>${items}${n>1?`<small class="sub">Доставлено ${m.delivered.length} из ${n} · Прочитано ${m.read.length}</small>`:''}</section>`,
+  n?`<button class="btn secondary" data-id="C04.retry">${frIcon('retry',18)}Проверить доставку</button>`:'','form-sheet');
+ const retry=$('[data-id="C04.retry"]',dialog);
+ if(retry)retry.onclick=()=>{
+  if(signal.aborted||S.dialog!=='delivery30'||key!==S.room||r!==here()||!r.messages.includes(m))return;
+  dismiss();
+  if(m.failed||m.delayed)chatStore.retry(key,r.messages.indexOf(m));
+  else toast(steps.find(t=>t[0]===deliveryState30(m).state)?.[1]||'Ожидаем подтверждения');
+ };
+}
+// Keep the visual boundary while this history is on screen. Read
+// receipts and notification counters continue to use m.unread only.
+let unreadStart30=null;
 function messageDates(ms,compact){
  let previous='';
+ if(!unreadStart30||unreadStart30.room!==S.room||!ms.includes(unreadStart30.first)){
+  const first=ms.find(m=>m.unread);
+  unreadStart30=first?{room:S.room,first}:null;
+ }
  return ms.map((m,i)=>{
   const date=new Date(m.at),day=date.toDateString();
   const label=day===new Date().toDateString()?'Сегодня':date.toLocaleDateString('ru-RU',{day:'numeric',month:'long',year:'numeric'});
-  const header=previous===day?'':'<div class="date-row">'+esc(label)+'</div>';
+  const header=previous===day?'':'<div class="date date-row">'+esc(label)+'</div>';
   previous=day;
-  return header+message(m,i,compact);
+  const divider=m===unreadStart30?.first?'<div class="date unread30" role="separator">Новые сообщения</div>':'';
+  return header+divider+message(m,i,compact);
  }).join('');
 }
 function voiceNote(m,i){
- return `<div class="note-voice" data-id="${i}"><button ${act('playNote',i,'Воспроизвести')} data-state="Play">${icon('Play',17)}</button>${soundWave(m)}<span class="voice-time">${duration(m.voice)}</span>${m.transcript?ib('transcript','TextCursorInput',m.show?'Скрыть расшифровку':'Прочитать расшифровку',i,'',16):''}</div>${m.show?`<div class="transcript">${esc(m.transcript)}</div>`:''}`
+ const draft=i==='draft';
+ return `<div class="note-voice audioClip" data-id="${i}"><button class="ico voicePlay" data-id="C06.play" ${act('playNote',i,'Слушать голосовое')} data-state="Play">${frIcon('play',17)}</button><div class="voiceSeek">${soundWave(m)}<input type="range" class="voiceSeek30" data-id="C06.seek" aria-label="Позиция голосового сообщения" min="0" max="${m.voice}" step="0.1" value="0"></div><time class="voice-time">${duration(m.voice)}</time>${!draft&&m.transcript?ib('transcript','TextCursorInput',m.show?'Скрыть расшифровку':'Прочитать расшифровку',i,'',16):''}</div>${!draft&&m.show?`<div class="transcript">${esc(m.transcript)}</div>`:''}`;
+}
+function voiceDraft30(file){
+ const active=!!S.writing,started=recording?.start;
+ const note=active?`<span class="recDot"></span>${soundWave({})}<time class="record-length">${started?duration((Date.now()-started)/1000):'0:00'}</time>
+ <button type="button" class="red" data-id="C06.stop" ${act('stopNote')} ${started?'':'disabled'}>${frIcon('square',16)}Остановить</button>`:
+ voiceNote(file,'draft')+`<button class="primary submit" data-id="C06.send" ${act('sendNote','','Отправить голосовое')}><span>Отправить</span>${frIcon('send',16)}</button>`;
+ return `<div class="audioDraft"><div class="row"><b class="cut">${active?started?'Идёт запись':'Ожидаем разрешения':'Голосовое'} · ${esc(here().name)}</b>
+ ${active?'<small>до 3:00</small>':''}<span class="grow"></span>${started?ib('recognizeNote','TextCursorInput','Включить локальную расшифровку','','tiny',17):''}
+ <button class="ico tiny" data-id="C06.abort" ${act(active?'discard':'removeFile','','Удалить запись')}>${frIcon('x',16)}</button></div>
+ <div class="row">${note}</div>${!active&&!file.transcript&&!frMobile?'<label class="option unavailable30"><input type="checkbox" disabled>Добавить расшифровку · нет локального текста</label>':''}${!active&&file.transcript?`<label class="option"><input type="checkbox" id="includeTranscript" data-id="C06.text" ${file.includeTranscript?'checked':''}>Добавить расшифровку к сообщению</label>`:''}</div>`;
+}
+function attach30(){
+ const channel=here()?.g!=null;
+ const item=(key,i,ic,label,hint)=>`<button type="button" class="entry" data-id="C05.pick${i}" ${act(key)} >${frIcon(ic)}<div class="grow"><b>${label}</b><small>${hint}</small></div>${frIcon('next',16)}</button>`;
+ present('attachment','Вложение · '+esc(here().name),'<div class="stack"><div class="note">'+(channel?'До 8 ГиБ. Файл останется у вас, получателю понадобится ваше подключение.':'До 8 МиБ. Подпись можно изменить перед отправкой.')+'</div>'+
+  item('attachPhoto',0,'photo','Фотография',here().kind==='direct'?'До 32 МиБ до сжатия':'PNG, JPEG, WebP или GIF')+
+  item('attachFile',1,'file','Оригинал без сжатия',channel?'До 8 ГиБ':'До 8 МиБ')+
+  item('pasteShot',2,'photo','Снимок экрана',window.frameRoomAndroid?'Из галереи телефона':'Из буфера обмена · Ctrl + V')+
+  item('attachVideo30',3,'file','Видео',channel?'До 8 ГиБ':'До 8 МиБ')+'</div>','','attach30');
+}
+function downloadOffer30(key,m){
+ const transfer=chatStore.channelFiles,r=rooms[key];
+ if(!m?.offer||m.user===SELF||r?.retired||!r?.messages.includes(m)||transfer.downloading(m))return;
+ const note=frMobile?'Выберите папку в системном окне Android.':'Нужен локальный диск NTFS с метками безопасности.';
+ present('downloadOffer30','Куда скачать?',`<section class="stack" data-zone="C07">
+ <div class="note"><bdi>${esc(m.offer.name)}</bdi> · ${transfer.size(m.offer.size)}. ${note}</div>
+ <label class="stack">Папка<button class="entry secondary folderPicker30" type="button" data-id="C07.disk">Выбрать при сохранении${frIcon('fold',16)}</button></label>
+ <small class="sub">Для загрузки нужен автор в сети. Если вы не друзья, может понадобиться владелец группы. Прерванная загрузка начнётся сначала.</small>
+ </section>`,`<button class="btn secondary" data-id="C07.cancel" ${act('close')}>Отмена</button>
+ <button class="btn primary" data-id="C07.begin">Скачать</button>`,'form-sheet detail30 folder30');
+ const start=()=>{
+  if(S.dialog!=='downloadOffer30'||signal.aborted||S.room!==key||here()!==r||!r.messages.includes(m))return;
+  dismiss();transfer.download(key,m);
+ };
+ for(const button of $$('[data-id="C07.disk"],[data-id="C07.begin"]',dialog))button.onclick=start;
+}
+function restoreOffer30(key,m){
+ const transfer=chatStore.channelFiles;
+ if(!transfer.canRestore(key,m))return toast('Сообщение недоступно.');
+ const offer=m.offer;
+ present('restoreOffer30','Вернуть доступ?',
+  `<section class="stack" data-zone="C08"><div class="row">${frIcon('file',26)}<div class="grow"><bdi class="cut">${esc(offer.name)}</bdi><div class="sub">${transfer.size(offer.size)}</div></div></div>
+  <div class="note">Выберите исходный файл. Проверим имя и размер. Участники канала снова смогут скачать файл из этого сообщения. Доступ к другим копиям не изменится.</div><div role="alert" hidden></div></section>`,
+  `<button class="btn secondary" data-id="C08.cancel" ${act('close')}>Отмена</button>
+   <button class="btn primary" data-id="C08.pick">Выбрать файл</button>`,'form-sheet');
+ const pick=$('[data-id="C08.pick"]',dialog),alert=$('[role=alert]',dialog);
+ pick.onclick=()=>{
+  const inp=document.createElement('input');inp.type='file';
+  inp.onchange=()=>{
+   const file=inp.files?.[0];
+   if(!file||signal.aborted||S.dialog!=='restoreOffer30'||!dialog.open||!pick.isConnected||key!==S.room||m.offer!==offer)return;
+   if(!transfer.canRestore(key,m)){dismiss();toast('Сообщение недоступно.');return;}
+   if(!transfer.restore(key,m,file)){
+    alert.hidden=false;alert.textContent='Имя или размер отличаются. Выберите исходный файл.';return;
+   }
+   dismiss();toast('Доступ к файлу восстановлен');
+  };
+  inp.click();
+ };
 }
 function channelFileCard(m,i){
- const transfer=chatStore.channelFiles;
- const action=m.user===SELF?(transfer.sharing(m)?['channelStop','Закрыть доступ']:null):
-  transfer.downloading(m)?['channelCancel','Отменить']:['channelDownload','Скачать'];
- return `<div class="channel-file">
-  <div class="channel-file-title">${icon('FileText',21)}<bdi>${esc(m.offer.name)}</bdi></div>
-  <small>${transfer.size(m.offer.size)} · ${esc(transfer.status(m))}</small>
-  ${action?`<button ${act(action[0],i)}>${icon(action[0]==='channelDownload'?'ArrowDownToLine':'X',15)}${action[1]}</button>`:''}
+ const transfer=chatStore.channelFiles,own=m.user===SELF;
+ const lost=transfer.lost(m),progress=transfer.progress(m);
+ const action=own?(transfer.sharing(m)?['channelStop','Закрыть доступ']:['channelRestore30','Выбрать файл заново']):
+  transfer.downloading(m)?['channelCancel','Отменить загрузку']:['channelDownload',lost?'Повторить с начала':'Скачать'];
+ const who=own?'Вы':people[m.user]?.name;
+ const state=esc(transfer.status(m,online(m.user)));
+ const separate=typeof frMobile!=='undefined'&&frMobile&&!own;
+ return `<div class="channel-file file stack" data-zone="${own?'C08':'C07'}">
+  <div class="channel-file-title">${icon('FileText',22)}<div class="grow"><bdi>${esc(m.offer.name)}</bdi>
+  <small>${who?esc(who)+' · ':''}${transfer.size(m.offer.size)}${separate?'':' · '+state}</small></div></div>
+  ${separate?`<small class="channelFileState30">${state}</small>`:''}
+  ${progress==null?'':`<progress aria-label="Загрузка файла" max="${m.offer.size}" value="${progress}"></progress>`}
+  <button class="secondary" data-id="${own?'C08.revoke':action[0]==='channelDownload'?'C07.get':'C07.cancel'}" ${act(action[0],i)}>${action[0]==='channelCancel'?'':frIcon(action[0]==='channelDownload'?'down':action[0]==='channelRestore30'?'file':'x',16)}${action[1]}</button>
+  ${lost?'<div class="note warn">Источник недоступен. Попросите автора повторно выбрать файл.</div>':''}
  </div>`;
+}
+function fileLabel30(file){
+ const ext=/\.([a-z0-9]{1,9})$/i.exec(file.name)?.[1];
+ return chatStore.channelFiles.size(file.size)+(ext?' · '+ext.toUpperCase():'');
+}
+function fileCard30(file,i){
+ return `<div class="file stack fileCard30" data-zone="C05">
+  <div class="row">${frIcon('file',26)}<div class="grow"><bdi class="cut" title="${esc(file.name)}">${esc(file.name)}</bdi><small class="sub">${fileLabel30(file)}</small></div>
+  <button class="sent-file ico" data-id="C05.save" ${act('download',i,'Сохранить файл')}><span class="srFile30">${esc(file.name)}</span>${frIcon('down',19)}</button></div>
+  <button class="link" data-id="C05.open" ${act('filePreview30',i)}>Открыть файл</button>
+ </div>`;
+}
+async function filePreview30(r,i){
+ const m=r?.messages[i],file=m?.file;
+ if(!file||m.voice||m.local)return;
+ if(/\.pdf$/i.test(file.name)||file.type==='application/pdf'){
+  present('filePreview30',esc(file.name),`<section data-zone="C05" class="stack">
+   <div class="pdfFrame30" hidden><button type="button" aria-label="Предыдущая страница" data-page="-1" hidden>${frIcon('back',20)}</button><button type="button" aria-label="Следующая страница" data-page="1" hidden>${frIcon('next',20)}</button></div>
+   <small class="sub pdfStatus30" role="status">Открываем документ…</small>
+  </section>`,`<button class="btn quiet" data-id="C05.exportFile" ${act('download',i)}>${frIcon('down',17)}Сохранить</button>`,'photo-sheet detail30 pdf30');
+  return previewPDF30(r,i,m);
+ }
+ const text=/\.(txt|csv|log|md|json)$/i.test(file.name);
+ present('filePreview30',esc(file.name),`<section data-zone="C05" class="stack">
+  <div class="note row">${frIcon('file',26)}<div class="grow"><bdi class="cut">${esc(file.name)}</bdi><small class="sub">${fileLabel30(file)}</small></div></div>
+  ${text?'<pre class="textFile30" role="status">Загрузка…</pre>':'<div class="note">Сохраните файл и откройте его в приложении для этого формата.</div>'}
+  </section>`,`<button class="btn secondary" data-id="C05.exportFile" ${act('download',i)}>${frIcon('down',17)}Сохранить</button>`,'photo-sheet');
+ if(!text)return;
+ const preview=$('.textFile30',dialog);
+ try{
+  const blob=await chatStore.file(m),max=64*1024;
+  const content=await blob.slice(0,max).text();
+  if(!signal.aborted&&preview.isConnected&&S.dialog==='filePreview30'&&here()===r)
+   preview.textContent=content+(blob.size>max?'\n… Показано начало файла.':'');
+ }catch{if(preview.isConnected)preview.textContent='Не удалось прочитать файл.';}
 }
 function message(m,i,compact){
  const {user,time,text,reactions,reply,file}=m,ref=here().messages[reply];
- const mine=user===SELF,group=here().kind!=='direct',author=!mine&&group;
- const style=author?` style="--person:hsl(${[22,255,207,246,170,339,15,186,301,218][user]??215} 61% var(--lightness))"`:'';
+ const mine=user===SELF;
  chatStore.photo(m);const picture=m.local;
- const line=m.voice?voiceNote(m,i):file&&!m.local?`<button class="sent-file" ${act('download',i)}>${icon('FileText',22)}<span class="truncate">${esc(file.name)}</span>${icon('ArrowDownToLine',16)}</button>`:'';
- return `<article class="entry ${mine?'mine':''} ${picture?'has-picture':''}" id="m-${i}"${style}>
- ${author?`<button class="entry-face" ${act('profile',user)} aria-label="${nameOf(user)}">${ava(user,compact?30:36)}</button>`:''}
- <div class="bubble">
- ${author?`<button class="author" ${act('profile',user)}>${nameOf(user)}</button>`:''}
- ${ref?`<button class="quote" ${act('jumpMessage',reply)}><b>${nameOf(ref.user)}</b><span class="truncate">${esc(ref.text||ref.file?.name||'Фото')}</span></button>`:''}
- ${picture?`<button class="picture" ${act('zoom',i,'Посмотреть фото')}><img loading="lazy" src="${picture}" alt="${esc(file?.name||'Фото из переписки')}"></button>`:''}
+ const line=m.voice?voiceNote(m,i):file&&!m.local?fileCard30(file,i):'';
+ return `<article class="entry msg ${mine?'mine':'theirs'} ${picture?'has-picture':''}" id="m-${i}" data-msg="${i}">
+ <button class="avatarBtn" data-id="F01.author" ${act('profile',user)} aria-label="${nameOf(user)}">${ava(user,compact?30:36)}</button>
+ <div class="grow"><div class="row"><b class="cut">${nameOf(user)}</b><time>${esc(time)}${mine?messageStatus(m,i):''}</time></div>
+ ${ref?`<button class="quote" data-id="C02.original" ${act('jumpMessage',reply)}><b>${nameOf(ref.user)}</b><span class="truncate">${esc(ref.text||ref.file?.name||ref.offer?.name||'Вложение')}</span></button>`:''}
+ ${!m.voice&&text&&text!==m.offer?.name?`<p class="body-text">${mentions.html(m)}</p>`:''}
+ ${picture?`<button class="picture" data-id="C05.photo" ${act('zoom',i,'Посмотреть фото')}><img loading="lazy" src="${picture}" alt="${esc(file?.name||'Фото из переписки')}"></button>`:''}
  ${m.offer?channelFileCard(m,i):line}
- <div class="text-row">${!m.voice&&text&&text!==m.offer?.name?`<span class="body-text">${mentions.html(m)}</span>`:''}<time>${esc(time)}${mine?messageStatus(m,i):''}</time></div>
- ${!meshRoom(S.room)&&Object.values(reactions).some(r=>r.count)?`<div class="message-reactions">${Object.entries(reactions).filter(([,r])=>r.count).map(([e,r])=>`<button class="r-chip ${r.mine?'applied':''}" ${act('react',i+'|'+e)} aria-pressed="${r.mine}"><span>${e}</span>${r.count}</button>`).join('')}</div>`:''}
- ${meshRoom(S.room)?'':`<div class="actions-msg">${ib('smile','SmilePlus','Добавить реакцию',i,'',16)}${ib('reply','Reply','Ответить',i,'',17)}</div>`}
- </div></article>`
+ ${!meshRoom(S.room)&&Object.values(reactions).some(r=>r.count)?`<div class="message-reactions">${Object.entries(reactions).filter(([,r])=>r.count).map(([e,r])=>`<button data-id="C02.react" class="r-chip ${r.mine?'applied':''}" ${act('react',i+'|'+e)} aria-pressed="${r.mine}"><span>${e}</span>${r.count}</button>`).join('')}</div>`:''}
+ </div>${chatKey30('messageMenu30','more','Действия с сообщением',i,'tiny',16)}
+ ${meshRoom(S.room)?'':`<div class="tools">${chatKey30('reply','reply','Ответить',i,'tiny',16)}${chatKey30('smile','smile','Добавить реакцию',i,'tiny',16)}</div>`}
+ </article>`
 }
 function chatPanel(compact){
  const r=here(),ms=r.messages,reply=ms[S.replies[S.room]],file=S.pendingFile[S.room],mesh=meshRoom(S.room);
- const placeholder=mesh&&!reachable(r.dm)?'Отправим при подключении…':compact?'Сообщение…':r.kind==='text'?'Написать в #'+r.name:'Написать сообщение…';
- return `<section class="conversation ${compact?'rail-chat':'main-chat'}" aria-label="Переписка">
- ${compact?`<header class="conversation-head"><h2>${r.g!=null?'Чат канала':'Чат'}</h2><span class="grow"></span>${ib('findText','Search','Найти сообщение','','',18)}${ib('toggleChat','X','Скрыть чат','','',19)}</header>`:''}
- <div class="history scroll"><div class="entries">
- ${ms.length?messageDates(ms,compact):`<div class="blank-messages">${icon('MessageCircleMore',40)}<h2>Здесь пока тихо</h2><small>Отправьте первое сообщение</small></div>`}
+ if(!ms.length)unreadStart30=null;
+ const placeholder=mesh&&!reachable(r.dm)?'Отправим при подключении…':compact?'Сообщение…':'Написать сообщение';
+ return `<section class="${!compact&&typeof frMobile!=='undefined'&&frMobile?'phoneThread':'chat'} conversation ${compact?'rail-chat withStage':'main-chat'}" aria-label="Переписка">
+ ${!compact?heading30():directViewer30()||!frMobile&&surfaceCall()&&r.kind==='direct'&&stream()?.joined?viewerChatHead30(r):`<header class="conversation-head"><h2>${r.g!=null?'Чат канала':'Чат'}</h2><span class="grow"></span>${ib('findText','Search','Найти сообщение','','',18)}${ib('toggleChat','X','Скрыть чат','','',19)}</header>`}
+ <div class="note warn" data-network-hint hidden role="status"></div><div class="history scroll" data-zone="C02"><div class="inside">
+ ${ms.length?messageDates(ms,compact):`<div class="blank-messages emptyThread30">${r.kind==='direct'?threadImage(S.room,64):`<span class="av">${r.g!=null?icon(roomIcon(r),26):frIcon('chat',26)}</span>`}<h2>${esc(r.name)}</h2><small>Здесь пока нет сообщений.</small></div>`}
  </div></div>
- <div class="compose-wrap">
- <div id="mentionList" class="mention-list scroll" role="listbox" aria-label="Упомянуть участника" hidden></div>
- <div class="composer">
+ <div class="inside compose" data-zone="C03">
+ <button class="jump" data-id="C02.bottom" hidden ${act('latest30')}>К последним</button>
+ <p class="channel-offline" role="status" hidden></p>
+ <div class="inputbox composer">
+ <div id="mentionList" class="mentions mention-list scroll" role="listbox" aria-label="Упомянуть участника" hidden></div>
  ${!chatStore.writable(r)?`<div class="chat-readonly">${chatStore.needsRepair()?option('retrySave','Повторить сохранение','RotateCw'):r.retired?'Доступ к группе закрыт':'Переписка недоступна'}</div>`:`
- ${reply?`<div class="reply-preview">${icon('Reply',18)}<span class="friend-info"><b>Ответ · ${nameOf(reply.user)}</b><small class="truncate">${esc(reply.text||reply.file?.name)}</small></span>${ib('cancelReply','X','Отменить ответ','','',17)}</div>`:''}
- ${file?`<div class="reply-preview">${file.local?`<img src="${file.local}" width="54" height="38">`:icon('FileText')}${r.g!=null&&!file.voice?`<span class="friend-info"><b class="truncate">${esc(file.file.name)}</b><small>${chatStore.channelFiles.size(file.file.size)} · Оставьте приложение открытым</small></span>`:`<span class="truncate">${esc(file.file.name)}</span>`}<span class="grow"></span>${ib('removeFile','X','Убрать вложение')}</div>`:''}
- ${S.writing?`<div class="compose-line">${ib('discard','Trash2','Удалить запись','','red')}<i class="hot"></i><b class="record-length">${recording?.start?duration((Date.now()-recording.start)/1000):'0:00'}</b><small>${recording?.start?'Запись':'Ожидаем разрешения…'}</small>${recording?.start?ib('recognizeNote','TextCursorInput','Приложить локальную расшифровку'):''}<span class="grow"></span>${ib('sendNote','ArrowUp','Отправить голосовое','','send-action',21)}</div>`:`<div class="compose-line">${mesh?'':ib('attach','Plus','Добавить вложение','','plus-btn',23)}<textarea id="compose" rows="1" aria-label="Сообщение" placeholder="${esc(placeholder)}" maxlength="3000">${esc(S.drafts[S.room]||'')}</textarea>${ib('smile','Smile','Эмодзи','compose','emoji-button',23)}${mesh?ib('send','ArrowUp','Отправить сообщение','','send-action',21):ib('record','Mic','Голосовое сообщение','','send-action',21)}</div>`}
+ ${reply?`<div class="row reply-preview">${icon('Reply',18)}<span class="friend-info"><b>Ответ · ${nameOf(reply.user)}</b><small class="truncate">${esc(reply.text||reply.file?.name||reply.offer?.name||'Вложение')}</small></span>${ib('cancelReply','X','Отменить ответ','','',17)}</div>`:''}
+ ${file&&!file.voice?`<div class="row reply-preview">${file.local?`<img src="${file.local}" width="54" height="38">`:icon('FileText')}${r.g!=null&&!file.voice?`<span class="friend-info"><b class="truncate">${esc(file.file.name)}</b><small>${chatStore.channelFiles.size(file.file.size)} · Оставьте приложение открытым</small></span>`:`<span class="truncate">${esc(file.file.name)} · ${chatStore.channelFiles.size(file.file.size)}</span>`}<span class="grow"></span>${ib('removeFile','X','Убрать вложение')}</div>`:''}
+ ${S.writing||file?.voice?voiceDraft30(file):`<div class="row compose-line">${mesh?'':chatKey30('attach','clip','Добавить вложение','','plus-btn',21)}<textarea id="compose" data-id="C03.text" rows="1" aria-label="Сообщение" placeholder="${esc(placeholder)}" maxlength="3000">${esc(S.drafts[S.room]||'')}</textarea>${chatKey30('smile','smile','Эмодзи','compose','emoji-button',21)}<div id="frSend"><button class="send-action submit" type="button"></button></div></div>`}
  `}
  </div></div></section>`
 }
@@ -202,7 +356,8 @@ function updateSend(){
  const b=$('.composer .send-action');if(!b||!$('#compose'))return;
  const send=meshRoom(S.room)||!!($('#compose').value.trim()||S.pendingFile[S.room]);const act=send?'send':'record';
  if(b.dataset.do===act)return;
- b.dataset.do=act;b.dataset.tip=b.ariaLabel=send?'Отправить сообщение':'Голосовое сообщение';b.innerHTML=icon(send?'ArrowUp':'Mic',22)
+ b.dataset.id=send?'C03.send':'C06.record';b.dataset.do=act;b.dataset.tip=b.ariaLabel=send?'Отправить сообщение':'Голосовое сообщение';b.classList.toggle('primary',send);b.classList.toggle('ico',!send);
+ b.innerHTML=send?((frMobile?'':'<span>Отправить</span>')+frIcon('send',20)):frIcon('wave',20)
 }
 
 async function sendMessage(){
@@ -219,7 +374,17 @@ async function sendMessage(){
    catch{if(!signal.aborted)toast('Не удалось подготовить фото. Для отправки оригинала выберите «Файл».');return;}
    if(signal.aborted||S.room!==key||S.pendingFile[key]!==extra||!chatStore.writable(here()))return;
   }
-  const ok=await chatStore.post(key,extra?.voice?'Голосовое сообщение':value,file,extra);
+  if(rooms[key]?.g!=null&&navigator.onLine===false){
+   if(key===S.room&&input?.isConnected){
+    saveDraft(input);chatStore.schedule();
+    const status=$('.channel-offline',app);
+    if(status){status.textContent='Нет сети. Черновик сохранён. Отправьте сообщение после подключения.';status.hidden=false;}
+    else toast('Нет сети. Черновик сохранён.');
+   }else if(key===S.room&&extra?.voice)toast('Нет сети. Запись оставлена в черновике.');
+   return;
+  }
+  const details=extra?.voice&&extra.includeTranscript===false?{...extra,transcript:''}:extra;
+  const ok=await chatStore.post(key,extra?.voice?'Голосовое сообщение':value,file,details);
   if(!ok||signal.aborted)return;
   if(!extra?.voice&&S.drafts[key]===value){delete S.drafts[key];mentions.clear(key);}
   if(S.replies[key]===reply)delete S.replies[key];
@@ -234,6 +399,7 @@ async function sendMessage(){
  finally{posting.delete(key);}
 }
 function removeAttachment(k){
+ if(playing&&playing.m===S.pendingFile[k])stopAudio();
  chatStore.forgetUrl(S.pendingFile[k]?.local);
  delete S.pendingFile[k];
 }
@@ -251,9 +417,9 @@ function attachFile(key,file,photos){
  S.pendingFile[key]={file,photo:!!photos,local:pic&&file.size<=chatStore.fileLimit?chatStore.objectUrl(file):''};
  if(roomOpen()&&S.room===key){render({bottom:true});$('#compose')?.focus();}
 }
-function pickFile(photos){
+function pickFile(photos,video=false){
  const key=S.room,inp=document.createElement('input');
- inp.type='file';if(photos)inp.accept=chatStore.images.join(',');
+ inp.type='file';if(photos)inp.accept=chatStore.images.join(',');else if(video)inp.accept='video/*';
  inp.addEventListener('change',()=>attachFile(key,inp.files?.[0],photos),{once:true});inp.click();
 }
 // An image from the clipboard is only a local draft. An asynchronous read
@@ -332,27 +498,36 @@ function extraAction(a,v,b){
  switch(a){
  case 'mention':mentions.pick(i);break;
  case 'folder':S.folder=v;render({top:true});break;
- case 'info':if(hasSideChat()){if(r.kind==='direct')showProfile(r.dm);else conversationAction('members','',b)}else{S.info=!S.info;render()}break;
- case 'more':menu(b,option('info',r.kind==='direct'?'Профиль':r.g!=null?'О канале':'О группе',r.kind==='direct'?'UserRound':'UsersRound')+memberControls(r)+(isPrivate()?option('pinThread',S.pins.has(S.room)?'Открепить чат':'Закрепить чат',S.pins.has(S.room)?'PinOff':'Pin'):manageChat(r)?option('newchannel','Создать канал','Plus',r.g):'')+(canPresentTo(S.room)?'<hr>'+shareMenu():''));break;
+ case 'info':if(hasSideChat()||frMobile&&r.g!=null){if(r.kind==='direct')showProfile(r.dm);else conversationAction('members','',b)}else{S.info=!S.info;render()}break;
+ case 'more':menu(b,(r.g!=null&&!frMobile?option('mentions30','Упоминания','AtSign'):'')+(r.kind==='voice'&&!inCall()&&!r.guest?option('video','Войти с видео','Video',S.room):'')+(frMobile||directViewer30()?option('findText','Поиск в переписке','Search')+(privateCallRoom(r)&&!S.call&&!meshRoom(S.room)?option('video','Видеозвонок','Video',S.room):''):'')+option('info',r.kind==='direct'?'Профиль':r.g!=null?'О канале':'О группе',r.kind==='direct'?'UserRound':'UsersRound')+memberControls(r)+(isPrivate()?option('pinThread',S.pins.has(S.room)?'Открепить чат':'Закрепить чат',S.pins.has(S.room)?'PinOff':'Pin'):manageChat(r)?option('newchannel','Создать канал','Plus',r.g):'')+(canPresentTo(S.room)?'<hr>'+shareMenu():''));break;
  case 'pinThread':if(S.pins.has(S.room))S.pins.delete(S.room);else S.pins.add(S.room);chatStore.schedule();render({reveal:true});break;
- case 'attach':menu(b,option('attachPhoto','Фото','Image')+option('pasteShot','Скриншот <kbd>Ctrl V</kbd>','ImagePlus')+option('attachFile',here().kind==='direct'?'Файл · без сжатия':here().g!=null?'Файл · до 8 ГиБ':'Файл','Paperclip'));break;
- case 'pasteShot':pasteScreenshot();break;
- case 'attachPhoto':case 'attachFile':pickFile(a==='attachPhoto');break;
+ case 'attach':if(!meshRoom(S.room))attach30();break;
+ case 'attachVideo30':dismiss();pickFile(false,true);break;
+ case 'pasteShot':dismiss();if(window.frameRoomAndroid)pickFile(true);else pasteScreenshot();break;
+ case 'attachPhoto':case 'attachFile':dismiss();pickFile(a==='attachPhoto');break;
  case 'removeFile':removeAttachment(S.room);render();break;
+ case 'filePreview30':filePreview30(r,i);break;
  case 'zoom':{
   const m=r.messages[i];if(!m?.local)break;
-  present('photo','Фото · '+nameOf(m.user),'<img class="lightbox" src="'+m.local+'" alt="Фото из чата">',
-    '<button class="btn quiet" '+act('download',i)+'>'+icon('ArrowDownToLine',17)+'Сохранить</button>','photo-sheet');break;
+  present('photo',esc(m.file?.name||'Фото из чата'),'<img data-zone="C05" class="lightbox" src="'+m.local+'" alt="Фото из чата">',
+    '<button class="btn secondary" data-id="C05.export" '+act('download',i)+'>'+icon('ArrowDownToLine',17)+'Сохранить</button>','photo-sheet');break;
  }
  case 'download':downloadMessage(r.messages[i]);break;
- case 'channelDownload':chatStore.channelFiles.download(S.room,r.messages[i]);break;
+ case 'channelDownload':downloadOffer30(S.room,r.messages[i]);break;
  case 'channelCancel':chatStore.channelFiles.cancel(r.messages[i]);break;
  case 'channelStop':chatStore.channelFiles.stop(r.messages[i]);break;
- case 'playNote':togglePlayback(i);break;
+ case 'channelRestore30':restoreOffer30(S.room,r.messages[i]);break;
+ case 'delivery30':delivery30(r,r?.messages[i]);break;
+ case 'playNote':togglePlayback(v==='draft'?'draft':i);break;
  case 'transcript':r.messages[i].show=!r.messages[i].show;render();break;
- case 'record':beginRecording();break;
+ case 'record':
+  if(!r||meshRoom(S.room)||S.pendingFile[S.room])break;
+  present('record','Запись для «'+esc(r.name)+'»','<div class="note">Разрешите доступ к микрофону. До 3 минут. Остановка не отправляет запись. Вызов продолжается независимо.</div>',
+   '<button class="secondary" data-id="C06.deny" '+act('close')+'>Отмена</button><button class="primary" data-id="C06.allow" '+act('allowNote',S.room)+'>Разрешить и записать</button>','record30');break;
+ case 'allowNote':if(S.dialog==='record'&&v===S.room&&roomOpen()){dismiss();beginRecording();}break;
  case 'recognizeNote':transcribeNote();break;
- case 'sendNote':finishRecording(true);break;
+ case 'stopNote':finishRecording(false);break;
+ case 'sendNote':if(!S.writing&&S.pendingFile[S.room]?.voice)sendMessage();break;
  case 'discard':resetRecording();render();break;
  case 'retryMessage':chatStore.retry(S.room,i);break;
  case 'retrySave':chatStore.commit().then(ok=>{if(!ok)toast('Проверьте свободное место.');render();});break;
@@ -360,3 +535,12 @@ function extraAction(a,v,b){
  }
  return true;
 }
+
+listen(root,'input',e=>{
+ const t=e.target;
+ if(t.id==='includeTranscript'&&S.pendingFile[S.room]?.voice)S.pendingFile[S.room].includeTranscript=t.checked;
+ if(t.classList?.contains('voiceSeek30')){
+  const key=t.closest('.note-voice')?.dataset.id;
+  if(key!=null)togglePlayback(key==='draft'?key:+key,t.valueAsNumber);
+ }
+});

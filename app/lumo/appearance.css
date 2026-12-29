@@ -1,0 +1,94 @@
+/* W06. Connect the reference look controls to the existing conversation DOM. */
+.lm dialog.frStartup[open]{
+ position:fixed;display:block;inset:0;margin:0;padding:0;width:100%;height:100%;
+ max-width:none;max-height:none;background:none;overflow:hidden;border:none;border-radius:0;
+ box-shadow:none;animation:none;transform:none;
+}
+.lm dialog.frStartup::backdrop{background:transparent}
+.lm .frStartup #frIntro{position:fixed;inset:0;display:block;width:100%;height:100%;touch-action:none;cursor:pointer;outline:none}
+/* Full-height settings use the same frame, type scale and navigation as the client. */
+.lm #dialog.frSettings30:not([open]){display:none!important}
+.lm #dialog.frSettings30[open]{
+ display:flex;flex-direction:column;position:fixed;inset:0;width:100%;height:100%;
+ max-height:none;max-width:none;min-height:0;margin:0;padding:0;border:0;border-radius:0;
+ background:var(--base);color:var(--fg);font-family:var(--font);
+ box-shadow:none;overflow:hidden;
+}
+.lm #dialog.frSettings30::backdrop{background:var(--base);backdrop-filter:none}
+#dialog.frSettings30 .body,#dialog.frSettings30 .workspace,#dialog.frSettings30 .phMain{display:flex;min-width:0;min-height:0;flex:1}
+#dialog.frSettings30 .workspace,#dialog.frSettings30 .phMain{flex-direction:column}
+#dialog.frSettings30 .settingSmallBack{display:none}
+#dialog.frSettings30 .settingRail30{width:304px;display:flex;min-height:0;flex-direction:column}
+#dialog.frSettings30 .settingRail30 .sideTop{flex:none;padding:12px 12px}
+#dialog.frSettings30 .settingRail30 .sideTop .row{gap:4px}
+#dialog.frSettings30 .settingRail30 .list{padding:0 12px 12px}
+#dialog.frSettings30 .settingRail30 .entry{font-size:14px;min-height:44px;gap:12px;padding:8px 10px}
+#dialog.frSettings30 .settingRail30 .entry.sel{color:var(--accent);background:var(--soft)}
+#dialog.frSettings30 .settingRail30 h3{font:700 16px/22px var(--font);letter-spacing:-.015em;margin:0}
+#dialog.frSettings30 .settingFoot30{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:10px}
+#dialog.frSettings30 .doc{min-height:0;overflow:auto;overscroll-behavior:contain}
+#dialog.frSettings30 .doc>.row:first-child{flex:none}
+#dialog.frSettings30 .doc #lookPanel3,#dialog.frSettings30 .doc #avatarStudio3{min-width:0;width:100%}
+#dialog.frSettings30 .signalForm30 .noticeOptions30{margin-bottom:0}
+#dialog.frSettings30 .signalForm30 #signalRange30 .wave{height:32px;flex:none}
+#dialog.frSettings30 .signalForm30 #pushStatus:empty{display:none}
+#dialog.frSettings30 .signalForm30 .switch.toggle{width:38px;height:22px;min-height:22px;flex:none;padding:3px 4px}
+#dialog.frSettings30 .signalForm30 .switch.toggle:before{display:block}
+#dialog.frSettings30 .signalForm30 button.toggle>.row{text-align:left}
+#dialog.frSettings30.android .signalForm30 button.toggle{background:transparent}
+#dialog.frSettings30.android .signalForm30 button.toggle:active{background:var(--raised)}
+#dialog.frSettings30 .signalForm30 details>.noticeOptions30{padding-block:10px}
+#dialog.frSettings30 .signalForm30 details>summary{color:var(--sub);padding-block:10px;min-height:40px}
+#dialog.frSettings30 .signalForm30 [data-id="V11.file"]{
+ min-width:0;width:100%;padding:8px 10px 8px 15px;min-height:41px;
+ font-weight:600;justify-content:space-between;border-radius:8px;
+ background:var(--field);border-bottom:1px solid var(--edge)
+}
+#dialog.frSettings30.android .signalForm30 [data-id="V11.file"]{min-height:44px}
+#dialog.frSettings30 .signalForm30 [data-id="V11.file"]>svg{flex:none}
+#dialog.frSettings30 .signalForm30 [data-id="V11.file"]:is(:hover,:focus-visible){background:var(--raised)}
+#dialog.frSettings30.android .phBar{padding:6px 8px 6px 4px;background:var(--side);min-height:62px;gap:0}
+#dialog.frSettings30.android .phBar h1{font-size:19px;letter-spacing:-.7px;font-weight:800;line-height:28px}
+#dialog.frSettings30.android .phScroll.doc{padding:16px 16px max(24px,env(safe-area-inset-bottom));width:100%;margin:0 auto}
+@media(max-width:1050px){
+ #dialog.frSettings30 .settingRail30{width:260px}
+}
+@media(max-width:960px){
+ #dialog.frSettings30 .settingRail30:not(.showList){display:none}
+ #dialog.frSettings30 .settingRail30.showList{width:auto;min-width:0;flex:1}
+ #dialog.frSettings30 .settingRail30.showList+.workspace{display:none}
+ #dialog.frSettings30 .settingSmallBack{display:inline-flex;flex:none}
+}
+.lm #lookPanel3,.lm #avatarStudio3{min-width:0}
+.lm #lookStatus:not([hidden]),.lm #avatarStatus3:not([hidden]){padding:10px 12px;margin-bottom:12px;background:var(--soft);color:var(--fg);border-radius:10px;font-size:14px}
+.lm .studioGuest{width:34px;height:34px;display:grid;place-items:center;flex:0 0 34px;border-radius:50%;background:var(--soft);color:var(--accent)}
+.lm #app .conversation>.studioFlakes{inset:0 0 75px}
+.lm #app .conversation .history{background-color:transparent}
+.lm #app .conversation .history.pattern,.lm .miniHistory.pattern{background-image:radial-gradient(var(--line) 1px,transparent 1px);background-size:20px 20px}
+.lm[data-fr-device=windows][data-wall]:not([data-wall=none]) #app .conversation:before{
+ content:"";pointer-events:none;position:absolute;inset:0;z-index:-1;
+ background:var(--panorama) center bottom/cover no-repeat;opacity:var(--pref-depth,.44);
+}
+.lm[data-feed=line] #app .conversation:before{opacity:calc(var(--pref-depth,.44)*.3)}
+.lm[data-feed=line] #app .conversation .entries article.entry{
+ justify-content:flex-start;align-items:flex-start;flex-direction:row;
+}
+.lm[data-feed=line] #app .conversation .entry .bubble{padding:0;background:transparent;border-radius:0;box-shadow:none;color:var(--fg)}
+.lm[data-feed=line] #app .conversation .mine .bubble time{color:var(--sub)}
+.lm[data-feed=bubbles][style*="--pref-radius:"] #app .conversation .entry .bubble{border-radius:var(--pref-radius)}
+.lm[style*="--pref-size:"] #app .conversation :is(.body-text,.transcript,#compose){font-size:var(--pref-size);line-height:1.4}
+.lm[style*="--pref-weight:"] #app .conversation :is(.body-text,.transcript){font-weight:var(--pref-weight)}
+.lm[style*="--pref-spacing:"] #app .conversation .entries{gap:var(--pref-spacing)}
+.lm.dense #app .phInbox .thread-row{padding-block:6px;min-height:48px}
+.lm.dense #app .phInbox .thread-row :is(.avatar,.gmark){--size:36px!important}
+
+/* Allow platform text scaling to wrap labels instead of crossing into an adjacent tab. */
+@container looks (max-width:550px){
+ #dialog.frSettings30 .lookPanel .studioTabs>.studioTab{
+  white-space:normal;overflow-wrap:anywhere;line-height:1.25;text-align:center;
+ }
+ #dialog.frSettings30 .lookPanel .styleName{min-height:35px;height:auto;line-height:1.25;overflow-wrap:anywhere}
+ #dialog.frSettings30 .lookPanel .styleName svg{flex:none}
+ #dialog.frSettings30 .lookPanel .ownColors{flex-wrap:wrap}
+ #dialog.frSettings30 .lookPanel .frCaption{flex-wrap:wrap;min-height:36px;height:auto;padding-block:6px}
+}

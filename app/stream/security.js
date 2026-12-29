@@ -8,21 +8,42 @@ async function derive(pin,salt){
     {name:'AES-GCM',length:256},false,['encrypt','decrypt']);
 }
 function pinForm(mode,submit){
-  const modal=$('pinBox'),form=$('pinForm'),locked=mode==='unlock',existing=mode!=='new';
+  const modal=$('pinBox'),form=$('pinForm'),locked=mode==='unlock',existing=mode!=='new',removing=mode==='remove';
   if(modal.open)return;
   form.reset();
-  $('pinTitle').textContent=locked?'Вход в FrameRoom':existing?'Изменить PIN':'Защита профиля';
-  $('oldLine').hidden=!existing;$('newLines').hidden=locked;
-  $('pinRemove').hidden=mode!=='change';$('pinCancel').hidden=locked;
-  $('oldLabel').textContent=locked?'PIN-код профиля':'Текущий PIN';
+  modal.classList.toggle('pinUnlock',locked);
+  const local=window.frameRoomAndroid?'телефоне':'ПК';
+  if($('pinLocal'))$('pinLocal').textContent=locked?'До разблокировки друзья не смогут позвонить на '+(window.frameRoomAndroid?'телефон':'ПК')+'. Сервер не восстанавливает PIN.':removing?'При следующем запуске на этом устройстве PIN не потребуется.':'PIN нужен только на этом устройстве. Запомните его. Сервер не восстанавливает PIN.';
+  $('pinTitle').textContent=locked?'Разблокируйте профиль':removing?'Отключить PIN на этом '+local:existing?'Изменить PIN':'Включить PIN';
+  $('oldLine').hidden=!existing;$('newLines').hidden=locked||removing;
+  $('pinRemove').hidden=!removing&&mode!=='change';$('pinSave').hidden=removing;$('pinCancel').hidden=locked;
+  $('oldLabel').textContent=locked?'PIN на этом '+local:'Текущий PIN';
   $('pinSave').textContent=locked?'Разблокировать':'Сохранить';
   $('pinError').textContent='';
   let pending=false,failures=0,wait=0;
   modal.oncancel=e=>{if(locked||pending)e.preventDefault();};
   modal.onclose=()=>{form.reset();form.onsubmit=null;$('pinRemove').onclick=null;};
-  $('pinCancel').onclick=()=>{if(!pending)modal.close();};
+  $('pinCancel').onclick=()=>{if(!pending&&!locked)modal.close();};
+  const dismiss=$('pinDismiss30');
+  if(dismiss){
+    dismiss.hidden=locked;
+    dismiss.onclick=$('pinCancel').onclick;
+    modal.dataset.mode=mode;
+    modal.dataset.device=window.frameRoomAndroid?'android':'windows';
+    $('pinOld').dataset.id=locked?'A02.unlock':'A02.old';
+    $('pinNew').dataset.id='A02.new';$('pinRepeat').dataset.id='A02.repeat';
+    $('pinSave').dataset.id=locked?'A02.enter':'A02.apply';
+    $('pinCancel').dataset.id='A02.cancel';$('pinRemove').dataset.id='A02.applyRemove';
+    const ui=!locked&&$('frameLumo')?.shadowRoot?.getElementById('frUI');
+    const palette=ui?getComputedStyle(ui):null;
+    for(const role of ['panel','field','seam','surface','fg','sub','accent','onAccent','negative','danger','alert','shadow','focus','font']){
+      const value=palette?.getPropertyValue('--'+role).trim();
+      if(value)modal.style.setProperty('--pin-'+role,value);
+      else modal.style.removeProperty('--pin-'+role);
+    }
+  }
   const submitPin=async remove=>{
-    if(pending)return;
+    if(pending||remove&&mode!=='change'&&!removing)return;
     const old=$('pinOld').value,next=$('pinNew').value;
     const error=msg=>{$('pinError').textContent=msg;};
     if(Date.now()<wait)return error('Попробуйте через '+Math.ceil((wait-Date.now())/1000)+' с.');
@@ -44,7 +65,7 @@ function pinForm(mode,submit){
       }else error('Не удалось сохранить изменения. Проверьте доступ к данным браузера.');
     }finally{pending=false;for(const b of form.querySelectorAll('button'))b.disabled=false;}
   };
-  form.onsubmit=e=>{e.preventDefault();submitPin(false);};
+  form.onsubmit=e=>{e.preventDefault();if(!removing)submitPin(false);};
   $('pinRemove').onclick=()=>submitPin(true);
   modal.showModal();$(existing?'pinOld':'pinNew').focus();
 }
@@ -55,8 +76,9 @@ function unlock(record,unseal){
     resolve({book,storageKey});
   }));
 }
-function editKey(identity,verify,commit){
-  pinForm(identity.pinSalt?'change':'new',async (old,next)=>{
+function editKey(identity,verify,commit,intent){
+  const mode=identity.pinSalt?(intent==='remove'?'remove':intent==='edit'?'edit':'change'):'new';
+  pinForm(mode,async (old,next)=>{
     if(identity.pinSalt)await verify(await derive(old,identity.pinSalt));
     const pinSalt=next?crypto.getRandomValues(new Uint8Array(16)):null;
     const storageKey=pinSalt?await derive(next,pinSalt):

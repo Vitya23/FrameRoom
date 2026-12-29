@@ -1,0 +1,87 @@
+
+/* startup.css */
+/* W06 · Запуск */
+#frIntro{position:fixed;inset:0;display:block;z-index:2147483645;width:100%;height:100%;background:#161623;touch-action:none;cursor:pointer;outline:none;animation:frFailOpen 1ms 2400ms forwards}
+@keyframes frFailOpen{to{visibility:hidden;pointer-events:none}}
+@media(prefers-reduced-motion:reduce){#frIntro{display:none}}
+.lookPanel .frEnable.toggle{display:flex;min-height:40px;align-items:center;padding:0;background:transparent;cursor:pointer;line-height:22px}
+.lookPanel .frEnable.toggle>.row{margin:0;padding:0;justify-content:space-between}
+.lookPanel .frEnable.toggle .grow{text-align:left;min-width:0}
+.lookPanel .frEnable.toggle b{display:block;letter-spacing:-.015em;font:730 16px/22px var(--font);color:var(--fg)}
+.lookPanel .frEnable small{display:block;margin-top:5px;text-align:left;white-space:normal}
+.lookPanel .frEnable .switch{box-sizing:border-box;flex:0 0 auto;position:relative;font-size:0;display:block;height:22px;width:38px;border:none;background:var(--edge);border-radius:14px}
+.lookPanel .frEnable .switch.on{background:var(--accent)}
+.lookPanel .frEnable .switch:before{position:absolute;inset:3px auto auto 3px;margin:0;border:0;display:block;content:'';height:16px;width:16px;background:white;border-radius:50%;transform:none}
+.lookPanel .frEnable .switch.on:before{transform:translateX(16px);background:var(--onAccent)}
+.lookPanel .frEnable .switch:after{display:none}
+.lookPanel .frEnable:hover .switch{box-shadow:0 0 0 4px var(--soft)}
+.lookPanel .frGrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;align-items:stretch}
+.lookPanel .frOption{position:relative;min-width:0;display:flex;flex-direction:column;align-items:stretch;justify-content:flex-start;border-radius:14px;border:0;overflow:hidden;gap:0;padding:0;box-shadow:0 0 0 1px var(--line);color:var(--fg);background:var(--surface)}
+.lookPanel .frOption:hover{background:var(--raised);box-shadow:0 0 0 1px var(--edge)}
+.lookPanel .frOption[aria-pressed=true]{color:var(--accent);background:var(--soft);box-shadow:0 0 0 2px var(--accent)}
+.lookPanel .frPose{display:block;position:relative;overflow:hidden;background:#12121e;height:clamp(94px,15.5cqw,148px);width:100%}
+.lookPanel .frPose canvas{display:block;width:100%;height:100%;position:absolute;inset:0;pointer-events:none}
+.lookPanel .frCaption{display:flex;align-items:center;justify-content:space-between;height:41px;padding:0 14px;min-width:0;gap:6px;white-space:nowrap}
+.lookPanel .frCaption b{font:690 14px/20px var(--font);letter-spacing:-.01em}
+.lookPanel .frCaption small{font-variant-numeric:tabular-nums}
+.lookPanel .frTick{position:absolute;display:grid;place-items:center;right:10px;top:10px;background:var(--accent);color:var(--onAccent);width:21px;height:21px;border-radius:50%}
+.lookPanel .frTick svg{width:15px;height:15px;stroke-width:2.4px}
+.lookPanel .frFooter{display:flex;gap:14px;align-items:center;margin:4px 0 2px}
+.lookPanel .frFooter button.secondary{flex:none;white-space:nowrap;gap:8px;border:0;border-radius:10px;padding:8px 15px;min-height:38px;font:670 14px/20px var(--font);background:var(--surface);color:var(--fg)}
+.lookPanel .frFooter button.secondary:hover{background:var(--raised)}
+.lookPanel .frFooter button[aria-disabled=true]{color:var(--sub);cursor:default;opacity:1}
+.lookPanel .frFooter button svg{height:17px;width:17px}
+.lookPanel .frFooter small{min-width:0}
+@container looks (max-width:740px){
+ .lookPanel .studioTab{padding-inline:8px}
+ .lookPanel .frGrid{gap:11px}
+ .lookPanel .frCaption{height:36px;padding-inline:10px}
+ .lookPanel .frCaption b{font-size:13px}
+}
+@container looks (max-width:546px){
+ .lookPanel .studioTabs,.android .lookPanel .studioTabs{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:4px}
+ .lookPanel .studioTabs>.studioTab{grid-column:span 2;min-width:0;justify-content:center;padding:5px 2px;white-space:nowrap;letter-spacing:-.015em}
+ .lookPanel .studioTabs>.studioTab:nth-child(-n+2){grid-column:span 3}
+ .lookPanel .frGrid{grid-template-columns:repeat(2,minmax(0,1fr));gap:11px}
+ .lookPanel .frPose{height:clamp(84px,25cqw,118px)}
+ .lookPanel .frOption{border-radius:12px}
+ .lookPanel .frTick{width:18px;height:18px;top:8px;right:8px}
+ .lookPanel .frTick svg{width:13px;height:13px}
+ .lookPanel .frFooter{align-items:stretch;gap:8px;flex-direction:column;margin-top:1px}
+ .lookPanel .frFooter button.secondary{min-height:44px}
+}
+@container looks (min-width:547px){
+ .android .lookPanel .studioTabs{display:flex;align-items:center;flex-wrap:wrap;gap:3px}
+}
+@container looks (max-width:350px){
+ .lookPanel .studioTabs>.studioTab{font-size:12px}
+ .lookPanel .frCaption{padding-inline:8px;gap:2px}
+ .lookPanel .frCaption b{font-size:12px}
+ .lookPanel .frCaption small{font-size:11px}
+ .lookPanel .frGrid{gap:10px}
+}
+@media(max-height:650px) and (min-width:760px){
+ .shell .lookPanel .frPose{height:clamp(74px,14vh,90px)}
+ .shell .lookPanel .frCaption{height:34px}
+ .shell .lookPanel:has(.frEnable){gap:9px}
+}
+
+@media(max-width:550px) and (max-height:742px){
+ .android .lookPanel:has(.frEnable){gap:9px}
+ .android .lookPanel .frPose{height:clamp(58px,calc(33svh - 146px),86px)}
+ .android .lookPanel .frCaption{height:32px}
+ .android .lookPanel .frFooter{margin:3px 0 0}
+}
+@media(orientation:landscape) and (max-height:545px){
+ .android .lookPanel:has(.frEnable){gap:8px}
+ .android .lookPanel .frPose{height:67px}
+ .android .lookPanel .frCaption{height:30px}
+}
+
+.android .lookPanel .frFooter button.secondary{min-height:44px}
+@media(orientation:landscape) and (min-width:600px) and (max-height:510px){
+ .android .lookPanel:has(.frGrid):not(:has(.frFooter small)){display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:20px}
+ .android .lookPanel .studioTabs,.android .lookPanel .frGrid{grid-column:1 / -1}
+ .android .lookPanel:has(.frGrid):not(:has(.frFooter small)) .frFooter{grid-column:2;grid-row:2;margin:0}
+ .android .lookPanel .frPose{height:clamp(52px,calc(50svh - 131px),80px)}
+}

@@ -161,3 +161,86 @@
  #phoneBox .phone-name{font-size:21px}
  #phoneBox #phonePreferences{margin:10px 0;padding-bottom:11px}
 }
+
+
+/* The local receiver owns its elements and their permission lifecycle. */
+body[data-lumo] #phoneBox{font-family:Manrope,"Segoe UI",sans-serif;border-radius:24px;background:var(--fr-phone-panel,#242539);color:var(--fr-phone-fg,#f4f4ff);width:min(640px,calc(100vw - 24px));max-height:calc(100dvh - 28px);border:0}
+body[data-lumo] #phoneBox::backdrop{background:rgba(6,6,19,.58);backdrop-filter:blur(8px)}
+body[data-lumo] #phoneBox .sheet-heading{padding:20px 20px 14px 26px;border:0}
+body[data-lumo] #phoneBox h2{font-size:22px;line-height:30px;font-weight:780;letter-spacing:-.035em}
+body[data-lumo] #phoneBox .sheet-content{padding:6px 26px 24px}
+body[data-lumo] #phoneBox .sheet-foot{padding:16px 26px;gap:10px}
+body[data-lumo] #phoneBox .btn{min-height:42px;border-radius:12px;font-size:14px;font-weight:680}
+body[data-lumo] #phoneBox #phoneScreen{border-radius:12px;overflow:hidden}
+body[data-lumo] #phoneBox #phoneQR{border-radius:12px;background:white}
+body[data-lumo] #phoneBox[data-phase=play]{width:min(780px,96vw)}
+body[data-lumo] #phoneBox #phoneScreen:fullscreen{border-radius:0}
+
+body[data-lumo] #phoneBox{--accent:var(--fr-phone-accent,#b6a7ff);--text:var(--fr-phone-fg,#f4f4ff);--muted:var(--fr-phone-sub,#b4b5cc);--line:var(--fr-phone-seam,#383950)}
+body[data-lumo] #phoneBox #phoneAction{background:var(--accent);color:var(--fr-phone-onAccent,#201642);box-shadow:none}
+body[data-lumo] #phoneBox :is(#phoneCode b,#phonePreferences button[aria-pressed=true],.phone-beam){color:var(--accent);background:var(--fr-phone-soft,#3c365a)}
+body[data-lumo] #phoneBox :is(.phone-banner,.phone-guide li,.phone-name,#phoneHelp){border-color:var(--line)}
+body[data-lumo] #phoneBox .sheet-foot{border-top:1px solid var(--line)}
+body[data-lumo] #phoneBox.receivingInline30[open]{inset:var(--receiver-top) auto auto var(--receiver-left);width:var(--receiver-width);max-width:var(--receiver-width);max-height:calc(100dvh - var(--receiver-top) - 24px);height:fit-content;margin:0;border:0;box-shadow:none;border-radius:0;background:var(--fr-phone-base,#191a2b)}
+body[data-lumo] #phoneBox.receivingInline30::backdrop{background:transparent;backdrop-filter:none}
+body[data-lumo] #phoneBox.receivingInline30 :is(.sheet-heading,.phone-private){display:none}
+body[data-lumo] #phoneBox.receivingInline30 .sheet-content{padding:0 0 6px;color:var(--text);background:transparent}
+body[data-lumo] #phoneBox.receivingInline30 .phone-hero{background:transparent;border:0;padding:4px;gap:6px}
+body[data-lumo] #phoneBox.receivingInline30 .phone-hero::before{display:none}
+body[data-lumo] #phoneBox.receivingInline30[data-phase=qr] #phoneQR:not([hidden]){display:block;width:min(144px,25vh);height:auto;aspect-ratio:1;margin:0;order:-1}
+body[data-lumo] #phoneBox.receivingInline30 .phone-name{font-size:16px;color:var(--text)}
+body[data-lumo] #phoneBox.receivingInline30 :is(.phone-guide,#phoneHint,#phoneTTL){margin:6px 0;font:550 14px/21px Manrope,sans-serif;color:var(--muted)}
+body[data-lumo] #phoneBox.receivingInline30 .phone-guide li{color:var(--text);font-size:14px}
+body[data-lumo] #phoneBox.receivingInline30 #phoneScreen{background:var(--fr-phone-panel,#242539);border:0}
+body[data-lumo] #phoneBox.receivingInline30 #phoneScreen:not(:fullscreen){background:transparent;--phone-preview-height:clamp(160px,31vh,240px)}
+body[data-lumo] #phoneBox.receivingInline30 #phoneScreen:not(:fullscreen) #phoneVideo{height:var(--phone-preview-height);background:#11151c;width:100%;object-fit:contain;border-radius:12px}
+body[data-lumo] #phoneBox.receivingInline30 .sheet-foot{background:none;padding:10px 0;justify-content:flex-start;border:0}
+body[data-lumo] #phoneBox.receivingInline30 #phoneCancel{background:var(--fr-phone-raised,#292a42);color:var(--text)}
+body[data-lumo] #phoneBox.receivingInline30 .sheet-foot .grow{display:none}
+body[data-lumo] #phoneBox.receivingInline30[data-phase=play] .sheet-content{display:flex;flex-direction:column;gap:10px;padding:0}
+body[data-lumo] #phoneBox.receivingInline30[data-phase=play] .sheet-content>*{flex:none}
+body[data-lumo] #phoneBox.receivingInline30[data-phase=play] #phoneHint{order:-1}
+body[data-lumo] #phoneBox.receivingInline30 #phoneScreen:not(:fullscreen) .phone-bar{
+ display:flex;align-items:center;gap:0;padding:8px 0 2px;background:transparent;color:var(--text);font:650 14px/20px Manrope,sans-serif
+}
+body[data-lumo] #phoneBox.receivingInline30 #phoneScreen:not(:fullscreen) .phone-bar>.grow{display:none}
+body[data-lumo] #phoneBox.receivingInline30 #phoneScreen:not(:fullscreen) #phoneListen,
+body[data-lumo] #phoneBox #phoneScreen:not(:fullscreen) .receiverSound30{
+ display:flex;align-items:center;justify-content:space-between;width:100%;min-height:40px;padding:0 2px;
+ background:transparent;border-radius:10px;color:var(--text);font:650 14px/20px Manrope,sans-serif
+}
+body[data-lumo] #phoneBox #phoneScreen:fullscreen .receiverSound30{display:none}
+body[data-lumo] #phoneBox #phoneScreen .receiverSound30:disabled{opacity:.55}
+body[data-lumo] #phoneBox.receivingInline30 #phoneScreen:not(:fullscreen) #phoneListen::before{content:"Звук у меня на ПК"}
+body[data-lumo] #phoneBox.receivingInline30 #phoneScreen:not(:fullscreen) #phoneListen[aria-pressed] svg{display:none}
+body[data-lumo] #phoneBox.receivingInline30 #phoneScreen:not(:fullscreen) #phoneListen[aria-pressed]::after,
+body[data-lumo] #phoneBox #phoneScreen:not(:fullscreen) .receiverSound30::after{
+ content:"";display:block;width:37px;height:22px;border-radius:16px;
+ background:radial-gradient(circle 8px at 11px 50%,var(--muted) 95%,transparent) var(--fr-phone-raised,#292a42)
+}
+body[data-lumo] #phoneBox.receivingInline30 #phoneScreen:not(:fullscreen) #phoneListen[aria-pressed=true]::after,
+body[data-lumo] #phoneBox #phoneScreen:not(:fullscreen) .receiverSound30[aria-checked=true]::after{
+ background:radial-gradient(circle 8px at 26px 50%,var(--fr-phone-onAccent,#201642) 95%,transparent) var(--accent)
+}
+body[data-lumo] #phoneBox.receivingInline30 #phoneScreen:not(:fullscreen) :is(#phoneSize,#phoneInfo,#phoneFull){
+ position:absolute;top:calc(var(--phone-preview-height) - 42px);border-radius:8px;color:white;background:#0b1016e8
+}
+body[data-lumo] #phoneBox.receivingInline30 #phoneScreen:not(:fullscreen) #phoneSize{
+ left:8px;display:flex;max-width:calc(100% - 100px);align-items:center;gap:8px;padding:6px 8px;font:600 12px/20px Manrope,sans-serif
+}
+body[data-lumo] #phoneBox.receivingInline30 #phoneScreen:not(:fullscreen) #phoneSize::before{content:"Мой телефон · Видите только вы"}
+body[data-lumo] #phoneBox.receivingInline30 #phoneScreen:not(:fullscreen) #phoneInfo{right:48px}
+body[data-lumo] #phoneBox.receivingInline30 #phoneScreen:not(:fullscreen) #phoneFull{right:8px}
+body[data-lumo] #phoneBox.receivingInline30 #phoneScreen:not(:fullscreen) :is(#phoneInfo,#phoneFull):hover{background:#33334a}
+body[data-lumo] #phoneBox.receivingInline30 #phoneScreen:not(:fullscreen) :is(#phoneListen,.receiverSound30):hover{background:var(--fr-phone-panel,#242539)}
+body[data-lumo] #phoneBox.receivingInline30 :is(#phoneAction,#phoneCancel){min-height:42px;border-radius:12px}
+body[data-lumo] #phoneBox.receivingInline30[data-phase=play] #phoneHint{margin:4px 0;padding:10px 14px;border-radius:10px;background:var(--fr-phone-panel,#242539);color:var(--text)}
+
+
+body[data-lumo] #phoneBox.receivingInline30 #phoneScreen:not(:fullscreen) .phone-bar{padding:12px 0 8px}
+body[data-lumo] #phoneBox.receivingInline30 #phoneScreen:not(:fullscreen) :is(.receiverSound30,#phoneListen){min-height:36px}
+@media(hover:hover) and (pointer:fine){
+ body[data-lumo] #phoneBox.receivingInline30 #phoneScreen:not(:fullscreen):not(:hover):not(:focus-within) :is(#phoneInfo,#phoneFull){opacity:0}
+ body[data-lumo] #phoneBox.receivingInline30 #phoneScreen:not(:fullscreen):not(:hover):not(:focus-within) #phoneSize{font-size:0;gap:0}
+ body[data-lumo] #phoneBox.receivingInline30 #phoneScreen:not(:fullscreen) #phoneSize::before{font-size:12px}
+}

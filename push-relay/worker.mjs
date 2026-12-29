@@ -34,7 +34,8 @@ async function body(request){
   let message;
   try{message=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes.subarray(0,size)));}
   catch{if(size>LIMIT)stop(413,'too_large');stop(400,'invalid');}
-  if(message?.op!=='mediaPut'&&(size>LIMIT||declared>LIMIT))stop(413,'too_large');
+  const ceiling=message?.op==='mediaPut'?PART_LIMIT:message?.op==='profilePut'?66*1024:LIMIT;
+  if(size>ceiling||declared>ceiling)stop(413,'too_large');
   return message;
 }
 
@@ -54,6 +55,7 @@ export async function route(request,env,adapter=google,ctx){
     await limit(env.IP_LIMIT,ip);
     const m=await body(request);
     if(m?.op==='bind')await limit(env.BIND_LIMIT,ip);
+    if(m?.op==='profilePut')await limit(env.PUSH_LIMIT,'card:'+ip);
     if(['send','mediaStart'].includes(m?.op)&&typeof m.target==='string'&&/^[0-9a-f]{64}$/.test(m.target)){
       // An upload burst must not consume a recipient's call/push allowance.
       await limit(env.PUSH_LIMIT,m.op==='mediaStart'?'media:'+m.target:m.target);
@@ -63,7 +65,7 @@ export async function route(request,env,adapter=google,ctx){
       .then(result=>reply({ok:true,...result}),failure);
     // Complete writes even when a client exits after submitting its batch.
     // Never schedule a second invocation of handle() or another FCM dispatch.
-    if(['send','cancel','desktopPut','desktopAck','mediaStart','mediaPut','mediaAck'].includes(m?.op))ctx?.waitUntil(response);
+    if(['send','cancel','desktopPut','desktopAck','mediaStart','mediaPut','mediaAck','profilePut'].includes(m?.op))ctx?.waitUntil(response);
     return response;
   }catch(e){return failure(e);}
 }

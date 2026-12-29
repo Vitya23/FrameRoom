@@ -16,6 +16,7 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.WindowManager;
 import android.widget.Button;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -42,8 +43,11 @@ public final class IncomingCall extends Activity {
     private long lockedSince=-1,unlockDelay=-1;
     private Button decline,acceptButton;
     private TextView status,info;
+    private Typeface font;
     @Override protected void onCreate(Bundle saved){
         super.onCreate(saved);
+        try{font=Typeface.createFromAsset(getAssets(),"web/stream/assets/Manrope.ttf");}
+        catch(RuntimeException absent){font=Typeface.DEFAULT;}
         present(getIntent(),saved==null);
     }
     @Override protected void onNewIntent(Intent intent){
@@ -73,12 +77,13 @@ public final class IncomingCall extends Activity {
         TextView t=new TextView(this);
         t.setText(text);t.setTextSize(sp);t.setTextColor(color);t.setGravity(Gravity.CENTER);
         t.setMaxLines(2);t.setEllipsize(TextUtils.TruncateAt.END);
-        if(bold)t.setTypeface(Typeface.DEFAULT_BOLD);
+        t.setTypeface(Typeface.create(font,bold?720:500,false));
         return t;
     }
     private Button choice(LinearLayout row,String title,int fill,View.OnClickListener listener){
         Button b=new Button(this);
-        b.setText(title);b.setAllCaps(false);b.setTextColor(0xffffffff);b.setTextSize(16);
+        b.setText(title);b.setAllCaps(false);b.setTextColor(fill==0xffb4a3ff?0xff21183b:0xffffffff);b.setTextSize(16);
+        b.setTypeface(Typeface.create(font,680,false));
         b.setPadding(dp(6),dp(10),dp(6),dp(10));b.setMinHeight(dp(56));b.setBackground(shape(fill,30));
         b.setOnClickListener(listener);
         LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(0,-2,1);
@@ -101,30 +106,34 @@ public final class IncomingCall extends Activity {
         String name=call.display(this);
         ScrollView view=new ScrollView(this);
         view.setFillViewport(true);view.setFitsSystemWindows(true);
-        view.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,new int[]{0xff222843,0xff101427,0xff101220}));
+        view.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,new int[]{0xff292a42,0xff19192b,0xff19192b}));
         LinearLayout column=new LinearLayout(this);
         column.setOrientation(LinearLayout.VERTICAL);column.setGravity(Gravity.CENTER_HORIZONTAL);
         column.setPadding(dp(18),dp(44),dp(18),dp(42));view.addView(column,-1,-2);
-        column.addView(label("FrameRoom",17,0xffc5c6ff,true));
+        ImageView logo=new ImageView(this);
+        logo.setImageResource(R.drawable.fr_launcher_foreground);
+        logo.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        column.addView(logo,dp(64),dp(64));
+        column.addView(label("FrameRoom",17,0xfff4f4ff,true));
         column.addView(new View(this),new LinearLayout.LayoutParams(1,dp(28),1));
         TextView avatar=label(name.substring(0,name.offsetByCodePoints(0,1)).toUpperCase(java.util.Locale.ROOT),38,0xffffffff,true);
-        avatar.setBackground(shape(0xff6156c9,60));avatar.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        avatar.setBackground(shape(0xff39335b,60));avatar.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         column.addView(avatar,dp(104),dp(104));
         TextView heading=label(name,29,0xffffffff,true);heading.setPadding(0,dp(22),0,dp(8));column.addView(heading);
-        status=label("Входящий звонок",18,0xffcad1ea,false);
+        status=label("Входящий звонок",18,0xffb2b4cf,false);
         column.addView(status);
         column.addView(new View(this),new LinearLayout.LayoutParams(1,dp(32),1));
-        info=label("",14,0xffc4c9e1,false);
+        info=label("",14,0xffb2b4cf,false);
         info.setPadding(0,0,0,dp(20));column.addView(info);
         LinearLayout buttons=new LinearLayout(this);
-        decline=choice(buttons,"Отклонить",0xffbb344d,v->{
+        decline=choice(buttons,"Отклонить",0xffc93649,v->{
             if(!presented.equals(handle))return;
             stopChecking();
             answer.cancel(presented);
             PushPort.Ring active=current(presented);
             if(active!=null)active.decline();else finish();
         });
-        acceptButton=choice(buttons,"Принять",0xff107554,v->accept(presented));
+        acceptButton=choice(buttons,"Принять",0xffb4a3ff,v->accept(presented));
         column.addView(buttons,-1,-2);setContentView(view);
         showState();
         if(fromButton)view.post(()->accept(presented));

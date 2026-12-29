@@ -1,0 +1,401 @@
+
+.lm .stage.immersive,.lm .studio.call-body,.lm .mediaSolo{
+ display:flex;flex:1;min-width:0;min-height:0;flex-direction:column;gap:0;padding:0;background:var(--base);color:var(--fg)
+}
+.lm .stage.immersive{container:stage / inline-size}
+.lm .phAux .phBand .phWho{display:flex;flex:1;min-width:0;align-items:center;gap:9px;justify-content:flex-start;text-align:left;color:inherit;width:auto;background:none}
+.lm .phAux .phBand .phWho>.grow{min-width:0}
+.lm .phAux .phBand .phWho :is(b,small){display:block}
+.lm .phAux .phBand .phWho svg{flex:none}
+.lm .phAux .phBand.phLive .red{display:flex;align-items:center;gap:6px;color:inherit}
+.lm.light :is(.phBand.phLive,.capture.player-controls){--negative:#ffe6e9;--danger:#a42334}
+.lm #dialog .linkMode30{display:flex;gap:8px;align-items:center;justify-content:center;min-height:40px}
+.lm #dialog.inputRepair30 .sheet-content label{display:flex;flex-direction:column;align-items:stretch;gap:8px}
+.lm #dialog.inputRepair30 select{height:44px;border-radius:11px;max-width:100%;width:100%;background:var(--field);color:var(--fg);border:1px solid var(--line);padding:8px 12px;font:620 14px/19px var(--font)}
+.lm[data-fr-device=android] #dialog.inputRepair30{width:100%;max-width:100%;border-radius:24px 24px 0 0}
+.lm[data-fr-device=android] #dialog.inputRepair30 .sheet-heading{padding:24px 16px 10px 26px}
+.lm[data-fr-device=android] #dialog.inputRepair30 h2{font-size:22px;line-height:28px}
+.lm[data-fr-device=android] #dialog.inputRepair30 .sheet-content{padding:16px 26px 26px}
+.lm[data-fr-device=android] #dialog.inputRepair30 .sheet-content .stack{gap:18px}
+.lm[data-fr-device=android] #dialog.inputRepair30 .sheet-foot{display:flex;justify-content:flex-end;flex-wrap:wrap;padding:16px 26px;gap:10px}
+.lm[data-fr-device=android] #dialog.inputRepair30 .sheet-foot button{flex:none;max-width:100%;height:auto;min-height:44px;padding-inline:16px}
+.lm .phTile:has([data-id="D06.retry"]) .phVideo{background:#0d0d14}
+.lm .studio [data-id="D06.retry"]:disabled{opacity:1}
+.lm .call-heading{display:flex;align-items:center;flex:none;background:var(--base);color:var(--fg);border-color:var(--line);height:auto}
+.lm .call-heading.stageHead{gap:8px;min-height:67px;padding:8px 19px}
+.lm .call-heading .mediaWho{display:flex;flex:1;min-width:0;width:auto;min-height:40px;height:auto;padding:0;text-align:left;justify-content:flex-start}
+.lm .call-heading .mediaWho .grow{min-width:0}
+.lm .call-heading .mediaWho :is(b,small){display:block}
+.lm .call-heading.stageHead .mediaWho b{font-size:18px}
+.lm .call-heading .party{display:inline;color:inherit;padding:0;background:none;border:0}
+.lm .call-heading .ib{color:var(--sub);height:36px;padding:0;width:36px;background:transparent}
+.lm .call-heading .ib:hover{background:var(--raised);color:var(--fg)}
+.lm .call-heading .ico.open-side,.lm .call-heading .mediaMore{display:none}
+.lm .call-heading .route-loud{background:var(--accent);color:var(--onAccent)}
+.lm .call-heading .modes button{flex:none}
+.lm .stage .board.n1 .others,.lm .phStage[data-count="1"]{grid-template-columns:minmax(0,1fr)}
+.lm .tile::after{box-shadow:none;background:transparent}
+.lm .studio .tile .av{height:min(var(--size),70cqh);width:min(var(--size),70cqh);aspect-ratio:1}
+.lm .frConnecting{display:flex;align-items:center;justify-content:center;gap:8px;flex-direction:column}
+.lm .tile.camera :is(.av,.avatar){display:none}
+.lm .tile>.feed{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;pointer-events:none}
+.lm .tile.camera :is(.peerBody,.phVideo){background:none;position:relative}
+.lm .tile .frPeerMic{display:inline-flex;align-items:center;justify-content:center}
+.lm .tile .frPeerMic[data-state="wave"]{color:var(--mint,#bcfa6b)}
+.lm .tile .tile-id{box-shadow:none;backdrop-filter:none}
+.lm .tile-id .local-silence[hidden],.lm .tile.tile .poster[hidden]{display:none}
+.lm .tile .tile-id .local-silence{color:inherit}
+.lm .tile .screen-card{background:none;width:100%;height:100%;padding:0;min-height:0;isolation:isolate;border-radius:inherit}
+.lm .tile .screen-card:after{content:none}
+.lm .tile .screen-card .poster{position:absolute;inset:0;object-fit:contain;z-index:0;width:100%;height:100%}
+.lm .screen-card:has(.poster:not([hidden]))>.av{display:none}
+.lm .tile .screen-card .offer-play{margin:0;white-space:nowrap;z-index:1}
+.lm .screen-card:is(:hover,:focus-visible) .offer-play{background:var(--accent);color:var(--onAccent)}
+.lm .stage .fr-player{position:relative;display:flex;align-items:center;justify-content:center;margin:0;padding:0;min-width:0;min-height:0;aspect-ratio:auto;border-radius:inherit;overflow:hidden;isolation:isolate;background:#0a0a10;color:white}
+.lm .tile .fr-player{width:100%;height:100%;max-width:none;max-height:none}
+.lm .stage .fr-player .share-video{position:absolute;inset:50% auto auto 50%;translate:-50% -50%;width:var(--video-w,100%);height:var(--video-h,100%);background:none}
+.lm .fr-player.paused .share-video{visibility:hidden}
+.lm .fr-player .fr-preview-label{position:absolute;left:12px;bottom:12px;color:white;background:#0d0f13e8;font:620 12px/17px var(--font);border-radius:8px}
+.lm .tile .fr-player .fr-preview-label{left:auto;right:12px;bottom:auto;top:12px}
+.lm .stage .fr-player .hold{position:absolute;inset:0;display:flex;justify-content:center;align-items:center;gap:8px;flex-wrap:wrap;text-align:center;padding:10px;background:#0a0a10}
+.lm .stage .fr-player .hold .btn.secondary{background:var(--surface);color:var(--fg)}
+.lm .mediaSolo>.fr-player{flex:1;margin:14px 16px;border-radius:18px}
+.lm .mediaSolo .shared-controls{background:var(--side);color:var(--fg);padding:8px 12px;flex:none}
+.lm .stage .player-controls{position:relative;inset:auto;opacity:1;transform:none;pointer-events:auto;flex-shrink:0;padding:8px 14px;background:none;z-index:2}
+.glassTools.player-controls button{width:auto;filter:none}
+.lm .stage .viewControls .watch-end{color:var(--fg);background:none;position:static;opacity:1;pointer-events:auto}
+.lm .stage .viewControls .watch-end:hover{color:var(--danger);background:var(--negative)}
+.lm .stage .viewControls .volslide{--track:var(--fraction);opacity:1;pointer-events:auto}
+.lm .stage .capture.player-controls{display:flex;gap:10px;align-items:center;min-width:0;background:var(--side);color:var(--fg);border-block:1px solid var(--line);border-radius:0}
+.lm .stage .capture>.entry{flex:1;min-width:0;justify-content:flex-start}
+.lm .stage .capture>.entry .grow{min-width:0;text-align:left}
+.lm .stage .capture>.entry :is(b,small){display:block}
+.lm .stage .capture>button:not(.entry){flex:none}
+.lm .stage .capture>.red{background:var(--negative);color:var(--danger)}
+.lm .stage .capture>.red:hover{background:#ca2349;color:white}
+.lm .stage .mainDock button:disabled{opacity:.5;cursor:default}
+.lm .stage .mainDock .dockKey.hang{background:none}
+.lm .stage .mainDock .dockKey.hang .dockGlyph{color:white}
+.lm .stage .phHold{touch-action:none;user-select:none;display:flex;justify-content:center;align-items:center;gap:8px;min-height:42px;border-radius:13px;background:var(--soft);color:var(--accent);margin:0 8px}
+.lm .stage .phHold[aria-pressed="true"]{background:var(--accent);color:var(--onAccent)}
+.lm .stage .phHold:disabled{opacity:.5}
+.lm .phTile .phMore,.lm .phTile .phLabel{z-index:3}
+.lm .phTile .phLabel{pointer-events:none}
+.lm .phTile .phPlay{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);border-radius:12px}
+.lm .phTile.talk:after{content:"";position:absolute;inset:0;pointer-events:none;border:2px solid var(--mint,#bcfa6b);border-radius:inherit;z-index:4}
+.lm .phTile>.ico[data-do="declineShare"]{position:absolute;top:7px;left:7px;background:#090a14c9;color:white}
+.lm .frCallMenu{display:grid;min-width:210px;gap:2px;color:var(--fg)}
+.lm .frQuickLevel{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:6px;font-size:13px;padding:8px}
+.lm .frQuickLevel input{grid-column:1/-1;width:100%}
+.lm .frCallMenu .popup-row{color:var(--fg);text-align:left}
+.lm .frCallMenu .popup-row:disabled{opacity:.6;cursor:default}
+.lm #popup:has(.participant-menu,.frCallMenu){background:var(--side);border:1px solid var(--line);border-radius:17px;box-shadow:var(--shadow);overflow:auto}
+.lm .participant-menu{color:var(--fg)}
+.lm #popup .participant-menu .popup-row{color:var(--fg);white-space:normal;justify-content:flex-start}
+.lm #popup .participant-menu .popup-row[data-person-action$="ick"]{color:var(--danger)}
+.lm #popup .participant-menu .popup-row:hover{background:var(--surface)}
+.lm .participant-heading small,.lm .participant-confirm p,.lm .participant-note,.lm .participant-volume output{color:var(--sub)}
+.lm #popup .participant-volume .reset-level{font-size:12px;background:var(--soft);color:var(--accent)}
+.lm #popup .participant-volume input{width:100%;--track:var(--fraction)}
+.lm #popup .participant-volume label{display:flex;align-items:center;gap:6px;color:var(--fg)}
+.lm .participant-volume{min-width:0}
+.lm #dialog.frIncoming[open],.lm .frWaiting,.lm aside.frIncoming{
+ position:fixed;z-index:20;display:flex;inset:54px 18px auto auto;width:min(380px,calc(100vw - 24px));min-width:0;
+ min-height:0;max-width:none;max-height:calc(100dvh - 64px);background:var(--side);box-shadow:var(--shadow);border:1px solid var(--line);
+ color:var(--fg);border-radius:19px;overflow:auto;animation:appear var(--speed) var(--curve);padding:0;margin:0;transform:none
+}
+.lm :is(.frIncoming,.frWaiting)>.floating{position:static;box-shadow:none;inset:auto;translate:none;transform:none;width:100%;min-width:0;max-width:none;padding:16px;border:0;background:none}
+.lm :is(.frIncoming,.frWaiting) .row{width:100%}
+.lm :is(.frIncoming,.frWaiting) .grow{min-width:0;flex:1}
+.lm :is(.frIncoming,.frWaiting) .wrap{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+.lm :is(.frIncoming,.frWaiting) .wrap button{flex:1;white-space:nowrap;padding:0 10px;gap:6px}
+.lm :is(.frIncoming,.frWaiting) .ringPh{width:100%;min-width:0;display:flex;align-items:center;gap:5px}
+.lm :is(.frIncoming,.frWaiting) .ringPh button{flex:none;width:44px;min-width:0;height:44px;padding:0}
+.lm :is(.frIncoming,.frWaiting) .ringPh .primary span{display:none}
+.lm .frIncoming .ringPh :is(b,small),.lm .frWaiting .ringPh :is(b,small){display:block}
+.lm .frIncoming[hidden]{display:none}
+.lm #dialog:is(.voice-sheet,.preview-sheet,.share-sheet,.fr-quality-sheet,.voice-security,.route-sheet),
+.lm #dialog:has(.before-call,.outgoing,.voice-person,[data-zone=V06]){background:var(--side);color:var(--fg);border-color:var(--line)}
+.lm #dialog :is(.audio-prefs,.fr-video-editor,.share-prefs,.before-call) :is(input,select){min-width:0;max-width:100%;color:var(--fg);border-color:var(--line)}
+.lm #dialog :is(.audio-prefs,.fr-video-editor,.share-prefs,.before-call) select{background-color:var(--surface)}
+.lm #dialog :is(.audio-prefs,.share-prefs) .choice{display:flex;align-items:center;width:100%;min-width:0;gap:9px;justify-content:flex-start;text-align:left;background:none}
+.lm #dialog :is(.audio-prefs,.share-prefs) .choice .friend-info{display:flex;flex:1;min-width:0;flex-direction:column}
+.lm #dialog :is(.audio-prefs,.share-prefs) .choice .toggle{display:flex;align-items:center;flex:0 0 38px;min-width:38px;width:38px;min-height:0;height:23px;border-radius:13px;padding:3px;background:var(--raised)}
+.lm #dialog :is(.audio-prefs,.share-prefs) .choice .toggle.on{background:var(--accent)}
+.lm #dialog :is(.audio-prefs,.share-prefs) .choice .toggle i{display:block;width:17px;height:17px;border-radius:50%;background:var(--fg)}
+.lm #dialog :is(.audio-prefs,.share-prefs) .choice .toggle.on i{transform:translateX(15px);background:var(--onAccent)}
+.lm #dialog .audio-prefs .camera-device{display:grid;justify-items:stretch;width:100%;gap:7px;text-align:left}
+.lm #dialog .audio-prefs .mic-signal,.lm #dialog .audio-prefs .mic-advice{background:var(--surface);border:1px solid var(--line);color:var(--fg)}
+.lm #dialog .audio-prefs .voice-switches{border-color:var(--line)}
+.lm #dialog .audio-prefs small,.lm #dialog .fr-video-editor :is(small,p){color:var(--sub)}
+.lm #dialog .audio-prefs #voiceSettingsError,.lm #dialog .fr-video-editor .problem{color:var(--danger)}
+.lm #dialog .audio-prefs .mic-volume input{--track:var(--fraction)}
+.lm #dialog .audio-prefs #voiceThreshold{max-width:none;background:transparent}
+.lm #dialog .audio-prefs #voiceAuto{color:var(--accent);background:var(--soft);min-height:28px}
+.lm #dialog .audio-prefs #voiceMicReset{font-size:13px;padding:0;color:var(--accent);min-height:28px}
+.lm #dialog .audio-prefs .mic-gain-scale{align-items:center}
+.lm #dialog .audio-prefs [data-do=testMic]{width:100%;border-radius:11px;background:var(--raised);color:var(--fg)}
+.lm #dialog .before-call .my-preview{position:relative;border-radius:16px;overflow:hidden;background:#10111a}
+.lm #dialog .before-call .camera-local{background:#101021dd;color:#fff}
+.lm #dialog .before-call .feed{object-fit:cover}
+.lm #dialog .before-call .preview-state{color:var(--sub)}
+@media(max-width:1180px){
+ .lm .call-heading .mediaMore{display:inline-flex}
+ .lm .call-heading.stageHead{min-height:52px;padding:6px 10px;gap:4px}
+}
+@media(max-width:1000px){
+ .lm .calling.two .call-heading .ico.open-side{display:inline-flex}
+ .lm .call-heading.stageHead .modes button span{display:none}
+ .lm .call-heading.stageHead .modes button{width:32px;min-height:32px;padding:0}
+}
+@media(max-height:610px){.lm .call-heading.stageHead{min-height:45px;padding-block:3px}}
+.lm[data-fr-device=android] #dialog.frIncoming[open],.lm[data-fr-device=android] .frWaiting,.lm[data-fr-device=android] aside.frIncoming{
+ inset:8px 8px auto;width:calc(100% - 16px);max-height:calc(100dvh - 16px)
+}
+.lm[data-fr-device=android] .call-heading.phBar{background:var(--side);padding:6px 8px 6px 4px;gap:0}
+.lm[data-fr-device=android] .stage .phPlayer{padding:0 8px;min-height:48px;gap:6px;background:var(--side);color:var(--fg)}
+.lm[data-fr-device=android] .phPlayer .entry{width:auto}
+.lm[data-fr-device=android] .phPlayer .red span{display:none}
+.lm[data-fr-device=android] .phActions .phAct{overflow:hidden}
+.lm[data-fr-device=android] .stage .phPlayer .watch-end{position:static;width:44px;height:44px;padding:0;margin:0;border:0;opacity:1;pointer-events:auto}
+@media(max-height:500px) and (orientation:landscape){
+ .lm[data-fr-device=android] .studio.call-body{display:grid;grid-template-columns:minmax(0,1fr) 54px;grid-template-rows:minmax(0,1fr) auto auto auto}
+ .lm[data-fr-device=android] .stage .phActions{display:flex;grid-column:2;grid-row:1/-1;flex-direction:column;padding:2px;min-height:0}
+ .lm[data-fr-device=android] .stage .phActions .phAct{width:44px;min-height:0;flex:1}
+ .lm[data-fr-device=android] .stage .phActions .phAct small{display:none}
+ .lm[data-fr-device=android] .stage .phHold{grid-column:1}
+ .lm[data-fr-device=android] .stage .phStage{grid-row:1;grid-column:1}
+ .lm[data-fr-device=android] .call-heading.phBar{min-height:46px;padding:1px 6px}
+}
+
+.lm .call-heading.stageHead{min-height:64px}
+.lm .tile.talk::after{box-shadow:none}
+.lm .tile.says{box-shadow:none}
+.lm #dialog .qualityForm .fr-video-toggle{display:flex;flex-direction:row;align-items:center;justify-content:space-between;gap:8px;text-align:left}
+.lm #dialog .qualityForm .fr-video-toggle input{appearance:none;width:38px;min-width:38px;height:23px;min-height:23px;background:var(--raised);border-radius:14px;padding:3px;border:0;margin:0}
+.lm #dialog .qualityForm .fr-video-toggle input:before{content:"";display:block;width:17px;height:17px;border-radius:50%;background:var(--fg);transform:none}
+.lm #dialog .qualityForm .fr-video-toggle input:checked{background:var(--accent)}
+.lm #dialog .qualityForm .fr-video-toggle input:checked:before{background:var(--onAccent);transform:translateX(15px)}
+.lm #dialog .qualityForm .fr-video-toggle input:after{display:none}
+.lm #dialog .shareMobile .entry{display:flex;align-items:center;gap:12px;text-align:left}
+.lm #dialog .shareMobile .entry :is(b,small){display:block}
+.lm #dialog .shareMobile .entry b{font-size:14px;line-height:19px}
+.lm #dialog .shareMobile .entry .grow{min-width:0}
+.lm #dialog .shareMobile .entry svg{flex:none}
+.lm .stage .capture.player-controls button{filter:none;width:auto;height:auto}
+.lm .stage .capture.player-controls .ico{width:36px;height:36px}
+.lm .stage .capture.player-controls :is(.red,.secondary){padding:0 12px;height:36px;gap:8px}
+.lm .stage .capture.player-controls .secondary{color:var(--fg)}
+.lm .stage .capture.player-controls .entry{color:var(--fg)}
+.lm .stage .phPlayer .playLocal{background:none}
+.lm .stage .phTile.says .avatar{box-shadow:none}
+.lm .stage .phTile .screen-card .poster{object-fit:cover}
+.lm .stage .phTile .phLabel{background:#090a14c9}
+.lm .stage .phTile .phPlay{background:#090a14c9;color:white;gap:6px}
+.lm .stage .phTile .phPlay svg{flex:none}
+.lm .stage .phStrip .phTile .phPlay span{display:none}
+.lm .stage .phTile .phPlay svg:not(:only-child){display:none}
+.lm .stage .phStrip .phTile .phPlay svg{display:block}
+.lm #dialog.share-sheet,.lm #dialog.fr-quality-sheet{width:min(596px,calc(100% - 32px));background:var(--panel,var(--side));border-radius:24px;max-height:calc(100dvh - 40px)}
+.lm #dialog.share-sheet>.sheet-heading,.lm #dialog.fr-quality-sheet>.sheet-heading{min-height:60px;border:0;padding:13px 18px 10px 24px}
+.lm #dialog.share-sheet>.sheet-content,.lm #dialog.fr-quality-sheet>.sheet-content{display:flex;flex-direction:column;gap:13px;min-height:0;padding:4px 24px 14px;overflow:auto}
+.lm #dialog.share-sheet>.sheet-content>*{flex:none;margin:0}
+.lm #dialog.share-sheet>.sheet-content>.source-grid{flex:1 1 auto;min-height:0;overflow:auto}
+.lm #dialog.share-sheet>.sheet-content>.source-grid:not(:empty){min-height:125px;max-height:40vh}
+.lm #dialog.share-sheet .audModes{display:grid;grid-template-columns:1fr 1fr;gap:4px;background:var(--field);border:1px solid var(--line);border-radius:13px;padding:4px}
+.lm #dialog.share-sheet .audModes button{min-height:34px;gap:8px;padding:0 8px;border-radius:9px;background:none;box-shadow:none;color:var(--sub);font:640 13px/18px var(--font)}
+.lm #dialog.share-sheet .audModes button.current{color:var(--fg);background:var(--base)}
+.lm #dialog.share-sheet .audCard{display:flex;align-items:center;gap:12px;border:1px solid var(--line);border-radius:13px;background:var(--field);color:var(--fg);min-height:68px;padding:12px 14px}
+.lm #dialog.share-sheet .audCard small{font-size:12px;line-height:17px;color:var(--sub)}
+.lm #dialog.share-sheet .sourceTabs{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:0;border-bottom:1px solid var(--line)}
+.lm #dialog.share-sheet .sourceTabs button{position:relative;justify-content:center;height:38px;min-height:38px;gap:7px;padding:0 0 6px;font:640 13px/18px var(--font);letter-spacing:0;color:var(--sub);background:none;border-radius:0}
+.lm #dialog.share-sheet .sourceTabs button.active{color:var(--accent);box-shadow:none}
+.lm #dialog.share-sheet .sourceTabs button.active:after{content:"";position:absolute;bottom:-1px;left:0;right:0;height:2px;background:var(--accent)}
+.lm #dialog.share-sheet .sourceTools .secondary{height:34px;min-height:34px;padding:0 11px;border-radius:9px;gap:7px;font-weight:600;font-size:13px}
+.lm #dialog.share-sheet .captureEdge,.lm #dialog.share-sheet .sourceBottom,.lm #dialog.share-sheet .quality-choice{display:flex;flex-direction:row;align-items:center;gap:10px;font:640 13px/18px var(--font);letter-spacing:-.01em}
+.lm #dialog.share-sheet .quality-choice{flex:none}
+.lm #dialog.share-sheet .quality-choice select{width:142px;max-width:100%;padding:4px 8px;height:36px;min-height:36px;font:570 13px/18px var(--font);color:var(--fg);background-color:var(--field);border-color:var(--line)}
+.lm #dialog.share-sheet .captureEdge select{width:90px}
+.lm #dialog.share-sheet .captureEdge small{font:540 12px/17px var(--font);color:var(--sub)}
+.lm #dialog.share-sheet .fr-quality-group{flex:none}
+.lm #dialog.share-sheet .sourceBottom{justify-content:space-between;border-color:var(--line);padding:10px 0 0}
+.lm #dialog.share-sheet .sourceBottom .choice{width:auto;flex:none;padding:0}
+.lm #dialog.share-sheet .sourceBottom .choice>svg{display:none}
+.lm #dialog.share-sheet .sourceBottom .choice b{font-size:13px}
+.lm #dialog.share-sheet .fr-gear{border-radius:10px;color:var(--sub);background:var(--field);border:1px solid var(--line)}
+.lm #dialog.share-sheet .windowGrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;padding:0 6px}
+.lm #dialog.share-sheet .windowGrid .sourcePick{display:flex;flex-direction:column;align-items:stretch;gap:7px;min-width:0;padding:0;border:0;background:none;text-align:left}
+.lm #dialog.share-sheet .windowGrid .picture{width:100%;height:auto;aspect-ratio:16/9;min-height:0;border-radius:10px;background:var(--base)}
+.lm #dialog.share-sheet .windowGrid .pictureTitle{font:640 13px/18px var(--font);color:var(--fg);gap:6px;padding:0 2px}
+.lm #dialog.share-sheet .windowGrid .pictureTitle small{font:540 12px/17px var(--font);color:var(--sub)}
+.lm #dialog.share-sheet .sourcePick.picked .picture{outline:2px solid var(--accent);outline-offset:-2px}
+.lm #dialog.share-sheet .sourcePick.picked .pictureTitle{color:var(--accent)}
+.lm #dialog.share-sheet .notice{font:530 12px/17px var(--font)}
+.lm #dialog.share-sheet>.sheet-foot{min-height:70px;padding:12px 24px;border-color:var(--line)}
+.lm #dialog.share-sheet .private{color:var(--sub);white-space:nowrap}
+.lm #dialog .qualityForm .qualityGrid{gap:12px 16px}
+.lm #dialog .qualityForm .qualityGrid label{display:flex;flex-direction:column;align-items:stretch;gap:6px;min-width:0;font:640 13px/18px var(--font)}
+.lm #dialog .qualityForm .qualityGrid select{height:36px;font:570 13px/18px var(--font);color:var(--fg);background-color:var(--field)}
+.lm #dialog .qualityForm .qualityTarget b{font:760 16px/22px var(--font);color:var(--fg)}
+.lm #dialog .qualityForm .qualityTarget small,.lm #dialog .qualityForm p{font:540 12px/17px var(--font);color:var(--sub)}
+.lm #dialog .qualityForm .qualityTarget svg{color:var(--accent)}
+.lm #dialog .qualityForm .fr-video-toggle{font:640 13px/18px var(--font);min-height:32px}
+.lm[data-fr-device=android] #dialog.share-sheet{width:100%;max-width:100%;max-height:calc(100dvh - 10px);border-radius:24px 24px 0 0}
+.lm[data-fr-device=android] #dialog.share-sheet .shareMobile{gap:16px;display:flex;flex-direction:column;align-items:stretch}
+.lm[data-fr-device=android] #dialog.share-sheet .shareMobile label{display:flex;flex-direction:column;align-items:stretch;gap:8px;text-align:left;font:680 14px/19px var(--font)}
+.lm[data-fr-device=android] #dialog.share-sheet .shareMobile select{background-color:var(--field);color:var(--fg);width:100%;height:44px;min-height:44px;border-radius:11px;border:1px solid var(--line);padding:8px 12px;font:620 14px/19px var(--font)}
+.lm[data-fr-device=android] #dialog.share-sheet .shareMobile small{font:530 13px/19px var(--font);color:var(--sub)}
+.lm[data-fr-device=android] #dialog.share-sheet .shareMobile .row{justify-content:space-between}
+@container stage (max-width:670px){
+ .lm .stage .capture.player-controls :is(.secondary,.red) span{display:none}
+ .lm .stage .capture.player-controls :is(.secondary,.red){width:40px;padding:0}
+}
+@media(max-width:580px){
+ .lm #dialog.share-sheet .sourceBottom,.lm #dialog.share-sheet .sourceTools,.lm #dialog.share-sheet .sourceTabs{flex-wrap:wrap}
+ .lm #dialog.share-sheet .sourceTabs button{flex:1;padding:0}
+ .lm #dialog.share-sheet .sourceTabs svg{display:none}
+ .lm #dialog.share-sheet .windowGrid,.lm #dialog .qualityForm .qualityGrid{grid-template-columns:minmax(0,1fr)}
+ .lm #dialog.share-sheet .private{display:none}
+ .lm #dialog.share-sheet .fr-quality-group{flex:1;max-width:100%}
+ .lm #dialog.share-sheet .quality-choice{min-width:0;flex:1}
+ .lm #dialog.share-sheet .quality-choice select{min-width:0}
+}
+@media(max-height:610px){.lm .call-heading.stageHead{min-height:45px;padding-block:3px}}
+
+.lm .session-strip.device-call{display:flex;align-items:center;justify-content:flex-start;gap:12px;padding:10px 16px;min-width:0;height:auto;min-height:60px;max-height:none;overflow:visible;flex:none;background:var(--side);color:var(--fg);border-color:var(--line)}
+.lm .device-call .grow{flex:1;min-width:0;display:flex;flex-direction:column;align-items:stretch;text-align:left;gap:2px}
+.lm .device-call .grow :is(b,small){display:block;text-align:left;color:var(--fg)}
+.lm .device-call .grow small{font:540 12px/17px var(--font);white-space:normal;overflow-wrap:anywhere;color:var(--sub)}
+.lm .device-call .primary{display:flex;align-items:center;width:auto;padding:0 12px;gap:8px;font:620 13px/18px var(--font)}
+.lm .device-call .primary:disabled{opacity:.56;cursor:default}
+.lm .device-call .ico{width:40px;height:40px}
+.lm .device-call[data-zone=D04] b{color:var(--alert)}
+.lm .stage [data-zone=D05]{color:var(--accent);padding:6px 12px;font-size:13px;flex:none}
+.lm[data-fr-device=android] .device-call{gap:8px;padding:7px 12px;display:grid;grid-template-columns:24px minmax(0,1fr) auto}
+.lm[data-fr-device=android] .device-call .primary{grid-column:2;grid-row:2;justify-content:start;min-height:32px;height:34px;justify-self:start;padding:0 9px}
+.lm[data-fr-device=android] .device-call>.ico{grid-column:3;grid-row:1/3}
+.lm[data-fr-device=android] .device-call .grow b{font-size:14px;line-height:20px}
+.lm[data-fr-device=android] .device-call .grow small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lm .shell .outsideVoice .device-call{min-height:66px;padding:12px 18px;gap:12px;border-top:1px solid var(--line)}
+.lm .shell .outsideVoice .device-call .primary{min-height:40px;font-size:14px}
+.lm .shell .outsideVoice .device-call b{font:760 16px/22px var(--font)}
+.lm .android .device-take{display:flex;align-items:center;padding:6px 18px;gap:14px;min-height:54px;text-align:left;background:var(--soft);color:var(--fg)}
+.lm .android .device-take .grow{flex:1;min-width:0;display:flex;flex-direction:column;align-items:stretch;text-align:left}
+.lm .android .device-take .grow b{font:770 14px/19px var(--font)}
+.lm .android .device-take .grow small{font:570 13px/18px var(--font);color:var(--accent)}
+.lm .android .device-take:disabled .grow small{color:var(--sub)}
+.lm:not([data-fr-device=android]) #dialog.mediaMove30{width:min(500px,95vw);max-height:calc(100dvh - 28px);border:0;background:var(--panel);border-radius:24px;box-shadow:var(--shadow)}
+.lm:not([data-fr-device=android]) #dialog.mediaMove30>.sheet-heading{padding:20px 20px 14px 26px;gap:12px;background:none;border:0}
+.lm #dialog.mediaMove30>.sheet-heading h2{font:780 22px/30px var(--font);letter-spacing:-.035em}
+.lm:not([data-fr-device=android]) #dialog.mediaMove30>.sheet-content{padding:6px 26px 24px}
+.lm:not([data-fr-device=android]) #dialog.mediaMove30>.sheet-foot{border-top:1px solid var(--seam);background:none;gap:10px;padding:16px 26px;flex:none}
+.lm #dialog.mediaMove30>.sheet-foot button{min-height:42px;height:auto;border-radius:12px;padding:9px 16px;font-weight:680}
+.lm #dialog.mediaMove30>.sheet-foot .secondary{background:none;color:var(--sub);border:none;box-shadow:none}
+.lm #dialog.mediaMove30>.sheet-foot .secondary:hover{background:var(--raised);color:var(--fg)}
+
+.lm #dialog.frSettings30 .audioPage30,.lm #dialog.frSettings30 .qualityForm{
+ display:flex;flex-direction:column;align-items:stretch;width:100%;min-width:0;gap:12px;padding:0;border:0;background:none;
+ font:600 14px/21px var(--font);color:var(--fg);letter-spacing:-.015em;
+}
+.lm #dialog.frSettings30 .audioPage30{--mic-base:var(--raised);--mic-fill:var(--accent)}
+.lm #dialog.frSettings30 .devices30,.lm #dialog.frSettings30 :is(.qualityGrid,.fr-video-switches){
+ display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px 16px;min-width:0;
+}
+.lm #dialog.frSettings30 .doc:is([data-zone=voice],[data-zone=quality]){gap:16px}
+.lm #dialog.frSettings30 :is(.devices30,.qualityForm) label,.lm #dialog.frSettings30 .audioPage30 .gain30{
+ display:flex;flex-direction:column;align-items:stretch;justify-content:flex-start;gap:10px;min-width:0;color:var(--fg);font:600 14px/21px var(--font);
+}
+.lm #dialog.frSettings30 :is(.devices30,.qualityForm) select{
+ display:block;width:100%;min-width:0;margin:0;height:41px;text-overflow:ellipsis;padding:9px 12px;
+ border:0;border-bottom:1px solid var(--edge);border-radius:8px;background:var(--field);color:var(--fg);
+ font:620 15px/21px var(--font);opacity:1;letter-spacing:-.015em;
+}
+.lm #dialog.frSettings30 .audioPage30 small,.lm #dialog.frSettings30 .qualityForm .fr-video-note{
+ display:block;background:none;padding:0;margin:0;color:var(--sub);font:550 13px/19px var(--font);
+}
+.lm #dialog.frSettings30 .audioPage30 small:empty{display:none}
+.lm #dialog.frSettings30 .audioPage30 .gain30>span,.lm #dialog.frSettings30 .meterTrack30{
+ display:flex;align-items:center;gap:12px;min-width:0;
+}
+.lm #dialog.frSettings30 .gain30 output{min-width:48px;text-align:right;color:var(--fg);font:630 14px/22px var(--font)}
+.lm #dialog.frSettings30 .audioPage30 .gain30 input{
+ display:block;flex:1;min-width:0;width:100%;appearance:none;touch-action:pan-y;margin:0;padding:0;height:32px;border:0;background:none;
+}
+.lm #dialog.frSettings30 .gain30 input::-webkit-slider-runnable-track{
+ background:linear-gradient(90deg,var(--accent) var(--fraction),var(--raised) var(--fraction));height:6px;border-radius:5px;
+}
+.lm #dialog.frSettings30 .gain30 input::-webkit-slider-thumb{
+ appearance:none;width:14px;height:14px;border-radius:50%;margin-top:-4px;background:var(--accent);box-shadow:none;
+}
+.lm #dialog.frSettings30 .audioPage30 .mic-signal{
+ display:flex;flex-wrap:wrap;align-items:center;gap:8px;min-width:0;padding:0;border:0;background:transparent;
+}
+.lm #dialog.frSettings30 .audioPage30 [data-do=testMic]{
+ display:flex;align-items:center;justify-content:center;gap:8px;background:var(--field);color:var(--fg);border:0;border-radius:11px;
+ padding:8px 12px;font:680 14px/20px var(--font);min-height:36px;
+}
+.lm #dialog.frSettings30 .audioPage30 .meterTrack30{flex:1;gap:8px;min-width:86px;font:520 13px/19px var(--font);color:var(--sub)}
+.lm #dialog.frSettings30 #micCheckLevel{position:static;display:block;flex:1;height:6px;border:0;border-radius:4px;background:var(--raised);mask-image:none}
+.lm #dialog.frSettings30 .audioPage30 #voicePercent30{color:var(--sub);font:550 13px/19px var(--font)}
+.lm #dialog.frSettings30:not(.android) .audioPage30 [data-do=testMic]{width:auto;flex:0 0 auto}
+.lm #dialog.frSettings30 .reading30{display:flex;gap:6px;align-items:center;min-width:0;font:550 13px/18px var(--font)}
+.lm #dialog.frSettings30 .mic-signal[data-tone=idle] .reading30{display:none}
+.lm #dialog.frSettings30 #micCheckHint{width:100%}
+.lm #dialog.frSettings30 #voiceMicReset{height:auto;min-height:27px;align-self:end;padding:4px 6px;background:none;border:0;box-shadow:none;color:var(--sub);font:620 13px/19px var(--font)}
+.lm #dialog.frSettings30 .processing30{display:flex;flex-direction:column;gap:10px;min-width:0}
+.lm #dialog.frSettings30 .audioToggle30,.lm #dialog.frSettings30 .qualityForm .fr-video-toggle{
+ display:flex;flex-direction:row;justify-content:space-between;align-items:center;gap:12px;width:100%;min-height:38px;background:none;
+ border:0;color:var(--fg);padding:0;text-align:left;font:610 15px/21px var(--font);
+}
+.lm #dialog.frSettings30 .audioToggle30 .toggle,.lm #dialog.frSettings30 .qualityForm input[role=switch]{
+ appearance:none;display:block;position:relative;border:1px solid var(--edge);background:transparent;
+ margin:0;padding:0;flex:0 0 38px;width:38px;min-width:38px;height:22px;min-height:22px;border-radius:20px;
+}
+.lm #dialog.frSettings30 .audioToggle30 .toggle::after,.lm #dialog.frSettings30 .qualityForm input[role=switch]::after{
+ content:'';position:absolute;display:block;top:3px;left:3px;height:14px;width:14px;border-radius:50%;background:var(--sub);transition:transform var(--speed) var(--curve);
+}
+.lm #dialog.frSettings30 .audioToggle30 .toggle.on,.lm #dialog.frSettings30 .qualityForm input[role=switch]:checked{background:var(--accent);border-color:var(--accent)}
+.lm #dialog.frSettings30 .audioToggle30 .toggle.on::after,.lm #dialog.frSettings30 .qualityForm input[role=switch]:checked::after{transform:translateX(16px);background:var(--onAccent)}
+.lm #dialog.frSettings30 .audioToggle30 .toggle::before,.lm #dialog.frSettings30 .qualityForm input[role=switch]::before{display:none}
+.lm #dialog.frSettings30 .manualGate30 .mic-scale{border-radius:8px;background:linear-gradient(var(--raised),var(--raised)) left 17px / 100% 6px no-repeat}
+.lm #dialog.frSettings30 .audioPage30 #voiceSettingsError{color:var(--danger)}
+.lm #dialog:is(.frSettings30,.fr-quality-sheet) .qualityTarget{display:flex;align-items:center;gap:12px;border-radius:14px;background:var(--soft);color:var(--fg);border:0;padding:12px 14px}
+.lm #dialog:is(.frSettings30,.fr-quality-sheet) .qualityTarget>span{flex:1;min-width:0;display:flex;flex-direction:column}
+.lm #dialog:is(.frSettings30,.fr-quality-sheet) .qualityTarget>svg{color:var(--accent);flex:none}
+.lm #dialog:is(.frSettings30,.fr-quality-sheet) .qualityTarget small{font:700 12px/18px var(--font);color:var(--fg)}
+.lm #dialog:is(.frSettings30,.fr-quality-sheet) .qualityTarget b{font:800 16px/24px var(--font)}
+.lm #dialog:is(.frSettings30,.fr-quality-sheet) .qualityTarget .videoProfile30{gap:1px;font:600 11px/16px var(--font);color:var(--sub)}
+.lm #dialog:is(.frSettings30,.fr-quality-sheet) .qualityTarget .videoProfile30 select{width:130px;height:32px;min-height:32px;font-size:13px;padding:5px 7px}
+.lm #dialog.frSettings30 .qualityGrid.bottomGrid{border-top:1px solid var(--seam);padding-top:16px}
+.lm #dialog.frSettings30 .qualityForm .fr-video-toggle:has(input:disabled){color:var(--sub)}
+.lm #dialog.frSettings30 .qualityForm .fr-video-toggle input:disabled{opacity:.6}
+.lm #dialog.frSettings30 :is(.audioPage30,.qualityForm)+.settingFoot30 #submit{display:flex;align-items:center;justify-content:center;min-height:40px;border-radius:10px;font-size:14px}
+.lm #dialog.frSettings30 .qualityForm+.settingFoot30 #submit{width:100%}
+@media(max-width:1120px){
+ .lm #dialog:is(.frSettings30,.fr-quality-sheet) .qualityTarget{flex-wrap:wrap}
+}
+@media(max-width:620px){
+ .lm #dialog.frSettings30 .devices30,.lm #dialog.frSettings30 :is(.qualityGrid,.fr-video-switches){grid-template-columns:minmax(0,1fr)}
+ .lm #dialog:is(.frSettings30,.fr-quality-sheet) .qualityTarget .videoProfile30{width:100%}
+ .lm #dialog:is(.frSettings30,.fr-quality-sheet) .qualityTarget .videoProfile30 select{width:100%}
+}
+@media(max-width:800px){
+ .lm #dialog.frSettings30 .devices30{grid-template-columns:minmax(0,1fr)}
+}
+.lm #dialog.frSettings30.android .devices30{grid-template-columns:minmax(0,1fr)}
+.lm #dialog.frSettings30.android .devices30 select{height:44px}
+.lm #dialog.frSettings30.android .audioPage30 [data-do=testMic]{width:100%;height:44px}
+.lm #dialog.frSettings30.android .gain30 input{height:44px}
+.lm #dialog.frSettings30.android #voiceMicReset{align-self:center;min-height:44px;color:var(--accent);font-size:14px}
+.lm #dialog.frSettings30.android .processing30{gap:12px}
+.lm #dialog.frSettings30.android .audioToggle30{min-height:44px}
+
+.lm #app.focus .stage:has(.mediaTheater){container-type:normal}
+.lm #app.focus .mediaTheater{position:fixed;inset:0;z-index:60;overflow:hidden;isolation:isolate;background:#000}
+.lm #app.focus .mediaTheater>.fr-player{position:absolute;inset:0;width:100%;height:100%;max-width:none;max-height:none;background:#000;border-radius:0}
+.lm #app.focus .theaterBars{position:absolute;inset:auto 0 0;z-index:2;pointer-events:none;padding-bottom:env(safe-area-inset-bottom)}
+.lm #app.focus .theaterBars .viewControls{pointer-events:none}
+.lm #app.focus .theaterBars .mediaIsland{pointer-events:auto}
+.lm #app.focus .theaterBars .viewControls .watch-end{position:static;inset:auto}
+.lm #app.focus .fr-quiet~.theaterBars .player-controls{opacity:0}
+.lm #app.focus .fr-quiet~.theaterBars :is(.player-controls,.player-controls *){pointer-events:none}

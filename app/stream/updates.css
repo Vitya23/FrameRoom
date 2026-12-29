@@ -23,3 +23,40 @@
 @keyframes updateSpin{to{transform:rotate(1turn)}}
 @media(max-width:975px){#updatesButton.hasUpdate:after{position:absolute;top:6px;right:6px}}
 @media(prefers-reduced-motion:reduce){#updateDialog[data-state="loading"] #updateTitle:before{animation:none}}
+
+#updateDialog[data-zone] {width:min(500px,calc(100vw - 32px));color:var(--fr-fg,#f5f7fa);font:500 var(--fr-body,16px)/1.45 var(--fr-font,'Segoe UI',sans-serif);padding:20px;background:var(--fr-base,#14171c);border:1px solid var(--fr-line,#333940);border-radius:var(--fr-rl,16px);box-shadow:var(--fr-shadow,0 16px 56px #03060855)}
+#updateDialog[data-zone]::backdrop {background:var(--fr-veil,#080b10a8);backdrop-filter:blur(5px)}
+#updateDialog[data-zone] :is(p,small,#updateClose) {color:var(--fr-sub,#adb7c5)}
+#updateDialog[data-zone] :is(h2,strong) {color:var(--fr-fg,#f5f7fa)}
+#updateDialog[data-zone] h2 {font:740 20px/26px var(--fr-font,'Segoe UI',sans-serif);margin:18px 0 8px}
+#updateDialog[data-zone] #updateNotes {background:var(--fr-surface,#22272f);color:inherit}
+#updateDialog[data-zone] .updateButtons {display:flex;flex-flow:row wrap;justify-content:flex-end;gap:8px;border-top:1px solid var(--fr-line,#333940);padding-top:16px}
+#updateDialog[data-zone] .updateButtons button {font:650 14px/20px var(--fr-font,'Segoe UI',sans-serif);min-height:40px;padding:8px 14px;border:0;border-radius:var(--fr-r,10px);background:var(--fr-surface,#22272f);color:inherit}
+#updateDialog[data-zone] .updateButtons button.main {background:var(--fr-accent,#bcfa6b);color:var(--fr-onAccent,#152009)}
+#updateDialog[data-zone] .updateButtons button:hover:not(:disabled) {filter:brightness(1.1)}
+#updateDialog[data-zone] a {color:var(--fr-link,#accdfd)}
+#updateDialog[data-zone] :focus-visible {outline:2px solid var(--fr-focus,#8acaff);outline-offset:2px}
+/* A call keeps its controls and media while the user reviews an offer. */
+#updateDialog .callUpdate30{display:none}
+#updateDialog[data-state=available]:has(#installButton[data-after-call="1"]:not([hidden])){
+ padding:19px 25px 23px;border-radius:24px;
+}
+#updateDialog[data-state=available]:has(#installButton[data-after-call="1"]:not([hidden])) .updateTop{gap:8px}
+#updateDialog[data-state=available]:has(#installButton[data-after-call="1"]:not([hidden])) .updateTop :is(img,div){display:none}
+#updateDialog[data-state=available]:has(#installButton[data-after-call="1"]:not([hidden])) .callUpdate30{display:block}
+#updateDialog[data-zone] .updateTop strong.callUpdate30{font:750 22px/30px var(--fr-font,Manrope,sans-serif);margin-right:auto}
+#updateDialog[data-zone] .callUpdate30 summary{display:flex;align-items:center;justify-content:space-between;cursor:pointer;color:inherit;font:560 14px/21px var(--fr-font,Manrope,sans-serif);margin-bottom:12px;padding:12px 14px;min-height:45px;border-radius:12px;background:var(--fr-surface)}
+#updateDialog[data-zone] .callUpdate30 summary:after{content:"";width:7px;height:7px;transform:rotate(45deg);border-right:1.5px solid var(--fr-sub);border-bottom:1.5px solid var(--fr-sub);margin-right:3px}
+#updateDialog[data-zone] .callUpdate30[open] summary:after{transform:rotate(225deg)}
+#updateDialog[data-zone] .callUpdate30[open] ~ #updateNotes{white-space:pre-wrap;overflow-wrap:anywhere}
+#updateDialog[data-zone] .callUpdate30[open] ~ #updateHint{margin-bottom:12px}
+#updateDialog[data-zone] .callUpdate30 summary:is(:hover,:focus-visible),#updateDialog[data-zone] .callUpdate30[open] summary{background:var(--fr-surface)}
+#updateDialog[data-state=available]:has(#installButton[data-after-call="1"]:not([hidden])) #updateClose{margin:0 -6px 0 0;min-height:32px;background:none;border:0;width:32px;height:32px;font:400 24px/32px var(--fr-font,Manrope,sans-serif)}
+#updateDialog[data-state=available]:has(#installButton[data-after-call="1"]:not([hidden])) h2{font-size:16px;line-height:22px;margin:20px 0 12px}
+#updateDialog[data-state=available]:has(#installButton[data-after-call="1"]:not([hidden])) :is(#updateHint,#updateNotes){color:inherit;padding:12px 14px;margin:0 0 12px;background:var(--fr-surface);line-height:21px;border-radius:12px}
+#updateDialog[data-state=available]:has(#installButton[data-after-call="1"]:not([hidden])) .updateButtons{margin:0;border:0;padding:0}
+#updateDialog[data-state=available]:has(#installButton[data-after-call="1"]:not([hidden])) #installButton{width:100%}
+#updateDialog[data-state=available]:has(#installButton[data-after-call="1"]:not([hidden])):not(:has(.callUpdate30[open])) :is(#checkButton,.updateLinks,#updateNotes){display:none}
+#updateDialog[data-state=available]:has(#installButton[data-after-call="1"]:not([hidden])) #updateHint{min-height:87px;font-size:14px}
+#updateDialog[data-state=available]:has(#installButton[data-after-call="1"]:not([hidden])):has(.callUpdate30[open]) .updateTop div{display:block}
+#updateDialog[data-state=available]:has(#installButton[data-after-call="1"]:not([hidden])):has(.callUpdate30[open]) .updateTop strong.callUpdate30{display:none}

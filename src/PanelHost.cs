@@ -159,7 +159,7 @@ internal class PanelHost {
                         } catch(Exception) { /* A failed audio source must close its local pipe, never switch devices. */ }
                         return;
                     }
-                    if(path=="check"||path=="install"||path=="version"||
+                    if(path=="check"||path=="install"||path=="version"||path=="progress"||
                        path=="prepare"||path=="discard"||path=="apply"||path=="recover"){
                         if(req[0]!="POST"||!validOrigin||!intent||restarting)return;
                         byte[] resumeState=null;
@@ -183,7 +183,7 @@ internal class PanelHost {
                     string file=path==""?"index.html":path;
                     if(file!="index.html"&&file!="player.html"&&file!="help.txt"&&!file.StartsWith("stream/",StringComparison.Ordinal))return;
                     string type=file.EndsWith(".js")?"text/javascript":file.EndsWith(".css")?"text/css":file.EndsWith(".svg")?"image/svg+xml":
-                        file.EndsWith(".woff2")?"font/woff2":file.EndsWith(".webp")?"image/webp":file.EndsWith(".txt")?"text/plain":"text/html";
+                        file.EndsWith(".ttf")?"font/ttf":file.EndsWith(".woff2")?"font/woff2":file.EndsWith(".webp")?"image/webp":file.EndsWith(".txt")?"text/plain":"text/html";
                     Respond(s,type.StartsWith("text/")?type+"; charset=utf-8":type,Updates.Resource(file),req[1]);
                 }
             }

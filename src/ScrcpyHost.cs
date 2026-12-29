@@ -133,16 +133,50 @@ internal static class ScrcpyHost {
                 return read.Result.Trim();
             }finally{Stop(p);}
         }
+        // Resolve the opaque picker value again on the fresh, private ADB
+        // server. Only use a transport ID obtained from that same server.
+        internal Dictionary<string,string[]> Phones(){
+            var list=new Dictionary<string,string[]>();
+            var watch=Stopwatch.StartNew();
+            do {
+                list.Clear();
+                foreach(string line in Run("devices -l",3000).Split('\n')){
+                    var fields=line.Trim().Split(new[]{' ','\t'},StringSplitOptions.RemoveEmptyEntries);
+                    if(fields.Length<3||fields[1]!="device"||fields[0].Length>128||
+                       !System.Text.RegularExpressions.Regex.IsMatch(fields[0],@"\A[A-Za-z0-9_-]+\z")||
+                       fields[0].StartsWith("emulator-"))continue;
+                    string label="Android",transport="";
+                    foreach(string field in fields){
+                        if(field.StartsWith("model:")&&field.Length>6&&field.Length<55)
+                            label=field.Substring(6).Replace('_',' ');
+                        if(field.StartsWith("transport_id:"))transport=field.Substring(13);
+                    }
+                    if(!System.Text.RegularExpressions.Regex.IsMatch(transport,@"\A[1-9][0-9]{0,8}\z"))continue;
+                    string token;
+                    using(var hash=SHA256.Create())token="usb"+BitConverter.ToString(hash.ComputeHash(Encoding.UTF8.GetBytes(fields[0])),0,12).Replace("-","");
+                    if(list.ContainsKey(token))throw new IOException();
+                    list[token]=new[]{label+" · "+token.Substring(23),transport};
+                    if(list.Count>=16)break;
+                }
+                if(list.Count>0&&watch.ElapsedMilliseconds>700)break;
+                Thread.Sleep(200);
+            }while(alive()&&watch.ElapsedMilliseconds<3500);
+            return list;
+        }
         internal void Connect(string target){
             if(target=="usb"){
                 device="-d ";
                 Run(device+"wait-for-device",45000);
+            }else if(target.StartsWith("usb")){
+                string[] selected;
+                if(!Phones().TryGetValue(target,out selected))throw new IOException();
+                device="-t "+selected[1]+" ";
             }else{
                 device="-s "+target+" ";
                 Run("connect "+target,12000);
             }
             if(Run(device+"get-state")!="device")throw new IOException();
-            if(target!="usb")WirelessDiscovery.Remember(target.Split(':')[0]);
+            if(!target.StartsWith("usb"))WirelessDiscovery.Remember(target.Split(':')[0]);
         }
         Process shell;
         internal int StartVideo(int height,int fps){
@@ -273,9 +307,9 @@ internal static class ScrcpyHost {
             panel.Write(Encoding.ASCII.GetBytes("HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\n"+
                 "Cache-Control: no-store\r\nCross-Origin-Resource-Policy: same-origin\r\n"+
                 "X-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n"));
-            char error=target=="usb"?'U':'D';
+            char error=target.StartsWith("usb")?'U':'D';
             try{
-                using(var adb=new Adb(alive,target=="usb")){
+                using(var adb=new Adb(alive,target.StartsWith("usb"))){
                     adb.Connect(target);error='B';
                     Mark(panel,'W');
                     int port=adb.StartVideo(height,fps);

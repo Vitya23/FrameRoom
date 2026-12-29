@@ -88,6 +88,162 @@ function clipCue(track,start,end){
  for(let i=0;i<mono.length;i++)pcm[i]=Math.round(mono[i]*scale);
  return {samples:pcm};
 }
+
+// V11. The compact and detailed editors use the same local PCM format.
+// The full source stays in memory only while this panel is mounted.
+const cueEvents30={
+ incoming:'Входящий вызов',outgoing:'Исходящий вызов',direct:'Личное сообщение',
+ message:'Канал',mention:'Упоминание',join:'Вход участника',leave:'Выход участника'
+};
+function cuePanel30(){
+ const edge=(name,label)=>'<label>'+label+'<div class="row"><input type="range" data-id="V11.'+name+'" step="0.01" min="0" max="0" aria-label="'+label+', сек."><output>0</output> с</div></label>';
+ return '<hr><label>Событие<select data-id="V11.event">'+Object.entries(cueEvents30).map(([k,title])=>'<option value="'+k+'">'+title+'</option>').join('')+'</select></label>'+
+  '<button type="button" class="toggle" role="switch" aria-checked="false" data-id="V11.mute"><span class="row"><span class="grow">Без звука для этого события</span><span class="switch"></span></span></button>'+
+  '<label>Сигнал<select data-id="V11.sound"><option value="0">Стандартный</option><option value="2">Капля</option><option value="1">Стекло</option><option value="custom">Свой файл</option></select></label>'+
+  '<div class="stack" id="signalTrack30" hidden><label>До 32 МБ и 10 минут'+
+  '<button class="secondary" type="button" data-id="V11.file"><span class="grow cut">Выбрать аудиофайл</span>'+frIcon('fold',16)+'</button></label>'+
+  '<input type="file" id="signalInput30" accept="audio/*" hidden>'+
+  '<div class="stack" id="signalRange30" hidden><span class="wave" aria-hidden="true"></span>'+edge('from','Начало')+edge('to','Конец')+'</div></div>'+
+  '<div class="wrap"><button class="secondary" type="button" data-id="V11.play">'+frIcon('play')+'<span>Прослушать</span></button>'+
+  '<button class="primary" type="button" data-id="V11.save"><span>Сохранить</span></button></div>'+
+  '<small id="signalStatus30" role="status" hidden></small>';
+}
+function bindCuePanel30(buttons){
+ const control=k=>$('[data-id="V11.'+k+'"]',dialog);
+ const event=control('event'),mute=control('mute'),sound=control('sound'),file=control('file');
+ const from=control('from'),to=control('to'),play=control('play'),save=control('save');
+ const picker=$('#signalInput30',dialog),custom=$('#signalTrack30',dialog),range=$('#signalRange30',dialog);
+ const status=$('#signalStatus30',dialog),wave=$('.wave',range),drafts=new Map();
+ let kind=event.value,draft,open=true,busy=false,playing=false,raw=null;
+ const active=()=>open&&!signal.aborted&&S.dialog==='uiSounds'&&event.isConnected;
+ const say=text=>{status.hidden=!text;status.textContent=text||'';};
+ const setPlaying=on=>{
+  playing=on;
+  if(active())play.innerHTML=frIcon(on?'pause':'play')+'<span>'+(on?'Остановить':'Прослушать')+'</span>';
+ };
+ const stop=()=>{buttons.stop();setPlaying(false);};
+ const enabled=()=>{
+  if(!active())return;
+  for(const el of [event,mute,sound,file,from,to,save])el.disabled=busy;
+  for(const el of $$('[data-do=uiSoundEdit],[data-do=uiSoundToggle]',dialog))el.disabled=busy;
+  play.disabled=busy||!buttons.allowed(kind);
+  const note='Включите сигналы и поднимите громкость в дополнительных настройках.';
+  if(!busy&&!buttons.allowed(kind))say(note);else if(status.textContent===note)say('');
+ };
+ const total=t=>Math.floor(t.duration*100+.00001)/100;
+ function draw(track){
+  const count=44,levels=new Float32Array(count);
+  for(let channel=0;channel<track.numberOfChannels;channel++){
+   const samples=track.getChannelData(channel);
+   for(let i=0;i<samples.length;i++){
+    const j=Math.floor(i*count/samples.length);
+    levels[j]=Math.max(levels[j],Math.abs(samples[i]));
+   }
+  }
+  const top=Math.max(.01,...levels);
+  wave.replaceChildren();
+  for(const level of levels){
+   const bar=document.createElement('i');
+   bar.style.height=(6+Math.round(level/top*24))+'px';wave.append(bar);
+  }
+ }
+ function seconds(){
+  for(const el of [from,to]){
+   el.nextElementSibling.textContent=Number(el.value).toLocaleString('ru-RU',{maximumFractionDigits:2});
+   el.style.setProperty('--track',100*Number(el.value)/Number(el.max)+'%');
+  }
+ }
+ function showTrack(){
+  custom.hidden=sound.value!=='custom';range.hidden=!raw;
+  if(!raw){$('span',file).textContent='Выбрать аудиофайл';return;}
+  $('span',file).textContent=(draft.name||'Сохранённый фрагмент')+' · '+cueSeconds(total(raw));
+  from.max=to.max=String(total(raw));from.value=String(draft.from);to.value=String(draft.to);
+  seconds();draw(raw);
+ }
+ function setMute(off){
+  draft.off=off;mute.setAttribute('aria-checked',String(off));$('.switch',mute).classList.toggle('on',off);
+ }
+ function selectEvent(){
+  kind=event.value;
+  const saved=cueChoices.get(kind),current=saved?.samples?'custom':String(saved?.style||0);
+  draft=drafts.get(kind)||{off:buttons.muted(kind),style:current,clip:saved?.samples?saved:null};
+  drafts.set(kind,draft);sound.value=draft.style;setMute(draft.off);
+  raw=null;
+  if(draft.file){
+   showTrack();read(draft.file,true);return;
+  }
+  if(draft.clip){
+   const pcm=draft.clip.samples;
+   raw=new AudioBuffer({length:pcm.length,sampleRate:cueRate,numberOfChannels:1});
+   const channel=raw.getChannelData(0);
+   for(let i=0;i<pcm.length;i++)channel[i]=pcm[i]/32768;
+   draft.from??=0;draft.to??=total(raw);
+  }
+  showTrack();enabled();
+ }
+ function invalid(){
+  if(!raw)return 'Выберите аудиофайл до 32 МБ и 10 минут.';
+  const ticks=Math.round((draft.to-draft.from)*100);
+  if(ticks<=0)return 'Укажите конец позже начала.';
+  if(ticks<10)return 'Выберите фрагмент не короче 0,1 с.';
+  if(ticks>cueLimit(kind)*100)return 'Для этого события выберите фрагмент до '+cueLimit(kind)+' с.';
+  return '';
+ }
+ function selected(){
+  if(sound.value!=='custom')return {style:+sound.value};
+  const error=invalid();if(error){say(error);return null;}
+  if(draft.clip&&draft.from===0&&draft.to===total(raw))return draft.clip;
+  return clipCue(raw,draft.from,draft.to);
+ }
+ event.onchange=()=>{
+  if(busy)return;
+  stop();say('');
+  // Keep each selection and its file handle until the panel closes. Only
+  // decode one track at once, including when switching back to a draft.
+  selectEvent();
+ };
+ mute.onclick=()=>{stop();say('');setMute(!draft.off);};
+ sound.onchange=()=>{stop();say('');draft.style=sound.value;showTrack();};
+ file.onclick=()=>{if(!busy){stop();picker.click();}};
+ picker.onchange=()=>{
+  const audio=picker.files?.[0];picker.value='';
+  read(audio);
+ };
+ async function read(audio,restoring=false){
+  if(busy||!audio||!active())return;
+  stop();busy=true;enabled();say('Читаем дорожку…');
+  raw=null;draft.file=draft.clip=null;draft.name='';showTrack();
+  try{
+   const loaded=await readCue(audio,active);
+   if(!loaded||!active())return;
+   raw=loaded;draft.name=audio.name;draft.file=audio;
+   if(!restoring){draft.from=0;draft.to=Math.min(cueLimit(kind),total(raw));}
+   showTrack();say(invalid()||(total(raw)>cueLimit(kind)?'Выбран фрагмент до '+cueLimit(kind)+' с. В профиле сохранится только выделенная часть.':''));
+  }catch(e){if(active())say(e.message||'Не удалось прочитать файл.');}
+  finally{busy=false;enabled();}
+ }
+ from.oninput=to.oninput=()=>{stop();draft.from=+from.value;draft.to=+to.value;seconds();say(invalid());};
+ play.onclick=()=>{
+  if(busy||playing){stop();return;}
+  const choice=selected();if(!choice)return;
+  say('');setPlaying(true);buttons.play(kind,choice,()=>setPlaying(false));
+ };
+ save.onclick=async()=>{
+  if(busy||!active())return;
+  stop();const choice=selected();if(!choice)return;
+  busy=true;enabled();say('Сохраняем…');
+  try{
+   await buttons.commit(kind,choice,draft.off);
+   if(active())say('Сигнал сохранён · '+cueEvents30[kind]);
+  }catch{if(active())say('Не удалось сохранить сигнал. Проверьте свободное место.');}
+  finally{busy=false;enabled();}
+ };
+ selectEvent();
+ return {enabled,
+  synced:(key,off)=>{if(drafts.has(key))drafts.get(key).off=off;if(kind===key)setMute(off);},
+  close:()=>{open=false;raw=null;drafts.clear();picker.onchange=null;buttons.stop();}
+ };
+}
 async function readCue(file,active){
  if(!file.size||file.size>32*1024*1024)throw Error('Выберите аудиофайл до 32 МБ.');
  // Read metadata before decoding the whole track. Only local blob URLs.
@@ -164,6 +320,7 @@ function cueTimeline(track,kind,changed){
   length.textContent=cueSeconds((b-a)/100)+' из '+cueSeconds(limit/100);
   range.max=max-(b-a);range.value=a;
   range.style.setProperty('--offset',100*a/Math.max(1,+range.max)+'%');
+  range.style.setProperty('--track',100*a/Math.max(1,+range.max)+'%');
   range.disabled=max===b-a;
   draw();
  }

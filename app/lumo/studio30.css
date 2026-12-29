@@ -1,0 +1,825 @@
+
+/* studio.css */
+/* FrameRoom · общие значения для живого окна и библиотеки */
+@font-face{font-family:Manrope;src:url("assets/Manrope.ttf") format("truetype");font-weight:200 800;font-style:normal;font-display:swap}
+.lm{
+ --font:Manrope,"Segoe UI Variable Text","Segoe UI",sans-serif;
+ --chrome:#141423;--coal:#19192b;--coal2:#202034;--surface:#292a42;--raised:#333450;--line:#34354e;
+ --fg:#f4f4ff;--sub:#b2b4cf;--edge:#8489aa;--soft:#39335b;--accent:#b4a3ff;--onAccent:#21183b;
+ --highlight:#7152e3;--mint:#6de7c4;--danger:#ff9bab;--negative:#50263f;--focus:#c4b6ff;--ring:#cfbcff;--link:#b6c6ff;
+ --rowHover:#2c2d46;--rowSelected:#39394e;--bubble:#282841;--outgoing:#393458;--trackBG:#515476;
+ --panel:#25263b;--field:#2a2c43;--seam:#414360;--shadow:0 20px 68px #07072052;
+ --badgeVideo:#111222d9;--r:11px;--rl:18px;--rs:8px;--list:clamp(280px,round(nearest,21vw,4px),332px)
+}
+.light{--chrome:#f1f1fb;--base:#fff;--side:#f6f6fc;--surface:#ececf8;--raised:#e2e2f5;--line:#dedef1;--fg:#1e1d32;--sub:#53536c;--edge:#757792;--accent:#5432af;--onAccent:#fff;--soft:#e9e1ff;--mint:#087054;--rowHover:#e8e8f5;--rowSelected:#dedeea;--bubble:#f0f0fa;--outgoing:#ece6ff;--focus:#532eac;--ring:#4b2aab;--panel:#fff;--field:#f6f6fd;--seam:#d7d8e9;--trackBG:#c6c7db;--link:#4132ac}
+.lm,button,textarea,input,select{font-family:var(--font);font-variant-numeric:tabular-nums;letter-spacing:-.018em}
+.lm{font-weight:500}b,strong,h1,h2,h3{font-weight:740;letter-spacing:-.027em}
+button{font-weight:650}small,time,.sub{font-weight:520;letter-spacing:-.01em}
+input,select,textarea{font-weight:550}
+.shell .titlebar{background:var(--chrome);box-shadow:none;border-bottom:0}
+.shell .titlebar .universal{background:var(--surface);border-radius:10px;box-shadow:none;font-size:13px;font-weight:560}
+.titlebar .universal kbd{font-family:var(--font);font-size:11px}
+.shell .stage,.shell .studio{background:var(--base)}
+.shell .stageHead,.shell .chatHead{box-shadow:none;background:var(--base);border-bottom:1px solid var(--line)}
+.shell .stageHead b,.shell .chatHead .person b{font-weight:760;letter-spacing:-.025em}
+.shell .modes{background:var(--chrome);border-radius:12px;padding:4px}
+.shell .modes .sel{background:var(--soft);color:var(--accent)}
+.shell .modes button{font:650 13px/18px var(--font)}
+.shell .chat .inputbox{background:var(--surface)}
+.shell .chat .inputbox textarea{font-weight:530}
+.shell .side,.shell .rail{border:0;box-shadow:none}
+.shell .side{background:var(--side)}
+.shell .side .entry b{font-weight:710}
+.shell .side .entry small{font-size:13px;line-height:18px;font-weight:530}
+.shell .side .eyebrow{font-weight:680;letter-spacing:0}
+.shell:not(.alt) .rail{background:var(--chrome);--navItem:58px;--navPad:8px;--cap:8px}
+.shell:not(.alt) .rail>button:is([data-id^="C01."],.groupSwitch){
+ display:flex;flex-flow:column nowrap;align-items:center;justify-content:center;flex:none;
+ padding:0;gap:5px;min-height:var(--navItem);height:var(--navItem);
+ margin-block:0;border-radius:15px;font:620 12px/16px var(--font);letter-spacing:-.025em;color:var(--sub)
+}
+.shell:not(.alt) .rail>button:is([data-id^="C01."],.groupSwitch)>svg:first-child{width:21px;height:21px}
+.shell:not(.alt) .rail>button:is([data-id^="C01."],.groupSwitch)+button:is([data-id^="C01."],.groupSwitch){margin-top:4px}
+.shell:not(.alt) .rail>button:is([data-id^="C01."],.groupSwitch):hover{background:var(--surface);color:var(--fg)}
+.shell:not(.alt) .rail>button:is([data-id^="C01."],.groupSwitch).sel{background:var(--highlight);color:#fff}
+.shell:not(.alt) .rail>button.groupSwitch:before,.shell:not(.alt) .rail>button.sel:before{display:none}
+.shell .groupSwitch>svg:not(:first-child){position:absolute;top:calc(50% - 14px);left:calc(50% + 13px);opacity:.9}
+.shell .groupSwitch .roomState{position:absolute;left:0;top:3px;background:var(--surface);border-radius:8px;padding:2px;gap:1px;color:var(--accent)}
+.shell .groupSwitch .roomState b{font-size:11px}
+.railSpace{display:flex;flex-flow:column;align-items:center;margin-top:6px}
+.shell .railSpace .servers{--step:50px;--mark:38px;flex:none;height:auto;max-height:round(down,calc(100% - 46px),var(--step));overflow:auto}
+.shell .railSpace .servers[hidden]{display:none}
+.shell:not(.alt) .rail .servers .server.sel:before{background:var(--accent)}
+.shell .servers .countVoice{background:var(--mint);color:#152735;font-weight:800}
+.light .shell .servers .countVoice{color:white}
+.shell:not(.alt) .rail .railSpace .addRoom{
+ flex:none;width:38px;height:38px;min-height:38px;margin-top:4px;padding:0;
+ background:var(--surface);border-radius:13px;color:var(--accent)
+}
+.shell:not(.alt) .rail .railSpace .addRoom:hover{color:var(--onAccent);background:var(--accent)}
+.shell .railSpace .addRoom svg{padding:0;background:none;width:20px;height:20px}
+.shell .railSpace.shut .addRoom{margin-top:4px}
+@container groupsRail (max-height:710px){
+ .shell:not(.alt) .rail>button:is([data-id^="C01."],.groupSwitch){--navItem:54px;gap:3px}
+}
+@container groupsRail (max-height:545px){
+ .shell:not(.alt) .rail>button:is([data-id^="C01."],.groupSwitch){--navItem:48px;gap:3px}
+}
+@container groupsRail (max-height:414px){
+ .shell:not(.alt) .rail>button:is([data-id^="C01."],.groupSwitch){--navItem:44px;gap:2px}
+ .shell:not(.alt) .rail>.mineAv,.shell:not(.alt) .rail>[data-id="P01.settings"]{--lowBtn:34px}
+}
+@container railspace (max-height:400px){
+ .shell .railSpace .servers{--step:44px;--mark:34px}
+}
+@container railspace (max-height:88px){
+ .shell .railSpace .servers{--step:38px;--mark:30px;max-height:round(down,calc(100% - 38px),var(--step))}
+ .shell:not(.alt) .rail .railSpace .addRoom{height:32px;min-height:32px;width:32px}
+}
+.shell .side[data-zone=G02] .groupCover{
+ height:64px;display:flex;align-items:center;gap:11px;isolation:auto;overflow:visible;position:relative;
+ margin:0;padding:0 16px 0 20px;border:0;border-radius:0;box-shadow:none;
+ color:var(--fg);background:transparent;text-shadow:none
+}
+.shell .side[data-zone=G02] .groupCover:after,.shell .side[data-zone=G02] .groupCover:before{display:none}
+.shell .side[data-zone=G02] .groupCover .groupIcon{position:static;flex:none;width:34px;height:34px;border-radius:11px;opacity:1;transform:none;inset:auto;z-index:auto}
+.shell .side[data-zone=G02] .groupCover h1{margin:0;position:static;flex:1;min-width:0;font:760 17px/23px var(--font);color:inherit;letter-spacing:-.035em;text-shadow:none}
+.shell .side[data-zone=G02] .groupCover .ico{position:static;background:none;color:var(--sub);width:32px;height:32px;border-radius:9px}
+.shell .side[data-zone=G02] .groupCover .ico:hover{background:var(--raised);color:var(--fg)}
+.side .chan .branchHead{margin:12px 0 2px}
+.side .chan .branchHead:first-child{margin-top:0}
+.side .chan .branchHead .sectionFold{font:700 12px/18px var(--font);padding-left:7px;gap:5px;letter-spacing:.01em}
+.side .chan .branchHead .sectionEdit{opacity:0;width:32px;height:32px;min-height:32px}
+.side .chan .branchHead:hover .sectionEdit,.side .chan .branchHead .sectionEdit:focus-visible{opacity:1}
+.side .chan .channelRow .entry b{font:620 14px/20px var(--font);letter-spacing:-.017em}
+.side .chan .channelRow .entry{color:inherit}
+.side .chan .channelRow.selected .entry b{font-weight:740}
+.side .chan .channelRow.selected{background:var(--rowSelected);box-shadow:inset 3px 0 var(--accent)}
+.side .chan .channelRow.selected .entry>svg{color:var(--accent)}
+.side .chan .channelRow.joined .entry>svg,.side .chan .voiceRow svg[data-icon="wave"]{color:var(--mint)}
+.side .chan .voiceRow b{font-weight:620;font-size:13px}
+.side .chan .channelRow:not(.selected):not(:hover):not(:focus-within) [data-id="G02.options"]{color:var(--sub);opacity:.65}
+.treeTools{display:grid;grid-template-columns:1fr 1.25fr;gap:8px;margin-top:18px;padding-bottom:10px}
+.treeTools button.secondary{background:none;box-shadow:inset 0 0 0 1px var(--seam);border-radius:10px;color:var(--fg);font-size:13px;min-height:36px;gap:6px;padding:0 6px}
+.treeTools button.secondary:hover{background:var(--surface);color:var(--accent)}
+.treeTools svg{width:16px;height:16px}
+@container channelPanel (max-width:288px){
+ .shell .side[data-zone=G02] .groupCover{padding-inline:15px 10px}
+ .side .chan .channelRow .entry b{font-size:13px}
+}
+
+
+/* Просмотр. Группы кнопок на самом изображении. */
+.shell .cinema{position:relative;border-radius:18px;isolation:isolate}
+.shell .studio .cinema .peerTile .tagName{top:14px;bottom:auto;left:14px;padding:5px 10px;min-height:34px;border-radius:11px;background:#101022df;color:#fff;backdrop-filter:blur(16px)}
+.shell .studio .cinema .peerTile:after{box-shadow:none}
+.shell .studio .cinema .peerTile .peerBody{border-radius:0;box-shadow:none}
+.shell .studio .cinema .peerTile .peerBody img{border-radius:0}
+.shell .stage .viewControls.glassTools{
+ display:flex;flex:none;justify-content:space-between;align-items:center;
+ gap:10px;margin:0;padding:8px 14px;min-height:56px;border-radius:0;background:none;
+ --accent:#c0afff;--fg:#f7f7ff;--trackBG:#5d5c76;--sub:#c4c4df;--ring:#c0afff;
+}
+.shell .studio .cinema .viewControls.glassTools{
+ position:absolute;inset:auto 0 0;z-index:3;padding:14px 16px;
+ pointer-events:none;background:linear-gradient(transparent,#0606125e);
+}
+.glassTools .mediaIsland{display:flex;align-items:center;gap:1px;pointer-events:auto;background:#101021ed;color:#f6f6ff;padding:4px 6px;border-radius:14px;backdrop-filter:blur(16px);box-shadow:inset 0 0 0 1px #ffffff0c,0 4px 16px #12112d14}
+.glassTools .playGroup{min-width:0}
+.glassTools .displayGroup{flex:none;margin-left:auto}
+.shell .glassTools .mediaIsland button{background:transparent;border-radius:10px;color:inherit;height:36px;min-height:36px;min-width:36px;padding:0;box-shadow:none;gap:7px;font:650 13px/18px var(--font)}
+.shell .glassTools .mediaIsland button.ico{width:36px;min-width:36px}
+.shell .glassTools .mediaIsland button.ico svg{width:19px;height:19px}
+.shell .glassTools .mediaIsland .playLocal svg{width:16px;height:16px}
+.shell .glassTools .mediaIsland button:hover{background:#ffffff17;color:white}
+.shell .glassTools .mediaIsland .endViewing:hover{color:#ffadbb;background:#61293e}
+.shell .glassTools .mediaIsland .playerStats{padding:0 9px;gap:7px;white-space:nowrap;font-weight:680}
+.shell .glassTools .mediaIsland .playerStats svg{color:var(--accent)}
+.shell .glassTools .mediaIsland .streamOwner{display:flex;min-width:0;align-items:center;padding-inline:10px;margin:0;color:#fff;font-size:13px;max-width:235px;white-space:nowrap}
+.shell .glassTools .mediaIsland .streamOwner span{color:inherit}
+.shell .glassTools .soundPair{display:flex;gap:1px;position:relative;margin:0;align-items:center}
+.shell .glassTools .soundPair input[type=range]{width:76px;display:block;margin:0 7px 0 3px;height:34px}
+.shell .glassTools .soundPair input[type=range]::-webkit-slider-runnable-track{height:4px;border-radius:2px;background:linear-gradient(to right,#c0afff var(--track),#52526b var(--track))}
+.shell .glassTools .soundPair input[type=range]::-webkit-slider-thumb{appearance:none;height:10px;width:10px;border-radius:50%;margin-top:-3px;background:#f7f6ff;box-shadow:none}
+.shell .glassTools .soundPair:hover input::-webkit-slider-thumb{box-shadow:0 0 0 4px #b8adff2b}
+@container stage (max-width:730px){
+ .shell .glassTools .mediaIsland .playerStats span{display:none}
+ .shell .glassTools .mediaIsland .playerStats{padding:0}
+ .shell .glassTools .soundPair input[type=range]{width:54px}
+ .shell .studio .cinema .viewControls.glassTools{padding:8px 10px}
+}
+@container stage (max-width:560px){
+ .shell .glassTools .soundPair input[type=range]{display:none}
+ .shell .glassTools .mediaIsland button.ico,.shell .glassTools .mediaIsland button{width:32px;min-width:32px;height:32px;min-height:32px}
+ .shell .glassTools .mediaIsland button.streamOwner{width:auto;max-width:130px}
+ .shell .glassTools .mediaIsland{padding:3px;border-radius:12px}
+ .shell .stage .viewControls.glassTools{min-height:44px;padding:4px 8px;gap:6px}
+ .shell .studio .cinema .peerTile .tagName{top:8px;left:8px;min-height:30px}
+}
+@container stage (max-width:385px){
+ .shell .glassTools .mediaIsland .streamOwner span,.shell .glassTools .mediaIsland span.streamOwner{display:none}
+ .shell .glassTools .mediaIsland button.streamOwner{padding:0}
+}
+@container stage (max-width:315px){
+ .shell .glassTools .mediaIsland .playerStats{display:none}
+}
+.shell .studio .board:not(.grid) .others{gap:10px}
+.shell .studio .board:not(.grid) .others .peerTile{border-radius:15px;max-width:clamp(152px,24vh,280px)}
+.shell .studio .board:not(.grid) .others .peerTile:not(.showing){background:radial-gradient(ellipse at 50% 12%,#524575,#312d4b)}
+.shell .studio .board:not(.grid) .others .tagName{font-size:12px;border-radius:9px;line-height:16px}
+.shell .studio .board:not(.grid) .others .look{border-radius:12px}
+@container stage (max-width:540px){
+ .shell .studio .board:not(.grid) .others{gap:4px}
+ .shell .studio .board:not(.grid) .others .peerTile{border-radius:11px}
+}
+/* Общий пульт */
+.shell .callbar.dock{
+ display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center;
+ gap:10px;padding:12px 20px 13px;box-shadow:none;border:0;background:var(--base);
+ --iconSize:46px;--keyW:82px;--legend:12px
+}
+.shell .dock>.entry{display:flex;max-width:270px;justify-self:start;width:100%;gap:10px;text-align:left;min-width:0;padding:4px;flex:none}
+.shell .dock>.entry small{font-size:13px;color:var(--mint)}
+.shell .dock>.entry small.amber{color:var(--alert)}
+.shell .dock>.entry b{font-size:14px;font-weight:750}
+.shell .dock>.entry .row{gap:8px}
+.shell .dock>.entry>.av{background:var(--surface)}
+.shell .dock>.dockMore{justify-self:end;margin:0;border-radius:12px;color:var(--sub);background:var(--surface);height:36px;width:36px}
+.shell .dock>.dockMore:hover{color:var(--fg);background:var(--raised)}
+.shell .dock:has(>[data-id="D06.fix"]){grid-template-columns:minmax(0,1fr) auto auto auto}
+.shell .dock .mainDock{display:flex;align-items:center;justify-content:center;gap:0}
+.shell .dock .mainDock>i{width:1px;height:26px;margin:-22px 12px 0;background:var(--line)}
+.shell .dock .mainDock .dockKey{display:flex;flex-direction:column;align-items:center;justify-content:flex-start;gap:6px;flex:none;width:var(--keyW);height:auto;min-height:0;font:650 var(--legend)/16px var(--font);letter-spacing:-.02em;padding:0;border:0;background:none;color:var(--fg);white-space:nowrap}
+.dockKey .dockGlyph{display:grid;place-items:center;flex:none;width:var(--iconSize);height:var(--iconSize);border-radius:15px;color:var(--fg);background:var(--surface);box-shadow:inset 0 0 0 1px #8789bb24;transition:background .16s var(--curve),color .16s var(--curve)}
+.dockKey.off .dockGlyph{background:var(--fg);color:var(--side)}
+.dockKey.active .dockGlyph{background:var(--accent);color:var(--onAccent)}
+.dockKey.hang .dockGlyph{background:#ed4767;color:white;width:calc(var(--iconSize) + 14px);box-shadow:none}
+.dockKey:hover .dockGlyph{background:var(--raised);color:var(--fg)}
+.dockKey.off:hover .dockGlyph,.dockKey.active:hover .dockGlyph{background:var(--soft);color:var(--accent)}
+.dockKey.hang:hover .dockGlyph{background:#cc2849;color:white}
+@media(max-width:1180px){
+ .shell .callbar.dock{--keyW:74px;--iconSize:42px;padding-inline:14px}
+ .shell .dock .mainDock>i{margin-inline:7px}
+}
+@media(max-width:1000px){
+ .shell .callbar.dock{--keyW:68px;--legend:11px;--iconSize:38px;grid-template-columns:minmax(0,1fr) auto 36px;gap:6px;padding:8px 12px}
+ .shell .dock .mainDock>i{margin-inline:6px}
+ .shell .dock>.entry .av{display:none}
+ .shell .dock:has(>[data-id="D06.fix"]) .entry .duration{display:none}
+ .shell .dock:has(>[data-id="D06.fix"]){--keyW:62px}
+ .dockKey .dockGlyph{border-radius:12px}
+}
+@media(max-height:715px){
+ .shell .callbar.dock{--iconSize:36px;padding-block:6px}
+ .shell .dock .mainDock .dockKey{gap:3px}
+ .dockKey .dockGlyph{border-radius:12px}
+}
+.shell .capture{background:var(--soft)}
+.shell .capture .red{background:var(--negative);color:var(--danger);border-radius:11px}
+.shell .capture .entry small{color:var(--sub)}
+
+.shell .studio .tagName svg[data-icon=wave],.shell .studio .peerTile.talk .tagName svg[data-icon=wave]{color:#70efd0}
+.shell .studio .peerTile.talk:not(.watching){box-shadow:inset 0 0 0 2px var(--mint)}
+.shell .studio .peerTile.talk:not(.watching):after{border-color:var(--mint)}
+.shell .dock .mainDock .dockKey>span:last-child{font-weight:610}
+.shell .dock .mainDock .dockKey:focus-visible{outline-offset:2px}
+
+/* Диалоги */
+#overlay:not(.isMenu):not(:empty){background:#0c0b215e;backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px)}
+#overlay:not(.isMenu) .dialog{background:var(--panel);box-shadow:var(--shadow);border-radius:24px;max-height:calc(100dvh - 28px);border:0;--dx:26px}
+#overlay:not(.isMenu) .dialog>header{padding:20px calc(var(--dx) - 6px) 14px var(--dx);border:0;gap:12px}
+#overlay:not(.isMenu) .dialog>header h2{font:780 22px/30px var(--font);letter-spacing:-.035em}
+#overlay:not(.isMenu) .dialog>header .ico{background:none;color:var(--sub)}
+#overlay:not(.isMenu) .dialog>header .ico:hover{color:var(--fg);background:var(--raised)}
+#overlay:not(.isMenu) .dialog>header .ico svg{width:20px;height:20px}
+#overlay:not(.isMenu) .dialog>.modalbody{padding:6px var(--dx) 24px;gap:16px;min-width:0;scrollbar-color:var(--seam) transparent}
+#overlay:not(.isMenu) .dialog>footer{border-top:1px solid var(--seam);background:none;gap:10px;padding:16px var(--dx);flex:none}
+#overlay:not(.isMenu) .dialog>footer button{min-height:42px;height:auto;border-radius:12px;padding:9px 16px;font-weight:680}
+#overlay:not(.isMenu) .dialog>footer button.secondary{background:none;color:var(--sub);border:none;box-shadow:none}
+#overlay:not(.isMenu) .dialog>footer button.secondary:hover{background:var(--raised);color:var(--fg)}
+#overlay .dialog :is(input:not([type=checkbox],[type=range]),select,textarea){font:580 14px/20px var(--font);letter-spacing:-.014em;color:var(--fg);border-radius:11px;background:var(--field);border:1px solid var(--seam);box-shadow:none;min-height:41px;padding:9px 13px}
+#overlay .dialog :is(input:not([type=checkbox],[type=range]),select,textarea):focus{border-color:var(--accent);outline:none}
+#overlay .dialog :is(input:not([type=checkbox],[type=range]),select,textarea):hover{border-color:var(--edge)}
+#overlay .dialog label{font-weight:675;letter-spacing:-.02em;font-size:14px;line-height:20px;gap:8px;color:var(--fg)}
+#overlay .dialog small,#overlay .dialog .sub,.dialog .location{font:545 13px/19px var(--font);color:var(--sub)}
+#overlay .dialog select{cursor:pointer;padding-right:26px}
+#overlay .dialog input::placeholder{color:var(--sub);opacity:.78}
+#overlay .dialog .primary[aria-disabled=true]{background:color-mix(in srgb,var(--accent) 36%,var(--panel));color:var(--onAccent);opacity:1;border:0;cursor:not-allowed}
+#overlay .dialog .toggle{background:none;padding:6px 0;min-height:36px;font-size:14px}
+#overlay .dialog .toggle>.row{display:flex;width:100%;justify-content:space-between}
+#overlay .dialog .toggle .switch{width:38px;height:22px;border-radius:11px;display:block;flex:none;background:#858aa8;border:none;position:relative}
+#overlay .dialog .toggle .switch.on{background:var(--accent)}
+#overlay .dialog .toggle .switch:after{content:"";display:block;width:16px;height:16px;position:absolute;top:3px;left:3px;border-radius:50%;background:#fff;transition:transform .16s var(--curve)}
+#overlay .dialog .toggle .switch.on:after{transform:translateX(16px)}
+#overlay .dialog .toggle .switch:before{display:none}
+#overlay .dialog:has(.typeList){width:min(470px,95vw)}
+#overlay .dialog .typeList{display:grid;gap:8px}
+#overlay .dialog .typePick{width:100%;min-height:68px;justify-content:flex-start;text-align:left;gap:12px;padding:11px 14px;background:var(--field);border:1px solid var(--seam);border-radius:13px;font:630 14px/20px var(--font)}
+#overlay .dialog .typePick:hover{background:var(--raised)}
+#overlay .dialog .typePick b{font-weight:740;letter-spacing:-.02em}
+#overlay .dialog .typePick svg{color:var(--sub)}
+#overlay .dialog .typePick.chosen{border-color:var(--accent);background:var(--soft)}
+#overlay .dialog .typePick.chosen svg{color:var(--accent)}
+#overlay .dialog .typePick .grow{flex:1;display:flex;flex-direction:column;gap:2px}
+#overlay .dialog .typePick .grow small{white-space:normal}
+#overlay .dialog .roomInput{margin-top:2px}
+#overlay .dialog .roomInput div{position:relative}
+#overlay .dialog .roomInput div>svg{position:absolute;left:14px;top:13px;color:var(--sub)}
+#overlay .dialog label.roomInput input[data-key=chanName]{display:block;width:100%;height:44px;padding-left:42px}
+#overlay .dialog .error{margin:0 var(--dx) 10px;border-radius:10px}
+@media(max-height:660px){
+ #overlay:not(.isMenu) .dialog{--dx:22px;border-radius:20px}
+ #overlay:not(.isMenu) .dialog>header{padding-block:13px 8px}
+ #overlay:not(.isMenu) .dialog>header h2{font-size:20px}
+ #overlay:not(.isMenu) .dialog>.modalbody{padding-block:5px 16px;gap:12px}
+ #overlay:not(.isMenu) .dialog>footer{padding-block:11px}
+ #overlay:not(.isMenu) .dialog>footer button{min-height:38px}
+ #overlay .dialog .typePick{min-height:62px;padding-block:9px}
+}
+
+/* Компактная навигация группы. Высота панели и плотность списка независимы. */
+.shell .side[data-zone=G02]{
+ width:var(--channelWidth,256px);min-width:0;flex:none;--inset:8px;--rowH:32px;--catSpace:12px
+}
+.shell .side[data-zone=G02] .groupCover{height:56px;padding-inline:14px 8px;gap:1px}
+.shell .side[data-zone=G02] .groupCover .groupIcon{width:28px;height:28px;border-radius:9px}
+.shell .side[data-zone=G02] .groupCover .ico{width:28px;height:28px;min-height:28px;padding:0}
+.shell .side[data-zone=G02] .groupCover .ico svg{height:17px;width:17px}
+.shell .side[data-zone=G02] .groupCover h1{font-size:15px;line-height:20px;margin:0 6px 0 8px;font-weight:740;letter-spacing:-.024em}
+.shell .side[data-zone=G02] .chan.list{--rowPad:9px;--slotX:9px;--chanSym:18px;--rowH:32px;--catSpace:12px;padding:0 8px 10px;scrollbar-width:none}
+.shell .chan .branchHead{height:24px;min-height:24px;margin:12px 0 2px;padding:0 4px 0 0;gap:0}
+.shell .chan .branchHead:first-child{margin-top:3px}
+.shell .chan .branchHead .sectionFold{
+ min-height:24px;height:24px;font:620 12px/16px var(--font);letter-spacing:0;
+ gap:4px;padding-left:8px;color:var(--sub)
+}
+.shell .chan .branchHead :is(.sectionEdit,.sectionPlus){width:24px;height:24px;min-height:24px;border-radius:7px;color:var(--sub)}
+.shell .chan .branchHead .sectionPlus svg{width:16px;height:16px;stroke-width:2}
+.shell .chan .branchHead .sectionPlus:hover{color:var(--fg);background:var(--rowHover)}
+.shell .chan .channelRow{border-radius:8px;height:32px;padding-right:4px}
+.shell .chan .channelRow .entry{height:32px;min-height:32px;border-radius:8px}
+.shell .chan .channelRow .entry b{font:560 14px/18px var(--font);letter-spacing:-.014em}
+.shell .chan .channelRow .entry svg{width:18px;height:18px}
+.shell .chan .channelRow .tiny{width:24px;height:26px;min-height:24px;padding:0;border-radius:6px}
+.shell .chan .channelRow .tiny svg{width:16px;height:16px;stroke-width:1.9}
+.shell .chan .channelRow.selected{background:var(--rowSelected);box-shadow:none}
+.shell .chan .channelRow.selected .entry>svg{color:var(--fg)}
+.shell .chan .channelRow.joined .entry>svg{color:var(--mint)}
+.shell .chan .channelRow.selected .entry b,.shell .chan .channelRow.joined .entry b{font-weight:700}
+.shell .chan .channelRow:not(.selected):not(:hover):not(:focus-within) [data-id="G02.options"]{opacity:0}
+.shell .chan .channelRow .entry .badge{font-size:11px;min-width:16px;line-height:16px}
+.shell .chan .voiceRow{min-height:32px;height:32px;gap:8px;padding:4px 9px 4px 8px;border-radius:8px;margin-top:0}
+.shell .chan .channelRow+.voiceRow{margin-top:0}
+.shell .chan .voiceRow .av{height:24px!important;width:24px!important}
+.shell .chan .voiceRow b{font:590 13px/18px var(--font);letter-spacing:0}
+.shell .chan .voiceRow svg{width:15px;height:15px}
+@media(max-width:1180px){.shell .side[data-zone=G02]{width:var(--channelWidth,240px)}}
+@media(max-width:960px){
+ .shell:not(.alt):not(.withVideo) .side[data-zone=G02]:not(.showList){width:224px;min-width:224px}
+ .shell .side[data-zone=G02] .chan.list{--slotX:7px;--rowPad:8px}
+ .shell .chan .channelRow .entry b{font-size:13px}
+}
+@container railspace (max-height:160px){
+ .shell .railSpace .servers{--step:40px;--mark:32px;max-height:round(down,calc(100% - 38px),var(--step))}
+ .shell:not(.alt) .rail .railSpace .addRoom{height:32px;min-height:32px;width:32px}
+}
+/* Дополнения после studio.css. */
+/* Узкая сетка также должна учитывать отдельную команду «Исправить». */
+.shell .callbar.dock:has(>[data-id="D06.fix"]){
+ grid-template-columns:minmax(0,1fr) max-content max-content 36px
+}
+@media(max-width:1000px){
+ .shell .callbar.dock:has(>[data-id="D06.fix"]){--keyW:62px;gap:5px}
+ .shell .dock>[data-id="D06.fix"]{font-size:12px;padding-inline:8px}
+ .shell .callbar.dock:has(>[data-id="D06.fix"]) .entry small{font-size:12px;line-height:15px;white-space:normal;text-wrap:balance}
+}
+@media(min-width:1410px){
+ .shell .callbar.dock:has(>[data-id="D06.fix"]){grid-template-columns:minmax(0,1fr) auto minmax(0,1fr)}
+ .shell .dock>[data-id="D06.fix"]{grid-area:1/1;justify-self:end}
+ .shell .callbar.dock:has(>[data-id="D06.fix"]) .entry{grid-area:1/1;max-width:min(270px,calc(100% - 106px))}
+}
+/* Одинаковый край над чатом и видео. */
+.shell .stage:not(.float) .stageHead{height:64px;min-height:64px}
+.shell .studio .cinema .viewControls.glassTools{padding:14px}
+@container stage (max-width:730px){
+ .shell .studio .cinema .viewControls.glassTools{padding:8px}
+ .shell .studio .cinema .peerTile .tagName{top:8px;left:8px}
+}
+/* В одиночном плеере старое правило скрывало выбор эфира и оставляло пустую ячейку. */
+.shell .solo .glassTools .mediaIsland button.streamOwner{visibility:visible;display:flex}
+.shell .solo .glassTools .mediaIsland span.streamOwner{display:none}
+.shell .glassTools .mediaIsland button.streamOwner{min-width:32px}
+.shell .glassTools .mediaIsland button.streamOwner svg{flex:none}
+.shell .glassTools .mediaIsland .streamOwner span{font-weight:630}
+.shell .glassTools .mediaIsland button:focus-visible{outline:2px solid #deceff;outline-offset:-2px}
+.shell .dock .mainDock .dockKey:focus-visible{outline-offset:-1px;border-radius:10px}
+@container stage (min-width:386px) and (max-width:560px){
+ .shell .glassTools .mediaIsland button.streamOwner{max-width:164px;padding-inline:6px}
+}
+@container stage (min-width:352px){
+ .shell .glassTools .mediaIsland button.playerStats{display:inline-flex}
+}
+@container stage (max-width:385px){
+ .shell .glassTools .mediaIsland button.streamOwner{width:32px}
+}
+@container tile (max-width:94px){
+ .shell .studio .peerTile .tileTag:not(:empty){max-width:28px}
+}
+/* Для нативного слоя при открытом верхнем диалоге свернуть только миниатюру, оставив сеанс активным. */
+.nativeFallback:has(.dialog) .shell>.solo.float{display:none}
+
+/* Голос в пределах панели каналов или выбранной сцены */
+.shell:not(.alt) .rail>button:is([data-id^="C01."],.groupSwitch).sel:focus-visible{outline:2px solid #fff;outline-offset:-3px}
+.shell .profileDeck{flex:none;display:flex;flex-direction:column;background:var(--side)}
+.profileDeck .profileLine,.voiceLine,.voiceExtras,.inlineVoice{display:flex;align-items:center;gap:2px}
+.profileDeck .profileLine{padding:10px 10px;min-height:62px;border-top:1px solid var(--line)}
+.shell .profileSelf,.shell .voiceStatus{display:flex;justify-content:flex-start;text-align:left;min-width:0;flex:1;padding:4px;gap:9px;border-radius:9px;color:var(--fg)}
+.shell .profileSelf:hover,.shell .voiceStatus:hover{background:var(--rowHover)}
+.shell .profileSelf .grow,.voiceStatus .sessionText{display:flex;flex-direction:column;gap:1px;min-width:0;overflow:hidden}
+.shell .profileSelf b,.voiceStatus b{display:block;font:740 14px/19px var(--font)}
+.shell .profileSelf small,.shell .voiceStatus small{display:block;font:570 12px/17px var(--font);color:var(--sub)}
+.shell .voiceStatus.ready small,.shell .voiceStatus.ready svg,.profileDeck .ico.ready,.inlineVoice .ico.ready{color:var(--mint)}
+.shell .voiceStatus.muted small,.shell .voiceStatus.muted svg,.profileDeck .ico.muted,.inlineVoice .ico.muted{color:var(--alert)}
+.shell .voiceLine{padding:4px 9px 4px 10px;gap:2px;height:46px}
+.shell .voiceLine .voiceStatus{height:38px;min-height:0;gap:9px;padding:3px 4px}
+.shell .voiceLine .voiceStatus>svg{width:16px;height:16px;margin-inline:9px;flex:none}
+.shell .voiceLine .sessionText{gap:0}
+.shell .voiceLine .sessionText small{font:600 11px/14px var(--font);letter-spacing:0}
+.shell .voiceLine .voiceInfo{align-items:baseline;gap:6px;min-width:0}
+.shell .voiceLine .voiceInfo b{font:700 13px/18px var(--font);letter-spacing:-.015em}
+.shell .voiceLine .duration{font:530 11px/16px var(--font);flex:none;min-width:34px;letter-spacing:0}
+.shell .voiceLine button.ico.slimLeave{border:3px solid transparent;background-clip:padding-box;border-radius:11px;padding:0}
+.shell .voiceLine button.ico.slimLeave:hover{background-clip:padding-box}
+.shell .voiceLine button.ico.slimLeave svg{width:16px;height:16px}
+.shell .voiceDeck{background:color-mix(in srgb,var(--side) 90%,var(--accent));box-shadow:inset 0 1px var(--line)}
+.shell .profileLine button.ico{width:32px;min-height:34px;height:34px;border-radius:9px;flex:none}
+.shell .profileLine button.ico svg{width:18px;height:18px}
+.shell button.ico.slimLeave{background:#d43657;color:#fff;width:34px;height:34px;min-height:34px;border-radius:10px;flex:none}
+.shell button.ico.slimLeave:hover{background:#bb274b}
+.shell .voiceExtras{padding:0 12px 10px;gap:6px}
+.shell .voiceExtras .ico{background:var(--side);border-radius:9px;flex:1;height:34px;min-height:34px}
+.shell .voiceExtras .ico.sel{background:var(--accent);color:var(--onAccent)}
+.shell .voiceExtras .ico:hover{background:var(--rowSelected);color:var(--fg)}
+.shell .voiceExtras .ico svg{width:18px;height:18px}
+@container channelPanel (max-width:240px){
+ .shell .profileLine{gap:0;padding-inline:6px}
+ .shell .profileLine button.ico{width:29px}
+ .shell .profileSelf{gap:6px}
+ .shell .profileLine .av{width:32px!important;height:32px!important}
+ .shell .voiceLine{padding-inline:6px 4px}
+ .shell .voiceLine .voiceStatus{gap:6px}
+ .shell .voiceLine .voiceStatus>svg{margin-inline:8px}
+ .shell .voiceStatus{gap:6px}
+ .shell .voiceStatus small{font-size:11px}
+}
+.shell .stage .callbar.dock.stageDock{display:flex;justify-content:center;width:100%;flex:none;padding:4px 10px 12px;gap:0;--keyW:72px;--legend:11px;--iconSize:36px;background:transparent}
+.shell .stage .stageDock .mainDock{max-width:100%}
+.shell .stage .stageDock .mainDock .dockKey{gap:4px;line-height:14px}
+.shell .stage .stageDock .dockGlyph{border-radius:11px}
+.shell .stage .stageDock .dockKey.hang .dockGlyph{width:calc(var(--iconSize) + 10px)}
+.shell .stage .stageDock .mainDock>i{margin:-18px 9px 0;height:20px}
+@media(min-height:716px){
+ .shell .studio .board:not(.grid):has(.showing) .others{height:clamp(96px,12vh,128px)}
+ .shell .studio .board:not(.grid):has(.showing) .others .peerTile{max-width:clamp(184px,20.5vh,220px)}
+}
+.shell .stage>.capture{margin:0 14px 8px;border-radius:12px;flex:none;padding:6px 10px;gap:6px}
+.shell .stage>.capture .entry{min-width:0}
+.shell .outsideVoice{width:min(100% - 28px,740px);margin:0 auto;flex:none}
+.shell .outsideVoice .inlineVoice{max-width:620px;padding:7px 10px;border-radius:16px;background:var(--surface);margin:8px auto;gap:6px}
+.shell .outsideVoice .capture,.shell .outsideVoice .phonebar{border-radius:14px;margin-bottom:8px}
+.shell .outsideVoice .inlineVoice .ico{width:36px;min-height:36px;height:36px;border-radius:10px}
+.shell .outsideVoice .inlineVoice .ico svg{width:19px;height:19px}
+.shell .outsideVoice .inlineVoice .ico:hover{background:var(--raised);color:var(--fg)}
+@container stage (max-width:760px){
+ .shell .stage .callbar.dock.stageDock{--keyW:68px;--iconSize:34px}
+ .shell .stage .stageDock .mainDock>i{margin-inline:6px}
+ .shell .stage>.capture{margin-inline:8px}
+ .shell .stage>.capture button{padding-inline:8px;font-size:13px}
+}
+@container stage (max-width:590px){
+ .shell .stage .callbar.dock.stageDock{--keyW:64px;--iconSize:32px;--legend:11px}
+ .shell .stage .stageDock .mainDock>i{margin-inline:3px}
+ .shell .stage .stageDock .dockGlyph{border-radius:10px}
+ .shell .stage>.capture{gap:2px;padding:4px 6px}
+ .shell .stage>.capture button:is(.secondary,.red) span,.shell .stage>.capture .entry>svg{display:none}
+ .shell .stage>.capture button:is(.secondary,.red){width:36px;min-height:34px;padding:0;flex:none}
+ .shell .stage>.capture .entry{padding-inline:4px}
+}
+@container stage (max-width:490px){
+ .shell .stage .callbar.dock.stageDock{--keyW:calc((100cqw - 36px)/7);--iconSize:32px;padding:4px 6px 10px}
+ .shell .stage .stageDock .dockKey.hang .dockGlyph{width:calc(var(--iconSize) + 5px)}
+ .shell .stage .stageDock .mainDock .dockKey>span:last-child{display:none}
+ .shell .stage .stageDock .mainDock>i{margin-block:0}
+ .shell .stage .stageHead>button.ico{width:30px;min-width:28px}
+}
+@media(max-height:715px){
+ .shell .stage .callbar.dock.stageDock{--iconSize:32px;padding-block:3px 9px}
+ .shell .stage>.capture{margin-bottom:4px}
+ .shell .profileDeck .profileLine{min-height:54px;padding-block:5px}
+ .shell .stage .stageDock .mainDock>i{margin-top:-18px}
+}
+
+.voiceInfo{display:flex;align-items:center;gap:8px}
+.voiceInfo .duration{font:550 11px/16px var(--font);color:var(--sub);font-variant-numeric:tabular-nums;min-width:36px}
+.shell .stageHead .duration{font:inherit;display:inline-block;min-width:36px}
+
+/* Выбор источника и настройка передачи */
+#overlay .dialog:has(.sourceTabs){width:min(548px,96vw)}
+#overlay .dialog:has(.sourceTabs) .modalbody{gap:13px;padding-bottom:18px}
+.sourceTabs,.sourceTools,.captureEdge,.sourceBottom,.sourceBottom label,.captureEdge label,.sourceAction,.scopeLabel,.pictureTitle{display:flex;align-items:center}
+.sourceTabs,.sourceTools,.sourceAction{justify-content:space-between}
+.sourceTabs{border-bottom:1px solid var(--seam);flex:none}
+#overlay .sourceTabs button{font-size:14px;min-height:38px;padding:0 0 11px;gap:8px;background:none;color:var(--sub);border-radius:0}
+#overlay .sourceTabs button.active{color:var(--accent);box-shadow:0 2px var(--accent)}
+#overlay .sourceTabs button:hover{color:var(--fg)}
+.sourceTools .secondary,#overlay .sourceBottom .ico{height:34px;min-height:34px;background:var(--field);border-radius:10px;font-size:13px;box-shadow:inset 0 0 0 1px var(--seam)}
+.sourceTools .secondary:hover,#overlay .sourceBottom .ico:hover{background:var(--raised)}
+.sourceTools svg,.sourceBottom svg{width:16px;height:16px}
+.captureEdge{gap:14px}
+#overlay .captureEdge label,#overlay .sourceBottom label{flex-flow:row nowrap;gap:12px;flex:none;white-space:nowrap}
+#overlay .captureEdge label select,#overlay .sourceBottom label select{width:auto;min-height:34px;max-height:36px;height:35px;font-size:13px;padding:3px 8px 3px 10px}
+#overlay .captureEdge label select{max-width:123px}
+#overlay .captureEdge small{font-size:12px;line-height:17px}
+.windowGrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:15px 16px}
+#overlay .windowGrid .sourcePick{background:transparent;position:relative;display:flex;align-items:stretch;min-width:0;width:100%;flex-direction:column;gap:6px;padding:0;text-align:left;border-radius:12px;box-shadow:none}
+.windowGrid .picture{display:flex;flex-direction:column;overflow:hidden;width:100%;position:relative;aspect-ratio:16/9;min-height:0;border-radius:11px;background:var(--chrome)}
+.picture>*:not(.windowBar){flex:1;min-height:0;position:relative;width:100%;height:auto;object-fit:cover}
+.picture img{width:100%;height:100%;object-fit:cover;display:block}
+.picture .windowBar{height:16px;padding:0 7px;background:#161626;color:#d4d5e9;display:flex;align-items:center;gap:5px;font-size:8px}
+.windowBar i{margin-left:auto;width:3px;height:3px;border-radius:50%;background:#a2a2c9;box-shadow:-7px 0 #a2a2c9,-14px 0 #a2a2c9}
+.picture .sampleFilm small{position:absolute;bottom:0;left:0;right:0;background:#101121d9;padding:3px 8px;display:flex;align-items:center;gap:8px;font-size:9px!important;line-height:13px!important;color:white!important}
+.picture .sampleFilm small i{height:2px;background:linear-gradient(90deg,#c3b6ff 32%,#797ba4 32%);flex:1}
+#overlay .picture .webSample>div{font-size:10px;padding:3px 10px;line-height:16px}
+.picture:after{content:"";position:absolute;inset:0;border-radius:11px;box-shadow:inset 0 0 0 1px #ffffff20}
+.sourcePick:hover .picture:after{box-shadow:inset 0 0 0 2px var(--accent)}
+#overlay .sourcePick:focus-visible{outline:none}
+#overlay .sourcePick:focus-visible .picture:after{box-shadow:inset 0 0 0 3px var(--ring)}
+#overlay .sourcePick:is(:hover,:focus-visible) .pictureTitle b{color:var(--accent)}
+.pictureTitle{gap:7px;min-width:0;padding-inline:3px;font-size:13px}
+.pictureTitle b{min-width:0;flex:1}
+.pictureTitle svg{color:var(--sub)}
+#overlay .pictureTitle small{font-size:12px;white-space:nowrap}
+#overlay .dialog:has(.sourceTabs)>footer{display:block;padding:0;border:0}
+.sourceBottom,.sourceAction{padding:14px var(--dx);gap:8px;border-top:1px solid var(--seam)}
+#overlay .sourceBottom .ico{width:36px;height:36px;padding:0}
+#overlay .sourceBottom button.toggle{width:auto;margin-left:auto;font-size:13px;background:none;padding-inline:0}
+#overlay .sourceBottom button.toggle .row{gap:10px}
+.sourceAction .scopeLabel{min-width:0;flex:1;gap:7px;font-size:13px;color:var(--sub)}
+.sourceAction .scopeLabel svg{color:var(--accent)}
+#overlay .dialog>footer .sourceAction button{height:36px;min-height:36px;padding:4px 12px}
+.sourceAction button svg{width:17px}
+#overlay .dialog:has(.qualityForm){width:min(540px,96vw)}
+.qualityForm{display:flex;flex-direction:column;gap:13px}
+.qualityForm .qualityTarget{border-radius:14px;padding:12px 14px;background:var(--soft);display:flex;gap:12px;align-items:center}
+.qualityTarget svg{color:var(--accent)}
+.qualityTarget .grow{flex:1;display:flex;flex-direction:column;min-width:0;gap:4px}
+.qualityTarget b{font:640 12px/17px var(--font)}
+.qualityTarget strong{font:760 16px/22px var(--font);color:var(--fg);letter-spacing:0}
+.qualityTarget .grow small{display:flex;white-space:normal}
+#overlay .dialog .qualityTarget label,.qualityTarget label{display:flex;flex-direction:column;font-size:11px;line-height:14px;font-weight:600;color:var(--sub);gap:3px}
+#overlay .dialog .qualityTarget select,.qualityTarget select{min-height:30px;max-width:140px;height:32px;line-height:17px;padding:0 6px;border:0;border-radius:8px;font-size:13px;letter-spacing:0}
+.qualityGrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 16px;align-items:center}
+#overlay .dialog .qualityGrid label{gap:6px}
+.qualityGrid.bottomGrid{padding-top:14px;border-top:1px solid var(--seam)}
+.qualityHint{text-align:right;font-weight:600;font-size:13px;color:var(--sub)}
+.qualityGrid label:has(select:disabled),.lockedChoice{color:var(--sub)!important}
+.qualityGrid select:disabled{opacity:.65;cursor:not-allowed!important}
+.qualityForm .lockedChoice{display:flex;align-items:center;justify-content:space-between;min-height:32px;font-size:14px;font-weight:650}
+.qualityForm .lockedChoice .switch{opacity:.55}
+#overlay .qualityForm .toggle{font-weight:680}
+#overlay .qualityForm .toggle .grow{text-align:left}
+@media(max-height:720px){
+ #overlay .dialog:has(.sourceTabs) .modalbody{gap:10px;padding-bottom:10px}
+ #overlay .sourceTabs button{min-height:30px;padding-bottom:6px}
+ .windowGrid{gap:10px 14px}
+
+ .sourceBottom,.sourceAction{padding-block:7px}
+ .qualityForm{gap:10px}
+}
+/* Уведомление должно оставлять нижнюю правую группу кнопок плеера открытой. */
+@media(max-height:700px){
+ .shell:has(.stage)>.floating[data-zone="N02"]{
+  padding:10px 12px;gap:6px;border-radius:14px;max-height:154px
+ }
+ .shell:has(.stage)>.floating[data-zone="N02"]>.row .av{width:36px!important;height:36px!important}
+ .shell:has(.stage)>.floating[data-zone="N02"]>.note{font-size:13px;line-height:18px;padding:5px 8px}
+ .shell:has(.stage)>.floating[data-zone="N02"]>.wrap button{min-height:34px;padding:5px 10px;font-size:13px}
+}
+/* Синхронизировать внешние края видео и своего источника. */
+.shell .stage>.capture{margin-inline:16px}
+@container stage (max-width:810px){.shell .stage>.capture{margin-inline:10px}}
+@media(max-height:715px){.shell .stage>.capture{margin-inline:8px}}
+@container stage (max-width:490px){
+ .shell .stage .stageDock .mainDock>i{margin-top:0}
+}
+
+.shell:not(.alt) .rail>button.groupSwitch.folded:has(.roomState){height:var(--navItem);min-height:var(--navItem)}
+.shell .groupSwitch.folded .roomState{gap:0;left:-3px;top:-2px}
+.shell .studio .stageHead>.grow small{display:block}
+.shell .stage .stageHead .duration{font-size:12px;font-weight:620;line-height:17px}
+.shell .stage .stageHead .grow small{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+@container stage (max-width:480px){.shell .stage .stageHead .grow small:has(.duration){width:100%;font-size:0;line-height:16px;display:block}}
+/* Одинаковая высота шапок группы и переписки. После создания тост оставляет имя канала видимым. */
+.shell .side[data-zone=G02] .groupCover{height:64px}
+.lm:has(.universal:focus-visible) #toast{opacity:0}
+#overlay .dialog .location,#overlay .dialog>header h2{overflow-wrap:anywhere}
+/* Полоса окна и миниатюра браузера не выходят за границу. */
+#overlay .picture .windowBar{line-height:16px;flex:0 0 16px}
+#overlay .picture .webSample{display:flex;flex-direction:column}
+#overlay .picture .webSample img{min-height:0;flex:1}
+#overlay .dialog .captureEdge label select,#overlay .dialog .sourceBottom label select{height:36px;min-height:36px;font-size:13px;padding:4px 8px 4px 10px}
+#overlay:not(.isMenu) .dialog>footer .sourceBottom .ico{width:36px;height:36px;min-height:36px;padding:0}
+/* Малая высота. Поток в эфире виден целиком, включая заблокированные параметры. */
+@media(max-height:720px){
+ #overlay .dialog:has(.sourceTabs) .modalbody{gap:9px}
+ #overlay .dialog:has(.qualityForm){width:min(596px,96vw)}
+ #overlay:not(.isMenu) .dialog:has(.qualityForm)>.modalbody{padding-block:3px 10px}
+ #overlay .dialog .qualityForm{gap:6px}
+ #overlay .dialog .qualityForm .qualityTarget{padding-block:6px}
+ #overlay .dialog .qualityForm .qualityGrid{row-gap:6px}
+ #overlay .dialog .qualityForm .qualityGrid label{gap:4px}
+ #overlay .dialog .qualityForm .qualityGrid label select{min-height:34px;height:34px;padding-block:4px}
+ #overlay .dialog .qualityForm .bottomGrid{padding-top:6px}
+ #overlay .dialog .qualityForm .lockedChoice{min-height:24px}
+ #overlay .dialog[data-zone=S04] .modalbody>.stack:has([data-id="N01.hide"]){gap:8px}
+ #overlay .dialog[data-zone=S04] .stack:has([data-id="N01.hide"]) .note{padding-block:8px}
+ #overlay .dialog[data-zone=S04] .stack:has([data-id="N01.hide"]) .option{min-height:32px}
+}
+
+
+/* Раздельные команды звука в профиле. */
+.shell .profileLine:has(.quickPair){gap:2px}
+.profileLine .quickPair{display:flex;align-items:center;border-radius:9px;flex:none}
+.shell .profileLine .quickPair .ico{width:27px;min-width:0;height:32px;min-height:32px;border-radius:8px 3px 3px 8px;padding:0}
+.shell .profileLine .quickPair .ico svg{width:17px;height:17px}
+.shell .quickPair .levelArrow{min-height:32px;height:32px;width:24px;min-width:24px;padding:0;color:var(--sub);background:transparent;border-radius:3px 8px 8px 3px}
+.shell .quickPair:hover,.shell .quickPair.expanded{background:var(--surface)}
+.shell .quickPair button:hover,.shell .quickPair.expanded .levelArrow{background:var(--raised);color:var(--fg)}
+.shell .quickPair.expanded .levelArrow svg{transform:rotate(180deg)}
+@container channelPanel (max-width:240px){
+ .shell .profileLine:has(.quickPair){gap:0}
+ .shell .profileLine .quickPair .ico{width:24px}
+ .shell .quickPair .levelArrow{width:24px;min-width:24px}
+}
+#overlay.isMenu:has(.audioPop){pointer-events:none;backdrop-filter:none}
+#overlay .audioPop{position:fixed;display:flex;flex-direction:column;pointer-events:auto;overflow:auto;max-height:calc(100vh - 24px);width:min(266px,100vw - 24px);padding:14px 14px 7px;background:var(--surface);color:var(--fg);border:1px solid var(--seam);box-shadow:0 12px 36px #05041640,0 2px 6px #05041620;border-radius:14px;font:640 13px/18px var(--font)}
+.audioPop>label{display:flex;flex-direction:column;gap:6px;font:inherit}
+#overlay .audioPop select{height:34px;min-height:34px;width:100%;font:560 13px/18px var(--font);background:var(--side);color:var(--fg);border:0;box-shadow:none;padding:0 8px;border-radius:8px}
+.audioPop .quickBody{display:flex;flex-direction:column;gap:8px;padding:13px 0 10px;margin:12px 0 5px;border-block:1px solid var(--seam)}
+.audioPop .quickLevel{display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-rows:auto 26px;align-items:center;gap:2px 6px;font:inherit}
+.audioPop .quickLevel span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.audioPop .quickLevel output{grid-area:1/2;color:var(--accent);font:670 12px/18px var(--font);text-align:right;font-variant-numeric:tabular-nums}
+.audioPop .quickLevel output:after{content:'%'}
+#overlay .audioPop input[type=range]{width:100%;grid-column:1/-1;min-height:26px;height:26px;margin:0;cursor:pointer}
+#overlay .audioPop .toggle,#overlay .audioPop>.secondary{min-height:34px;background:none;width:100%;padding:0;justify-content:flex-start;font:inherit;color:var(--fg);border-radius:7px;box-shadow:none;text-align:left;gap:8px}
+#overlay .audioPop .toggle .row{width:100%}
+#overlay .audioPop>.secondary svg{width:17px;height:17px;color:var(--sub)}
+#overlay .audioPop>.secondary{padding-inline:7px;margin-inline:-7px;width:calc(100% + 14px)}
+#overlay .audioPop>.secondary:hover,#overlay .audioPop .toggle:hover{background:var(--raised)}
+.audioPop .levelNote{font:560 12px/17px var(--font);color:var(--sub)}
+.audioPop .levelNote:empty{display:none}
+.audioPop .sensitivity .quickLevel{margin-top:8px}
+.audioPop .quickLevel span{letter-spacing:-.015em}
+#overlay .audioPop .toggle{font-size:12px}
+#overlay .audioPop select:focus:not(:focus-visible){outline:0}
+#overlay .audioPop select{font-size:12px}
+.audioPop:focus{outline:none}
+.audioPop>label{position:relative}
+#overlay .audioPop select{appearance:none;padding-inline:10px 28px}
+.audioPop>label::after{content:"";position:absolute;right:13px;bottom:15px;width:6px;height:6px;border:solid var(--sub);border-width:0 1.5px 1.5px 0;transform:rotate(45deg);pointer-events:none}
+
+/* Выбор для предпросмотра. Подпись лежит за границами изображения. */
+#overlay:not(.isMenu) .dialog:has(.sourceTabs,.qualityForm){--dx:24px}
+#overlay:not(.isMenu) .dialog:has(.sourceTabs,.qualityForm)>header{padding-top:16px;padding-bottom:10px}
+#overlay:not(.isMenu) .dialog:has(.sourceTabs,.qualityForm)>header h2{font:740 20px/26px var(--font);letter-spacing:-.025em}
+#overlay .sourceTabs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:0}
+#overlay .sourceTabs button{position:relative;justify-content:center;height:38px;min-height:38px;gap:7px;padding:0 0 6px;font:640 13px/18px var(--font);letter-spacing:0}
+#overlay .sourceTabs button svg{width:16px;height:16px}
+#overlay .sourceTabs button.active{box-shadow:none}
+#overlay .sourceTabs button.active:after{content:"";position:absolute;bottom:-1px;left:10px;right:10px;height:2px;border-radius:2px;background:var(--accent)}
+#overlay .sourceTabs button:focus-visible{outline-offset:-3px;border-radius:8px}
+#overlay .sourceTools .secondary,#overlay .captureEdge label,#overlay .sourceBottom label,#overlay .sourceBottom button.toggle,#overlay .pictureTitle b,#overlay .qualityForm .qualityGrid label,#overlay .qualityForm .toggle,#overlay .qualityForm .lockedChoice{font:640 13px/18px var(--font);letter-spacing:-.01em}
+#overlay .sourceTools .secondary{height:34px;min-height:34px;padding:0 11px;border-radius:9px;gap:7px;font-weight:600}
+#overlay .captureEdge,#overlay .sourceBottom label,#overlay .captureEdge label{gap:10px}
+#overlay .captureEdge small,#overlay .pictureTitle small,#overlay .qualityForm small{font:540 12px/17px var(--font);letter-spacing:0}
+#overlay .pictureTitle{padding:0 2px;gap:6px;min-height:18px}
+#overlay .pictureTitle svg{width:15px;height:15px}
+#overlay .pictureTitle small{font-variant-numeric:tabular-nums}
+#overlay .windowGrid{gap:16px}
+#overlay .windowGrid .sourcePick{gap:7px}
+#overlay .windowGrid .picture,#overlay .windowGrid .picture:after{border-radius:10px}
+
+#overlay .sourceBottom,#overlay .sourceAction{padding-block:12px}
+#overlay .dialog:has(.sourceTabs,.qualityForm) select{
+ appearance:none;
+ font:570 13px/18px var(--font);padding:0 30px 0 10px;letter-spacing:0
+}
+#overlay .dialog .captureEdge label select{width:128px;max-width:128px}
+#overlay .dialog .sourceBottom label select{width:148px}
+#overlay .dialog:has(.sourceTabs,.qualityForm) select{background-image:none;padding-right:30px}
+#overlay .dialog:has(.sourceTabs,.qualityForm) label:has(>select){position:relative}
+#overlay .dialog:has(.sourceTabs,.qualityForm) label:has(>select)::after{pointer-events:none;content:"";position:absolute;width:7px;height:7px;right:13px;bottom:calc(var(--selectH,36px)/2 - 2px);border:solid var(--sub);border-width:0 1.5px 1.5px 0;transform:rotate(45deg)}
+#overlay .dialog .qualityGrid select{height:36px;min-height:36px}
+#overlay .dialog .qualityTarget label{--selectH:32px}
+#overlay .dialog .qualityForm .qualityTarget strong{font-size:15px;line-height:20px}
+#overlay .dialog .qualityForm .qualityGrid select:disabled{color:var(--sub);opacity:1}
+#overlay .dialog .qualityForm .qualityHint{font:560 12px/18px var(--font)}
+@media(max-height:780px){
+ #overlay:not(.isMenu) .dialog:has(.sourceTabs,.qualityForm)>header{padding-block:10px 6px}
+ #overlay .dialog:has(.sourceTabs) .sourceTabs button{min-height:30px;height:30px;padding-bottom:4px}
+ #overlay .windowGrid{gap:10px 16px}
+ #overlay .windowGrid .sourcePick{gap:5px}
+ #overlay .sourceBottom,#overlay .sourceAction{padding-block:7px}
+}
+@media(max-height:720px){
+ #overlay .dialog .qualityForm .qualityGrid label{--selectH:34px}
+ #overlay .dialog .qualityForm .qualityGrid label select{padding-block:0}
+ #overlay .dialog:has(.sourceTabs) .sourceTools .secondary{height:32px;min-height:32px}
+}
+@container tile (min-width:130px){.studio .peerTile .peerTools button[data-id="V04.second"]{display:flex}}
+.doc .wave{width:calc(100% - 56px);justify-content:space-between;gap:0}
+
+#overlay:not(.isMenu) .dialog>footer .sourceBottom .toggle{min-height:36px;height:36px;padding:0;justify-content:flex-end}
+#overlay:not(.isMenu) .dialog>footer .sourceBottom .toggle .row{gap:10px}
+#overlay .qualityForm .qualityTail{display:contents}
+#overlay .dialog:has(.sourceTabs) .error{font:620 13px/18px var(--font);padding:6px 12px;margin-bottom:6px}
+@media(min-height:721px){
+ #overlay .windowGrid .sourcePick:only-child{grid-column:1/-1;width:70%;justify-self:center}
+ #overlay .windowGrid .sourcePick:only-child .picture{aspect-ratio:16/9}
+}
+@media(max-height:640px){
+
+
+ #overlay .dialog:has(.beforeStream){width:min(662px,96vw)}
+ #overlay .dialog .beforeStream .qualityTail{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px 16px;align-items:center}
+ #overlay .dialog .beforeStream .qualityTail .toggle{min-height:32px;padding-block:3px}
+ #overlay .dialog .beforeStream .qualityTail>label{grid-column:1/-1}
+ #overlay .dialog .beforeStream .qualityTail .toggle>.row{gap:5px}
+ #overlay .dialog .beforeStream .qualityTail small{font-size:12px;line-height:16px}
+}
+
+/* Источники. Размер кадра задаёт колонка, высота всегда следует 16:9. */
+#overlay .dialog:has(.sourceTabs)>header{gap:8px}
+#overlay .dialog:has(.sourceTabs)>header h2{flex:1;min-width:0}
+#overlay .dialog:has(.sourceTabs) .scopeLabel{display:flex;align-items:center;gap:6px;font:590 12px/16px var(--font);color:var(--sub);max-width:44%;min-width:0;min-height:30px;border-radius:8px;padding:0 8px;background:transparent}
+#overlay .dialog:has(.sourceTabs) button.scopeLabel:hover{background:var(--field);color:var(--fg)}
+#overlay .dialog:has(.sourceTabs) .scopeLabel svg:first-child{color:var(--accent)}
+.sourceLine{display:flex;justify-content:space-between;align-items:center;gap:10px}
+#overlay .sourceLine .sourceTools{gap:6px;justify-content:flex-start}
+#overlay .sourceLine .sourceTools .ico{background:var(--field);width:34px;height:34px;min-height:34px;padding:0;box-shadow:inset 0 0 0 1px var(--seam);border-radius:9px}
+#overlay .sourceLine .sourceTools .ico:hover{background:var(--raised)}
+#overlay .sourceLine .captureEdge label select{width:122px;height:34px;min-height:34px}
+#overlay .sourceLine .captureEdge label{--selectH:34px}
+#overlay .windowGrid .sourcePick:only-child{grid-column:1/-1;width:72%;justify-self:center}
+#overlay .dialog:has(.sourceTabs) .windowGrid{flex:none}
+@media(max-height:650px){
+ #overlay:not(.isMenu) .dialog:has(.sourceTabs){width:min(496px,96vw);--dx:20px}
+ #overlay:not(.isMenu) .dialog:has(.sourceTabs)>header{padding-block:9px 5px}
+ #overlay:not(.isMenu) .dialog:has(.sourceTabs)>.modalbody{padding-block:3px 8px;gap:8px}
+ #overlay .dialog:has(.sourceTabs) .windowGrid{gap:12px 16px}
+ #overlay .dialog:has(.sourceTabs) .sourcePick{gap:4px}
+ #overlay .dialog:has(.sourceTabs) .sourceBottom{padding-block:8px}
+ #overlay .dialog:has(.sourceTabs) .sourceLine .sourceTools .secondary{height:34px}
+ #overlay .dialog:has(.sourceTabs) .sourceBottom label select{width:139px}
+}
+
+/* Вертикальная компоновка выбора показа. Формат кадров сохраняется при любой высоте. */
+#overlay:not(.isMenu) .dialog:has(.pickScroll){width:min(622px,96vw);height:min(912px,100dvh - 48px);--dx:26px;--gap:15px;--small:13px;--unit:34px}
+#overlay:not(.isMenu) .dialog:has(.pickScroll)>header{padding-block:20px 14px}
+#overlay:not(.isMenu) .dialog:has(.pickScroll)>header h2{font:735 22px/30px var(--font);letter-spacing:-.03em}
+#overlay:not(.isMenu) .dialog:has(.pickScroll)>.modalbody{flex:1;gap:var(--gap);padding-block:6px 10px;min-height:0;overflow:auto}
+#overlay .dialog:has(.pickScroll)>.modalbody>*{flex:none}
+#overlay .dialog:has(.pickScroll)>.modalbody>.pickScroll{flex:1;min-height:145px;overflow:auto;overscroll-behavior:contain;scrollbar-gutter:stable;padding:0 6px 4px}
+#overlay .dialog:has(.pickScroll) .windowGrid{gap:19px 16px}
+#overlay .dialog:has(.pickScroll) .picture{aspect-ratio:16/9}
+#overlay .dialog:has(.pickScroll) .sourcePick{gap:7px}
+#overlay .dialog .audModes{background:var(--field);display:flex;align-items:center;padding:4px;gap:4px;border:1px solid var(--seam);border-radius:13px}
+#overlay .dialog .audModes button{min-height:var(--unit);height:var(--unit);background:none;color:var(--sub);border-radius:9px;flex:1;font:650 var(--small)/18px var(--font);gap:8px;padding-inline:6px}
+#overlay .dialog .audModes button.current{background:var(--base);color:var(--fg);box-shadow:0 1px 3px #11112517}
+#overlay .dialog .audModes button:hover{color:var(--fg)}
+#overlay .dialog .audCard{display:flex;width:100%;align-items:center;justify-content:flex-start;text-align:left;min-width:0;gap:12px;padding:12px 14px;min-height:68px;border-radius:14px;background:var(--field);color:var(--fg);border:1px solid var(--seam)}
+#overlay .dialog button.audCard:hover{background:var(--raised)}
+#overlay .dialog .audCard>svg:first-child,#overlay .dialog .audCard>img{width:38px;height:38px;border-radius:10px}
+#overlay .dialog .audCard .grow{min-width:0;display:flex;flex-direction:column;gap:3px}
+#overlay .audCard b{font:720 14px/20px var(--font);letter-spacing:-.016em}
+#overlay .dialog .audCard small,#overlay .dialog .captureRule small{font:540 12px/17px var(--font);color:var(--sub);letter-spacing:0}
+#overlay .dialog .audCard>svg:last-child{color:var(--sub)}
+#overlay .dialog:has(.pickScroll) .sourceTabs{display:flex;justify-content:space-between}
+#overlay .dialog:has(.pickScroll) .sourceTabs button{height:42px;min-height:42px;padding:0 0 7px;gap:8px;font-size:14px}
+#overlay .dialog:has(.pickScroll) .sourceTabs button.active:after{left:0;right:0}
+#overlay .dialog:has(.pickScroll) .sourceTabs button svg{width:18px;height:18px}
+#overlay .dialog:has(.pickScroll) .sourceTools .secondary{height:var(--unit);min-height:var(--unit);font:640 var(--small)/18px var(--font)}
+.captureRule{display:flex;align-items:center;gap:14px}
+#overlay .dialog .captureRule .captureEdge label{font:640 var(--small)/18px var(--font);gap:9px;--selectH:var(--unit)}
+#overlay .dialog .captureRule .captureEdge label select{width:88px;min-height:var(--unit);height:var(--unit);padding:0 21px 0 10px}
+#overlay .dialog .captureRule .captureEdge label select:has(option:nth-child(n+2):checked){width:120px}
+#overlay .dialog .captureRule .captureEdge label:after{right:8px}
+#overlay .dialog:has(.pickScroll)>footer .sourceBottom{padding-block:18px}
+#overlay .dialog:has(.pickScroll)>footer .sourceAction{padding-block:16px;gap:10px}
+#overlay:not(.isMenu) .dialog:has(.pickScroll)>footer .sourceAction button{font:680 14px/18px var(--font);padding:0 16px;height:42px;min-height:42px}
+#overlay .dialog:has(.pickScroll) .sourceAction .scopeLabel{max-width:none;gap:8px;padding:0;font-size:var(--small)}
+#overlay .dialog:has(.pickScroll) .sourceBottom label select{width:140px}
+#overlay .dialog:has(.pickScroll) .sourcePick.picked .picture:after{box-shadow:inset 0 0 0 2px var(--accent)}
+#overlay .dialog:has(.pickScroll) .sourcePick.picked .picture:before{content:"";position:absolute;right:8px;bottom:8px;width:21px;height:21px;border-radius:50%;background:var(--accent);z-index:1}
+#overlay .sourcePick.picked:after{content:"";position:absolute;right:14px;bottom:calc(100% - (100% - 25px) + 17px);width:9px;height:5px;border:solid var(--onAccent);border-width:0 0 2px 2px;transform:rotate(-45deg);z-index:2}
+#overlay .dialog:has(.pickScroll) .sourcePick.picked:focus-visible .picture:after{box-shadow:inset 0 0 0 3px var(--ring)}
+@media(max-height:930px){
+ #overlay:not(.isMenu) .dialog:has(.pickScroll){height:calc(100dvh - 40px);width:min(596px,96vw);--dx:24px;--gap:13px}
+ #overlay:not(.isMenu) .dialog:has(.pickScroll)>header{padding-block:17px 10px}
+ #overlay .dialog:has(.pickScroll)>footer .sourceBottom,#overlay .dialog:has(.pickScroll)>footer .sourceAction{padding-block:14px}
+}
+@media(max-height:819px){
+ #overlay:not(.isMenu) .dialog:has(.pickScroll){width:min(520px,96vw);--dx:20px;--gap:10px;--unit:32px}
+ #overlay:not(.isMenu) .dialog:has(.pickScroll)>header{padding-block:11px 6px}
+ #overlay:not(.isMenu) .dialog:has(.pickScroll)>header h2{font-size:20px}
+ #overlay .dialog .audCard{min-height:54px;padding:7px 10px}
+ #overlay .dialog:has(.pickScroll) .sourceTabs button{height:34px;min-height:34px;font-size:13px}
+ #overlay .dialog:has(.pickScroll)>footer .sourceBottom,#overlay .dialog:has(.pickScroll)>footer .sourceAction{padding-block:9px}
+ #overlay:not(.isMenu) .dialog:has(.pickScroll)>footer .sourceAction button{min-height:36px;height:36px;font-size:13px}
+ #overlay .dialog:has(.pickScroll) .windowGrid{gap:14px}
+}
+@media(max-height:680px){
+ #overlay:not(.isMenu) .dialog:has(.pickScroll){width:min(418px,96vw);height:calc(100dvh - 28px);--dx:16px;--gap:7px;--unit:29px;--small:12px}
+ #overlay:not(.isMenu) .dialog:has(.pickScroll)>header{padding-block:7px 4px}
+ #overlay:not(.isMenu) .dialog:has(.pickScroll)>.modalbody{padding-block:2px 7px}
+ #overlay .dialog:has(.pickScroll)>.modalbody>.pickScroll{min-height:115px;padding-inline:1px 4px}
+ #overlay .dialog .audModes{padding:2px;border-radius:10px}
+ #overlay .dialog .audCard{min-height:46px;padding:5px 8px;gap:8px;border-radius:10px}
+ #overlay .dialog .audCard>svg:first-child{width:30px;height:30px}
+ #overlay .dialog .audCard .grow{gap:0}
+ #overlay .dialog .audCard b{font-size:13px;line-height:17px}
+ #overlay .dialog .audCard small,#overlay .dialog .captureRule small{font-size:11px;line-height:15px}
+ #overlay .dialog:has(.pickScroll) .sourceTabs button{font-size:12px;height:30px;min-height:30px;gap:5px;padding-bottom:4px}
+ #overlay .dialog:has(.pickScroll) .sourceTabs button svg{width:15px;height:15px}
+ #overlay .dialog:has(.pickScroll) .sourceTools .secondary{font-size:12px;padding-inline:8px;gap:5px}
+ #overlay .dialog .captureRule{gap:8px}
+ #overlay .dialog:has(.pickScroll) .sourceBottom label select{width:122px;padding-left:7px;font-size:12px}
+ #overlay .dialog:has(.pickScroll) .sourceBottom,#overlay .dialog:has(.pickScroll) .sourceBottom label,#overlay .dialog:has(.pickScroll) .sourceBottom .toggle .row{gap:6px}
+ #overlay .dialog:has(.pickScroll) .sourceBottom label,#overlay .dialog:has(.pickScroll) .sourceBottom .toggle{font-size:12px}
+ #overlay .dialog:has(.pickScroll)>footer .sourceBottom,#overlay .dialog:has(.pickScroll)>footer .sourceAction{padding-block:6px}
+ #overlay:not(.isMenu) .dialog:has(.pickScroll)>footer .sourceAction button{padding-inline:10px;height:34px;min-height:34px}
+ #overlay .dialog:has(.pickScroll) .sourcePick{gap:4px}
+ #overlay .dialog:has(.pickScroll) .windowGrid{gap:10px}
+ #overlay .dialog:has(.pickScroll) .pictureTitle{gap:3px;padding:0}
+ #overlay .dialog:has(.pickScroll) .pictureTitle b{font-size:12px}
+ #overlay .dialog:has(.pickScroll) .pictureTitle small{font-size:11px}
+ #overlay .sourcePick.picked:after{bottom:39px}
+}
+
+/* Кадр камеры сохраняет пропорции одной ячейки из листа портретов. */
+.cameraFeed,.phCam,.phVideo:has(>.portrait){container-type:size;overflow:hidden}
+.phCam{height:min(49vw,30dvh);max-height:none}
+:is(.cameraFeed,.phCam,.phVideo)>.portrait{
+ position:absolute;inset:auto;top:37%;left:50%;transform:translate(-50%,-37%);
+ border-radius:0;width:max(100cqw,100cqh);height:max(100cqw,100cqh);
+ background-size:308% 205%!important;pointer-events:none
+}
+:is(.cameraFeed,.phCam,.phVideo)>.portrait.face0{background-position:0 0!important}
+:is(.cameraFeed,.phCam,.phVideo)>.portrait.face2{background-position:100% 0!important}
+:is(.cameraFeed,.phCam,.phVideo)>.portrait.face1{background-size:200% auto!important;background-position:50% 34%!important}
+.thumb:has(.cameraFeed){height:min(255px,38vh)!important;max-height:none!important}
+
+.winDesk:has(.tray) [data-zone="N02"]{right:346px;max-width:calc(100% - 366px)}
+.winDesk:has(.tray) [data-zone="N01"]{right:346px;max-width:calc(100% - 366px)}
+
+.inputbox .quote b{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}

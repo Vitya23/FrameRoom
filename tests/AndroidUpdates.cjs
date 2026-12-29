@@ -47,7 +47,7 @@ async function fixture(browser,android,errors){
    lockMessageChoice=()=>'',meshAvailable=noop,meshOnly=false,recording=false,voiceModel={},
    qualities=['','HD'],backgroundDelivery={settingsRow:()=>''};
   const current={phase:'idle'},api={state:()=>current,voice:()=>({busy:()=>!!current.call})};
-  let hoverButton;
+  let hoverButton,hintTimer,lastPopup;const desktop30=!window.frameRoomAndroid,backupFlow=null,avatarCrop=null;
   ${settings}
   people.push({uid:''});
   window.busy=patch=>{Object.assign(current,patch);mobileUpdates.refresh();};

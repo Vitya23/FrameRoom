@@ -103,6 +103,18 @@ internal static class PushDesktop {
                 new {op=ack,target,grant,ids=id},new {op=ack,target,grant,ids,extra=true}
             })Check(await post(Json.Serialize(bad))=="invalid","reject invalid history payload");
             Check(f.calls==0,"no request for invalid history payload");
+            string card=new string('A',65536);
+            long revision=Now*2;
+            foreach(string action in new[]{"profileHead","profileGet","profilePut"}){
+                f.expected=action=="profilePut"?Json.Serialize(new {op=action,target,grant,revision,body=card}):
+                    Json.Serialize(new {op=action,target,grant});
+                f.responseBody=action=="profileGet"?Json.Serialize(new {ok=true,revision,body=card}):
+                    Json.Serialize(new {ok=true,revision});
+                Check(await post(f.expected)==f.responseBody,"profile packet");
+                f.responseBody=Json.Serialize(new {ok=true,revision,owner=grant});
+                Check(await post(f.expected)=="relay","profile unexpected field");
+            }
+            Check(await post(Json.Serialize(new {op="profilePut",target,grant,revision,body=card+"AAAA"}))=="invalid","card size");
             f.expected=fetch;
             f.responseBody=Json.Serialize(new {ok=true,items=new object[0]});
             Check(await post(fetch)==f.responseBody,"empty history");

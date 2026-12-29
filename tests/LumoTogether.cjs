@@ -22,13 +22,13 @@ async function run(){
  }
  async function create(name){
   const p=await participant(name);await watchCalls(p);
-  await action(p,'setup');await action(p,'avatar',String(({Алиса:3,Борис:1,Соня:7})[name]));
+  await action(p,'setup');await p.locator('#frameLumo [data-choose-face]').click();await action(p,'avatar',String(({Алиса:3,Борис:1,Соня:7})[name]));
   await p.fill('#nickname',name);await action(p,'saveIdentity');
   await p.waitForFunction(()=>!!window.discovery?.name);await nav(p,'friends');return p;
  }
  async function add(a,b){
   await action(b,'addfriend');await b.fill('#newName',await a.textContent('#codeText'));await action(b,'saveName');
-  await action(a,'filter','sent');await action(a,'approveFriend');await action(a,'filter','all');
+  await action(a,'filter','sent');await action(a,'approveFriend');await require('./StudioRoutes.cjs').confirmFriend(a);await action(a,'filter','all');
   await action(b,'filter','all');await show(b,'.friend-row .status.online');
  }
  const shot=async(p,name,sel='#app')=>{
@@ -38,7 +38,10 @@ async function run(){
  const dm=async(p,name)=>{await nav(p,'friends');await click(p,'.friend-row:has-text("'+name+'") [data-do=dm]');};
  const call=p=>click(p,'.topbar [data-do=join]');
  const accept=p=>click(p,'#dialog [data-do=accept]');
- const leave=p=>click(p,'.dock [data-do=leave]');
+ const leave=async p=>{
+  await click(p,'.dock [data-do=leave]');
+  await click(p,'#dialog [data-do=mediaHang]');
+ };
  const verify=async(p,n)=>{
   await connected(p,n);
   assert(await p.evaluate(()=>fixture.original.every(pc=>fixture.calls().includes(pc))));
@@ -51,9 +54,9 @@ async function run(){
   for(const p of [a,b]){await connected(p,1);await p.evaluate(()=>{fixture.original=fixture.calls();});}
   phase='cancelled and declined second call';
   await call(c);await show(b,'.call-waiting');await shot(b,'waiting','.call-waiting');
-  await click(c,'#dialog [data-do=close]:has-text("Отменить")');await hide(b,'.call-waiting');
+  await click(c,'[data-do=cancelDial30]:has-text("Отменить")');await hide(b,'.call-waiting');
   await verify(b,1);await c.waitForTimeout(2600);
-  await call(c);await action(b,'declineCaller');await hide(c,'#dialog[open]');await verify(b,1);
+  await call(c);await action(b,'declineCaller');await hide(c,'[data-do=cancelDial30]');await verify(b,1);
   phase='direct call via participant';
   await c.waitForTimeout(2600);await call(c);
   await click(b,'[data-do=connectCaller]:has-text("Подключить к разговору")');
@@ -84,7 +87,7 @@ async function run(){
   const publish=async p=>{
    await click(p,'.dock [data-do=share]');await show(p,'#dialog .destination:has-text("Всем участникам")');
    await click(p,'#dialog [data-do=systemSource]');await show(p,'.fr-preview');
-   await click(p,'#dialog [data-do=start]');await show(p,'.dock [data-do=stop]');
+   await click(p,'#dialog [data-do=start]');await show(p,'.capture [data-do=stop]');
   };
   const viewing=async(p,name)=>{
    await show(p,'.fr-player[aria-label*="'+name+'"]');
@@ -92,7 +95,7 @@ async function run(){
    await verify(p,2);
   };
   const pick=async(p,name)=>{
-   await click(p,':is(.screen-switcher,.call-offer) [data-do=watchShare]:has-text("'+name+'")');
+   await click(p,'.board .call-offer:has-text("'+name+'") [data-do=watchShare]');
    if(await loc(p,'#dialog [data-do=confirmWatch]').isVisible())await action(p,'confirmWatch');
    await viewing(p,name);
   };
@@ -100,8 +103,8 @@ async function run(){
   await publish(a);await click(c,'.call-offer [data-do=watchShare]');await viewing(c,'Алиса');
   phase='C starts a second screen while watching A';
   await publish(c);await viewing(c,'Алиса');
-  await show(b,'.video-grid .call-offer:has-text("Соня")');await show(b,'.video-grid .call-offer:has-text("Алиса")');
-  await shot(b,'choices','.video-grid');
+  await show(b,'.board .call-offer:has-text("Соня")');await show(b,'.board .call-offer:has-text("Алиса")');
+  await shot(b,'choices','.board');
   phase='B switches from A to C';
   await pick(b,'Алиса');
   await b.evaluate(()=>{fixture.firstFilm=fixture.film().srcObject;});
@@ -112,24 +115,25 @@ async function run(){
     const root=document.getElementById('frameLumo').shadowRoot;
     const rect=sel=>root.querySelector(sel)?.getBoundingClientRect();
     const panel=rect('.fr-player');
-    return panel?.height>100&&panel.top>=rect('.screen-switcher').bottom+5&&panel.bottom+5<=rect('.filmstrip').top;
+    const board=rect('.board'),bar=rect('.viewControls'),dock=rect('.stageDock');
+    return panel?.height>100&&board&&panel.top>=board.top-1&&panel.bottom<=bar?.top+1&&bar.bottom<=dock?.top+1;
    });
   }
   await shot(b,'switcher','.workspace');
-  await shot(b,'streams','.screen-switcher');
+  await shot(b,'streams','.board');
   phase='full screen switching';
   await loc(b,'.fr-player').hover();
-  await click(b,'.fr-player [data-do=focus]');await b.waitForFunction(()=>!!document.fullscreenElement);
-  await click(b,'.fr-player [data-do=screenMenu]');await click(b,'#popup [data-do=watchShare]:has-text("Алиса")');
+  await click(b,'.viewControls [data-do=focus]');await b.waitForFunction(()=>!!document.fullscreenElement);
+  await click(b,'.viewControls [data-do=mediaViewer]');await click(b,'#popup [data-do=watchShare]:has-text("Алиса")');
   await viewing(b,'Алиса');assert(await b.evaluate(()=>!!document.fullscreenElement));
   await b.keyboard.press('Escape');await b.waitForFunction(()=>!document.fullscreenElement);
   phase='both publishers watch each other';
   await pick(a,'Соня');await viewing(c,'Алиса');
-  await click(c,'[data-do=myScreen]');await show(c,'.fr-player[aria-label="Ваш показ"]');
+  await click(c,'.viewControls [data-do=mediaViewer]');await click(c,'#popup [data-do=myScreen]');await show(c,'.fr-player[aria-label="Ваш показ"]');
   await viewing(a,'Соня');await viewing(b,'Алиса');
   phase='one screen stops, other stays';
-  await click(c,'.dock [data-do=stop]');await click(c,'#dialog [data-do=endshare]');
-  await hide(b,'.screen-switcher');await viewing(b,'Алиса');await show(a,'.fr-player[aria-label="Ваш показ"]');
+  await click(c,'.capture [data-do=stop]');
+  await hide(b,'.board .call-offer:has-text("Соня")');await viewing(b,'Алиса');await show(a,'.fr-player[aria-label="Ваш показ"]');
   await verify(c,2);
   phase='publisher leaves';
   await leave(a);await hide(b,'.fr-player');await connected(b,1);await connected(c,1);

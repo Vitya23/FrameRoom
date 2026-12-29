@@ -6,6 +6,7 @@ const {deviceAction,clearDevices,openAccountLogin}=(()=>{
   const closed=flow;
   flow=null;
   clearInterval(closed.timer);
+  closed.confirmation?.close();
   closed.unsubscribe?.();
   dialog.replaceChildren();
   closed.login?.close();
@@ -13,7 +14,7 @@ const {deviceAction,clearDevices,openAccountLogin}=(()=>{
  }
  function openDevices(){
   if(!people[SELF].uid)return editIdentity();
-  present('devices','Аккаунт и устройства',
+  present('devices','Связанные устройства',
    '<p id="deviceNotice" role="status"></p><div id="deviceBody"></div><p id="deviceError" role="alert"></p>',
    '<span></span>','device-sheet','settings');
   const view=flow={body:$('#deviceBody',dialog),foot:$('.sheet-foot',dialog),title:$('#dialogTitle',dialog)};
@@ -57,25 +58,43 @@ const {deviceAction,clearDevices,openAccountLogin}=(()=>{
  }
  const phone=!!window.frameRoomAndroid;
  const target=phone?'ПК':'телефоне';
- const btn=(action,text,primary=true)=>`<button class="btn ${primary?'primary':'quiet'}" ${act(action)}>${text}</button>`;
- const manual=()=>`<details class="device-manual"><summary>Ввести код с ПК вручную</summary>
-  <label class="field"><input id="loginToken" type="password" aria-label="Код входа с ПК" placeholder="Код с экрана компьютера" maxlength="47" autocomplete="off" spellcheck="false"></label>
+ const buttonIds30={scanLogin:'scan',typeLogin:'next',matchLogin:'confirm',approveLogin:'confirm',close:'cancel',newLogin:'refresh'};
+ const btn=(action,text,primary=true)=>`<button type="button" class="btn ${primary?'primary':'quiet'}"${buttonIds30[action]?' data-id="A03.'+buttonIds30[action]+'"':''} ${act(action)}>${text}</button>`;
+ const manual=()=>`<details class="device-manual"><summary data-id="A03.manual">Ввести код с ПК вручную</summary>
+  <label class="field"><input id="loginToken" data-id="A03.input" type="password" aria-label="Код входа с ПК" placeholder="Код с экрана компьютера" maxlength="47" autocomplete="off" spellcheck="false"></label>
   ${btn('typeLogin','Подключиться по коду',false)}</details>`;
  function account(view){
-  view.title.textContent='Аккаунт и устройства';
+  view.title.textContent='Связанные устройства';
   const paired=api.account.paired();
-  view.body.innerHTML=`<div class="device-profile">${ava(SELF,44,true)}<div class="device-name">
-   <bdi class="truncate">${displayName(SELF)}</bdi><small>${phone?'Этот телефон':'Этот компьютер'}</small></div>${icon(phone?'Smartphone':'Monitor',22)}</div>
-   <p class="hint">Один аккаунт можно открыть на одном ПК и одном телефоне. Если на ПК не прочитать личное сообщение и не ответить за 15 секунд, телефон тоже уведомит. Когда ПК не в сети, телефон уведомляет сразу.</p>
-   ${paired?`<div class="device-note">${icon(phone?'Monitor':'Smartphone',20)}${phone?'Компьютер':'Телефон'} · ${api.account.online()?'В сети':'Нет связи'}</div>`:''}
-   ${paired?'<p class="hint">Чтобы получать личные сообщения после перерыва, включите на телефоне системные уведомления и уведомления через Firebase. Откройте оба приложения вместе один раз. Зашифрованные копии удаляются после подтверждения сохранения.</p><p class="hint">'+esc(backgroundDelivery.media.status())+'</p>':
-     phone?'<p class="device-note">Для доставки при закрытом приложении включите в настройках системные уведомления и уведомления через Firebase.</p>':''}
-   ${api.backup.pin()?backupField('devicePin','Текущий PIN профиля','От 6 до 12 цифр',true):''}
-   ${phone?'<p class="hint">Выберите «Войти по QR-коду» на компьютере и отсканируйте код здесь.</p>'+manual():''}
-   <div id="deviceList"></div>
-   ${!phone&&!window.frameRoomFriends?btn('pairDevice','Подключить старую версию телефона',false):''}`;
+  const row=(glyph,title,detail)=>'<div class="row linkedDevice30">'+frIcon(glyph,phone?26:32)+
+   '<div class="grow"><b class="cut">'+title+'</b><small>'+detail+'</small></div></div>';
+  const here=phone?row('mobile','Этот телефон','Android'):row('screen','Этот компьютер','Windows');
+  const other=paired?row(phone?'screen':'mobile',phone?'Компьютер':'Мой телефон',
+   (phone?'':'Android · ')+(api.account.online()?'В сети':'Нет связи')):'<div class="note">'+(phone?'Компьютер не связан.':'Телефон не связан.')+'</div>';
+  view.body.className='stack devicePanel30';
+  view.body.innerHTML=(phone?'':'<div class="note">Один ПК и один телефон. Вход не переносит разговор.</div>')+
+   here+'<hr>'+other+
+   '<label class="backup-history accountImport30"><input type="checkbox" checked data-id="A03.history" id="initialHistory30" aria-describedby="historyNote30">Передать историю сообщений</label>'+
+
+   (phone&&paired?'<div class="note">Чаты доступны на обоих устройствах. Микрофон переносится по вашей команде.</div>':'')+
+   (api.backup.pin()?backupField('devicePin','Текущий PIN профиля','От 6 до 12 цифр',true):'')+
+   (paired?backgroundDelivery.cards.row():'')+
+   '<div id="deviceList"></div>'+
+   (!phone&&!window.frameRoomFriends?btn('pairDevice','Подключить старую версию телефона',false):'');
   applyStyles(view.body);
-  view.foot.innerHTML=btn(phone?'scanLogin':'showLogin',icon('QrCode',18)+(paired?(phone?'Заменить ПК':'Заменить телефон'):(phone?'Войти на ПК':'Войти на телефоне')));
+  view.foot.classList.add('deviceTools30');
+  view.foot.innerHTML='<div class="wrap"><button type="button" data-id="'+(phone&&!paired?'A03.link':'A04.pair')+
+   '" class="'+(phone&&paired?'secondary':'primary')+'" '+act(phone?'scanLogin':'showLogin')+'>'+
+   frIcon(phone&&paired?'transfer':'qr',18)+(paired?(phone?'Заменить ПК':'Заменить телефон'):(phone?'Связать компьютер':'Связать телефон'))+'</button></div>'+
+   (phone?'<small>На компьютере выберите «Войти по QR». Отсканируйте код здесь или введите его вручную.</small>'+manual():
+    '<small>Код входа даёт доступ к профилю. Для добавления знакомого используйте код друга.</small>'+
+    '<button type="button" class="link" data-id="F02.difference" '+act('addfriend')+'>Показать код друга</button>')+
+   '<details class="deviceInfo30"><summary title="Синхронизация и уведомления" aria-label="Синхронизация и уведомления">'+(phone?'Синхронизация и уведомления':frIcon('help',18))+'</summary>'+
+   '<small id="historyNote30">Выбор истории относится к первой копии. После привязки переписка синхронизируется на обоих устройствах.</small>'+
+   '<small>Если на ПК не прочитать личное сообщение и не ответить за 15 секунд, телефон тоже уведомит. Когда ПК не в сети, телефон уведомляет сразу.</small>'+
+   (paired?'<small>Чтобы получать личные сообщения после перерыва, включите на телефоне системные уведомления и уведомления через Firebase. Откройте оба приложения вместе один раз. Зашифрованные копии удаляются после подтверждения сохранения.</small><small>'+esc(backgroundDelivery.media.status())+'</small>':
+    phone?'<small>Для доставки при закрытом приложении включите в настройках системные уведомления и уведомления через Firebase.</small>':'')+'</details>';
+  if(paired)backgroundDelivery.cards.mount(view.body);
   const pin=$('#devicePin',dialog);
   if(pin)pin.onkeydown=e=>{
    if(e.key==='Enter'&&!e.isComposing){e.preventDefault();$('button',view.foot)?.click();}
@@ -83,17 +102,24 @@ const {deviceAction,clearDevices,openAccountLogin}=(()=>{
  }
  function openAccountLogin(){
   if(people[SELF].uid||meshOnly)return;
-  present('accountLogin','Вход по QR-коду','<div id="deviceBody"></div><p id="deviceError" role="alert"></p>',
-   '<span></span>','device-sheet');
+  present('accountLogin',phone?'Войти с компьютера':'Вход в аккаунт','<div id="deviceBody"></div><p id="deviceError" role="alert"></p>',
+   '<span></span>','device-sheet pairModal30');
+  $('.close-dialog',dialog).dataset.id='A03.close';
   const view=flow={body:$('#deviceBody',dialog),foot:$('.sheet-foot',dialog),title:$('#dialogTitle',dialog)};
   if(!phone)return begin(view,'showLogin');
-  view.body.innerHTML='<h3>Откройте FrameRoom на компьютере</h3>'+
-   '<p class="hint">В настройках выберите «Аккаунт и устройства» → «Войти на телефоне». Наведите камеру на QR-код с экрана ПК.</p>'+manual();
-  view.foot.innerHTML=btn('scanLogin',icon('QrCode',18)+'Сканировать QR-код');
+  view.body.innerHTML='<div class="note">Вход даёт доступ к профилю. Не передавайте код посторонним. Код друга и код показа здесь не подходят.</div>'+
+   '<div class="row linkedDevice30">'+frIcon('qr',46)+'<div class="grow"><b>Сканировать код с ПК</b><small>На компьютере откройте «Связанные устройства» → «Связать телефон».</small></div></div>'+manual();
+  view.foot.innerHTML=btn('close','Отмена',false)+btn('scanLogin',frIcon('qr',18)+'Сканировать');
+ }
+ function replacingBusy30(){
+  return !!(people[SELF].uid&&api.account?.paired()&&(S.call||voiceModel?.elsewhere||voiceModel?.incoming||voiceModel?.taking));
  }
  async function begin(view,action){
   if(view.busy||view.login)return;
   const owner=!!people[SELF].uid;
+  if(replacingBusy30())return deviceError('Устройство участвует в разговоре. Завершите звонок перед заменой.');
+  const initialHistory=$('#initialHistory30',dialog)?.checked!==false;
+  view.initialHistory=initialHistory;
   const pin=$('#devicePin',dialog),value=pin?.value||'';
   if(pin&&!/^\d{6,12}$/.test(value)){pin.focus();return deviceError('Введите текущий PIN профиля.');}
   if(pin)pin.value='';
@@ -109,7 +135,8 @@ const {deviceAction,clearDevices,openAccountLogin}=(()=>{
     input.value='';
     if(!token)return deviceError(action==='typeLogin'?'Введите код с компьютера.':'Сканирование отменено. Можно ввести код вручную.');
    }
-   const share=owner?await api.account.authorize(value,()=>chatStore.backup()):null;
+   if(replacingBusy30())return deviceError('Замена недоступна во время разговора.');
+   const share=owner?await api.account.authorize(value,()=>view.initialHistory?chatStore.backup():[]):null;
    if(flow!==view)return;
    api.backup.requireIdle();
    view.login=FrameAccountLink.pair({phone,owner,token,relay:api.security.snapshot().relay,share,
@@ -119,32 +146,69 @@ const {deviceAction,clearDevices,openAccountLogin}=(()=>{
    if(flow===view)deviceError(e?.userMessage||'Не удалось открыть вход. Попробуйте ещё раз.');
   }finally{view.busy=false;}
  }
+ // Keep the live QR canvas and the same sheet event targets when a
+ // settings page changes to the compact pairing dialog.
+ function pairPanel30(view){
+  if(dialog.classList.contains('pairModal30'))return;
+  const head=document.createElement('header'),content=document.createElement('div');
+  head.className='sheet-heading';
+  head.innerHTML='<h2 id="dialogTitle"></h2><span class="grow"></span><button type="button" data-id="A03.close" class="ico close-dialog" '+act('close','','Закрыть')+'>'+frIcon('x',20)+'</button>';
+  content.className='sheet-content scroll';
+  view.title=head.firstElementChild;
+  view.body.className='stack';
+  view.foot.className='sheet-foot';
+  content.append(view.body,$('#deviceError',dialog));
+  dialog.className='sheet device-sheet pairModal30 detail30';
+  dialog.replaceChildren(head,content,view.foot);
+  dialog.focus({preventScroll:true});
+ }
  function loginState(view,state,owner){
+  pairPanel30(view);
   clearInterval(view.timer);
   view.step=state;
+  dialog.classList.remove('manual30','expired30','offer30');
+  const historyChoice=()=>owner?`<label class="backup-history transferOption30"><input type="checkbox" id="historyOnRetry30" data-id="A03.history" ${view.initialHistory?'checked':''}>Передать историю сообщений</label>`:
+   `<div class="row transferOption30"><span class="grow">Перенести историю переписки</span><span class="sub">Выбор на ${phone?'ПК':'телефоне'}</span></div>`;
+  const trackHistory=()=>{
+   const field=$('#historyOnRetry30',dialog);
+   if(field)field.onchange=()=>{if(flow===view&&view.step===state)view.initialHistory=field.checked;};
+  };
   const {phase,expires,code}=state;
-  view.title.textContent=owner?'Вход на '+target:'Вход по QR-коду';
+  view.title.textContent=owner?'Вход на '+target:'Вход в аккаунт';
   const timer=expires?`<span class="device-timer">${icon('Clock3',17)}<span id="deviceCountdown" role="timer" aria-label="Код действителен ещё"></span></span>`:'';
   const cancel=btn('close','Отмена',false);
   view.foot.innerHTML=timer+cancel;
   if(phase==='offer'){
-   view.body.innerHTML=`<div class="device-scan"><div class="device-qr"><canvas role="img" aria-label="QR-код для входа" id="deviceQr"></canvas></div>
-    <div class="device-steps"><h3>На ${owner?'новом телефоне':'телефоне с аккаунтом'}</h3>
-    <p class="hint">${owner?'Нажмите «Войти по QR-коду» → «Сканировать QR-код».':'Откройте «Настройки» → «Аккаунт и устройства» → «Войти на ПК».'}</p>
-    <p class="hint">Наведите камеру на код и сверьте шесть цифр на обоих экранах.</p>
-    <button ${act('showDeviceCode')} aria-controls="deviceToken" aria-expanded="false">${icon('Eye',17)}Показать код</button></div></div>
+   dialog.classList.add('offer30');
+   view.title.textContent='Вход в аккаунт';
+   view.body.innerHTML=`<div class="note warn">Это доступ к аккаунту, включая историю. Не отправляйте код друзьям.</div>
+    <div class="pairStamp30"><div class="pairQr30"><canvas role="img" aria-label="QR-код для входа" id="deviceQr"></canvas></div>${timer}</div>
+    <small data-scan-step>${owner?'На новом телефоне нажмите «Войти с помощью ПК» → «Сканировать».':'На телефоне с аккаунтом откройте «Связанные устройства».'}</small>
+    <button type="button" class="secondary" data-id="A03.manual" ${act('showDeviceCode')} aria-controls="deviceToken" aria-expanded="false">Показать код для ручного ввода</button>
     <input hidden id="deviceToken" aria-label="Код входа" type="text" readonly autocomplete="off" spellcheck="false">
-    <p class="device-note">${icon('ShieldCheck',18)}Никому не отправляйте этот код. Он даёт доступ к входу в аккаунт.</p>`;
+    <small hidden data-manual-step>${owner?'На телефоне выберите «Войти с помощью ПК»':'Откройте «Связанные устройства»'} → «Ввести код с ПК вручную».</small>
+    ${historyChoice()}`;
+   trackHistory();
+   view.foot.innerHTML=cancel+'<button class="primary" data-id="A03.next" type="button" aria-expanded="false" aria-controls="pairGuide30">К сверке цифр</button>';
+   const guide=document.createElement('div');
+   guide.id='pairGuide30';guide.className='note';guide.hidden=true;
+   guide.textContent='Отсканируйте QR на телефоне или введите код вручную. После подключения сравните шесть цифр на обоих устройствах. При несовпадении отмените вход.';
+   view.body.append(guide);
+   const next=$('[data-id="A03.next"]',view.foot);
+   next.onclick=()=>{
+    if(flow!==view||view.step!==state)return;
+    guide.hidden=!guide.hidden;next.setAttribute('aria-expanded',String(!guide.hidden));
+    if(!guide.hidden)guide.scrollIntoView({block:'nearest'});
+   };
    drawQr(state.token);
   }else if(phase==='connecting')view.body.innerHTML='<p class="hint">Подключаемся к компьютеру…</p>';
   else if(phase==='confirm'){
-   view.title.textContent='Сверьте код';
-   view.body.innerHTML=`<div id="deviceDigits" role="img" aria-label="${code.split('').join(' ')}">${code}</div>
-    <p class="hint">Если цифры на двух устройствах отличаются, отмените вход.</p>`+
-    (owner?`<p class="hint">Вы даёте полный доступ к аккаунту и истории. Устройство сможет работать самостоятельно.</p>`+
-     (api.account.paired()?'<p class="device-note">'+icon('ShieldCheck',18)+'После входа на новом '+(phone?'ПК':'телефоне')+' прежний '+(phone?'ПК':'телефон')+' выйдет из аккаунта при следующем соединении с этим устройством. Для выхода нужна обновлённая версия FrameRoom.</p>':'')+
-     (!state.matched?'<p class="hint">На новом устройстве нажмите «Цифры совпадают».</p>':''):'');
-   view.foot.innerHTML=timer+cancel+(owner?btn('approveLogin','Разрешить вход'):btn('matchLogin','Цифры совпадают'));
+   view.title.textContent='Сверьте шесть цифр';
+   view.body.innerHTML=`<div id="deviceDigits" class="code center" role="img" aria-label="${code.split('').join(' ')}"><span>${code.slice(0,3)}</span><span>${code.slice(3)}</span></div>
+    <div class="note">Сверьте цифры на обоих устройствах. ${owner?'Доступ к аккаунту и истории давайте только своему устройству.':'Если цифры отличаются, отмените вход.'}</div>`+
+    (owner?(api.account.paired()?'<div class="note warn">После входа на новом '+(phone?'ПК':'телефоне')+' прежний '+(phone?'ПК':'телефон')+' выйдет при следующем соединении с этим устройством. Для выхода нужна обновлённая версия FrameRoom.</div>':'')+
+     (!state.matched?'<small>На новом устройстве нажмите «Цифры совпадают».</small>':''):'');
+   view.foot.innerHTML=timer+cancel+(owner?btn('approveLogin','Цифры совпали · подтвердить'):btn('matchLogin','Цифры совпадают'));
    if(owner)$('[data-do=approveLogin]',dialog).disabled=!state.matched;
   }else if(phase==='waiting'){
    view.body.innerHTML=`<p class="hint">Подтвердите вход на ${target}, где открыт ваш аккаунт.</p>`;
@@ -164,16 +228,39 @@ const {deviceAction,clearDevices,openAccountLogin}=(()=>{
    view.title.textContent='Вход подтверждён';
    view.body.innerHTML='<p>Теперь ваш аккаунт открыт на ПК и телефоне.</p>';
    view.foot.innerHTML=btn('close','Готово');
+  }else if(/срок[^.]*ист[её]к/i.test(state.error||'')){
+   if(!phone){
+    view.title.textContent='Вход в аккаунт';
+    dialog.classList.add('expired30','detail30','offer30');
+    view.body.innerHTML=`<div class="note warn">Это доступ к аккаунту, включая историю. Не отправляйте код друзьям.</div>
+     <div class="expiredQr30" role="img" aria-label="QR-код истёк">${frIcon('qr',72)}<small>Срок истёк</small></div>
+     <small>Прежний код больше не действует.</small>
+     <button type="button" class="secondary" disabled>Показать код для ручного ввода</button>${historyChoice()}
+     <div class="note warn" role="alert">Срок действия кода истёк. Получите новый код.</div>`;
+    view.foot.innerHTML=cancel+btn('newLogin','Получить новый код');
+    trackHistory();deviceError('');return;
+   }
+   view.title.textContent=owner?'Связать компьютер':'Войти с компьютера';
+   dialog.classList.add('expired30','detail30');
+   view.body.className='stack';
+   view.body.innerHTML=`<div class="note">Вход даёт доступ к профилю. Не передавайте код посторонним. Код друга и код показа здесь не подходят.</div>
+    <div class="note warn" role="alert">Срок действия истёк. Связанные устройства не изменились.</div>${historyChoice()}`;
+   trackHistory();
+   view.foot.innerHTML=cancel+btn('newLogin',frIcon('retry',18)+'Новый код');
+   deviceError('');
+   return;
   }else{
-   view.body.innerHTML='<p class="hint">Для входа нужен новый QR-код.</p>';
-   view.foot.innerHTML=btn('newLogin',phone?'Повторить':'Новый QR-код');
+   view.body.innerHTML='<div class="note warn">Для входа нужен новый QR-код. Связанные устройства не изменились.</div>';
+   view.foot.innerHTML=cancel+btn('newLogin',phone?'Повторить':'Получить новый код');
    deviceError(state.error);
   }
   if(expires){
    const tick=()=>{
     if(flow!==view||view.step!==state)return;
     const left=Math.max(0,Math.ceil((expires-Date.now())/1000));
-    $('#deviceCountdown',dialog).textContent=Math.floor(left/60)+':'+String(left%60).padStart(2,'0');
+    const countdown=$('#deviceCountdown',dialog);
+    if(!countdown){clearInterval(view.timer);return;}
+    countdown.textContent=Math.floor(left/60)+':'+String(left%60).padStart(2,'0');
     if(!left)view.login?.expire();
    };
    view.timer=setInterval(tick,500);tick();
@@ -297,15 +384,55 @@ const {deviceAction,clearDevices,openAccountLogin}=(()=>{
    }
   }
  }
+ function askReplace30(view,action){
+  if(view.busy||view.login||view.confirmation||flow!==view)return;
+  if(replacingBusy30())return deviceError('Устройство участвует в разговоре. Завершите звонок перед заменой.');
+  const picker=document.createElement('dialog');
+  picker.className='replaceDialog30';
+  picker.setAttribute('aria-labelledby','replaceTitle30');
+  const name=phone?'компьютер':'телефон';
+  picker.innerHTML=`<header class="row"><h2 class="grow" id="replaceTitle30">Заменить ${name}?</h2>
+    <button type="button" class="ico" aria-label="Закрыть" data-stay>${frIcon('x',20)}</button></header>
+   <div class="note warn" role="alert">Сейчас подключён ${phone?'компьютер':'телефон'}. Прежнее устройство выйдет из учётной записи при следующем подключении, только когда вы завершите новый вход.</div>
+   <footer class="row"><button type="button" class="quiet" data-id="A04.cancel" data-stay>Отменить замену</button>
+   <button type="button" class="primary" data-id="A04.continue">Продолжить</button></footer>`;
+  dialog.append(picker);view.confirmation=picker;
+  const clear=()=>{
+   if(view.confirmation!==picker)return;
+   view.confirmation=null;picker.close();picker.remove();
+  };
+  picker.addEventListener('keydown',e=>{if(e.key==='Escape')e.stopPropagation();});
+  picker.oncancel=e=>{e.preventDefault();clear();};
+  for(const b of $$('[data-stay]',picker))b.onclick=clear;
+  $('button.primary',picker).onclick=()=>{
+   if(flow!==view||view.confirmation!==picker||!picker.open||signal.aborted)return;
+   clear();begin(view,action);
+  };
+  picker.showModal();$('[data-id="A04.cancel"]',picker).focus();
+ }
  function deviceAction(action,id,button){
   if(action==='devices'){openDevices();return true;}
   const view=flow;
   if(!view||!dialog.contains(button))return false;
   switch(action){
-   case 'showLogin':case 'scanLogin':case 'typeLogin':begin(view,action);break;
-   case 'newLogin':people[SELF].uid?openDevices():openAccountLogin();break;
+   case 'showLogin':case 'scanLogin':case 'typeLogin':
+    if(people[SELF].uid&&api.account.paired())askReplace30(view,action);
+    else begin(view,action);
+    break;
+   case 'newLogin':{
+    const history=$('#historyOnRetry30',dialog)?.checked??view.initialHistory;
+    if(people[SELF].uid){
+     openDevices();
+     const input=$('#initialHistory30',dialog);if(input)input.checked=history!==false;
+    }else openAccountLogin();
+    break;
+   }
    case 'matchLogin':view.login?.match();break;
-   case 'approveLogin':view.login?.approve();break;
+   case 'approveLogin':
+    if(replacingBusy30()){
+     dismiss();toast('Начался разговор. Замена устройства отменена.');break;
+    }
+    view.login?.approve();break;
    case 'installLogin':install(view);break;
    case 'pairDevice':case 'confirmUnlink':case 'approveDevice':
     if(action==='approveDevice'&&view.state.pair.expires<=Date.now())countdown(view);
@@ -314,9 +441,23 @@ const {deviceAction,clearDevices,openAccountLogin}=(()=>{
    case 'showDeviceCode':{
     const input=$('#deviceToken',dialog),show=input.hidden;
     input.hidden=!show;
+    if(view.step?.phase==='offer'){
+     dialog.classList.toggle('manual30',show);
+     const qr=$('.pairStamp30',dialog);
+     if(qr)qr.hidden=show;
+     $('[data-scan-step]',dialog).hidden=show;
+     $('[data-manual-step]',dialog).hidden=!show;
+     if(show){
+      input.placeholder='Код входа';
+      input.dataset.id='A03.input';
+      button.before(input);input.setAttribute('aria-label','Код входа для другого устройства');
+      const hint=$('[data-manual-step]',dialog);
+      input.before(hint);input.setAttribute('aria-describedby',hint.id='manualHelp30');
+     }
+    }
     input.value=show?(view.step?.token||view.state.pair.token):'';
     button.setAttribute('aria-expanded',String(show));
-    button.innerHTML=show?icon('EyeOff',17)+'Скрыть код':icon('Eye',17)+'Показать код';
+    button.innerHTML=show?(view.step?'Показать QR':icon('EyeOff',17)+'Скрыть код'):view.step? 'Показать код для ручного ввода':icon('Eye',17)+'Показать код';
     if(show){input.focus();input.select();}
     break;
    }

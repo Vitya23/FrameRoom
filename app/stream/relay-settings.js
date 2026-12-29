@@ -8,12 +8,13 @@
   const notice=$('relayNotice'),choice=$('relayJoinHelp');
   const allowed=(input,value)=>[...input.options].some(o=>o.value===value);
   const showText=(el,text)=>{el.textContent=text;el.hidden=!text;};
-  let prefs={cast:false,help:false,upload:'20',limit:'off'},busy=false,storageError=false;
+  let prefs={cast:false,help:false,upload:'20',limit:'off',percent:100},busy=false,storageError=false;
   try{
     const saved=JSON.parse(localStorage.getItem(key));
     if(saved&&typeof saved.cast==='boolean'&&typeof saved.help==='boolean'&&
       allowed(upload,saved.upload)&&allowed(limit,saved.limit)){
-      prefs={cast:saved.cast,help:saved.help,upload:saved.upload,limit:saved.limit};
+      prefs={cast:saved.cast,help:saved.help,upload:saved.upload,limit:saved.limit,
+        percent:Number.isInteger(saved.percent)&&saved.percent>=0&&saved.percent<=100?saved.percent:100};
     }
   }catch{} // A missing or invalid record cannot enable sharing.
 
@@ -34,7 +35,7 @@
     // Host controls live in #options but do not change the capture settings.
     e.stopPropagation();
     if(!busy&&allowed(upload,upload.value)&&allowed(limit,limit.value)){
-      prefs={cast:cast.checked,help:help.checked,upload:upload.value,limit:limit.value};
+      prefs={...prefs,cast:cast.checked,help:help.checked,upload:upload.value,limit:limit.value};
       try{localStorage.setItem(key,JSON.stringify(prefs));storageError=false;}
       catch{
         storageError=true;
@@ -47,7 +48,8 @@
   }
   for(const field of [cast,limit,help,upload])field.addEventListener('change',change);
 
-  const capacity=()=>prefs.help?Number(prefs.upload):0;
+  // The chosen cap, not a guessed broadband speed, defines 100%.
+  const capacity=()=>prefs.help?Number(prefs.upload)*prefs.percent/100:0;
   choice.onchange=()=>{$('relayWatchOnly').hidden=choice.checked;};
   function confirmJoin({room,host,hideIp,directOnly},onConfirm){
     if(busy||notice.open)return;
@@ -79,6 +81,11 @@
   window.FrameRelaySettings={
     casting:()=>prefs.cast,
     help:capacity,
+    percent:()=>prefs.percent,
+    setPercent(n){
+      if(busy||!prefs.help||!Number.isInteger(n)||n<0||n>100)return false;
+      prefs.percent=n;change({stopPropagation(){},target:upload});return !storageError;
+    },
     hostLimit:()=>prefs.limit==='off'?Infinity:Number(prefs.limit),
     setBusy(on){
       if(!!on===busy)return;

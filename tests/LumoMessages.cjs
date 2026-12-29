@@ -3,13 +3,13 @@
 const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
 const crypto=require('node:crypto').webcrypto;
 const read=file=>fs.readFileSync(path.join(__dirname,'../app/lumo',file+'.js'),'utf8');
-const source=['data','app','conversations','messages','channel-files','archive','attachments','push','mentions','messenger','channels','channel-alerts'].map(read).join('\n');
+const source=['data','fr-icons','app','conversations','messages','channel-files','archive','attachments','push','mentions','messenger','channels','channel-alerts'].map(read).join('\n');
 // Only the simulated clients see this clock. The runner, queue and
 // IndexedDB mock retain their real timers.
 class ClientDate extends Date {static now(){return this.instant??Date.now();}}
 const create=new Function('api','indexedDB','crypto','document','window','innerWidth','root','navigator','MediaRecorder','Date',[
  "const signal=new AbortController().signal,render=()=>{},toast=api.toast,ICONS={},ASSETS={};",
- 'const applyStyles=()=>{},personAvatar=()=>"",soundMention=api.mention,soundChannelMessage=api.message;',
+ 'const heading30=()=>"",directViewer30=()=>false,chatKey30=(a,ic)=>frIcon(ic),applyStyles=()=>{},personAvatar=()=>"",soundMention=api.mention,soundChannelMessage=api.message;',
  'const listen=()=>{},roomOpen=()=>false,stream=()=>null,inCall=()=>false,joinWithMic=()=>true,voiceUids=()=>[];',
  // These fixtures exercise full desktop chats. Compact contacts use a different transport.
  'const meshOnly=false,meshRoom=()=>false,meshPerson=()=>false,foregroundCues=()=>true;',
@@ -95,8 +95,8 @@ function editor(x,k){
  el.selectionStart=el.selectionEnd=el.value.length;
  x.mentions.render(el);
  function type(value,start=0,end=el.value.length,inputType='insertText'){
-  el.selectionStart=start;el.selectionEnd=end;el.beforeinput({inputType});
-  el.setRangeText(value,start,end);x.saveDraft(el);
+  el.selectionStart=start;el.selectionEnd=end;el.beforeinput({inputType,data:value});
+  el.setRangeText(value,el.selectionStart,el.selectionEnd);x.saveDraft(el);
  }
  function key(key){
   let prevented=false;
@@ -176,6 +176,11 @@ async function checkMentions(A,B,C){
  assert(e.key('Escape'));assert(e.menu.hidden);
  e.type('@a');assert.equal(e.menu.children.length,1);assert(e.key('Tab'));
  assert.equal(e.el.value,'@a ');
+ e.type(',',e.el.value.length);assert.equal(e.el.value,'@a,');assert.equal(B.mentions.draft(gb)[0].id,a);
+ e.type('@a');assert(e.key('Tab'));e.type(',',e.el.value.length,e.el.value.length,'insertFromPaste');
+ assert.equal(e.el.value,'@a ,');
+ e.type('@a');assert(e.key('Tab'));e.type(' ',e.el.value.length);e.type('!',e.el.value.length);
+ assert.equal(e.el.value,'@a  !');
  B.people[whoA].display=B.people[whoC].display='Оля';
  e.type('@Ол');assert.equal(e.menu.children.length,2);assert(e.key('ArrowDown'));assert(e.key('Enter'));
  assert.equal(e.el.value,'@Оля#cccccccc ');
@@ -194,7 +199,7 @@ async function checkMentions(A,B,C){
  assert.equal(delivered.text,'<img> 🦊 @c @c');
  assert.deepEqual(pings,[[c,b+delivered.id]]);
  assert.equal(delivered.mentions.length,2);
- assert.equal(C.mentionBadge(gc).includes('@1'),true);assert(!A.mentionBadge(group)&&!B.mentionBadge(gb));
+ assert(C.mentionBadge(gc).includes('>@</span>')&&C.mentionBadge(gc).includes('Упоминания · 1'));assert(!A.mentionBadge(group)&&!B.mentionBadge(gb));
  const html=C.mentions.html(delivered);assert(html.includes('mention-self')&&html.includes('&lt;img&gt;')&&!html.includes('<img>'));
  assert(!A.mentions.html(last(A,group)).includes('mention-self'));
  const copy=packets.find(v=>v.to===c&&v.data.body?.id===delivered.id).data;
@@ -216,7 +221,7 @@ async function checkMentions(A,B,C){
  await wait(()=>last(A,group)?.text==='Позже @c');
  online.add(c);refresh(a);A.chatOnline();
  await wait(()=>last(C,gc)?.text==='Позже @c');
- assert.equal(pings.length,1);assert(C.mentionBadge(gc).includes('@2'));
+ assert.equal(pings.length,1);assert(C.mentionBadge(gc).includes('Упоминания · 2'));
  const notify=editor(B,gb);notify.type('@a');notify.key('Enter');
  assert(await post(B,gb,notify.done()));await wait(()=>pings.length===2);
  assert.equal(pings[1][0],a);assert(A.mentionBadge(group));
@@ -273,7 +278,7 @@ async function checkChannelAlerts(A,B,addr){
  assert(local.setAlertMode(key,'silent'));
  doc.hidden=true;
  await deliver('Тихое сообщение');await deliver('Тихое упоминание',true);
- assert.equal(A.S.unread[key],unread+2);assert(A.mentionBadge(key).includes('@3'));
+ assert.equal(A.S.unread[key],unread+2);assert(A.mentionBadge(key).includes('Упоминания · 3'));
  assert(local.setAlertMode(key,'mentions'));assert.equal(local.alertMode(key),'mentions');
  assert(local.setAlertMode(key,'all'));
  // Historic packets and a freshly delivered offline queue must be quiet,
@@ -364,7 +369,7 @@ async function checkGroupAlerts(A,B,addr){
  const before=alertCounts();doc.hidden=true;
  for(const k of ['extra','future']){
   await send(k,'Обычное сообщение');await send(k,'Упоминание',true);
-  assert.equal(A.S.unread[k],2);assert(A.mentionBadge(k).includes('@1'));
+  assert.equal(A.S.unread[k],2);assert(A.mentionBadge(k).includes('Упоминания · 1'));
  }
  assert.deepEqual(alertCounts(),before);
  assert(local.snooze('extra',-1));assert.equal(local.snoozeUntil('extra'),-1);
@@ -547,12 +552,12 @@ async function main(){
  assert.equal(restored.chatStore.alertMode('stage'),'silent');
  assert.equal(restored.groups[0].name,'Снова вместе');assert(restored.rooms.extra.pinnedChannel);
  assert.equal(restored.chatStore.groupMuteUntil(0),-1);assert(restored.chatStore.alertsMuted('future'));
- assert.equal(restored.chatStore.snoozeUntil('extra'),-1);assert(restored.mentionBadge('extra').includes('@2'));
+ assert.equal(restored.chatStore.snoozeUntil('extra'),-1);assert(restored.mentionBadge('extra').includes('Упоминания · 2'));
  assert(restored.chatStore.muteGroup(0,0));assert(!restored.chatStore.alertsMuted('future'));
  assert.equal(restored.chatStore.snoozeUntil('test'),deadline);assert(restored.chatStore.snooze('test',0));
  assert(restored.chatStore.alertsMuted('extra'));assert(restored.chatStore.alertsMuted('stage'));
  assert(restored.chatStore.snooze('extra',0));assert(!restored.chatStore.alertsMuted('extra'));
- assert.equal(restored.S.unread.test,alerts.unread);assert(restored.mentionBadge('test').includes('@3'));
+ assert.equal(restored.S.unread.test,alerts.unread);assert(restored.mentionBadge('test').includes('Упоминания · 3'));
  for(const packet of [alerts.plain,alerts.tagged]){
   await restored.receiveChat(b,packet);
   await restored.receiveChat(b,{...packet,tag:restored.chatStore.nonce()});

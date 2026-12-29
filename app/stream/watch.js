@@ -489,7 +489,7 @@
       label();controls();
     });
     on('route',d=>{
-      routePending=!d.receiving;resize();
+      routePending=!d.receiving;resize();projection?.changed();
       if(routePending)resetMeter();
       else if(!meter)sample();
       relay.hidden=false;decline.hidden=!d.help;
@@ -497,7 +497,7 @@
         d.children?'Помогаю зрителям · '+d.children+' · до '+d.help+' Мбит/с':
         (d.direct?'От ведущего':'Через помощника')+(d.help?' · помощь включена':' · только просмотр');
     });
-    on('connectionRecovering',()=>{recovering=true;resetMeter();note('Восстанавливаем связь…');resize();});
+    on('connectionRecovering',()=>{recovering=true;projection?.changed();resetMeter();note('Восстанавливаем связь…');resize();});
     on('connectionRecovered',()=>{recovering=false;label();});
     const failed=receiver.relay?'Не удалось продолжить через TURN. Прямое подключение отключено.':'Связь прервалась или показ завершён.';
     on('peerDisconnected',()=>leave(failed));
@@ -524,7 +524,13 @@
       resize();
     },
     resize,
-    info:()=>sdk?{paused,stopped,playing,muted:v.muted,volume:v.volume,unlock:!$('unlock').hidden,
+    retryVideo(){
+      if(!sdk||stopped||paused)return;
+      if(sdk.keyframe)sdk.keyframe();
+      if(!native&&media?.getVideoTracks().length)tryPlay(sdk);
+      resize();
+    },
+    info:()=>sdk?{lost:recovering||routePending&&playing,retry:!recovering&&routePending&&playing,paused,stopped,playing,muted:v.muted,volume:v.volume,unlock:!$('unlock').hidden,
       engine:engine.hidden?'':engine.textContent,dimensions:dimensions(),fps:fps.textContent,delay:$('watchLatency').textContent,
       native:!!native,low,distribution:relay.hidden?'':route.textContent,helping:!relay.hidden&&!decline.hidden}:null,
     volume(n){

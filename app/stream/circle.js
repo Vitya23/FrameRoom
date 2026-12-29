@@ -1,7 +1,7 @@
 // Friends use a separate, data-only WebRTC connection. No media or credentials in room advertisements.
 (()=>{
 'use strict';
-const {random,to64,decode,encoder,EC,signature,digest,clean,valid,avatarSize,validAvatar,archives,credential,
+const {random,to64,decode,encoder,EC,signature,digest,clean,valid,avatarSize,validAvatar,validArt,archives,credential,
   database,storeProfile,finishSession,seal,unseal,saveProfile,profile}=window.createFrameProfiles();
 const meshProfiles=(window.frameRoomMeshOnly===true||window.frameRoomHybrid===true);
 const integrated=window.frameRoomFriends===true;
@@ -65,7 +65,17 @@ window.setupCircle=function(opts){
     }
     return direct(id)?meshLink(id).state().phase==='online':!!net?.links.has(id);
   };
-  let selectedFriends=[];
+  let selectedFriends=[],linkSelection=null;
+  // A public link is a distinct, opt-in destination. A missing private
+  // target must never be interpreted as approval to publish by link.
+  function canSelectLink(){
+    return !!me&&prefs.privateOnly===false&&!room&&!callTarget&&!watching&&!grant&&!prepared&&!restoring&&
+      !loading&&!signingOut&&!changingKey&&!busy()&&!voice?.busy()&&!voice?.scope()&&!$('pinBox').open&&
+      [...$('target').options].some(option=>option.value==='link');
+  }
+  function selectedLink(key){
+    return !!linkSelection&&linkSelection.key===key&&canSelectLink()&&$('target').value==='link'&&!target();
+  }
   const target=()=>room||callTarget||($('target').value==='personal'&&selectedFriends.some(anyone)?
     shareDestination||{id:'personal',name:'Личный показ',theme:'sunset',open:false}:book?.rooms.find(r=>!r.voice&&r.id===$('target').value)||null);
   const busy=()=>['starting','paused','live'].includes(phase);
@@ -76,7 +86,10 @@ window.setupCircle=function(opts){
         const b=m.body?.body;
         // File requests follow the same route as their channel cards. A
         // separate Mesh text link may point to the other installation.
-        const text=m.body?.op!=='channelFile'&&(m.body?.op!=='begin'||b?.a===''&&!b.file&&['message','receipt'].includes(b.kind));
+        // Every part must follow the file header. A hybrid contact can
+        // otherwise receive the first pieces via a separate text route.
+        const text=m.body?.op!=='channelFile'&&m.body?.op!=='part'&&
+          (m.body?.op!=='begin'||b?.a===''&&!b.file&&['message','receipt'].includes(b.kind));
         if(text&&routes.online(id)){
           // The message may have originated on the secondary installation
           // while Mesh is connected to the primary. ACKs carry only a tag.
@@ -140,13 +153,20 @@ window.setupCircle=function(opts){
     $('flashAction').onclick=()=>{show('flash',false);fn();};
     const parent=document.activeElement?.closest('dialog[open]')||[...document.querySelectorAll('dialog[open]')].pop()||document.body;
     if($('flash').parentElement!==parent)parent.append($('flash'));
-    show('flash',true);timer=setTimeout(()=>show('flash',false),window.frameRoomAndroid&&head==='Теперь вы друзья'?2600:action?17500:5100);
+    show('flash',true);timer=setTimeout(()=>show('flash',false),head==='Теперь вы друзья'?2600:action?17500:5100);
     if(notify&&!window.frameRoomAndroid&&book?.alerts&&myPresence()!=='dnd'&&'Notification' in window&&Notification.permission==='granted'&&
         (document.hidden||!document.hasFocus())){
       try{
-        const n=new Notification(head,{body:detail,icon:'stream/icon.svg'});
+        const current=surface;
+        // The confirmation code belongs to the authenticated request screen.
+        // Even an opted-in preview on the auxiliary desktop receives only a name.
+        const request=action==='Заявки',cut=request?detail.lastIndexOf(' · '):-1;
+        const n=current?.nativeNotice30?.('event',{label:request?'Заявка в друзья':'Событие FrameRoom',
+          name:head,text:request?(cut<0?'':detail.slice(0,cut)):detail})||new Notification(head,{body:detail,icon:'stream/icon.svg'});
           n.onclick=()=>{
             n.close();window.focus();
+            if(current!==surface)return;
+            if(action==='Заявки'&&current?.requests){current.requests();return;}
             if(['Обновления','Зрители','История'].includes(action))fn();
             else navigate(action==='Заявки'?'people':'rooms');
           };
@@ -166,7 +186,7 @@ window.setupCircle=function(opts){
     const json=JSON.stringify(book);
     saving++;
     const result=writes.then(()=>saveProfile(me,json));
-    result.then(()=>account?.changed(),()=>{});
+    result.then(()=>{account?.changed();surface?.profileSaved?.();},()=>{});
     writes=result.catch(()=>{
       flash('Не удалось сохранить изменения','Проверьте доступ к хранилищу браузера.');
     }).finally(()=>{saving--;});
@@ -237,7 +257,7 @@ window.setupCircle=function(opts){
     await writes;
     location.reload();
   }
-  function editPin(){
+  function editPin(mode){
     if(!canEdit()||!me)return;
     window.FrameSafety.editKey(me,async key=>{
       const sample=await seal(me,'{}');
@@ -251,7 +271,7 @@ window.setupCircle=function(opts){
       writes=pending.catch(()=>{});
       try{await pending;}
       finally{changingKey=false;safety.refresh();}
-    });
+    },mode);
   }
   const safety=window.FrameSafety.createUI({
     snapshot,kick,stop:opts.stop,confirmStop:opts.confirmStop,toggle,lock,editPin,
@@ -519,7 +539,60 @@ window.setupCircle=function(opts){
   function contacts(){save();draw();surface?.pushChanged?.();}
   // Keep large strings out of state snapshots, chat rosters and voice offers.
   let avatarVersion=0;
+  // Cache only validated derivatives of authenticated friends in memory.
+  // The WeakMap loses access when a contact is removed or replaced.
+  const friendArt=new WeakMap(),artJobs=new WeakMap();
+  function profileArt(id){
+    if(!id||!me)return;
+    if(id===me.id)return book.profileArt;
+    const r=book.contacts[id],item=r?.state==='friend'&&friendArt.get(r);
+    if(item&&item.photo===(r.avatar||null))return item.value;
+  }
+  function setArt(value){
+    if(value===null){delete book.profileArt;return;}
+    book.profileArt=value;
+  }
+  function clearMotion(){
+    if(book.profileArt?.motion)Object.assign(book.profileArt,{motion:'',ms:0});
+  }
+  async function receiveArt(id,r,m){
+    if(m.art===undefined)return;
+    const value=m.art,photo=m.avatar;
+    if(value===null){
+      artJobs.delete(r);
+      if(friendArt.delete(r)){avatarVersion++;draw();}
+      return;
+    }
+    if(!validArt(value)||(photo!==null&&!validAvatar(photo))||value.motion&&!photo)return;
+    const request={value,photo},existing=artJobs.get(r);
+    if(existing){existing.next=request;return;}
+    const job={next:request};artJobs.set(r,job);
+    while(artJobs.get(r)===job){
+      const next=job.next;
+      let ok=true;
+      for(const [src,w,h] of [[next.value.motion,768,96],[next.value.banner,384,128]]){
+        if(!src)continue;
+        const img=new Image();img.src='data:image/webp;base64,'+src;
+        try{await img.decode();ok=img.naturalWidth===w&&img.naturalHeight===h;}catch{ok=false;}
+        if(!ok||artJobs.get(r)!==job||next!==job.next)break;
+      }
+      if(book?.contacts[id]!==r||r.state!=='friend'||artJobs.get(r)!==job)return;
+      if(next!==job.next)continue;
+      artJobs.delete(r);
+      if(ok){friendArt.set(r,next);avatarVersion++;draw();}
+      return;
+    }
+  }
+  function friendPhoto(id,r,m){
+    receiveAvatar(id,r,m.avatar);
+    receiveArt(id,r,m);
+  }
   const avatars={
+    validArt,art:profileArt,
+    saveArt:value=>{
+      if(!me||!validArt(value)||value.motion!==(book.profileArt?.motion||'')||value.ms!==(book.profileArt?.ms||0))return false;
+      setArt(value);avatarVersion++;contacts();for(const [id] of friends())greet(id);return true;
+    },
     size:avatarSize,valid:validAvatar,
     get version(){return avatarVersion;},
     get:id=>id&&me?.id===id?book.avatar:id&&book?.contacts[id]?.state==='friend'?book.contacts[id].avatar:undefined
@@ -587,7 +660,7 @@ window.setupCircle=function(opts){
     if(r.state==='sent'){
       r.requestAt=Date.now();send(id,{op:'request',name:book.name,face:book.face,ticket:r.ticket});
     }else if(r.state==='friend'){
-      if(!send(id,{op:'friend',name:book.name,face:book.face,avatar:book.avatar||null,ticket:r.ticket,presence:publicPresence()}))sendPresence(id);
+      if(!send(id,{op:'friend',name:book.name,face:book.face,avatar:book.avatar||null,art:book.profileArt||null,ticket:r.ticket,presence:publicPresence()}))sendPresence(id);
       routes?.hello(id);
       surface?.pushHello?.(id);
       advertise(id);voice?.advertise(id);
@@ -893,7 +966,12 @@ window.setupCircle=function(opts){
       if(r?.state==='declined'&&r.ticket===m.ticket){send(id,{op:'reject',ticket:m.ticket});return;}
       if(r?.state==='incoming'&&r.ticket===m.ticket)return;
       book.contacts[id]={name,face,state:'incoming',ticket:m.ticket};
-      contacts();flash('Заявка в друзья',name+' · '+short(id),'Заявки',()=>surface?surface.requests():desk.requests(),true);return;
+      contacts();
+      if(window.frameRoomAndroid){
+        surface?.mobileEvent30?.('request',{uid:id,name,private:!!me?.pinSalt||book.phonePreview===false||busy()});
+        return;
+      }
+      flash('Заявка в друзья',name+' · '+short(id),'Заявки',()=>surface?surface.requests():desk.requests(),true);return;
     }
     if(r?.state!=='friend'&&m.op==='join'){warning('Запрос от неизвестного профиля');return;}
     if(!r)return;
@@ -901,7 +979,7 @@ window.setupCircle=function(opts){
     if(m.op==='reject'&&r.state==='sent'&&m.ticket===r.ticket){delete book.contacts[id];contacts();flash('Заявка отклонена');return;}
     if((m.op==='accept'||m.op==='friend')&&r.state==='sent'&&m.ticket===r.ticket&&name){
       r.state='friend';r.name=name;r.face=face;contacts();greet(id);
-      if(m.op==='friend'){receivePresence(id,m.presence??'online');receiveAvatar(id,r,m.avatar);}
+      if(m.op==='friend'){receivePresence(id,m.presence??'online');friendPhoto(id,r,m);}
       flash('Теперь вы друзья',window.frameRoomAndroid?name:name+' · '+short(id),window.frameRoomAndroid?'':'Друзья',()=>surface?surface.friends():navigate('people'),true);return;
     }
     if(r.state!=='friend')return;
@@ -915,7 +993,7 @@ window.setupCircle=function(opts){
         // Pre-2.3.4 peers did not include a status in the greeting.
         receivePresence(id,m.presence??'online');
         if(name&&(r.name!==name||(face!==undefined&&r.face!==face))){r.name=name;if(face!==undefined)r.face=face;contacts();}
-        if(name)receiveAvatar(id,r,m.avatar);
+        if(name)friendPhoto(id,r,m);
         break;
       case 'remove':
         routes?.forget(id);voice?.gone(id);clearReturn(id);
@@ -970,20 +1048,20 @@ window.setupCircle=function(opts){
       r.state='declined';send(id,{op:'reject',ticket:r.ticket});
     }else {
       send(id,{op:'cancel',ticket:r.ticket});delete book.contacts[id];
-      if(!voice?.pending(id))net.s?.stopViewing(streamCode(id));
+      if(!voice?.pending(id))net.s?.stopViewing?.(streamCode(id));
     }
     contacts();show('flash',false);
   }
   function remove(id){
     if(!anyone(id))return;
     if(room){flash('Сначала завершите эфир','Так удалённый друг не сохранит доступ к текущему показу.');return;}
-    confirmAction('Удалить друга?',book.contacts[id].name+' больше не увидит ваши комнаты. Для повторного добавления потребуется код.',()=>{
+    confirmAction('Удалить и заблокировать?',book.contacts[id].name+' больше не сможет звонить вам и видеть ваши комнаты. Чтобы добавить снова, введите код друга и отправьте заявку.',()=>{
       if(room)return;
       if(restoring?.saved.host===id)cancelRestore();
       voice?.gone(id);send(id,{op:'remove'});
       routes?.forget(id);if(id===meshId)mesh?.close();
       book.contacts[id]={state:'blocked'};
-      forget(id);contacts();net.s?.stopViewing(streamCode(id));net.forget(id);
+      forget(id);contacts();net.s?.stopViewing?.(streamCode(id));net.forget(id);
     });
   }
 
@@ -1208,7 +1286,7 @@ window.setupCircle=function(opts){
         if(address&&surface?.mutedChannelInvite?.(id,address,true))return;
         if(!book.alerts||myPresence()==='dnd'||window.Notification?.permission!=='granted'||(!document.hidden&&document.hasFocus()))return;
         try{
-          const n=new Notification('Входящий звонок',{body:nameOf(id),icon:'stream/icon.svg',
+          const n=surface?.nativeNotice30?.('call',{sid,name:nameOf(id)})||new Notification('Входящий звонок',{body:nameOf(id),icon:'stream/icon.svg',
             silent:!!surface&&document.body.hasAttribute('data-lumo')});
           n.onclick=()=>{n.close();window.focus();};
           return n;
@@ -1243,7 +1321,8 @@ window.setupCircle=function(opts){
     if(!window.frameRoomAndroid||!window.FrameAndroid?.privateNotice||
        book?.phoneAlerts!==true||!anyone(id)||myPresence()==='dnd')return;
     if(kind==='channel'&&(!channelKey||book.phoneChannels===false||!online(id)||myPresence()==='invisible'))return;
-    const profile=book,current=surface,show=!me?.pinSalt&&(kind==='call'?showCaller():profile.phonePreview!==false);
+    const profile=book,current=surface,show=!me?.pinSalt&&!busy()&&(kind==='call'?showCaller():profile.phonePreview!==false);
+    if(kind==='message'||kind==='channel')current?.mobileEvent30?.(kind,{uid:id,name:nameOf(id),key:channelKey,private:!show});
     const sender=nameOf(id)+(channelName?' · '+channelName:'');
     return window.FrameAndroid.privateNotice(kind,show?sender:'',show?preview:'',action=>{
       if(profile!==book||current!==surface||!profile.phoneAlerts||!anyone(id)||myPresence()==='dnd')return;
@@ -1257,7 +1336,8 @@ window.setupCircle=function(opts){
        window.Notification?.permission!=='granted'||!document.hidden&&document.hasFocus())return;
     try{
       const current=surface;
-      const note=new Notification('FrameRoom',{body:'Новое личное сообщение',icon:'stream/icon.svg',
+      const note=current.nativeNotice30?.('message',{from:id,mid,text,name:nameOf(id),
+        label:'Новое личное сообщение'})||new Notification('FrameRoom',{body:'Новое личное сообщение',icon:'stream/icon.svg',
         tag:'direct-'+mid,silent:true});
       note.onclick=()=>{
         note.close();
@@ -1275,7 +1355,8 @@ window.setupCircle=function(opts){
         !document.hidden&&document.hasFocus())return;
     try{
       // The app sound controller alone decides whether a cue should play.
-      const note=new Notification('FrameRoom',{body:'Новое сообщение в канале',icon:'stream/icon.svg',silent:true});
+      const note=current.nativeNotice30?.('channel',{key,label:'Новое сообщение в канале'})||
+        new Notification('FrameRoom',{body:'Новое сообщение в канале',icon:'stream/icon.svg',silent:true});
       const item={note,timer:setTimeout(()=>clearChannelNotice(key),12000)};
       channelNotices.set(key,item);
       note.onclose=()=>{
@@ -1415,7 +1496,7 @@ window.setupCircle=function(opts){
     watchLogin();
     if(standalone||!book?.accountDevice||!surface)return;
     account=FrameAccountLink.sync({book,uid:me.id,phone:!!window.frameRoomAndroid,relay:()=>prefs.relayOnly,
-      save,validAvatar,history:surface.accountHistory,logout:replaced,
+      save,validAvatar,validArt,history:surface.accountHistory,logout:replaced,
       voice:data=>voice?.deviceMessage(data),voiceStatus:on=>voice?.deviceStatus(on),
       remove:id=>{routes?.forget(id);net?.forget(id);voice?.gone(id);forget(id);},
       update:()=>{
@@ -1423,6 +1504,7 @@ window.setupCircle=function(opts){
         for(const [id] of friends())greet(id);
         net?.refresh();
       }});
+    surface.profileSaved?.();
   }
   function stopProbe(){
     clearTimeout(probeTimer);clearTimeout(probeExpiry);loginProbe?.close();loginProbe=null;
@@ -1492,9 +1574,11 @@ window.setupCircle=function(opts){
       account:{
         authorize:authorizeAccount,paired:()=>!!book?.accountDevice,online:()=>!!account?.online(),
         changed:()=>account?.changed(),binding:()=>book?.accountDevice?.address,
+        profileCard:binding=>!signingOut&&account?.profileCard(binding),
+        restoreCard:(binding,v,value)=>!signingOut&&account?.restoreCard(binding,v,value),
         inspect:(file,key,device,check)=>inspectProfile(file,key,check,device)
       },
-      security:{snapshot,lock,editPin,relay:on=>toggle('relayOnly',on===true),
+      security:{snapshot,lock,editPin,relay:on=>toggle('relayOnly',on===true),privateOnly:on=>toggle('privateOnly',on===true),
         clear:()=>{history().length=0;if(me)save();safety.refresh();}},
       openMesh:integrated?null:connectMesh,mesh:meshLink,meshSaved,
       transportSettings:integrated?transportSettings:null,transportMode,testLink:()=>{net?.wake(!enabled);routes?.test();},
@@ -1545,10 +1629,14 @@ window.setupCircle=function(opts){
       relationship:id=>valid(id)&&book?.contacts[id]?.state||'none',
       requestParticipant:(id,person)=>!!(me&&valid(id)&&id!==me.id&&!book.contacts[id]&&
         request(id,voice?.pending(id)?voice.profile(id):person)),
-      rename:(name,face,avatar=book?.avatar)=>{
+      rename:(name,face,avatar=book?.avatar,art)=>{
         const n=clean(name,24);
         if(!n||!me||!Number.isInteger(face)||face<0||face>15)return false;
         if(avatar&&!validAvatar(avatar))return false;
+        if(art!==undefined){
+          if(!validArt(art)||art.motion&&!avatar)return false;
+          setArt(art);avatarVersion++;
+        }else if(avatar!==book.avatar||face!==book.face)clearMotion();
         if((book.avatar||null)!==(avatar||null)){
           if(avatar)book.avatar=avatar;else delete book.avatar;
           avatarVersion++;
@@ -1591,8 +1679,19 @@ window.setupCircle=function(opts){
         };
       })(),
       preferences:()=>book?.appearance||{},
-      savePreferences:values=>{if(book){book.appearance=values;save();}},
+      savePreferences:values=>{
+        if(!book||signingOut)return false;
+        book.appearance=values;
+        return save().then(()=>true,()=>false);
+      },
       chooseCallShare,
+      canSelectLink,
+      chooseLinkShare:key=>{
+        if(linkSelection)return selectedLink(key);
+        if(!key||typeof key!=='string'||phase!=='idle'||!canSelectLink())return false;
+        linkSelection={key,previous:$('target').value};
+        destinations('link');return selectedLink(key);
+      },
       chooseShare:(key,title,ids,chatAddress)=>{
         if(!me||callTarget||prepared||restoring||watching||grant||typeof key!=='string'||!Array.isArray(ids))return false;
         if(room)return room.id==='personal'&&room.roomKey===key;
@@ -1644,6 +1743,7 @@ window.setupCircle=function(opts){
         }catch{flash('Не удалось сохранить настройки доступа','Защита действует для этого запуска.');}
       }
       for(const p of [book,...Object.values(book.contacts)])if(p.avatar&&!validAvatar(p.avatar))delete p.avatar;
+      if(!validArt(book.profileArt)||book.profileArt.motion&&!book.avatar)delete book.profileArt;
       for(const [id,contact] of entries()){
         if(contact.meshResume!==undefined&&(!valid(id)||id===me.id||contact.state!=='friend'||!integrated&&contact.mesh!==true||!resumeEntry(contact.meshResume)))
           delete contact.meshResume;
@@ -1675,7 +1775,7 @@ window.setupCircle=function(opts){
   $('renameForm').onsubmit=e=>{
     e.preventDefault();const n=clean($('editName').value,24);if(!n)return;
     const face=desk.profileFace();
-    if(face!==(book.face??3)&&book.avatar){delete book.avatar;avatarVersion++;}
+    if(face!==(book.face??3)&&book.avatar){delete book.avatar;clearMotion();avatarVersion++;}
     book.name=n;book.face=face;$('profileBox').close();contacts();for(const [id] of friends())greet(id);
   };
   function showCaller(){
@@ -1798,7 +1898,7 @@ window.setupCircle=function(opts){
   return {
     updateSnapshot,interruptUpdate,restoreUpdate,cancelRestore,
     preparingUpdate:session=>!!prepared&&prepared.session===session&&sameDestination(prepared,target()),
-    selected:target,inCall:()=>!!callTarget,sameCallViewer,
+    selected:target,selectedLink,inCall:()=>!!callTarget,sameCallViewer,
     sharePhone:desk.sharePhone,
     shareReceiver:desk.shareReceiver,
     flash,invite:()=>callTarget?voice?.show():desk.invitePeople(),
@@ -1822,6 +1922,10 @@ window.setupCircle=function(opts){
     },
     end:()=>{
       shareDestination=null;
+      if(linkSelection){
+        const {previous}=linkSelection;
+        linkSelection=null;destinations(previous);
+      }
       const fromCall=!!callTarget;
       if(fromCall){
         if(room?.voiceSid)for(const id of screenAudience)sendMedia(id,room.voiceSid,{op:'room',room:null});

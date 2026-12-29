@@ -26,6 +26,13 @@ try {
 $opts = @($opts | Where-Object { $_ -ne '/platform:anycpu' })
 $opts += '/platform:x64','/define:DESKTOP','/unsafe+','src\DesktopWindow.cs','src\HevcBridge.cs','src\CaptureBridge.cs','src\DesktopRuntime.cs','src\ChannelDownload.cs'
 $opts += 'src\WindowsIntegration.cs','/resource:src\FrameRoom.ico,FrameRoom.ico','/win32manifest:src\FrameRoom.manifest'
+$opts += 'src\DesktopPanels.cs','/resource:src\DesktopPanel.html,DesktopPanel.html'
+$opts += '/resource:src\Tray\actions.png,Tray/actions.png'
+foreach($state in 'normal','news','live'){
+    foreach($pixels in 16,20,24,32,40,48,64,96,128,256){
+        $opts += "/resource:src\Tray\$state$pixels.png,Tray/$state$pixels.png"
+    }
+}
 if($pushOrigin){
     # Pin the public origin and optional project at build time.
     $pushSource=Join-Path $folder 'PushConfig.cs'

@@ -3,7 +3,7 @@
 // stream handle or file bytes are persisted or put in the push outbox.
 function createChannelFiles({self,uid,valid,nonce,friend,safeName,channel,writable,owner,members,address,lookup,emit,renderSoon}){
  const limit=8*1024**3,part=12288,range=24*part;
- const sources=new WeakMap(),withdrawn=new WeakSet(),saved=new WeakSet(),serving=new Map(),relays=new Map();
+ const sources=new WeakMap(),withdrawn=new WeakSet(),saved=new WeakSet(),lost=new WeakSet(),serving=new Map(),relays=new Map();
  let current=null,stopped=false;
  const safe=s=>safeName(s).replace(/[\u007f\u202a-\u202e\u2066-\u2069]/g,'_');
  function validOffer(o){
@@ -69,7 +69,7 @@ function createChannelFiles({self,uid,valid,nonce,friend,safeName,channel,writab
   try{
    const sink=await destination(m.offer);
    if(current!==job){await sink.abort();return;}
-   job.sink=sink;
+   job.sink=sink;lost.delete(m);
    renderSoon();request(job);
   }catch(e){
    abort(job,e?.name==='AbortError'?'':'Файл не сохранён. Выберите новое имя и проверьте свободное место.');
@@ -143,7 +143,7 @@ function createChannelFiles({self,uid,valid,nonce,friend,safeName,channel,writab
     }
    }
   }catch{
-   sources.delete(m);withdrawn.add(m);
+   if(sources.get(m)===file){sources.delete(m);withdrawn.add(m);}
    if(!stopped)reply({...p,kind:'gone'});
    renderSoon();
   }finally{if(serving.get(p.to)===p)serving.delete(p.to);}
@@ -186,7 +186,7 @@ function createChannelFiles({self,uid,valid,nonce,friend,safeName,channel,writab
   if(to===me){
    const job=current;
    if(!job||job.m!==m||job.tag!==tag||job.via!==from)return;
-   if(kind==='gone')return abort(job,'Файл недоступен. Попросите отправителя выбрать его заново.');
+   if(kind==='gone'){lost.add(m);return abort(job,'Файл недоступен. Попросите отправителя выбрать его заново.');}
    return take(job,p);
   }
   if(me!==host||from!==author)return;
@@ -204,13 +204,25 @@ function createChannelFiles({self,uid,valid,nonce,friend,safeName,channel,writab
   stopped=true;abort(current);serving.clear();
   for(const job of relays.values())job.done();
  }
- function status(m){
+ // A source belongs to one original offer. Never select another card by name.
+ function canRestore(k,m){
+  const r=channel(k);
+  return !stopped&&!!r&&writable(r)&&r.messages.includes(m)&&validOffer(m?.offer)&&
+   uid(m.user)===self()&&!sources.has(m);
+ }
+ function restore(k,m,file){
+  if(!canRestore(k,m)||!file||file.size!==m.offer.size||safe(file.name)!==m.offer.name)return false;
+  sources.set(m,file);withdrawn.delete(m);renderSoon();return true;
+ }
+ function status(m,authorOnline=false){
   if(uid(m.user)===self())return sources.has(m)?'Доступен, пока приложение открыто':'Источник недоступен';
   if(current?.m===m)return current.closing?'Сохраняем…':Math.floor(current.written*100/m.offer.size)+' %';
-  return saved.has(m)?'Сохранён':'Отправитель должен быть в сети';
+  if(lost.has(m))return 'Нет источника';
+  return saved.has(m)?'Сохранён':authorOnline?'Автор в сети':'Отправитель должен быть в сети';
  }
- return {limit,size,validOffer,describe,share:(m,file)=>sources.set(m,file),status,
-  sharing:m=>sources.has(m),stop:m=>{sources.delete(m);withdrawn.add(m);renderSoon();},
+ return {limit,size,validOffer,describe,canRestore,restore,share:(m,file)=>sources.set(m,file),status,
+  progress:m=>current?.m===m&&current.sink?current.written:null,lost:m=>lost.has(m),
+  sharing:m=>sources.has(m),stop:m=>{if(!sources.has(m)||uid(m.user)!==self())return;sources.delete(m);withdrawn.add(m);renderSoon();},
   downloading:m=>current?.m===m&&!current.closing,download,cancel:m=>{if(current?.m===m&&!current.closing)abort(current);},
   busy:()=>!!(current||serving.size||relays.size),receive,destroy};
 }

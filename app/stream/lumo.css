@@ -1,3 +1,4 @@
+@font-face{font-family:Manrope;src:url("assets/Manrope.ttf") format("truetype");font-weight:200 800;font-display:swap}
 @font-face{font-family:Onest;src:url("assets/Onest-cyrillic.woff2") format("woff2");font-weight:100 900;font-display:swap;unicode-range:U+400-45F,U+490-491,U+4B0-4B1,U+2116}
 @font-face{font-family:Onest;src:url("assets/Onest-latin.woff2") format("woff2");font-weight:100 900;font-display:swap;unicode-range:U+0-3FF,U+2000-21FF,U+2212}
 :root{

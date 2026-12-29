@@ -77,8 +77,52 @@ async function run(){
     await q('[data-do=guideDone]:has-text("Готово")').waitFor();await act('guideDone');
     assert.equal(await p.evaluate(()=>asked),2);
    }
-   const open=async()=>{await act('settings');await act('uiSounds');await q('#uiSoundVolume').waitFor();};
-   await open();await act('uiSoundEdit','direct');
+   const open=async advanced=>{
+    if(phone)await act('navigate','account');else await act('settings');await act('uiSounds');
+    if(advanced!==false){await q('#signalMore30 summary').click();await q('#uiSoundVolume').waitFor();}
+   };
+   const v11=k=>q('[data-id="V11.'+k+'"]');
+   const state=t=>q('#signalStatus30:has-text("'+t+'")').waitFor();
+   await open(false);await shot('event');
+   if(phone){
+    const notice=k=>q('[data-id="N01.'+k+'"]');
+    assert.equal(await notice('disabled').getAttribute('aria-checked'),'false');
+    assert.equal(await notice('screen').getAttribute('aria-checked'),'true');
+    assert.equal(await notice('screen').getAttribute('aria-disabled'),'true');
+    await notice('preview').click();assert.equal(await notice('preview').getAttribute('aria-checked'),'false');
+    assert(await q('.lock-preview').evaluate(el=>el.hidden));
+    await notice('preview').click();assert.equal(await notice('preview').getAttribute('aria-checked'),'true');
+    assert(!await q('.lock-preview').evaluate(el=>el.hidden));
+   }
+   assert.equal(await v11('event').inputValue(),'incoming');
+   assert.equal(await v11('event').locator('option').count(),7);
+   await v11('sound').selectOption('custom');
+   await v11('save').click();await state('Выберите аудиофайл');
+   const pick=p.waitForEvent('filechooser');await v11('file').click();await (await pick).setFiles(wave(8));
+   await q('#signalRange30:visible').waitFor();await shot('event-track');
+   await v11('from').fill('4');await v11('to').fill('2');await v11('save').click();await state('конец позже начала');
+   await v11('to').fill('6.85');await v11('play').click();
+   await p.waitForFunction(()=>previewLog.some(x=>x.duration===2.85&&x.signal&&!x.loop&&x.first===0&&x.last===0));
+   await v11('event').selectOption('outgoing');await p.waitForFunction(()=>previewLog.at(-1).stopped);
+   await v11('sound').selectOption('custom');
+   await q('#signalInput30').setInputFiles({name:'unreadable.wav',mimeType:'audio/wav',buffer:Buffer.from('invalid')});
+   await state('Не удалось');await v11('sound').selectOption('0');
+   await v11('save').click();await state('Сигнал сохранён');
+   await v11('event').selectOption('incoming');await q('#signalRange30:visible').waitFor();
+   assert.equal(await v11('from').inputValue(),'4');assert.equal(await v11('to').inputValue(),'6.85');
+   await v11('play').click();await v11('play').click();await p.waitForFunction(()=>previewLog.at(-1).stopped);
+   await v11('save').click();await state('Сигнал сохранён');
+   await v11('event').selectOption('leave');await v11('mute').click();await v11('sound').selectOption('2');
+   await v11('save').click();await state('Сигнал сохранён');
+   await v11('event').selectOption('join');await v11('sound').selectOption('1');
+   await p.keyboard.press('Escape');await p.reload();await q('.my-face .online').waitFor();await open(false);
+   assert.equal(await v11('sound').inputValue(),'custom');assert.equal(await v11('to').inputValue(),'2.85');
+   await v11('event').selectOption('leave');assert.equal(await v11('mute').getAttribute('aria-checked'),'true');
+   assert.equal(await v11('sound').inputValue(),'2');
+   await v11('event').selectOption('join');assert.equal(await v11('sound').inputValue(),'0');
+   await v11('event').selectOption('leave');await v11('mute').click();await v11('sound').selectOption('0');
+   await v11('save').click();await state('Сигнал сохранён');
+   await q('#signalMore30 summary').click();await act('uiSoundEdit','direct');
    await q('#cueInput').setInputFiles({name:'wrong.wav',mimeType:'audio/wav',buffer:Buffer.from('not audio')});
    await q('#cueFeedback:has-text("Не удалось")').waitFor();
    const file=p.waitForEvent('filechooser');await act('cueFile');await (await file).setFiles(wave());
@@ -117,7 +161,7 @@ async function run(){
    await p.setViewportSize({width:320,height:605});await shot('trim-320');
    await act('cueSave');await q('.ui-sound:has-text("2 с")').waitFor();await shot('sounds-320');
    await p.close();
-   console.log('PASS '+title+' — crop, audio validation, trim, limits, fade, play/stop, save, reload, cancel and reset'+(phone?', guide denial and WAV export':''));
+   console.log('PASS '+title+' — crop, V11 events, per-event files and ranges, mute, validation, limits, fade, play/stop, save, reload, cancel and reset'+(phone?', N01, guide denial and WAV export':''));
   }
   assert.deepEqual(errors,[]);
  }finally{await browser.close();server.close();}

@@ -1,0 +1,249 @@
+/* FrameRoom 3.0 · room, audience and file dialogs. Same metrics as studio30, scoped to the live dialog. */
+.lm #dialog.detail30{background:var(--panel);box-shadow:var(--shadow);border-radius:24px;max-height:calc(100dvh - 28px);border:0;--dx:26px}
+.lm #dialog.detail30>header{padding:20px calc(var(--dx) - 6px) 14px var(--dx);border:0;gap:12px}
+.lm #dialog.detail30>header h2{font:780 22px/30px var(--font);letter-spacing:-.035em}
+.lm #dialog.detail30>header .close-dialog{background:none;color:var(--sub)}
+.lm #dialog.detail30>header .close-dialog:hover{color:var(--fg);background:var(--raised)}
+.lm #dialog.detail30>header .close-dialog svg{width:20px;height:20px}
+.lm #dialog.detail30>.sheet-content{padding:6px var(--dx) 24px;gap:16px;min-width:0;scrollbar-color:var(--seam) transparent}
+.lm #dialog.detail30>footer{border-top:1px solid var(--seam);background:none;gap:10px;padding:16px var(--dx);flex:none}
+.lm #dialog.detail30>footer>button{min-height:42px;height:auto;border-radius:12px;padding:9px 16px;font-weight:680}
+.lm #dialog.detail30>footer button:is(.secondary,.cancelbtn,.quiet){background:none;color:var(--sub);border:none;box-shadow:none}
+.lm #dialog.detail30>footer button:is(.secondary,.cancelbtn,.quiet):hover{background:var(--raised);color:var(--fg)}
+.lm #dialog.detail30 :is(input:not([type=checkbox],[type=range]),select,textarea){font:580 14px/20px var(--font);letter-spacing:-.014em;color:var(--fg);border-radius:11px;background:var(--field);border:1px solid var(--seam);box-shadow:none;min-height:41px;padding:9px 13px}
+.lm #dialog.detail30 :is(input:not([type=checkbox],[type=range]),select,textarea):focus{border-color:var(--accent);outline:none}
+.lm #dialog.detail30 :is(input:not([type=checkbox],[type=range]),select,textarea):hover{border-color:var(--edge)}
+.lm #dialog.detail30 label{font-weight:675;letter-spacing:-.02em;font-size:14px;line-height:20px;gap:8px;color:var(--fg)}
+.lm #dialog.detail30 small,.lm #dialog.detail30 .sub,.lm #dialog.detail30 .location{font:545 13px/19px var(--font);color:var(--sub)}
+.lm #dialog.detail30 select{cursor:pointer;padding-right:26px}
+.lm #dialog.detail30 input::placeholder{color:var(--sub);opacity:.78}
+.lm #dialog.detail30 .primary[aria-disabled=true]{background:color-mix(in srgb,var(--accent) 36%,var(--panel));color:var(--onAccent);opacity:1;border:0;cursor:not-allowed}
+.lm #dialog.detail30 .toggle{background:none;padding:6px 0;min-height:36px;font-size:14px}
+.lm #dialog.detail30:has(.typeList){width:min(470px,95vw)}
+.lm #dialog.detail30 .typeList{display:grid;gap:8px}
+.lm #dialog.detail30 .typePick{width:100%;min-height:68px;justify-content:flex-start;text-align:left;gap:12px;padding:11px 14px;background:var(--field);border:1px solid var(--seam);border-radius:13px;font:630 14px/20px var(--font)}
+.lm #dialog.detail30 .typePick:hover{background:var(--raised)}
+.lm #dialog.detail30 .typePick b{font-weight:740;letter-spacing:-.02em}
+.lm #dialog.detail30 .typePick svg{color:var(--sub)}
+.lm #dialog.detail30 .typePick.chosen{border-color:var(--accent);background:var(--soft)}
+.lm #dialog.detail30 .typePick.chosen svg{color:var(--accent)}
+.lm #dialog.detail30 .typePick .friend-info{flex:1;display:flex;flex-direction:column;gap:2px}
+@media(max-height:660px){
+ .lm #dialog.detail30{--dx:22px;border-radius:20px}
+ .lm #dialog.detail30>header{padding-block:13px 8px}
+ .lm #dialog.detail30>header h2{font-size:20px}
+ .lm #dialog.detail30>.sheet-content{padding-block:5px 16px;gap:12px}
+ .lm #dialog.detail30>footer{padding-block:11px}
+ .lm #dialog.detail30>footer>button{min-height:38px}
+}
+
+/* Shared sheet sizes and states. */
+.lm #dialog.detail30::backdrop{background:#0c0b215e;backdrop-filter:blur(8px)}
+.lm #dialog.detail30[open]{display:flex;flex-direction:column;min-height:0;color:var(--fg);padding:0;overflow:hidden}
+.lm #dialog.detail30>.sheet-heading{flex:none;min-height:0}
+.lm #dialog.detail30>.sheet-heading h2{min-width:0;white-space:normal;overflow-wrap:anywhere;margin:0}
+.lm #dialog.detail30>.sheet-heading .close-dialog{width:32px;min-height:32px;height:32px;flex:none;padding:0}
+.lm #dialog.detail30>.sheet-content{min-height:0;overflow:auto;overscroll-behavior:contain}
+.lm #dialog.detail30>footer>.grow:empty{display:none}
+.lm #dialog.detail30 .stack{display:flex;flex-direction:column;gap:12px}
+.lm #dialog.detail30 :is(.category-field,.roomInput){display:flex;align-items:stretch;flex-direction:column;margin:0;gap:8px}
+.lm #dialog.detail30 .category-field select{width:100%;height:41px;min-width:0}
+.lm #dialog.detail30 .note{min-width:0;padding:12px 14px;color:var(--fg);background:var(--surface);font:550 14px/21px var(--font);border:0;letter-spacing:-.015em;border-radius:12px;overflow-wrap:anywhere}
+.lm #dialog.detail30 .note.warn{background:color-mix(in srgb,var(--alert) 10%,var(--panel));color:var(--alert)}
+.lm #dialog.detail30 :is(.note,.sub,.category-field,.location){margin:0}
+.lm #dialog.detail30 .sheet-content>.stack>.secondary{min-height:36px}
+.lm #dialog.detail30 :is(.field,.inputwrap)>input{border:0;box-shadow:none;min-width:0;min-height:0;background:transparent;padding:0}
+.lm #dialog.detail30 :is(.field,.inputwrap .field):focus-within{border-color:var(--accent)}
+.lm #dialog.detail30 .field{background:var(--field);border:1px solid var(--seam);border-radius:11px;min-height:44px;gap:10px}
+.lm #dialog.detail30 #validation:empty,.lm #dialog.detail30 #deviceError:empty{display:none}
+.lm #dialog.detail30 .channel-access{margin:0;padding:0;border:0}
+.lm #dialog.detail30 .gate30{display:flex;align-items:center;justify-content:space-between;width:100%;min-height:36px;color:var(--fg);background:none;border:0;padding:6px 0;gap:12px;font:675 14px/20px var(--font);letter-spacing:-.02em}
+.lm #dialog.detail30 .gate30 .switch{width:38px;height:22px;border-radius:11px;display:block;flex:none;background:#858aa8;border:0;position:relative;padding:0}
+.lm #dialog.detail30 .gate30 .switch.on{background:var(--accent)}
+.lm #dialog.detail30 .gate30 .switch:before,.lm #dialog.detail30 .gate30 .switch:after{display:none}
+.lm #dialog.detail30 .gate30 .switch i{display:block;width:16px;height:16px;position:absolute;top:3px;left:3px;border-radius:50%;background:#fff;transition:transform .16s var(--curve)}
+.lm #dialog.detail30 .gate30 .switch.on i{transform:translateX(16px)}
+.lm #dialog.detail30 .creationAccess30 summary{cursor:pointer;font:545 13px/19px var(--font);color:var(--sub)}
+.lm #dialog.detail30 .typePick{display:flex;align-items:center;margin:0;color:var(--fg)}
+.lm #dialog.detail30 .typePick:not(.chosen)>svg:last-child{visibility:hidden}
+.lm #dialog.detail30 .typePick .friend-info{min-width:0}
+.lm #dialog.detail30 .typePick .friend-info small{display:block;margin:0}
+.lm #dialog.newRoom30 .sheet-content>section{display:flex;flex-direction:column;gap:16px}
+.lm #dialog.detail30 .folderPicker30{justify-content:space-between;display:flex;background:var(--field);align-items:center;min-height:41px;padding:9px 13px;gap:8px;border:1px solid var(--seam);border-radius:11px;color:var(--fg);width:100%;font:580 14px/20px var(--font)}
+.lm #dialog.detail30 .folderPicker30:hover{border-color:var(--edge)}
+.lm #dialog.detail30 .audienceTabs30{display:flex;flex-wrap:wrap;gap:8px}
+.lm #dialog.detail30 .audienceTabs30 button{min-height:36px;padding:8px 12px;border:0;background:var(--surface);color:var(--fg);font:680 14px/20px var(--font);letter-spacing:-.02em}
+.lm #dialog.detail30 .audienceTabs30 button:hover{background:var(--raised)}
+.lm #dialog.detail30 .audienceTabs30 button.sel{background:var(--soft);color:var(--accent)}
+.lm #dialog.detail30.pdf30{width:min(700px,95vw)}
+.lm #dialog.detail30 .pdfFrame30{position:relative;min-width:0}
+.lm #dialog .pdfFrame30 canvas{display:block;width:100%;max-height:min(60dvh,960px);object-fit:contain;background:transparent}
+.lm #dialog .pdfFrame30 button{position:absolute;top:50%;transform:translateY(-50%);height:40px;width:40px;background:var(--panel);box-shadow:var(--shadow);border:1px solid var(--seam);padding:0}
+.lm #dialog .pdfFrame30 button:first-of-type{left:8px}
+.lm #dialog .pdfFrame30 button:last-of-type{right:8px}
+.lm #dialog .pdfFrame30 button:disabled{opacity:.5;pointer-events:none}
+.lm #dialog.detail30 .pdfStatus30{color:var(--sub);font:545 13px/19px var(--font)}
+.lm #dialog.detail30 .pairStamp30[hidden],.lm #dialog.detail30 .pdfFrame30[hidden],.lm #dialog .pdfFrame30 button[hidden]{display:none}
+.lm #dialog.detail30.manual30 #deviceToken{width:100%;height:41px;min-width:0;user-select:all}
+.lm #dialog.detail30.manual30 #deviceBody{display:flex;gap:12px;flex-direction:column}
+.lm #popup:has(>.menuHeading30){padding:0 6px 6px;width:max-content;min-width:min(232px,95vw);max-width:min(360px,95vw);max-height:calc(100dvh - 24px);background:var(--surface);border:0;border-radius:14px;box-shadow:0 12px 42px #0004,0 2px 6px #0002;overflow:auto}
+.lm #popup .menuHeading30{display:flex;align-items:center;gap:8px;border:0;padding:6px 2px 4px 8px;min-width:0}
+.lm #popup .menuHeading30 span{font:550 13px/18px var(--font);color:var(--sub);letter-spacing:0;max-width:176px}
+.lm #popup .menuHeading30 button{min-height:24px;width:28px;padding:0;color:var(--sub)}
+.lm #popup:has(>.menuHeading30) .popup-row{display:flex;align-items:center;justify-content:flex-start;min-height:38px;gap:10px;padding:8px 10px;width:100%;text-align:left;font-weight:500}
+.lm #popup:has(>.menuHeading30) .popup-row+.popup-row{margin-top:2px}
+.lm #app .logRow .callDetails30{display:block;text-align:left;font-size:13px;line-height:18px;color:var(--sub)}
+.lm #app.android .logHistory .logRow{gap:2px}
+.lm #app.android .logRow .callDetails30{white-space:normal;font-size:12px;line-height:16px}
+.lm #app.android .logHistory .logRow .entry{padding:8px;min-height:64px;gap:10px;flex:1;min-width:0}
+.lm #app.android .logRow>.ib{min-height:44px;width:40px}
+.lm #app.android .logFilters label{border:none;box-shadow:none}
+.lm #app .revoked30 .note{font:550 14px/21px var(--font);padding:12px 14px;border-radius:12px;background:var(--surface);color:var(--fg)}
+.lm #app .revoked30 h1{font:780 22px/30px var(--font);letter-spacing:-.035em}
+.lm #app .revoked30 .primary{width:100%}
+.lm #app .phWelcome.revoked30{gap:16px}
+.lm #app .phWelcome.revoked30 p{font:600 16px/24px var(--font);color:var(--fg)}
+.lm[data-fr-device=android] #dialog.detail30{width:min(100%,560px);max-width:100%;max-height:calc(100dvh - 20px - env(safe-area-inset-top));padding-bottom:env(safe-area-inset-bottom);border-radius:24px 24px 0 0;margin:auto auto 0;--dx:26px}
+.lm[data-fr-device=android] #dialog.detail30>.sheet-heading{padding:24px 16px 10px 26px}
+.lm[data-fr-device=android] #dialog.detail30>.sheet-content{padding:16px 26px 26px}
+.lm[data-fr-device=android] #dialog.detail30 .sheet-heading .close-dialog{width:40px;height:40px;min-height:40px}
+.lm[data-fr-device=android] #dialog.detail30>.sheet-foot button{min-height:44px;max-width:100%;height:auto}
+.lm[data-fr-device=android] #dialog.detail30 .sheet-content .stack{gap:12px}
+.lm[data-fr-device=android] #dialog.detail30 .audienceTabs30 button{min-height:44px}
+@media(max-width:400px),(max-height:420px){
+ .lm[data-fr-device=android] #dialog.detail30:not(.expired30):not(.pairModal30){--dx:16px}
+ .lm[data-fr-device=android] #dialog.detail30:not(.expired30):not(.pairModal30)>:is(.sheet-content,.sheet-heading){padding-inline:16px}
+}
+@media(max-height:480px){
+ .lm #dialog.detail30:not(.frSettings30)>.sheet-heading{padding-block:6px;min-height:0}
+ .lm #dialog.detail30:not(.frSettings30)>.sheet-heading h2{font-size:18px;line-height:23px}
+ .lm #dialog.detail30:not(.frSettings30)>.sheet-content{padding-block:5px 12px}
+ .lm #dialog.detail30:not(.frSettings30)>.sheet-foot{padding-block:6px}
+}
+@media(prefers-reduced-motion:reduce){.lm #dialog.detail30 .gate30 .switch i{transition:none}}
+.lm .conversation [data-network-hint]{background:var(--side);color:var(--sub);font:545 13px/19px var(--font);padding:8px 16px;border-radius:0;margin:0;border:0}
+.lm .conversation [data-network-hint].warn,.lm .history .channel-file .note.warn{background:color-mix(in srgb,var(--alert) 10%,var(--panel));color:var(--alert)}
+.lm .history .channel-file.file{display:grid;gap:2px;min-width:0;max-width:min(100%,380px);padding:8px 12px;border-radius:12px}
+.lm .history .channel-file-title{display:flex;gap:10px;align-items:center;font:740 14px/20px var(--font)}
+.lm .history .channel-file-title small{display:block;font:540 13px/19px var(--font);opacity:1;color:var(--sub);overflow-wrap:anywhere}
+.lm .history .channel-file .grow{min-width:0}
+.lm .history .channel-file .secondary{width:100%;min-height:36px;padding:7px 12px;border-radius:11px;box-shadow:none;background:var(--raised);color:var(--fg);font:660 14px/20px var(--font)}
+.lm .history .channel-file .secondary:hover{background:var(--hover)}
+.lm .history .channel-file .note.warn{padding:12px 14px;white-space:normal;border-radius:12px;font:550 14px/21px var(--font);overflow-wrap:anywhere}
+.lm .history .channel-file progress{display:block;appearance:none;width:100%;min-width:0;height:6px;border:0;border-radius:5px;overflow:hidden}
+.lm .history .channel-file progress::-webkit-progress-bar{background:var(--seam)}
+.lm .history .channel-file progress::-webkit-progress-value{background:var(--accent)}
+@media(max-width:700px){
+ .lm .conversation [data-network-hint]{padding:12px 14px;border-radius:12px;font:545 14px/21px var(--font)}
+ .lm .history .channel-file.file{max-width:100%}
+ .lm #dialog.cameraProblem30>footer{flex-wrap:wrap}
+}
+
+.lm #dialog.cameraProblem30 .note+.category-field{margin-top:16px}
+.lm #dialog.audience30 #results{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;margin:0;padding:0;max-height:none;overflow:visible;flex:none}
+.lm #dialog.audience30 #results .checkbox.checked .icon{color:inherit;stroke-width:2}
+.lm #dialog.audience30 #results button[aria-pressed]{display:flex;align-items:center;gap:12px;min-height:55px;padding:8px 12px;border-radius:12px;background:transparent;color:var(--fg)}
+.lm #dialog.audience30 #results button[aria-pressed]:hover{background:var(--raised)}
+.lm #dialog.audience30 #results button[aria-pressed=true]{color:var(--accent);background:var(--soft)}
+.lm #dialog.audience30 #results button[aria-pressed] .checkbox{color:inherit;background:none;border:0;width:18px;height:18px;flex:none}
+.lm #dialog.audience30 #results button[aria-pressed] .friend-info{min-width:0;line-height:20px}
+.lm #dialog.audience30 #results button[aria-pressed] .friend-info b{color:inherit;font-size:14px}
+.lm #dialog.audience30 #results button[aria-pressed] .friend-info small{color:var(--sub);line-height:19px;font-size:13px}
+.lm #dialog.pairModal30 [data-scan-step][hidden],.lm #dialog.pairModal30 [data-manual-step][hidden]{display:none}
+.lm[data-fr-device=android] #dialog.detail30.expired30>.sheet-heading h2{font-size:22px;line-height:30px}
+.lm[data-fr-device=android] #dialog.detail30.expired30>.sheet-foot{display:flex;flex-wrap:wrap;justify-content:flex-end;padding-inline:26px;gap:10px}
+.lm[data-fr-device=android] #dialog.detail30.expired30>.sheet-foot button{width:auto;flex:0 1 auto;min-width:0;padding-inline:16px}
+.lm[data-fr-device=android] #dialog.expired30>.sheet-content #deviceBody{gap:12px}
+.lm[data-fr-device=android] #app .logHistory .logRow .entry{min-height:76px}
+
+
+/* Live sessions, system frame and local notices. */
+.lm .frTitle.standard{display:none}
+.lm #app.android .noticeBand30{display:flex;align-items:center;gap:6px;padding:6px 10px;min-height:56px;background:var(--raised);border:0;box-shadow:inset 0 -1px var(--seam)}
+.lm #app.android .noticeBand30 .phWho{gap:12px;padding:0;text-align:left;height:44px}
+.lm #app.android .noticeBand30 b{font:720 14px/20px var(--font)}
+.lm #app.android .noticeBand30 small{font:550 13px/19px var(--font);color:var(--sub)}
+.lm #app.android .noticeBand30 .ico{min-width:44px;min-height:44px;color:var(--sub)}
+.lm #dialog .phoneProject30{display:flex;flex-direction:column;gap:12px;padding-top:2px}
+.lm #dialog .phoneProject30 .row{display:flex;align-items:center;gap:10px}
+.lm #dialog .phoneProject30 .note{font:560 14px/21px var(--font);border:0;border-radius:12px;background:var(--panel);padding:12px 14px;margin:0}
+.lm #dialog .phoneProject30 .primary{min-height:44px;border-radius:12px}
+.lm #dialog .phoneProject30 small,.lm #dialog.give30 small{display:block;color:var(--sub);font:540 13px/19px var(--font)}
+.lm #dialog.detail30.give30>.sheet-foot,.lm #dialog.detail30.relayNotice30>.sheet-foot{display:flex;flex-wrap:wrap;justify-content:flex-end}
+.lm #dialog.detail30:is(.give30,.relayNotice30)>.sheet-foot button{flex:0 1 auto;min-width:0;width:auto;white-space:normal}
+.lm #dialog.give30 .row{padding:12px;display:flex;gap:12px}
+.lm #dialog.give30 .row svg{flex:none;color:var(--sub)}
+@media(min-width:701px){
+ .lm #popup:has(.ownerCard30){width:min(500px,95vw);padding:24px 26px;border-radius:24px;background:var(--panel);box-shadow:0 0 0 100vmax rgba(6,6,19,.55),var(--shadow);border:none}
+ .lm #popup .ownerCard30 h2{font:780 22px/30px var(--font);margin:0 0 12px}
+ .lm #popup .ownerCard30 .participant-heading{border:0;padding:8px 12px}
+ .lm #popup .ownerCard30 .popup-row{border:0;border-radius:11px;min-height:36px;height:auto;font:680 14px/20px var(--font);padding:8px 12px}
+ .lm #popup .ownerCard30 [data-person-action=kick]{background:var(--negative);color:var(--danger);justify-content:center}
+ .lm #popup .ownerCard30 .participant-volume{margin:12px 0}
+ .lm #popup .ownerCard30 hr{display:none}
+}
+.lm #popup .ownerCard30 .participant-heading small{display:block}
+.lm #dialog.detail30 .listline[aria-pressed]{min-height:55px;border-radius:12px;gap:12px}
+.lm #dialog.detail30 .listline[aria-pressed=true]{background:var(--soft);color:var(--accent)}
+
+
+.lm #dialog .receiver30,.lm #dialog .receiver30 .stack,.lm #dialog.windowsPicker30 .stack{display:flex;flex-direction:column;gap:12px}
+.lm #dialog .receiver30 .category-field{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;font:700 14px/20px var(--font);color:var(--fg)}
+.lm #dialog .receiver30 select{min-width:0;width:100%;height:41px;padding:0 13px;border:1px solid var(--seam);background:var(--field);color:var(--fg);font:580 14px/20px var(--font);border-radius:11px}
+.lm #dialog .receiver30 .note{margin:0;padding:12px 14px;border:0;border-radius:12px;line-height:21px;font-size:14px;color:var(--fg);background:var(--panel)}
+.lm #dialog.receiverPicker30 .receiver30 .note{background:var(--surface)}
+.lm #dialog .receiver30 button{width:100%;min-height:42px;border-radius:12px}
+.lm #dialog .receiver30 b{font-size:14px;line-height:20px}
+.lm #dialog.windowsPicker30 .entry{justify-content:start;text-align:left;gap:12px;min-height:55px;padding:8px 12px;border-radius:12px}
+.lm #dialog.windowsPicker30 .entry small{display:block}
+.lm #dialog .emptySource30{width:100%;grid-column:1/-1;align-self:start;margin:0;border-radius:12px;background:color-mix(in srgb,var(--alert) 10%,var(--panel));color:var(--alert);padding:12px 14px;font:550 14px/21px var(--font)}
+.lm #dialog.streams30 .popup-title{display:none}
+.lm #dialog.streams30 .screen-choice{display:flex;align-items:center;text-align:left;gap:12px;padding:8px 12px;min-height:56px;height:auto;border-radius:12px;background:transparent;border:0;color:var(--fg);width:100%}
+.lm #dialog.streams30 .screen-choice:hover{background:var(--raised)}
+.lm #dialog.streams30 .screen-choice>span:not(.avatar){flex:1;min-width:0;max-width:none}
+.lm #dialog.streams30 .screen-choice>.avatar{flex:none}
+.lm #dialog.streams30 .screen-choice small{display:block;font-size:13px;color:var(--sub)}
+.lm .streamPoster30{width:56px;height:36px;object-fit:cover;border-radius:8px}
+.lm #dialog.detail30.hostPanel30{width:min(500px,calc(100vw - 24px))}
+.lm #dialog.detail30.hostPanel30 #frViewers{padding:0;margin:0;max-height:none;overflow:visible}
+.lm #dialog.detail30.hostPanel30 .fr-viewer{gap:12px;min-height:55px;line-height:20px}
+.lm #dialog.hostPanel30 .hostPreview30{width:100%;aspect-ratio:16/9;display:grid;place-items:center;background:#0d0d14;overflow:hidden;position:relative;border-radius:12px;color:#fff}
+.lm #dialog.hostPanel30 .hostCommands30{display:flex;flex-flow:row wrap;gap:6px}
+.lm #dialog.hostPanel30 .hostCommands30 .secondary{min-height:36px;padding:7px 10px;font-size:13px;flex:1 0 auto}
+.lm .lostView30{inset:0;background:#0d0d14;position:absolute;display:grid;place-items:center;color:#f4f4fb;z-index:2;font:650 14px/20px var(--font)}
+.lm .lostView30 .secondary{min-height:44px;pointer-events:auto}
+.lm #dialog.detail30 .fr-viewer .btn{min-height:36px;white-space:normal}
+.lm #dialog .hostPreview30 ::slotted(video){width:100%;height:100%;object-fit:contain}
+@media(max-width:700px){
+ .lm #dialog.detail30.hostPanel30{width:100%}
+ .lm #dialog.hostPanel30 .hostCommands30 .secondary,.lm #dialog.detail30 .fr-viewer .btn{min-height:44px}
+}
+
+.lm #dialog .replaceDialog30{margin:auto;padding:0;width:min(500px,calc(100vw - 32px));max-width:none;max-height:calc(100dvh - 32px);background:var(--panel);color:var(--fg);border:0;border-radius:24px;box-shadow:var(--shadow);text-align:left;overscroll-behavior:contain}
+.lm #dialog .replaceDialog30::backdrop{background:#08091e85;backdrop-filter:blur(7px)}
+.lm #dialog .replaceDialog30 header{display:flex;align-items:center;padding:18px 20px 16px 26px;gap:8px}
+.lm #dialog .replaceDialog30 h2{margin:0;font:780 22px/30px Manrope,sans-serif;letter-spacing:-.04em}
+.lm #dialog .replaceDialog30 .note.warn{margin:0 26px 24px;padding:12px 14px;border:0;background:color-mix(in srgb,var(--alert) 10%,var(--panel));color:var(--alert);border-radius:12px;line-height:21px}
+.lm #dialog .replaceDialog30 footer{display:flex;justify-content:flex-end;flex-wrap:wrap;border-top:1px solid var(--seam);padding:16px 26px;gap:10px}
+.lm #dialog .replaceDialog30 footer button{min-height:42px}
+.lm #app .friendAccess30{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:36px;padding:7px 12px;flex:none;white-space:nowrap}
+@media(max-width:1060px){.lm #app .friendAccess30{min-width:40px;min-height:40px;padding:0}.lm #app .friendAccess30 span{display:none}}
+@media(max-width:560px){.lm #dialog .replaceDialog30 footer{display:grid;grid-template-columns:1fr;padding:14px 20px}.lm #dialog .replaceDialog30 footer button{min-height:48px}.lm #dialog .replaceDialog30 header{padding:16px 12px 12px 20px}.lm #dialog .replaceDialog30 .note.warn{margin:0 20px 16px}.lm #dialog .replaceDialog30 h2{font-size:20px}.lm #app .friendAccess30{min-width:44px;min-height:44px}}
+.lm[data-fr-device=android] #app .phAux>.frWaiting{position:static;width:100%;inset:auto;height:auto;box-shadow:none;max-height:none;border:0;border-radius:0}
+.lm[data-fr-device=android] #dialog.frIncoming[open]{inset:env(safe-area-inset-top) env(safe-area-inset-right) auto env(safe-area-inset-left);width:auto;border:0;border-radius:0;height:56px;box-shadow:none}
+.lm[data-fr-device=android]:has(>#dialog.frIncoming[open]) #app.android{padding-top:calc(56px + env(safe-area-inset-top))}
+.lm[data-fr-device=android] :is(#dialog.frIncoming,.frWaiting) .ringPh{background:var(--soft);padding:6px 10px;gap:6px;height:56px;min-height:56px}
+.lm[data-fr-device=android] :is(#dialog.frIncoming,.frWaiting) .ringPh .hangPh{background:#e94760;color:#fff}
+.lm[data-fr-device=android] :is(#dialog.frIncoming,.frWaiting) .ringPh :is(b,small){overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.lm #app.shell .outsideVoice .frRinging30{min-height:66px;border:0;padding:10px 18px;border-radius:16px 16px 0 0}
+.lm #app.shell .outsideVoice .frRinging30 .red{background:#de3a55;color:#fff}
+@media(min-width:751px){.lm[data-fr-device=windows] #app .mini.fr-mini{bottom:auto;top:clamp(70px,14vh,120px);right:20px;width:min(380px,35vw,62vh);max-height:45vh}}
+@media(min-width:981px){.lm[data-fr-device=windows] #app .body-area>.rail-chat.withStage{flex:0 0 clamp(310px,30vw,520px);max-width:46%}}
+.lm #dialog .network30{gap:14px}
+.lm #dialog .network30 .note{background:var(--panel);border-radius:12px;font:550 14px/21px var(--font);color:var(--fg);padding:12px 14px}
+.lm #dialog .network30 .note:empty{display:none}
+.lm #dialog .network30 #pathResults{font-size:13px;color:var(--sub)}
+.lm #dialog .network30 .wrap{gap:8px}
+.lm #dialog .network30 .wrap button{font-size:14px;min-height:40px}
+.lm #dialog .network30 #pathModes button[aria-pressed=true]{background:var(--soft);color:var(--accent)}
+.lm #dialog .network30 [data-id="P04.help"]{align-self:center;color:var(--accent)}

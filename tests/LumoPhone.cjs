@@ -24,13 +24,13 @@ async function run(){
  }
  async function create(name){
   const p=await participant(name);await watchCalls(p);
-  await action(p,'setup');await action(p,'avatar',String(({Алиса:3,Борис:1,Соня:7})[name]));
+  await action(p,'setup');await p.locator('#frameLumo [data-choose-face]').click();await action(p,'avatar',String(({Алиса:3,Борис:1,Соня:7})[name]));
   await p.fill('#nickname',name);await action(p,'saveIdentity');
   await p.waitForFunction(()=>!!window.discovery?.name);await nav(p,'friends');return p;
  }
  async function add(a,b){
   await action(b,'addfriend');await b.fill('#newName',await a.textContent('#codeText'));await action(b,'saveName');
-  await action(a,'filter','sent');await action(a,'approveFriend');await action(a,'filter','all');
+  await action(a,'filter','sent');await action(a,'approveFriend');await require('./StudioRoutes.cjs').confirmFriend(a);await action(a,'filter','all');
   await action(b,'filter','all');await show(b,'.friend-row .status.online');
  }
  const shot=async(p,name,sel='#app')=>{
@@ -40,7 +40,10 @@ async function run(){
  const dm=async(p,name)=>{await nav(p,'friends');await click(p,'.friend-row:has-text("'+name+'") [data-do=dm]');};
  const call=p=>click(p,'.topbar [data-do=join]');
  const accept=p=>click(p,'#dialog [data-do=accept]');
- const leave=p=>click(p,'.dock [data-do=leave]');
+ const leave=async p=>{
+  await click(p,'.dock [data-do=leave]');
+  await click(p,'#dialog [data-do=mediaHang]');
+ };
  const verify=async(p,n)=>{
   await connected(p,n);
   assert(await p.evaluate(()=>fixture.original.every(pc=>fixture.calls().includes(pc))));
@@ -49,6 +52,10 @@ async function run(){
  const emit=data=>a.evaluate(value=>{const port=new BroadcastChannel('fr-air-test');port.postMessage(value);port.close();},data);
  const modal=key=>click(a,'#dialog [data-do='+key+']');
  const ready=async(android=false)=>{
+  if(await a.locator('#frameLumo #method30').isVisible()){
+   await a.locator('#frameLumo #method30').selectOption(android?'qr':'air');
+   await click(a,'[data-open-receiver]');
+  }
   const displays=await a.evaluate(()=>fixture.displays.length);
   await a.waitForSelector('#phoneBox[open]');
   await a.click(android?'#phoneDroid':'#phoneApple');
@@ -115,21 +122,21 @@ async function run(){
    nodes.length===3&&nodes.every(n=>n.scrollWidth<=n.clientWidth+1&&n.clientHeight<=45));
   assert(await fit(),'Source and audience tabs should fit on one line');
   await shot(a,'phone-source','#dialog');
-  await modal('connectPhone');await a.click('#phoneCancel');await show(a,'.phone-picker');
+  await modal('connectPhone');await click(a,'[data-open-receiver]');await a.click('#phoneCancel');await show(a,'.phone-picker');
   await modal('connectPhone');await ready(true);await phonePreview();
   await show(a,'.fr-preview-caption:has-text("Android")');
   await modal('phoneMonitor');await show(a,'#dialog [data-do=sounds][aria-checked=true]');await shot(a,'android','#dialog');
   assert.equal(await loc(b,'[data-do=watchShare],.fr-player').count(),0);
   await modal('start');await show(a,'.fr-player');await action(b,'watchShare');await viewing();await verify(b,1);
   await shot(b,'phone-viewer','.workspace');
-  await click(a,'.fr-player [data-do=pause]');await show(b,'.fr-player.paused');
-  await click(a,'.fr-player [data-do=pause]');await viewing();await verify(b,1);
+  await click(a,'.capture [data-do=mediaPauseOwn]');await show(b,'.fr-player.paused');
+  await click(a,'.capture [data-do=mediaPauseOwn]');await viewing();await verify(b,1);
   console.log('Android OK: phone tab, QR, cancel, audio, pause, verified voice and portrait playback');
   phase='phone to window';
-  await click(a,'.fr-player [data-do=edit]');await modal('systemSource');await show(a,'.fr-preview');await modal('start');
+  await click(a,'.capture [data-do=mediaHost]');await click(a,'#popup [data-do=edit]');await modal('systemSource');await show(a,'.fr-preview');await modal('start');
   await viewing(false);await verify(b,1);
   phase='swap window to iPhone';
-  await click(a,'.fr-player [data-do=edit]');await phoneTab();await ready();
+  await click(a,'.capture [data-do=mediaHost]');await click(a,'#popup [data-do=edit]');await phoneTab();await ready();
   await show(b,'.fr-player.paused');await phonePreview();await show(b,'.fr-player.paused');
   await modal('start');await viewing(true);await verify(b,1);
   await emit('bye');await hide(a,'.fr-player');await hide(b,'.fr-player');await verify(a,1);await verify(b,1);
@@ -156,8 +163,8 @@ async function run(){
   for(const p of [a,b]){await connected(p,1);await p.evaluate(()=>{fixture.original=fixture.calls();});}
   await action(a,'settings');await action(a,'legacy','showPhone');await ready();await phonePreview();
   await show(a,'#dialog .destination:has-text("Игровая")');
-  await action(a,'shareScope','private');await show(a,'#dialog [data-do=recipients]:enabled');
-  await action(a,'shareScope','call');await show(a,'#dialog .destination:has-text("Всем участникам")');
+  await click(a,'.reviewOptions30:not([open]) > summary');await action(a,'shareScope','private');await show(a,'#dialog [data-do=recipients]:enabled');
+  await click(a,'.reviewOptions30:not([open]) > summary');await action(a,'shareScope','call');await show(a,'#dialog .destination:has-text("Всем участникам")');
   assert.equal(await loc(b,'[data-do=watchShare],.fr-player').count(),0);
   await modal('start');await show(a,'.fr-player');await action(b,'watchShare');await viewing();await verify(b,1);
   await shot(b,'phone-channel','.workspace');

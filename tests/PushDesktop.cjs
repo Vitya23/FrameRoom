@@ -143,6 +143,14 @@ async function media(source){
   reply(posted.shift(),typeof invalid==='string'?invalid:JSON.stringify(invalid));
   assert.equal((await p).error,'relay');
  }
+ const card='A'.repeat(65536),revision=Date.now()*2;
+ for(const op of ['profileHead','profileGet','profilePut']){
+  const packet=op==='profilePut'?{op,target,grant,revision,body:card}:{op,target,grant};
+  const pending=request(packet);
+  reply(posted.shift(),JSON.stringify(op==='profileGet'?{ok:true,revision,body:card}:{ok:true,revision}));
+  assert.equal((await pending).revision,revision);
+  assert.equal((await request({...packet,owner:grant})).error,'invalid');
+ }
  const parts=Array.from({length:6},()=>request(get));
  assert.equal((await request(put)).error,'busy');
  const call=request({op:'send',kind:'call',until:Date.now()+30000}),cancel=request({op:'cancel'});

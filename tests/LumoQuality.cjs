@@ -68,6 +68,7 @@ function setup({live=false,relay=false,direct=true,rtp=true,call=false,supported
  ${between(share,'const shareModes=','const capture=')}
  ${between(share,'let qualityEditor=null','function shareInput(t)')}
  return {open:editStreamQuality,apply:applyStreamQuality,quick:quickShareQuality,menu:settings=>shareQualityMenu({},settings),
+  preset(mode){const control=$('#frVideoPreset');control.value=mode;control.onchange();},
   get:field=>$('#frVideo-'+field),get note(){return $('#frVideoFeedback').textContent;},
   get submit(){return $('#submit');},get dialog(){return S.dialog;},get draft(){return draft;},
   change(field,value){const t=this.get(field);t.value=String(value);t.checked=!!value;changeQualityField(t);}};
@@ -75,8 +76,15 @@ function setup({live=false,relay=false,direct=true,rtp=true,call=false,supported
  return {state,editor,bridge:panelBridge};
 }
 async function main(){
- assert.match(share,/act\('quality'/);
+ assert.match(read('lumo/media30.js'),/act\('quality'/);
  assert.match(share,/ib\('streamSettings','Settings'/);
+ const picker=setup();
+ picker.editor.open();picker.editor.preset('economy');
+ assert.equal(picker.editor.get('height').value,'720');
+ assert.equal(picker.bridge.settings().videoMode,'balanced');
+ assert.equal(picker.state.saved,0);
+ await picker.editor.apply();
+ assert.equal(picker.editor.draft.quality,'economy');
  const before=setup();
  const {editor:e,bridge:b,state:s}=before;
  e.open();

@@ -17,12 +17,33 @@ async function run(){
  const dialog='#dialog[open] ',quick='#popup ',row='.friend-row:has-text("Борис") ';
  const option=(base,v)=>base+'.presence-options '+button('setPresence',v);
  const selected=(p,base,v)=>show(p,option(base,v)+'[aria-checked=true]');
- const profile=p=>click(p,'.my-face');
- const close=p=>click(p,dialog+'.close-dialog');
+ const profile=async p=>{
+  await click(p,'#app .my-face');await click(p,dialog+'[aria-controls=presencePanel30]');
+ };
+ async function ownLabel(p,label){
+  const visible=el(p,'#app .my-face small:visible');
+  if(await visible.isVisible()){
+   assert.equal((await visible.textContent()).trim(),label);
+   return visible;
+  }
+  if(!await el(p,'#app .my-face:visible').isVisible())await click(p,'#app [data-do=list30]');
+  await click(p,'#app .my-face');
+  const status=el(p,dialog+'[data-profile-status]:has-text("'+label+'")');
+  await status.waitFor();return status;
+ }
+ async function verifyLabel(p,label){
+  await ownLabel(p,label);
+  if(await el(p,'#dialog[open]').isVisible())await close(p);
+ }
+ const close=async p=>{
+  if(await el(p,dialog+'.close-dialog:visible').isVisible())await click(p,dialog+'.close-dialog');
+  else await p.keyboard.press('Escape');
+  await hide(p,'#dialog[open]');
+ };
  const labels={online:'В сети',away:'Отошёл',dnd:'Не беспокоить',offline:'Не в сети'};
  async function setup(name,face){
   const p=await participant(name);
-  await act(p,'setup');await act(p,'avatar',face);await p.fill('#nickname',name);
+  await act(p,'setup');await p.locator('#frameLumo [data-choose-face]').click();await act(p,'avatar',face);await p.fill('#nickname',name);
   await act(p,'saveIdentity');await p.waitForFunction(()=>!!window.discovery?.name);await friends(p);
   return p;
  }
@@ -61,22 +82,22 @@ async function run(){
  try{
   const [a,b]=await Promise.all([setup('Борис','1'),setup('Алиса','3')]);
   await act(b,'addfriend');await b.fill('#newName',await a.textContent('#codeText'));await act(b,'saveName');
-  await act(a,'filter','sent');await act(a,'approveFriend');
+  await act(a,'filter','sent');await el(a,'[data-do=approveFriend]').waitFor({timeout:20000});await act(a,'approveFriend');await require('./StudioRoutes.cjs').confirmFriend(a);
   for(const p of [a,b])await act(p,'filter','all');
   await observed(b,'online');
   phase='away and friend profile';
   await click(b,row+'.identity');await show(b,dialog+'[data-profile-status]:has-text("В сети")');
   await change(a,'away');await show(b,dialog+'[data-profile-status]:has-text("Отошёл")');
-  await close(b);await observed(b,'away');await show(a,'.my-face small:has-text("Отошёл")');
+  await close(b);await observed(b,'away');await verifyLabel(a,'Отошёл');
   phase='invisible and private messages';
   await popup(a,'away');await click(a,option(quick,'invisible'));await hide(a,'#popup');
   await show(a,'.my-face .status[data-presence=invisible]');
-  await show(a,'.my-face small:has-text("Невидимый")');
+  await verifyLabel(a,'Невидимый');
   await observed(b,'offline');
   await act(b,'filter','online');await hide(b,row+'.identity');
   await act(b,'filter','all');await observed(b,'offline');
   await click(a,'.friend-row [data-do=dm]');await click(b,row+'[data-do=dm]');
-  await show(a,'.my-face small:has-text("Невидимый")');
+  await verifyLabel(a,'Невидимый');
   await send(b,a,'Сообщение для Бориса');await send(a,b,'Алиса, сообщение получил');
   await friends(b);await observed(b,'offline');
   phase='do not disturb and restart';
@@ -84,14 +105,15 @@ async function run(){
   const original=a.viewportSize();
   for(const width of [1001,500]){
    await a.setViewportSize({width,height:540});
-   const label=el(a,'.my-face small:has-text("Не беспокоить")');
+   const label=await ownLabel(a,'Не беспокоить');
    await label.waitFor();
-   assert(await label.evaluate(e=>e.scrollWidth<=e.clientWidth),'Profile status clipped at '+width);
+   assert(await label.evaluate(e=>e.scrollWidth<=e.clientWidth&&e.getBoundingClientRect().width>0),'Profile status clipped at '+width);
+   if(await el(a,'#dialog[open]').isVisible())await close(a);
   }
   await a.setViewportSize(original);
   await a.reload();await a.waitForFunction(()=>!!window.discovery?.name);await friends(a);
   await show(a,'.friend-row:has-text("Алиса") .status[data-presence=online]');
-  await show(a,'.my-face small:has-text("Не беспокоить")');
+  await verifyLabel(a,'Не беспокоить');
   await profile(a);await selected(a,dialog,'dnd');await close(a);
   await observed(b,'dnd');
   if(out){
@@ -105,7 +127,7 @@ async function run(){
   }
   phase='silent incoming call can be answered';
   await observeRings(a);
-  await click(b,row+'[data-do=dm]');await click(b,'.dial-tools [data-do=join]');
+  await click(b,row+'[data-do=dm]');await click(b,'.chatHead [data-do=join]');
   await show(a,dialog+'[data-do=accept]');
   // Give the incoming tone one full cycle and respect the invite cooldown.
   await a.waitForTimeout(2750);
@@ -114,11 +136,11 @@ async function run(){
   await click(a,dialog+'[data-do=accept]');
   for(const p of [a,b])await p.waitForFunction(()=>fixture.pcs.some(pc=>pc.connectionState==='connected'&&
    pc.getReceivers().some(r=>r.track.kind==='audio')));
-  await click(a,'.dock [data-do=leave]');await hide(b,'.dock');
+  await click(a,'.dock [data-do=leave]');await click(a,dialog+'[data-do=mediaHang]');await hide(b,'.dock');
   assert.deepEqual(await a.evaluate(()=>fixture.rings),[]);
   phase='ringtone restored';
   await change(a,'online');await friends(b);await observed(b,'online');
-  await click(b,row+'[data-do=dm]');await click(b,'.dial-tools [data-do=join]');
+  await click(b,row+'[data-do=dm]');await click(b,'.chatHead [data-do=join]');
   await show(a,dialog+'[data-do=accept]');
   await a.waitForFunction(()=>fixture.rings.some(r=>r.ms===2650&&r.signal&&!r.ended));
   await click(a,dialog+'[data-do=decline]');

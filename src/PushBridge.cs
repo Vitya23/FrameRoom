@@ -51,7 +51,7 @@ internal sealed class PushBridge : IDisposable {
     internal static string Startup(string home){
         var json=new JavaScriptSerializer();
         var budgets=json.Serialize(new {call=CallMs,message=MessageMs,status=StatusMs,cancel=CancelMs,
-            desktopPull=PullMs,desktopAck=AckMs,mediaStart=MessageMs,mediaPut=TransferMs,mediaGet=TransferMs,mediaAck=AckMs});
+            profileHead=PullMs,profileGet=PullMs,profilePut=MessageMs,desktopPull=PullMs,desktopAck=AckMs,mediaStart=MessageMs,mediaPut=TransferMs,mediaGet=TransferMs,mediaAck=AckMs});
         return @"(()=>{
             if(window.top!==window||location.href!=="+json.Serialize(home)+@")return;
             const endpoint="+json.Serialize(PushConfig.Endpoint)+@",pending=new Map(),port=window.chrome.webview;
@@ -60,7 +60,8 @@ internal sealed class PushBridge : IDisposable {
             const maxMedia="+MaxMedia+@",maxChunk="+MaxChunk+@",maxFile="+MaxFile+@",maxLife="+(MessageLife+ClockSkew)+@";
             const id32=v=>typeof v==='string'&&/^[0-9a-f]{32}$/.test(v);
             const id64=v=>typeof v==='string'&&/^[0-9a-f]{64}$/.test(v);
-            const mediaOp=op=>['mediaStart','mediaPut','mediaGet','mediaAck'].includes(op);
+            const cardOp=op=>['profileHead','profileGet','profilePut'].includes(op);
+            const mediaOp=op=>cardOp(op)||['mediaStart','mediaPut','mediaGet','mediaAck'].includes(op);
             const chunk=v=>{
                 if(typeof v!=='string'||v.length<39||v.length>maxChunk||/[^A-Za-z0-9_-]/.test(v))return false;
                 const rem=v.length%4,last=v[v.length-1];
@@ -68,6 +69,8 @@ internal sealed class PushBridge : IDisposable {
             };
             const mediaRequest=v=>{
                 const {op,id,secret,index,body,target,grant,kind,size,until,readers}=v,n=Object.keys(v).length;
+                if(cardOp(op))return id64(target)&&id64(grant)&&(op==='profilePut'?
+                    n===5&&Number.isSafeInteger(v.revision)&&v.revision>0&&chunk(body)&&body.length<=65536:n===3);
                 if(!id32(id)||!id64(secret))return false;
                 if(op==='mediaAck')return n===3;
                 if(op==='mediaStart')return (n===9||n===10&&v.resume===true)&&
@@ -79,6 +82,8 @@ internal sealed class PushBridge : IDisposable {
             const mediaResponse=(op,v)=>{
                 if(v.ok!==true)return false;
                 const {state,level}=v,n=Object.keys(v).length;
+                if(cardOp(op))return Number.isSafeInteger(v.revision)&&v.revision>=0&&
+                    (op==='profileGet'&&v.revision?n===3&&chunk(v.body)&&v.body.length<=65536:n===2);
                 if(op==='mediaAck')return n===2&&state==='ack';
                 if(op==='mediaGet')return n===2&&chunk(v.body)||n===3&&state==='limited'&&level===4;
                 const success=['pending','ready','ack'].includes(state);
@@ -169,8 +174,17 @@ internal sealed class PushBridge : IDisposable {
         return body!=null&&body.Length>=39&&body.Length<=24576&&body.Length%4!=1&&
             Regex.IsMatch(body,@"\A[A-Za-z0-9_-]+\z");
     }
+    static bool IsProfile(string op){
+        return op=="profileHead"||op=="profilePut"||op=="profileGet";
+    }
+    static long Revision(Dictionary<string,object> m){
+        object v;
+        if(!m.TryGetValue("revision",out v)||!(v is int||v is long))return -1;
+        long n=Convert.ToInt64(v);
+        return n>=0&&n<=9007199254740991L?n:-1;
+    }
     static bool IsMedia(string op){
-        return op=="mediaStart"||op=="mediaPut"||op=="mediaGet"||op=="mediaAck";
+        return IsProfile(op)||op=="mediaStart"||op=="mediaPut"||op=="mediaGet"||op=="mediaAck";
     }
     static bool Chunk(string body){
         if(body==null||body.Length<39||body.Length>MaxChunk)return false;
@@ -229,6 +243,13 @@ internal sealed class PushBridge : IDisposable {
         op=Field(m,"op");grant=Field(m,"grant");
         bool media=IsMedia(op);
         if(Encoding.UTF8.GetByteCount(raw)>(media?MaxMedia:Max))return null;
+        if(IsProfile(op)){
+            if(raw.Length>66*1024||!Hex(Field(m,"target"),64)||!Hex(grant,64))return null;
+            bool put=op=="profilePut";
+            if(m.Count!=(put?5:3)||put&&(Revision(m)<1||!Chunk(Field(m,"body"))||Field(m,"body").Length>65536))return null;
+            budget=put?MessageMs:PullMs;
+            return json.Serialize(m);
+        }
         if(media){
             if(!MediaRequest(m,op,now,out budget))return null;
             if(MediaProject!=null&&(op=="mediaPut"||op=="mediaGet")){
@@ -275,6 +296,12 @@ internal sealed class PushBridge : IDisposable {
         var m=json.Deserialize<Dictionary<string,object>>(raw);
         object ok;
         if(m==null||!m.TryGetValue("ok",out ok)||!true.Equals(ok))return null;
+        if(IsProfile(op)){
+            long revision=Revision(m);
+            bool get=op=="profileGet"&&revision>0;
+            if(revision<0||m.Count!=(get?3:2)||get&&(!Chunk(Field(m,"body"))||Field(m,"body").Length>65536))return null;
+            return json.Serialize(m);
+        }
         if(IsMedia(op))return MediaResponse(m,op)?json.Serialize(m):null;
         if(pull){
             object v;

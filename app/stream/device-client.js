@@ -193,7 +193,7 @@ function pair({phone,owner,relay,token,change,share,inspect}){
  return {match,approve,expire,close};
 }
 
-function connect({device,uid,phone,relay,snapshot,merge,status,logout,retiring,pending,voice}){
+function connect({device,uid,phone,relay,snapshot,merge,status,logout,retiring,pending,voice,authorized=()=>true}){
  if(!valid(device)||!L.valid(uid))return;
  let service,active,timer,scheduled,closed=false,dirty=false,sending=false,attempt=0;
  // A retired route can only request logout and receive its receipt. It
@@ -230,10 +230,11 @@ function connect({device,uid,phone,relay,snapshot,merge,status,logout,retiring,p
      if(pending)return pending();
      link.receipts=new Map();
      const read=reader(async(file,meta)=>{
-      if(active!==link||retiring)return;
+      if(active!==link||retiring||!authorized())return;
       check(L.valid(meta?.id));
-      await merge(file,()=>active===link&&!retiring&&!closed);
-      if(active===link)link.send({t:'saved',id:meta.id});
+      const live=()=>active===link&&!retiring&&!closed&&authorized();
+      await merge(file,live);
+      if(live())link.send({t:'saved',id:meta.id});
      });
      link.receive=p=>{
       if(p.t==='signOut'){
@@ -267,12 +268,13 @@ function connect({device,uid,phone,relay,snapshot,merge,status,logout,retiring,p
   const link=active;
   sending=true;dirty=false;
   try{
+   if(!authorized())return;
    const item=await snapshot(link);
-   if(item&&active===link&&!retiring&&!closed){
+   if(item&&active===link&&!retiring&&!closed&&authorized()){
     const id=L.nonce();
     if(link.receipts.size>=16)throw Error('Missing device receipts');
     link.receipts.set(id,item.stored);
-    await sendFile(link,item.file,{id},()=>!closed&&!retiring&&active===link);
+    await sendFile(link,item.file,{id},()=>!closed&&!retiring&&active===link&&authorized());
    }
   }catch{link.close();}
   finally{sending=false;if(dirty)changed();}
@@ -331,12 +333,12 @@ function mergeCallLog(local,remote){
  for(const key of upgraded)entries.delete(key);
  return [...entries.values()].sort((a,b)=>b.at-a.at||String(a.sid||'').localeCompare(b.sid||'')).slice(0,100);
 }
-function sync({book,uid,phone,relay,save,validAvatar,history,remove,update,logout,voice,voiceStatus}){
+function sync({book,uid,phone,relay,save,validAvatar,validArt,history,remove,update,logout,voice,voiceStatus}){
  const versions=book.accountVersions??={},previous=new Map();
  let channel,online=false,closed=false,lastLink,lastData;
  const fields=()=>['profile','presence',...new Set([...Object.keys(book.contacts),...Object.keys(versions).filter(L.valid)])];
  function read(id){
-  if(id==='profile')return {name:book.name,face:book.face,avatar:book.avatar};
+  if(id==='profile')return {name:book.name,face:book.face,avatar:book.avatar,art:book.profileArt||null};
   if(id==='presence')return book.presence||'online';
   const r=book.contacts[id];
   if(!r)return null;
@@ -368,6 +370,10 @@ function sync({book,uid,phone,relay,save,validAvatar,history,remove,update,logou
        r.avatar!=null&&!validAvatar(r.avatar)||r.name!=null&&(typeof r.name!=='string'||r.name.length>64||/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/.test(r.name))))continue;
     if(id==='profile'){
      if(!r?.name?.trim())continue;
+     if(r.art!=null&&(!validArt?.(r.art)||r.art.motion&&!r.avatar))continue;
+     if(r.art)book.profileArt=r.art;
+     else if(r.art===null)delete book.profileArt;
+     else if(book.avatar!==r.avatar&&book.profileArt)Object.assign(book.profileArt,{motion:'',ms:0});
      book.name=r.name;book.face=r.face;
      if(r.avatar)book.avatar=r.avatar;else delete book.avatar;
     }else{
@@ -378,7 +384,9 @@ function sync({book,uid,phone,relay,save,validAvatar,history,remove,update,logou
        r.ticket!==undefined&&!L.valid(r.ticket)||r.state==='friend'&&!r.name?.trim()))continue;
      if(old?.state==='friend'&&r?.state!=='friend')remove(id);
      if(!r)delete book.contacts[id];
-     else book.contacts[id]={...old,state:r.state,ticket:r.ticket,name:r.name,face:r.face,avatar:r.avatar};
+     else if(old?.state==='friend'&&r.state==='friend'&&old.ticket===r.ticket&&old.avatar===r.avatar){
+      old.name=r.name;old.face=r.face;
+     }else book.contacts[id]={...old,state:r.state,ticket:r.ticket,name:r.name,face:r.face,avatar:r.avatar};
     }
    }
    versions[id]=v;remember(id);changed=true;
@@ -389,6 +397,36 @@ function sync({book,uid,phone,relay,save,validAvatar,history,remove,update,logou
   }
   return changed;
  }
+ // Only the four public fields cross the offline card boundary. No
+ // delivery secrets, PIN metadata, identity keys, contacts or editor layers.
+ function profileCard(binding){
+  if(closed||book.accountDevice?.address!==binding)return;
+  const art=book.profileArt;
+  return {revision:versions.profile||1,value:{name:book.name,face:book.face,
+   avatar:book.avatar||null,art:art?{motion:art.motion,ms:art.ms,banner:art.banner,effect:art.effect}:null}};
+ }
+ async function restoreCard(binding,revision,value){
+  const before=profileCard(binding);
+  if(!before||!Number.isSafeInteger(revision)||revision<=before.revision||revision>(Date.now()+300000)*2+1||
+     !value||Object.keys(value).sort().join(',')!=='art,avatar,face,name'||
+     !Number.isInteger(value.face)||typeof value.name!=='string'||value.name.trim()!==value.name||
+     value.avatar!==null&&!validAvatar(value.avatar)||value.art!==null&&!validArt?.(value.art))return false;
+  const prior=versions.profile;
+  if(!apply({data:{profile:{v:revision,value}}}))return false;
+  try{await save();}catch{
+   if(profileCard(binding)?.revision===revision){
+    const old=before.value;
+    book.face=old.face;book.name=old.name;
+    if(old.avatar)book.avatar=old.avatar;else delete book.avatar;
+    if(old.art)book.profileArt=old.art;else delete book.profileArt;
+    if(prior)versions.profile=prior;else delete versions.profile;
+    remember('profile');
+   }
+   return false;
+  }
+  if(!profileCard(binding))return false;
+  update();return true;
+ }
  async function snapshot(link){
   const state=JSON.stringify(metadata());
   const reset=lastLink!==link;
@@ -398,11 +436,13 @@ function sync({book,uid,phone,relay,save,validAvatar,history,remove,update,logou
   lastLink=link;lastData=state;return file&&{file,stored};
  }
  async function merge(file,live){
+  if(!live()||closed)return;
   await history.merge(file,live,async source=>{
    if(!live()||closed||source===null)return;
    const meta=JSON.parse(source);
    if(phone)history.peerMedia(meta.media===1);
    else if(meta.delivery)await history.setRoute(meta.delivery);
+   if(!live()||closed)return;
    if(apply(meta)){
     await save();
     if(live()&&!closed)update();
@@ -429,7 +469,11 @@ function sync({book,uid,phone,relay,save,validAvatar,history,remove,update,logou
  }
  function bind(){
   lastLink=null;lastData=null;online=false;
-  const current=channel=connect({device:book.accountDevice,uid,phone,relay:relay(),snapshot,merge,logout,
+  // The old link can still be active while a replacement is being
+  // committed locally. Authorize against the original binding throughout.
+  const device=book.accountDevice;
+  const current=channel=connect({device,uid,phone,relay:relay(),snapshot,merge,logout,
+   authorized:()=>!closed&&book.accountDevice===device&&current===channel,
    voice:data=>{if(!closed&&current===channel)voice?.(data);},
    status:on=>{if(!closed&&current===channel){online=on;voiceStatus?.(on);}}});
  }
@@ -442,7 +486,7 @@ function sync({book,uid,phone,relay,save,validAvatar,history,remove,update,logou
   voiceStatus?.(false);bind();notifyOld(old,previous);
  }
  restart();
- return {restart,replace,stamp,control:data=>channel?.control(data),changed:()=>channel?.changed(),online:()=>online,close(){closed=true;stop();}};
+ return {restart,replace,stamp,profileCard,restoreCard,control:data=>channel?.control(data),changed:()=>channel?.changed(),online:()=>online,close(){closed=true;stop();}};
 }
 function waitForLogin(device,uid,phone,relay,pending){
  return connect({device,uid,phone,relay,pending});

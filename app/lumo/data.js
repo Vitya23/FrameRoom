@@ -41,4 +41,4 @@ const state={
  selected:new Set(),filter:'all',search:'',invitations:[],call:null,chat:innerWidth>=950,mic:false,ears:true,initialMute:false,noise:true,sensitivity:77,muted:new Set(),unread:{},drafts:{},replies:{},activeThread:'',reduce:false,defaultQuality:1,hideSound:false
 };
 
-Object.assign(state,{folder:'all',dark:false,paper:true,info:false,callChat:false,cam:false,spot:null,pendingFile:{},pins:new Set(),missed:false,writing:null});
+Object.assign(state,{folder:'all',dark:true,paper:false,info:false,callChat:false,cam:false,spot:null,pendingFile:{},pins:new Set(),missed:false,writing:null});

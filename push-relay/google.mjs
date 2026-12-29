@@ -36,6 +36,7 @@ export function google(env,fetcher=fetch){
   const base='https://firestore.googleapis.com/v1/'+root;
   const collection='frAndroidV1';
   const path=target=>'/'+collection+'/'+target;
+  const card=target=>'/frProfileCardsV1/'+target;
   const media='frMediaV1';
   const manifest=id=>'/'+media+'/'+id;
   const part=key=>'/frMediaPartsV1/'+key;
@@ -112,11 +113,40 @@ export function google(env,fetcher=fetch){
       const d=await get(path(target));
       return d?parse(d):{value:null,version:null};
     },
-    async write(target,version,value){
-      return commit([change(root+path(target),version,value&&{
+    async write(target,version,value,permit){
+      const writes=[change(root+path(target),version,value&&{
         mailbox:{stringValue:JSON.stringify(value)},
         access:access(value.grants),
         gcAt:{integerValue:String(nextExpiry(value))}
+      })];
+      if(permit!==undefined){
+        const name=root+card(target);
+        // Installing a new capability clears the previous ciphertext.
+        writes.push(permit?{update:{name,fields:{
+          permit:{stringValue:permit},revision:{integerValue:'0'}
+        }}}:{delete:name});
+      }
+      return commit(writes);
+    },
+    async cardRead(target,body){
+      const d=await get(card(target)+(body?'':'?mask.fieldPaths=permit&mask.fieldPaths=revision'));
+      if(!d)return null;
+      const revision=Number(d.fields.revision.integerValue);
+      if(!Number.isSafeInteger(revision)||revision<0||!d.updateTime)throw Error('card');
+      const result={version:d.updateTime,permit:d.fields.permit.stringValue,revision};
+      if(body&&revision)result.body=d.fields.body.stringValue;
+      return result;
+    },
+    async removeOrphan(target){
+      const old=await this.cardRead(target,false);
+      if(!old)return;
+      const box=await get(path(target)+'?mask.fieldPaths=gcAt');
+      if(!box&&!await commit([change(root+card(target),old.version,null)]))throw Error('card_conflict');
+    },
+    async cardWrite(target,version,permit,revision,body){
+      if(!version)throw Error('card');
+      return commit([change(root+card(target),version,{
+        permit:{stringValue:permit},revision:{integerValue:String(revision)},body:{stringValue:body}
       })]);
     },
     due:now=>due(collection,now,3,parse),

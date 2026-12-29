@@ -95,6 +95,15 @@ internal static class PhoneHost {
 #if TEST
         if(Environment.GetEnvironmentVariable("FR_ADB_TEST")!="1")return Result("blocked");
 #endif
+        if(key=="usbList"){
+            if(Interlocked.CompareExchange(ref active,1,0)!=0)return Result("busy");
+            try{
+                using(var adb=new ScrcpyHost.Adb(alive,true)){
+                    var items=adb.Phones().Select(kv=>new {label=kv.Value[0],key=kv.Key}).ToArray();
+                    return Encoding.UTF8.GetBytes(new System.Web.Script.Serialization.JavaScriptSerializer().Serialize(items));
+                }
+            }finally{Interlocked.Exchange(ref active,0);}
+        }
         if(key=="forget"){
             WirelessDiscovery.Remember(null);
             return Result("forgotten");
@@ -125,7 +134,7 @@ internal static class PhoneHost {
         }
         finally{Interlocked.Exchange(ref active,0);}
     }
-    static Process Launch(string name,string address,string size,string rate) {
+    static Process Launch(string name,string address,string size,string rate,string label) {
         var binary=Updates.Resource("FrameRoom-Air.exe");
         string hash=Digest(binary);
 #if TEST
@@ -148,6 +157,7 @@ internal static class PhoneHost {
             };
             start.EnvironmentVariables["FR_AIR_SIZE"]=size;
             start.EnvironmentVariables["FR_AIR_RATE"]=rate;
+            start.EnvironmentVariables["FR_AIR_LABEL"]=label;
             return Process.Start(start);
         }
     }
@@ -158,13 +168,22 @@ internal static class PhoneHost {
 #endif
         var fields=request.Split('-');
         bool adb=fields[0]=="scrcpy";
+        string label="";
+        if(fields[0]=="air"&&fields.Length==5){
+            if(fields[4].Length>96)return;
+            try{label=new UTF8Encoding(false,true).GetString(Convert.FromBase64String(fields[4]));}
+            catch(Exception){return;}
+            if(!System.Text.RegularExpressions.Regex.IsMatch(label,@"\A[A-Za-zА-Яа-яЁё0-9 _-]{1,20}\z")||
+               Encoding.UTF8.GetByteCount(label)>35||label.Trim()!=label)return;
+            fields=fields.Take(4).ToArray();
+        }
         if(fields.Length!=(adb?5:4)||(!adb&&fields[0]!="air"&&fields[0]!="android")||
            !new[]{"720","1080","1440","2160"}.Contains(fields[2])||(fields[3]!="30"&&fields[3]!="60"))return;
         if(adb){
 #if TEST
             if(Environment.GetEnvironmentVariable("FR_ADB_TEST")!="1")return;
 #endif
-            if(fields[2]=="2160"||(fields[4]=="usb"?fields[1]!="local":!Endpoint(fields[1],fields[4])))return;
+            if(fields[2]=="2160"||(System.Text.RegularExpressions.Regex.IsMatch(fields[4],@"\Ausb(?:[0-9A-F]{24})?\z")?fields[1]!="local":!Endpoint(fields[1],fields[4])))return;
         }else if(!Networks().Any(n=>n.address==fields[1]))return;
         if(!Environment.Is64BitProcess)return;
         // Allow the previous receiver to finish its shutdown on quick reconnect.
@@ -185,7 +204,7 @@ internal static class PhoneHost {
                 return;
             }
             string name=Guid.NewGuid().ToString("N").Substring(0,4).ToUpperInvariant();
-            using(var p=Launch(name,fields[1],fields[2],fields[3])){
+            using(var p=Launch(name,fields[1],fields[2],fields[3],label)){
                 try{
                     p.BeginErrorReadLine();
                     var start=Encoding.ASCII.GetBytes("FR-AIR2\n");

@@ -1,0 +1,241 @@
+/* V05. The same volume and moderation handlers remain bound to the live peer. */
+.lm:has(>#popup:not([hidden]) .voiceCard30)::after{content:"";position:fixed;inset:0;z-index:68;background:#0c0b215e;backdrop-filter:blur(8px);pointer-events:none}
+.lm #popup:has(.voiceCard30){width:min(500px,95vw);max-width:calc(100vw - 18px);max-height:calc(100dvh - 24px);padding:0;border:none;border-radius:24px;box-shadow:var(--shadow);background:var(--panel);color:var(--fg);scrollbar-width:thin}
+.lm #popup .voiceCard30{display:flex;flex-direction:column;gap:12px;padding:20px 26px 24px;min-width:0;color:var(--fg);letter-spacing:-.015em}
+.lm #popup .voiceCard30>*{flex:none}
+.lm #popup .voiceCard30 .voiceTitle30{display:flex;align-items:center;justify-content:space-between;gap:12px;font:780 22px/30px var(--font);letter-spacing:-.035em;margin:0 -6px 8px 0;padding:0}
+.lm #popup .voiceTitle30 .ico{color:var(--sub);width:32px;min-height:32px;height:32px;padding:0;flex:none}
+.lm #popup .voiceTitle30 .ico:hover{color:var(--fg);background:var(--raised)}
+.lm #popup .voiceCard30 .participant-heading{padding:0;margin:0;border:none;gap:8px;min-height:48px}
+.lm #popup .voiceCard30 .participant-heading .av{width:48px;height:48px;flex:none}
+.lm #popup .voiceCard30 .participant-heading b{font:750 16px/22px var(--font);letter-spacing:-.025em}
+.lm #popup .voiceCard30 .participant-heading small{font:550 13px/19px var(--font);color:var(--sub);margin:0}
+.lm #popup .voiceCardActions30{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.lm #popup .voiceCardBtn30{display:inline-flex;justify-content:center;align-items:center;min-height:36px;padding:6px 12px;gap:8px;background:var(--surface);color:var(--fg);border:0;border-radius:11px;max-width:100%;font:650 14px/20px var(--font);letter-spacing:-.018em;white-space:normal;overflow-wrap:anywhere}
+.lm #popup .voiceCardBtn30 svg{width:20px;height:20px;color:inherit;flex:none}
+.lm #popup .voiceCardBtn30:is(:hover,:focus-visible){background:var(--raised)}
+.lm #popup .voiceCard30 .voiceCardBtn30[data-person-action="resetLevel"]{color:var(--accent);background:transparent}
+.lm #popup .voiceCard30 .voiceCardBtn30:is([data-person-action="kick"],[data-person-action="confirmKick"]){background:var(--negative);color:var(--danger)}
+.lm #popup .voiceCard30 .voiceCardBtn30:is([data-person-action="kick"],[data-person-action="confirmKick"]):hover{background:color-mix(in srgb,var(--danger) 22%,var(--panel))}
+.lm #popup .voiceCard30 .voiceCardBtn30[data-muted=true]{color:var(--accent)}
+.lm #popup .voiceCard30 hr{display:block;height:1px;margin:4px 0;background:var(--line);border:0;width:100%}
+.lm #popup .voiceCard30 .participant-volume{display:flex;flex-direction:column;align-items:stretch;gap:8px;padding:0;margin:0}
+.lm #popup .voiceCard30 .participant-volume label{display:block;font:650 14px/20px var(--font);letter-spacing:-.018em;text-align:left}
+.lm #popup .voiceRange30{display:flex;align-items:center;gap:8px;min-height:32px}
+.lm #popup .voiceRange30 output{min-width:52px;text-align:right;font:550 15px/22px var(--font);font-variant-numeric:tabular-nums;color:var(--fg)}
+.lm #popup .voiceRange30 output::after{content:"%";margin-left:8px;color:var(--sub)}
+.lm #popup .voiceRange30 #participantVolume{appearance:none;cursor:pointer;min-width:0;flex:1;margin:0;padding:0;height:32px;border:none;background:none;box-shadow:none}
+.lm #popup .voiceRange30 #participantVolume::-webkit-slider-runnable-track{height:6px;border:0;border-radius:8px;background:linear-gradient(to right,var(--accent) var(--fraction),var(--edge) var(--fraction))}
+.lm #popup .voiceRange30 #participantVolume::-webkit-slider-thumb{appearance:none;margin-top:-4px;border:0;box-shadow:none;width:14px;height:14px;border-radius:50%;background:var(--accent)}
+.lm #popup .voiceCard30 .participant-confirm{font:550 14px/21px var(--font);background:var(--surface);border-radius:12px;padding:12px 14px;overflow-wrap:anywhere}
+.lm #popup .voiceCard30 .confirm30{justify-content:flex-end;border-top:1px solid var(--line);padding-top:16px;margin-top:12px}
+.lm[data-fr-device=android] #popup:has(.voiceCard30){width:100%;max-width:none;max-height:calc(100dvh - env(safe-area-inset-top) - 12px);border-radius:24px 24px 0 0}
+.lm[data-fr-device=android] #popup .voiceCard30{padding:20px max(16px,env(safe-area-inset-right)) calc(20px + env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left))}
+.lm[data-fr-device=android] #popup .voiceCard30 :is(button,#participantVolume){min-height:44px}
+.lm[data-fr-device=android] #popup .voiceCardActions30 .voiceCardBtn30{flex:auto}
+
+/* Voice board. Prevent generic chat and image-tile selectors from changing
+   the call surface, independent of how many previews are live. */
+.lm .call-heading .mediaWho .grow{display:flex;flex-direction:column;gap:0;align-items:flex-start}
+.lm .call-heading .mediaWho :is(b,small){max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lm .call-heading .mediaWho b{font:750 16px/22px var(--font);letter-spacing:-.025em}
+.lm .call-heading .mediaWho small{font:550 13px/19px var(--font);color:var(--sub);letter-spacing:-.014em}
+.lm .call-heading.stageHead .mediaWho b{font:760 18px/24px var(--font)}
+.lm .studio.call-body .tile:is(.peerTile,.phTile){border:0;padding:0}
+.lm .studio.call-body .tile.talk::after{box-shadow:none}
+.lm .studio.call-body .peerTile.tone0:not(.showing){background:radial-gradient(ellipse at top,#59444d,#352630)}
+.lm .studio.call-body .peerTile:is(.tone4,.tone5):not(.showing){background:radial-gradient(ellipse at top,#4b4051,#2d2939)}
+.lm .studio.call-body .board.grid .peerTile .tagName{background:var(--badgeVideo);font-weight:550;letter-spacing:-.018em;box-shadow:none}
+.lm .studio.call-body .board.grid .peerTile .tagName:hover{background:#08090c}
+@media(min-width:1181px){
+ .lm #app.shell .stageHead.call-heading{padding-inline:20px;gap:8px;border:0;box-shadow:inset 0 -1px var(--line)}
+ .lm #app.shell .stageHead.call-heading .modes{gap:0}
+ .lm #app.shell .stageHead.call-heading .modes button{height:32px;min-height:32px;gap:8px}
+ .lm #app.shell:not(.full):not(.beside) .side:has(.channelRow.selected :is(.channel-config,.alert-trigger))~.workspace .stageHead.call-heading>.alert-trigger{display:none}
+}
+.lm .studio.call-body .peerTile .tagName .peerExtra{flex:none;white-space:nowrap;margin-left:-5px}
+.lm .studio.call-body .peerTile .frPeerMic,.lm .studio.call-body .tile .tagName .reconnecting{flex:none}
+.lm .studio.call-body .tile .frPeerMic[data-state=wave]{color:inherit}
+.lm .studio.call-body .tile .peerBody>.av{width:clamp(44px,min(28cqw,43cqh),134px)!important;height:clamp(44px,min(28cqw,43cqh),134px)!important}
+.lm .studio.call-body .board:not(.grid) .others .peerBody>.av{width:clamp(30px,43cqh,66px)!important;height:clamp(30px,43cqh,66px)!important}
+.lm .studio.call-body .phTile{background:radial-gradient(ellipse at 38% 26%,#51486e,#25253c)}
+.lm .studio.call-body .phTile.t1{background:radial-gradient(ellipse at 58% 42%,#8b5747,#462932)}
+.lm .studio.call-body .phTile.t2{background:radial-gradient(ellipse at 50% 35%,#366369,#1b3135)}
+.lm .studio.call-body .phTile.t3{background:radial-gradient(ellipse at 60% 50%,#354971,#1e2239)}
+.lm .studio.call-body .phTile.hasPh{background:#0c0d15}
+.lm .studio.call-body .phTile.talk::after{border:none}
+.lm .studio.call-body .phTile.isLost{background:#0d0d14}
+.lm .studio.call-body .phTile.isLost .phVideo{background:transparent}
+.lm .studio.call-body .phTile .phVideo>.av{height:min(var(--size),70cqh)!important;width:min(var(--size),70cqh)!important}
+.lm .studio.call-body .phTile .phLabel{gap:6px;max-width:calc(100% - 18px);text-align:left;letter-spacing:-.018em;font:670 12px/18px var(--font)}
+.lm .studio.call-body .phTile.isLost .phLabel .cut{overflow-wrap:anywhere;white-space:normal;line-height:14px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+.lm .studio.call-body .phTile .phLabel .frPeerMic{flex:none}
+.lm .studio.call-body .phTile .phMore{width:44px;min-height:44px;height:44px;border-radius:50%;padding:0;background:radial-gradient(ellipse at center,#080915b8 0 52%,transparent 55%)}
+.lm .studio.call-body .phTile .phPlay{font:690 12px/18px var(--font);padding:8px 12px}
+@container (max-height:150px){
+ .lm .android .phMain .studio.call-body .phTile .phVideo>.av{width:clamp(26px,50cqh,56px)!important;height:clamp(26px,50cqh,56px)!important}
+ .lm .studio.call-body .phTile .phPlay{transform:none}
+}
+@container (max-height:96px){
+ .lm .studio.call-body .phTile .phLabel{line-height:15px}
+}
+@media(max-width:410px){
+ .lm .studio.call-body .phTile .phLabel{letter-spacing:-.02em}
+}
+/* N02 and V03. A mobile call banner is its own row, never a layer over the other call. */
+.lm[data-fr-device=android] :is(#dialog.frIncoming,.frWaiting) .ringPh :is(.red,.primary){min-height:44px;height:44px;width:44px;border-radius:16px}
+.lm[data-fr-device=android] :is(#dialog.frIncoming,.frWaiting) .ringPh .av{height:36px;width:36px;flex:none}
+.lm[data-fr-device=android] :is(#dialog.frIncoming,.frWaiting) .ringPh .grow{min-width:0;display:flex;flex-direction:column;gap:0;color:inherit}
+.lm[data-fr-device=android] :is(#dialog.frIncoming,.frWaiting) .ringPh b{font:750 16px/22px var(--font);letter-spacing:-.025em}
+.lm[data-fr-device=android] :is(#dialog.frIncoming,.frWaiting) .ringPh small{color:inherit;font:560 13px/19px var(--font);letter-spacing:-.015em}
+.lm[data-fr-device=android] .phAux .phoneVoice30 .phWho b{font-weight:750}
+.lm[data-fr-device=android] .phAux .phoneVoice30 .phWho small{font-size:12px;line-height:17px;color:inherit}
+.lm[data-fr-device=windows] .frWaiting,.lm:not([data-fr-device=android]) #dialog.frIncoming[open],.lm:not([data-fr-device=android]) aside.frIncoming,.lm:not([data-fr-device=android]) .frWaiting{
+ inset:calc(var(--windowH,48px) + 72px) 16px auto auto;width:min(416px,calc(100vw - 32px));max-height:calc(100dvh - var(--windowH,48px) - 96px);
+ background:var(--side);border:none;border-radius:16px;box-shadow:0 12px 48px #0003,0 1px 4px #0002
+}
+.lm :is(.frIncoming,.frWaiting)>.floating[data-zone=N02]{gap:12px;align-items:stretch;flex-direction:column;display:flex}
+.lm :is(.frIncoming,.frWaiting)>.floating .row{display:flex;gap:8px;align-items:center}
+.lm :is(.frIncoming,.frWaiting)>.floating .av{height:52px;width:52px;flex:none}
+.lm :is(.frIncoming,.frWaiting)>.floating b{font:750 16px/22px var(--font);letter-spacing:-.025em}
+.lm :is(.frIncoming,.frWaiting)>.floating small{font:550 13px/19px var(--font);color:var(--sub)}
+.lm :is(.frIncoming,.frWaiting)>.floating .note{margin:0;display:block;border:0;border-radius:12px;padding:12px 14px;background:var(--surface);font:550 14px/21px var(--font);color:var(--fg);letter-spacing:-.015em}
+.lm :is(.frIncoming,.frWaiting)>.floating .wrap{gap:8px;justify-content:flex-start}
+.lm :is(.frIncoming,.frWaiting)>.floating .wrap button{flex:0 1 auto;min-height:40px;gap:8px;border-radius:11px;padding:8px 12px;font:660 14px/20px var(--font);white-space:normal}
+.lm :is(.frIncoming,.frWaiting)>.floating .wrap button.red{min-height:36px;color:var(--danger);background:var(--negative)}
+@media(max-height:540px){
+ .lm:not([data-fr-device=android]) :is(#dialog.frIncoming[open],aside.frIncoming,.frWaiting){inset:12px 12px auto auto;max-height:calc(100dvh - 24px)}
+}
+.lm #popup:has(.voiceMenu30){min-width:min(232px,95vw);background:var(--surface);padding:6px;border:0;border-radius:14px;box-shadow:0 12px 42px #0004,0 2px 6px #0002}
+.lm #popup .voiceMenu30{display:flex;flex-direction:column;gap:2px;min-width:0}
+.lm #popup:has(>.menuHeading30) .voiceMenu30 .popup-row+.popup-row{margin:0}
+.lm:not([data-fr-device=android]) #popup:has(>.menuHeading30):has(.voiceMenu30) .popup-row{font:500 14px/20px var(--font);letter-spacing:-.018em;min-height:38px;height:auto;padding:8px 10px;gap:10px}
+.lm:not([data-fr-device=android]) #popup:has(>.menuHeading30):has(.voiceMenu30) .popup-row>svg{height:18px;width:18px;flex:none;color:var(--sub)}
+.lm #popup .voiceMenu30 .popup-row{white-space:normal;min-height:38px;font:500 14px/20px var(--font);letter-spacing:-.018em}
+.lm[data-fr-device=android] #popup .voiceMenu30 .popup-row{min-height:44px}
+.lm .shell .outsideVoice .device-call.phonebar .grow{min-width:0}
+.lm .shell .outsideVoice .device-call.phonebar b{font:750 16px/22px var(--font);letter-spacing:-.025em}
+.lm .shell .outsideVoice .device-call.phonebar small{color:var(--sub);font:550 13px/19px var(--font)}
+.lm .shell .outsideVoice .phonebar [data-id="D01.take"]:disabled{opacity:1;background:var(--surface);color:var(--sub)}
+.lm #app.shell .outsideVoice .frRinging30{gap:12px;border-radius:0;padding:12px 20px;min-height:68px;box-shadow:inset 0 1px var(--line)}
+.lm #app.shell .outsideVoice .frRinging30 .red{background:#c93649;min-height:44px;border-radius:99px;padding-inline:18px;margin-left:8px}
+.lm #app.shell .outsideVoice .frRinging30 .red:hover{background:#b12639}
+.lm #app.shell .outsideVoice .frRinging30 b{font:750 16px/22px var(--font)}
+
+/* V03: invite selection remains provisional until the user confirms it. */
+.lm #dialog.voiceInvite30 .inviteSearch30:not([open]){margin:0;min-height:0}
+.lm #dialog.voiceInvite30 .inviteSearch30 summary{display:flex;align-items:center;justify-content:center;width:32px;height:32px;cursor:pointer;color:var(--sub);border-radius:10px;list-style:none}
+.lm #dialog.voiceInvite30 .inviteSearch30 summary::-webkit-details-marker{display:none}
+.lm #dialog.voiceInvite30 .inviteSearch30 summary:hover{background:var(--raised);color:var(--fg)}
+@media(hover:hover) and (pointer:fine){
+ .lm:not([data-fr-device=android]) #dialog.voiceInvite30:not(:hover) .inviteSearch30:not([open]) summary:not(:focus-visible){opacity:0}
+}
+.lm #dialog.voiceInvite30 .inviteSearch30 summary{position:absolute;top:20px;right:60px}
+.lm #dialog.voiceInvite30 .sheet-heading h2{padding-right:34px}
+.lm #dialog.voiceInvite30 .sheet-content{position:static;gap:16px;display:flex;flex-direction:column}
+.lm #dialog.voiceInvite30 .inviteSearch30:not([open]){margin-bottom:-16px}
+.lm #dialog.voiceInvite30 .sheet-content>.note{flex:none}
+.lm #dialog.voiceInvite30 #results{margin:0;padding:0;display:flex;flex-direction:column;align-items:stretch;gap:16px;flex-shrink:1;min-height:0;height:auto;max-height:none;overflow:auto}
+.lm #dialog.voiceInvite30 #results .listline{display:flex;flex:none;align-items:center;min-height:59px;color:var(--fg);gap:12px;padding:10px 12px;text-align:left}
+.lm #dialog.voiceInvite30 .listline .av{width:32px;height:32px;flex:none}
+.lm #dialog.voiceInvite30 .listline .friend-info{display:flex;min-width:0;flex-direction:column;flex:1;gap:0}
+.lm #dialog.voiceInvite30 .listline .friend-info b{font:750 16px/21px var(--font);letter-spacing:-.025em}
+.lm #dialog.voiceInvite30 .listline .friend-info small{font:550 13px/18px var(--font);color:var(--sub);margin:0}
+.lm #dialog.voiceInvite30 .listline>svg{width:20px;height:20px;flex:none}
+.lm #dialog.voiceInvite30:not(.voiceSelected30) .sheet-foot{display:none}
+.lm #dialog.voiceInvite30.voiceSelected30 .sheet-foot{display:flex;flex-wrap:wrap}
+.lm #dialog.voiceInvite30 .sheet-foot #seatCount{white-space:nowrap}
+.lm #dialog.voiceInvite30 .listline[aria-pressed=true] svg{color:var(--accent)}
+.lm #dialog.voiceInvite30 .listline:hover{background:var(--raised)}
+.lm #dialog.detail30:is(.give30,.mediaMove30) .row{padding:0;gap:8px}
+.lm #dialog.detail30:is(.give30,.mediaMove30) .row .grow{display:flex;flex-direction:column;min-width:0;gap:0}
+.lm #dialog.detail30:is(.give30,.mediaMove30) .row b{font:750 16px/22px var(--font);letter-spacing:-.025em}
+.lm #dialog.detail30:is(.give30,.mediaMove30) .row small{font:550 13px/19px var(--font)}
+.lm #dialog.detail30:is(.give30,.mediaMove30) .row svg{color:var(--fg);flex:none}
+.lm[data-fr-device=android] #dialog.detail30:is(.give30,.mediaMove30,.relayNotice30,.inputRepair30,.cameraProblem30){--dx:clamp(16px,calc(100vw - 330px),26px);background:var(--panel);border:none;border-radius:24px 24px 0 0;max-height:calc(100dvh - 12px - env(safe-area-inset-top))}
+.lm[data-fr-device=android] #dialog.detail30:is(.give30,.mediaMove30,.relayNotice30,.inputRepair30,.cameraProblem30)>.sheet-heading{padding:20px calc(var(--dx) - 6px) 14px var(--dx);gap:12px;min-height:0;height:auto;border:0}
+.lm[data-fr-device=android] #dialog.detail30:is(.give30,.mediaMove30,.relayNotice30,.inputRepair30,.cameraProblem30)>.sheet-heading h2{line-height:30px;font-size:22px;letter-spacing:-.035em}
+.lm[data-fr-device=android] #dialog.detail30:is(.give30,.mediaMove30,.relayNotice30,.inputRepair30,.cameraProblem30)>.sheet-heading .close-dialog{height:44px;min-height:44px;width:32px}
+.lm[data-fr-device=android] #dialog.detail30:is(.give30,.mediaMove30,.relayNotice30,.inputRepair30,.cameraProblem30)>.sheet-content{padding:6px var(--dx) 24px;min-height:0;gap:12px}
+.lm[data-fr-device=android] #dialog.detail30:is(.give30,.mediaMove30,.relayNotice30,.inputRepair30,.cameraProblem30)>.sheet-foot{display:flex;border-top:1px solid var(--seam);padding:16px var(--dx) calc(16px + env(safe-area-inset-bottom));flex-wrap:wrap;gap:10px;justify-content:flex-end}
+.lm[data-fr-device=android] #dialog.detail30:is(.give30,.mediaMove30,.relayNotice30,.inputRepair30,.cameraProblem30)>.sheet-foot>button{flex:0 1 auto;min-height:44px;width:auto;white-space:normal;padding:10px 16px}
+.lm[data-fr-device=android] #dialog.detail30.inputRepair30 select{min-height:44px}
+@media(min-height:481px){
+ .lm[data-fr-device=android] #dialog.detail30.inputRepair30>.sheet-foot{flex-direction:column;align-items:flex-end;gap:10px}
+ .lm[data-fr-device=android] #dialog.detail30.inputRepair30>.sheet-heading{padding-top:24px}
+ .lm[data-fr-device=android] #dialog.detail30.inputRepair30>.sheet-content{padding-block:12px 24px}
+}
+@media(min-width:366px) and (min-height:481px){
+ .lm[data-fr-device=android] #dialog.detail30.give30:has([data-zone=D05]){--dx:26px}
+ .lm[data-fr-device=android] #dialog.detail30.give30:has([data-zone=D05])>.sheet-heading{padding-inline:var(--dx) 14px}
+ .lm[data-fr-device=android] #dialog.detail30.give30>.sheet-heading .close-dialog.ib{width:44px;min-width:44px}
+ .lm[data-fr-device=android] #dialog.detail30.give30:has([data-zone=D05])>.sheet-content{padding-inline:var(--dx)}
+ .lm[data-fr-device=android] #dialog.detail30.give30 .sheet-content .stack{gap:16px}
+ .lm[data-fr-device=android] #dialog.detail30.give30 .row b{line-height:21px}
+ .lm[data-fr-device=android] #dialog.detail30.give30 .row small{line-height:18px}
+ .lm[data-fr-device=android] #dialog.detail30.give30 [data-confirm-give] svg{width:20px;height:20px}
+}
+.lm[data-fr-device=android] #dialog.voiceInvite30 .inviteSearch30 summary{top:15px;right:52px;min-height:44px;width:44px}
+.lm[data-fr-device=android] #dialog.voiceInvite30 .sheet-heading h2{padding-right:40px}
+@media(max-height:480px){
+ .lm[data-fr-device=android] #dialog.detail30:is(.give30,.mediaMove30,.relayNotice30,.inputRepair30,.cameraProblem30)>.sheet-heading{padding-block:6px}
+ .lm[data-fr-device=android] #dialog.detail30:is(.give30,.mediaMove30,.relayNotice30,.inputRepair30,.cameraProblem30)>.sheet-content{padding-block:4px 10px}
+ .lm[data-fr-device=android] #dialog.detail30:is(.give30,.mediaMove30,.relayNotice30,.inputRepair30,.cameraProblem30)>.sheet-foot{padding-block:8px}
+}
+
+/* V01. Keep the row label on one line without compressing search or shortcuts. */
+.lm #app .doc[data-zone=V01] .logFilters input#logQuery{padding-left:36px;box-shadow:none;border:0}
+.lm #app.android .doc[data-zone=V01] .logFilters input#logQuery{min-height:44px}
+.lm #app .doc[data-zone=V01] .logFilters input#logQuery:focus{box-shadow:inset 0 -2px var(--ring,var(--accent))}
+.lm #app.shell .frequent{display:flex;max-width:100%;align-items:center;gap:8px;min-width:0;flex-wrap:wrap;flex-shrink:0}
+.lm #app.shell .frequent>small{flex:none;white-space:nowrap}
+.lm #app.shell .frequent>button{flex:0 0 auto;max-width:min(168px,100%);min-width:0;gap:8px;overflow:hidden;white-space:nowrap}
+.lm #app.shell .frequent>button :is(.av,svg){flex:none}
+.lm #app.shell .frequent>button .cut{min-width:0}
+.lm #app.shell .logHistory .logRow{padding-inline:8px;min-height:68px;gap:4px}
+.lm #app.shell .logHistory .logRow>.ib{width:40px;min-height:40px}
+.lm #app.shell .logHistory .logRow time{flex:none}
+.lm #app .doc[data-zone=V01] .logHistory .logRow .entry b{font:750 16px/20px var(--font);letter-spacing:-.025em}
+.lm #app.shell .logHistory .logRow .entry .callDetails30{font:550 14px/20px var(--font);letter-spacing:-.018em;margin-top:3px}
+.lm #app .doc[data-zone=V01] .frequent>button{font:650 14px/20px var(--font);letter-spacing:-.018em}
+.lm #app .doc[data-zone=V01] .frequent .av{flex:none}
+.lm #app .doc[data-zone=V01] .frequent span.cut{min-width:0}
+.lm #app .doc[data-zone=V01] .logHistory>.note{padding:12px 14px;border-radius:12px;margin:0;border:0;background:color-mix(in srgb,var(--surface) 80%,transparent);font:550 14px/21px var(--font);letter-spacing:-.018em}
+.lm #app.android .logHistory .logRow .entry .callDetails30{margin-top:3px}
+.lm #app.android .doc[data-zone=V01] .logHistory .logRow{gap:2px;padding:3px 8px}
+.lm #app.android .doc[data-zone=V01] .logHistory .logRow .entry{padding:8px 2px 8px 0;min-height:74px;gap:10px}
+.lm #app.android .doc[data-zone=V01] .logHistory .logRow time{font-size:14px;margin-right:8px;flex:none}
+.lm #app.android .doc[data-zone=V01] .logHistory .logRow .entry .callDetails30{line-height:16px;font-size:12px;margin-top:3px}
+@media(max-width:350px){
+ .lm #app.android .doc[data-zone=V01] .logHistory .logRow .entry{gap:5px}
+ .lm #app.android .doc[data-zone=V01] .logHistory .logRow time{font-size:11px;margin-right:8px}
+}
+@media(max-width:440px){
+ .lm #app.android .phMain .frequent{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .lm #app.android .phMain .frequent button{padding:4px 10px 4px 6px}
+ .lm #app.android .phMain .frequent button>svg{flex:none}
+}
+.lm #app.android .logHistory .logRow>.ib{min-height:44px;width:40px}
+@media(max-width:760px){.lm #app.shell .frequent{flex-wrap:wrap}.lm #app.shell .frequent>button{max-width:44%}}
+
+
+@media(max-width:980px){
+ .lm #app.shell.inGroups.calling.showThread:not(.drawer) .side{display:none}
+ .lm #app.shell.inGroups.calling.showThread.drawer .side{display:flex;flex:1;min-width:0}
+ .lm #app.shell.inGroups.calling.showThread.drawer .workspace{display:none}
+ .lm #app.shell .workspace>.compactCall30{
+  display:flex;order:2;align-items:center;gap:8px;min-height:56px;flex:none;
+  margin:0 16px 8px;width:min(620px,calc(100% - 32px));padding:6px 10px;border:0;
+  border-radius:16px;background:var(--surface)
+ }
+ .lm #app .compactCall30>.entry{width:auto;min-width:0;flex:1;padding:2px 6px;gap:10px}
+ .lm #app .compactCall30 .sessionText{min-width:0;display:flex;flex-direction:column;align-items:flex-start}
+ .lm #app .compactCall30 .sessionText small,.lm #app .compactCall30>.entry>svg{color:var(--green);font:600 12px/18px var(--font)}
+ .lm #app .compactCall30 .voiceInfo{display:flex;align-items:center;gap:8px;max-width:100%}
+ .lm #app .compactCall30 .controls{display:flex;gap:6px;flex:none}
+ .lm #app .compactCall30 .controls .red{color:white;background:#c93649}
+}
+@media(max-width:600px){
+ .lm #app .compactCall30 .controls{gap:0}
+ .lm #app .compactCall30 .voiceInfo time{display:none}
+}

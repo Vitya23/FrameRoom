@@ -1,0 +1,226 @@
+/* Source gallery and the private preview use different proportions. */
+.lm #dialog.share-sheet:is(.sourceStage30,.reviewStage30,.siteStage30)>.sheet-heading,
+.lm #dialog.hostPanel30>.sheet-heading{min-height:68px;padding:15px 18px 11px 25px}
+.lm #dialog.share-sheet.sourceStage30{height:min(860px,calc(100dvh - 40px))}
+.lm #dialog.share-sheet.sourceStage30>.sheet-content{flex:1 1 auto}
+.lm #dialog.share-sheet.sourceStage30>.sheet-content>.source-grid:not(:empty){max-height:none;align-content:start;grid-auto-rows:max-content}
+.lm #dialog.share-sheet.sourceStage30>.sheet-content>.sourceBottom{margin-top:auto;margin-inline:-24px;padding:13px 24px 0;min-height:51px}
+.lm #dialog.share-sheet :is(.audModes,.sourceTabs) button{font-size:14px}
+.lm #dialog.share-sheet .sourceTabs button{height:42px}
+.lm #dialog.share-sheet.siteStage30 .site-picker{display:grid;gap:10px}
+.lm #dialog.share-sheet.siteStage30 .address30{font:680 14px/20px var(--font)}
+.lm #dialog.share-sheet.siteStage30 .fr-url{display:flex;flex-wrap:wrap}
+.lm #dialog.share-sheet.siteStage30 .fr-url .field{flex:1 1 220px}
+.lm #dialog.share-sheet.siteStage30 #webNotice{margin:0}
+.lm #dialog.share-sheet.reviewStage30{width:min(700px,calc(100vw - 32px))}
+.lm #dialog.share-sheet.reviewStage30>.sheet-content{gap:12px;padding:4px 25px 24px}
+.lm #dialog.share-sheet.reviewStage30 .fr-preview{width:100%;max-width:none;aspect-ratio:auto;height:clamp(144px,34dvh,240px);order:-2;background:#11151c}
+.lm #dialog :is(.fr-preview,.hostPreview30) .frameBadge30{position:absolute;left:8px;bottom:8px;gap:4px;width:max-content;max-width:calc(100% - 16px);border-radius:7px;min-height:32px;margin:0;padding:6px 8px;display:flex;align-items:center;background:#0b1016e8;color:white;font:650 13px/19px var(--font);white-space:nowrap;letter-spacing:-.02em;pointer-events:none}
+.lm #dialog .frameBadge30 .fr-preview-mode{color:inherit;display:block;flex:none;font:inherit}
+.lm #dialog .frameBadge30 button{pointer-events:auto;color:white}
+.lm #dialog.share-sheet.reviewStage30 .reviewNotice30{opacity:1;background:var(--raised);border:0;border-radius:11px;text-align:left;gap:10px;padding:10px 14px;min-height:66px}
+.lm #dialog.share-sheet.reviewStage30 .reviewNotice30 .friend-info{flex:1;min-width:0}
+.lm #dialog.share-sheet.reviewStage30 .reviewNotice30 :is(b,small){font:620 14px/20px var(--font);display:block;white-space:normal;overflow-wrap:anywhere;color:var(--fg)}
+.lm #dialog.share-sheet.reviewStage30 .reviewNotice30 small:first-of-type{font:540 12px/17px var(--font);color:var(--sub)}
+.lm #dialog.share-sheet.reviewStage30 .sourceBottom{border:0;padding:0;flex-wrap:wrap;justify-content:flex-start;gap:8px 12px}
+.lm #dialog.share-sheet.reviewStage30 .sourceBottom [data-do=mediaMixer]{order:-1;padding:6px 12px;min-height:36px}
+.lm #dialog.share-sheet.reviewStage30 #reviewLimit30{color:var(--sub);font:520 13px/19px var(--font)}
+.lm #dialog.share-sheet.reviewStage30>.sheet-foot{min-height:74px;justify-content:flex-end}
+.lm #dialog.share-sheet.reviewStage30 :is(.reviewAction30,.reviewBack30,.reviewWaiting30){display:flex;align-items:center;gap:8px}
+.lm #dialog.share-sheet.reviewStage30 .reviewWaiting30{flex:1;min-width:0;gap:10px;white-space:nowrap;font:650 15px/20px var(--font)}
+.lm #dialog.share-sheet.reviewStage30 .reviewWaiting30 progress{margin:0;flex:1;min-width:0;height:6px;border:0;border-radius:6px;overflow:hidden;accent-color:var(--accent)}
+.lm #dialog.share-sheet.reviewStage30 :is(#submit,.reviewWaiting30)[hidden],
+.lm #dialog.share-sheet.reviewStage30 .reviewWaiting30[hidden]+.cancelbtn .reviewCancel30,
+.lm #dialog.share-sheet.reviewStage30 .reviewWaiting30:not([hidden])+.cancelbtn .reviewBack30{display:none}
+@media(max-width:460px){
+ .lm #dialog.share-sheet.reviewStage30 .reviewWaiting30 progress{display:none}
+ .lm #dialog.share-sheet.reviewStage30 .reviewWaiting30{white-space:normal;font-size:13px}
+}
+.lm #dialog.hostPanel30 .hostPreview30{aspect-ratio:2;height:auto;max-height:36dvh;background:#11151c;grid-template-rows:minmax(0,1fr)}
+.lm #dialog.hostPanel30 .hostPreview30 slot{position:absolute;inset:0;display:block}
+.lm #dialog.hostPanel30 .hostCommands30 .secondary{padding-inline:7px;letter-spacing:-.025em}
+.lm #dialog.hostPanel30 .fr-viewer{padding:2px 0;gap:8px;min-height:42px}
+.lm #dialog.hostPanel30 .fr-viewer .btn{background:var(--raised);padding:6px 12px}
+.lm #dialog.hostPanel30 .fr-viewer .btn:hover{background:var(--field)}
+
+@media(max-width:560px){
+ .lm #dialog.share-sheet.reviewStage30>.sheet-content{padding-inline:16px}
+ .lm #dialog.share-sheet.reviewStage30>.sheet-foot{padding:12px;flex-wrap:wrap}
+ .lm #dialog.share-sheet.reviewStage30 .fr-quality-group{flex-wrap:wrap}
+ .lm #dialog.share-sheet.reviewStage30 .reviewNotice30>svg{display:none}
+ .lm #dialog.share-sheet.reviewStage30 .fr-preview-mode{font-size:12px}
+}
+
+/* Overlay controls belong to the video tile. The native video cuts out each island separately. */
+.lm #app .stage .fr-player .pinnedControls30{
+ position:absolute;inset:auto 14px 12px;width:auto;height:auto;min-height:0;margin:0;padding:0;z-index:4;
+ display:flex;align-items:center;gap:8px;pointer-events:none;background:none;border:0
+}
+.lm #app .stage .fr-player .pinnedControls30 .mediaIsland{pointer-events:auto}
+.lm #app .stage .fr-player .pinnedControls30 .watch-end:not(:hover){color:inherit}
+.lm #app .stage .fr-player .pinnedControls30 .streamOwner{flex:1;min-width:36px}
+.lm #app .stage .peerTile:has(.pinnedControls30) .tagName{inset:12px auto auto 12px}
+.lm #app .stage .fr-player:has(.pinnedControls30){container-type:inline-size;container-name:shareTile}
+@container shareTile (width < 520px){
+ .lm #app .stage .fr-player .pinnedControls30{inset:auto 6px 6px;gap:4px}
+ .lm #app .stage .fr-player .pinnedControls30 .mediaIsland{padding:2px;gap:0}
+ .lm #app .stage .fr-player .pinnedControls30 :is(.streamOwner,.playerStats) span{display:none}
+ .lm #app .stage .fr-player .pinnedControls30 .soundPair input{width:54px}
+}
+@container shareTile (width < 346px){
+ .lm #app .stage .fr-player .pinnedControls30{overflow:auto;pointer-events:auto}
+ .lm #app .stage .fr-player .pinnedControls30 .mediaIsland{flex:none}
+}
+
+/* A floating player stays operable while chatting in another room. */
+.lm[data-fr-device=windows] #app .mini.fr-mini.viewerMini30{
+ position:fixed;inset:clamp(70px,14vh,120px) 20px auto auto;
+ width:min(380px,max(296px,35vw),calc(100vw - 32px));height:min(304px,max(190px,calc(100dvh - 220px)));
+ aspect-ratio:auto;max-height:calc(100dvh - 96px);border:none;border-radius:14px;overflow:hidden;
+ display:flex;flex-direction:column;box-shadow:var(--shadow);background:var(--side);color:var(--fg)
+}
+.lm #app .viewerMini30 .miniHead30{display:flex;width:100%;align-items:center;justify-content:flex-start;gap:6px;flex:0 0 52px;min-height:0;text-align:left;padding:6px 12px;background:none;color:var(--fg)}
+.lm #app .viewerMini30 .miniHead30:hover{background:var(--raised)}
+.lm #app .viewerMini30 .miniHead30 .grow{min-width:0}
+.lm #app .viewerMini30 .miniHead30 :is(b,small){position:static;display:block;margin:0;padding:0;background:none;max-width:100%;color:inherit;font:760 16px/19px var(--font)}
+.lm #app .viewerMini30 .miniHead30 small{font:580 13px/17px var(--font);color:var(--sub)}
+.lm #app .viewerMini30 .miniScreen30{min-height:0;position:relative;flex:1;overflow:hidden;background:#0a0a10;display:grid;place-items:center}
+.lm #app .viewerMini30 .miniScreen30 .return-pip{background:transparent;border:0;border-radius:0;box-shadow:none}
+.lm #app .viewerMini30 .miniScreen30 .return-pip:focus-visible{outline-offset:-3px}
+.lm #app .viewerMini30 .viewControls{position:static;display:flex;align-items:center;gap:6px;flex:0 0 46px;padding:5px 8px;width:100%;height:auto;min-height:0;background:none;border:0;overflow:auto}
+.lm #app .viewerMini30 .viewControls .mediaIsland{flex:none;padding:2px 3px;gap:1px;border-radius:12px}
+.lm #app .viewerMini30 .viewControls .mediaIsland button{position:static;opacity:1;pointer-events:auto;min-width:32px;width:32px;height:32px;min-height:32px;padding:0;color:inherit}
+.lm #app .viewerMini30 .viewControls .mediaIsland button svg{height:17px;width:17px}
+.lm #app .viewerMini30 .viewControls .mediaIsland button.watch-end:hover{background:#61293e;color:#ffadbb}
+
+.lm #dialog.share-sheet.reviewStage30 .frameBadge30 .truncate{flex:0 1 auto;min-width:0}
+.lm #app .stage .fr-player .pinnedControls30 .volslide{display:block}
+.lm[data-fr-device=android] #app .stage .lostView30 .secondary{
+ background:transparent;color:#f6f6ff;box-shadow:none;border:0;font:620 14px/20px var(--font);min-height:44px;min-width:96px
+}
+.lm[data-fr-device=android] #app .stage .lostView30 .secondary>svg{display:none}
+.lm[data-fr-device=android] #app .stage .lostView30 .secondary:active{background:#ffffff18}
+.lm[data-fr-device=android] #dialog.share-sheet .shareMobile .entry{display:flex;align-items:center;gap:12px;border-radius:11px;min-height:48px}
+.lm[data-fr-device=android] #dialog.share-sheet .shareMobile .entry :is(b,small){display:block}
+.lm[data-fr-device=android] #dialog.share-sheet .shareMobile hr{margin:0;border:none;border-top:1px solid var(--line);width:100%}
+.lm #dialog .receiver30 .receiverHelp30[hidden],.lm #dialog .receiver30 [data-open-receiver][hidden]{display:none}
+
+/* The detached capture bar reserves the same space under both columns. */
+.lm[data-fr-device=windows] #app>.session-strip.compactCapture30{
+ position:relative;inset:auto;display:flex;flex:none;align-self:center;align-items:center;flex-wrap:nowrap;gap:8px;
+ width:min(740px,calc(100% - 16px));min-height:56px;margin:0 auto 8px;padding:8px 20px;border-radius:14px;
+ background:var(--soft);color:var(--fg);border:0;container:shareStrip / inline-size
+}
+.lm #app .compactCapture30 .back-call{min-width:0;flex:1;gap:12px;color:inherit;text-align:left;padding:0 4px;height:40px;min-height:40px}
+.lm #app .compactCapture30 .back-call .grow{min-width:0}
+.lm #app .compactCapture30 .back-call :is(b,small){display:block}
+.lm #app .compactCapture30 .back-call b{font:710 14px/20px var(--font)}
+.lm #app .compactCapture30 .back-call small{font:550 13px/18px var(--font);color:var(--sub)}
+.lm #app .compactCapture30 :is(.secondary,.ib.red){flex:none;display:inline-flex;align-items:center;justify-content:center;gap:8px;height:36px;min-height:36px;width:auto;min-width:36px;padding:0 12px;border-radius:10px;font:600 14px/20px var(--font)}
+.lm #app .compactCapture30 .ib.red{color:var(--danger);background:var(--negative)}
+.lm #app .compactCapture30 .ib.red:hover{box-shadow:inset 0 0 0 1px currentColor}
+@container shareStrip (width < 485px){
+ .lm #app .compactCapture30 :is(.secondary,.ib.red){padding-inline:6px}
+ .lm #app .compactCapture30 :is(.secondary,.ib.red)>span{display:none}
+}
+
+.lm .phPlayer .playLocal svg[data-icon="retry"]{fill:none}
+
+/* Standalone viewers use the same header rhythm as the call stage. */
+.lm[data-fr-device=windows] #app .stage .mediaSolo .soloHeading30{
+ flex:none;display:flex;gap:8px;align-items:center;padding:10px 20px;height:64px;min-height:64px;
+ border-bottom:1px solid var(--line);background:var(--base)
+}
+.lm #app .mediaSolo .soloHeading30 .grow{min-width:0}
+.lm #app .mediaSolo .soloHeading30 b{display:block;font:760 17px/22px var(--font);letter-spacing:-.025em}
+.lm #app .mediaSolo .soloHeading30 small{display:block;font:560 13px/18px var(--font);color:var(--sub)}
+.lm #app .mediaSolo .soloHeading30 .duration{font:inherit;font-variant-numeric:tabular-nums}
+.lm[data-fr-device=windows] #app .stage .mediaSolo>.fr-player{width:auto;align-self:stretch;margin:16px;border-radius:14px}
+.lm #app.shell .rail-chat .viewerChatHead30{display:flex;gap:2px;padding-inline:12px;height:64px;min-height:64px;align-items:center;border-bottom:1px solid var(--line)}
+.lm #app.shell .viewerChatHead30 .person{display:flex;align-items:center;gap:10px;text-align:left;min-width:0;flex:1;height:48px;padding:0;background:none}
+.lm #app.shell .viewerChatHead30 .person .grow{display:grid;min-width:0}
+.lm #app.shell .viewerChatHead30 .person small{font:560 13px/18px var(--font);color:var(--sub)}
+.lm #app.shell .viewerChatHead30>:is(.tiny,.phone-link){display:flex;width:32px;min-width:32px;height:34px;min-height:34px;padding:0;flex:none}
+.lm[data-fr-device=windows] #app .stage .mediaSolo>.viewControls{padding:8px 14px 12px}
+.lm[data-fr-device=windows] #app .stage .fr-player .pauseHere30{background:#101115}
+.lm[data-fr-device=windows] #app .stage .fr-player .pauseHere30 button{
+ display:flex;flex-direction:column;gap:10px;align-items:center;justify-content:center;min-height:72px;
+ background:none;color:white;font:660 14px/20px var(--font);border-radius:12px;pointer-events:auto
+}
+.lm[data-fr-device=windows] #app .stage .fr-player .pauseHere30 button:hover{background:#ffffff12}
+.lm #app .compactCapture30 .secondary{background:var(--field);color:var(--fg)}
+.lm #app .compactCapture30 .secondary:hover{background:var(--raised)}
+.lm #app .compactCapture30 .tiny{min-width:32px;width:32px;height:36px;border-radius:10px;background:none;color:var(--fg)}
+.lm #app .compactCapture30 .tiny:hover{background:var(--raised)}
+@media(max-width:540px){
+ .lm[data-fr-device=windows] #app>.session-strip.compactCapture30{padding-inline:8px;gap:4px}
+}
+.lm #app.shell .studio.call-body>.capture.player-controls{
+ width:auto;align-self:stretch;margin:0 16px 8px;border-radius:12px;padding:6px 10px;gap:6px;
+ min-height:52px;border:0;flex:none;background:var(--soft)
+}
+.lm #app.shell .studio.call-body>.capture.player-controls .entry{padding:0 4px;gap:12px;height:40px;min-height:40px}
+.lm #app.shell .studio.call-body>.capture.player-controls .entry b{font-size:14px;line-height:20px}
+.lm #app.shell .studio.call-body>.capture.player-controls .entry small{font-size:13px;line-height:18px;color:var(--sub)}
+.lm #app.shell .studio.call-body>.capture.player-controls .tiny,
+.lm #app.shell .compactCapture30 .tiny{min-height:32px;min-width:32px;width:32px;height:32px}
+@container stage (max-width:810px){
+ .lm #app.shell .studio.call-body>.capture.player-controls{margin-inline:10px}
+}
+@container stage (max-width:510px){
+ .lm #app.shell .studio.call-body>.capture.player-controls{margin-inline:8px;gap:2px;padding:4px 6px}
+ .lm #app.shell .studio.call-body>.capture.player-controls .entry>svg{display:none}
+}
+@media(max-height:620px){
+ .lm[data-fr-device=windows] #app .stage .mediaSolo .soloHeading30{height:48px;min-height:48px;padding-block:4px}
+ .lm[data-fr-device=windows] #app .stage .mediaSolo>.fr-player{margin:8px}
+}
+.lm #dialog .receiver30 :is(.receiverNetwork30,.receiverName30){
+ width:100%;display:flex;gap:8px;align-items:center;justify-content:space-between;padding:8px 13px;
+ background:var(--field);border:1px solid var(--seam);border-radius:11px;min-height:41px;
+ text-align:left;font:580 14px/20px var(--font);color:var(--fg)
+}
+.lm #dialog .receiver30 .receiverNetwork30:hover{background:var(--raised)}
+.lm #dialog .receiver30 .receiverName30{color:var(--sub);overflow-wrap:anywhere}
+.lm #dialog .receiver30 .receiverHelp30 .stack{gap:8px}
+
+.lm #dialog.streams30 .screen-choice .streamPoster30[hidden],
+.lm #dialog.streams30 .screen-choice .streamPoster30:not([hidden])+.avatar{display:none}
+.lm #dialog.streams30 .screen-choice .streamPoster30{flex:none;object-fit:cover;border-radius:7px;width:76px;height:44px}
+.lm #dialog.streams30 .screen-choice{min-height:65px;padding:10px 12px}
+.lm #dialog.hostPanel30 .sheet-foot{flex-wrap:wrap;justify-content:flex-end;align-items:center;gap:8px}
+.lm #dialog.hostPanel30 .sheet-foot .quiet{padding-inline:8px;font:620 13px/19px var(--font)}
+.lm #dialog.hostPanel30 .sheet-foot .red{margin-inline-start:auto}
+.lm #dialog.hostPanel30 .hostCommands30 .secondary{font-size:13px;padding-inline:7px}
+.lm #dialog.hostPanel30 #frViewers .fr-viewer .friend-info{min-width:0;flex:1}
+
+
+.lm #dialog.fr-quality-sheet .qualityTarget .videoProfile30{display:flex;flex-direction:column;min-width:0}
+.lm #dialog.fr-quality-sheet .videoProfile30 select{font-family:var(--font);color:var(--fg);background:var(--field);border:1px solid var(--line);border-radius:9px}
+.lm[data-fr-device=android] #dialog.share-sheet .shareMobile .switch[aria-disabled=true]{
+ position:relative;display:block;width:38px;height:22px;flex:none;background:#858aa8;border:0;border-radius:11px;opacity:1
+}
+.lm[data-fr-device=android] #dialog.share-sheet .shareMobile .switch[aria-disabled=true]:before{display:none}
+.lm[data-fr-device=android] #dialog.share-sheet .shareMobile .switch[aria-disabled=true]:after{
+ content:"";display:block;position:absolute;inset:3px auto auto 3px;width:16px;height:16px;border-radius:50%;background:#fff;opacity:1
+}
+.lm[data-fr-device=android] #dialog.share-sheet:has(.shareMobile)>.sheet-foot{padding:16px 26px calc(16px + env(safe-area-inset-bottom));gap:10px}
+.lm[data-fr-device=android] #dialog.share-sheet:has(.shareMobile)>.sheet-foot>.btn{min-height:44px;padding-inline:16px}
+.lm[data-fr-device=android] #dialog.share-sheet:has(.shareMobile)>.sheet-foot .cancelbtn{background:transparent;color:var(--sub)}
+.lm[data-fr-device=android] #dialog.share-sheet:has(.shareMobile)>.sheet-content{padding-inline:26px}
+@media(max-width:355px),(max-height:480px){
+ .lm[data-fr-device=android] #dialog.share-sheet:has(.shareMobile)>.sheet-foot{padding:10px 14px calc(10px + env(safe-area-inset-bottom))}
+ .lm[data-fr-device=android] #dialog.share-sheet:has(.shareMobile)>.sheet-content{padding-inline:16px}
+ .lm[data-fr-device=android] #dialog.share-sheet .shareMobile{gap:10px}
+}
+.lm[data-fr-device=android] #dialog.share-sheet .sheet-foot [data-do=systemSource]{display:inline-flex;align-items:center;gap:8px}
+.lm[data-fr-device=android] #dialog.share-sheet .sheet-foot [data-do=systemSource] svg{display:block;flex:none}
+
+
+.lm #dialog.detail30.siteEntry30{width:min(496px,calc(100% - 32px))}
+.lm #dialog.detail30.siteEntry30 .stack{display:flex;flex-direction:column;gap:16px}
+.lm #dialog.detail30.siteEntry30 label{display:flex;flex-direction:column;gap:8px;font:650 14px/20px var(--font)}
+.lm #dialog.detail30.siteEntry30 #url{min-height:41px;width:100%;font:550 14px/20px var(--font);border:1px solid var(--line);background:var(--field);border-radius:11px;color:var(--fg);padding:9px 12px}
+.lm #dialog.detail30.siteEntry30 #url[aria-invalid=true]{border-color:var(--danger)}
+.lm #dialog.detail30.siteEntry30 #webNotice{margin:0;color:var(--alert);font:550 14px/20px var(--font);overflow-wrap:anywhere}
+.lm #dialog.detail30.siteEntry30>.sheet-foot{display:flex;justify-content:flex-end;gap:10px;flex-wrap:wrap}

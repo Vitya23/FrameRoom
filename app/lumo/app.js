@@ -3,7 +3,7 @@ const $$=(q,scope=root)=>Array.from(scope.querySelectorAll(q));
 const app=$('#app'),dialog=$('#dialog'),popup=$('#popup'),hint=$('#tooltip');
 const S=state, here=()=>rooms[S.room];
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const icon=(id,n=20)=>`<svg aria-hidden="true" width="${n}" height="${n}" viewBox="0 0 24 24" class="icon" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">${ICONS[id]||''}</svg>`;
+const icon=(id,n=20)=>typeof frActions!=="undefined"&&frActions[id]?frIcon(frActions[id],n).replace('<svg ','<svg class="icon" '):`<svg aria-hidden="true" width="${n}" height="${n}" viewBox="0 0 24 24" class="icon" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">${ICONS[id]||''}</svg>`;
 const act=(action,v='',tip='')=>`data-do="${action}" data-val="${esc(v)}"${tip?` title="" data-tip="${esc(tip)}" aria-label="${esc(tip)}"`:''}`;
 const ib=(a,ic,tip,v='',cl='',n=20)=>`<button type="button" class="ib ${cl}" ${act(a,v,tip)}>${icon(ic,n)}</button>`;
 const nameOf=id=>esc(people[id]?.name);
@@ -20,15 +20,29 @@ function presenceDot(id){
  const mode=presenceOf(id),name=presenceLabels[mode]||'Не в сети';
  return `<i class="status ${mode}" data-presence="${mode}" role="img" aria-label="${name}"></i>`;
 }
-const ava=(id,size=36,status=false)=>`<span class="avatar" style="--size:${size}px"><img src="${esc(personAvatar(people[id]))}" alt="" draggable="false">${status&&(id===SELF?people[id].uid:people[id]?.friend)?presenceDot(id):''}</span>`;
+const ava=(id,size=36,status=false)=>{
+ if(id===SELF&&typeof ownAvatar3==='function'){const custom=ownAvatar3(size,status);if(custom)return custom;}
+ const motion=typeof motionAvatar30==='function'?motionAvatar30(id):'';
+ return `<span class="avatar av" style="--size:${size}px">${motion||'<img src="'+esc(personAvatar(people[id]))+'" alt="" draggable="false">'}${status&&(id===SELF?people[id].uid:people[id]?.friend)?presenceDot(id):''}</span>`;
+};
+// Vector emblems from the FrameRoom 3.0 kit, shared by both clients.
+const groupEmblems30=(()=>{
+const colors=['#6556b3','#eea65d','#58c7bd','#68b9e4','#f17658','#d99ada','#c6e390','#bbb3ff'],art=[
+`<path fill="#bca2ff" d="M0 34 10 21 18 30 29 16 48 33V48H0Z"/><circle cx="19" cy="15" r="9" fill="#ffde90"/><path d="M22 6a9 9 0 0 0 6 14A10 10 0 1 0 22 6" fill="#6556b3"/><path d="M0 29 10 25 24 34 38 22 48 29V48H0Z" fill="#372d71"/><path d="M0 38 18 33 30 38 41 32 48 35V48H0Z" fill="#211945"/><path fill="#fff" d="m34 7 1 3 3 1-3 1-1 3-1-3-3-1 3-1z"/>`,
+`<g fill="#3c151e" transform="rotate(-10 24 24)"><rect x="10" y="19" rx="3" width="28" height="19"/><path d="M10 17 8 11l27-4 1 6Z"/><path d="m21 23 9 5-9 5Z" fill="#ffd6ae"/><path stroke="#ffd6ae" stroke-width="3" d="m14 10 4 6m5-7 4 6"/></g>`,
+`<g fill="none" stroke="#203e32" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="13" cy="30" r="7"/><circle cx="35" cy="30" r="7"/><path d="M13 30l7-12 5 12H13m12 0 6-12H20l-2-4m-4 0h7m14 16-6-18h6"/></g>`,
+`<circle cx="24" cy="24" r="16" fill="#142c50"/><circle cx="24" cy="24" r="6.5" fill="#e0f6fc"/><circle cx="24" cy="24" r="2" fill="#142c50"/><path fill="none" stroke="#68b9e4" stroke-width="1.4" d="M13 22q1-8 10-9m3 22q8-2 9-10"/>`]
+art[6]=art[2];art[4]=art[1]
+const mark=(d,c='#342546')=>'<path d="'+d+'" stroke="'+c+'" fill="none" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>'
+art[1]=mark('M24 16Q18 10 8 12V34Q18 32 24 37Q31 32 40 34V12Q29 10 24 16V37M13 18l6 1M13 24l6 1M29 19l6-1M29 25l6-1')
+art[2]=mark('M5 30q5-5 10 0t10 0t10 0t9 0M7 36q5-5 10 0t10 0t10 0M10 20h28l-6 8M17 25l13-14','#134142')
+art[5]=mark('M10 13h28v24H10ZM16 19h1M31 19h1M16 31h1M31 31h1M24 25h1')
+art[7]=mark('M7 23l17-14 17 14M12 20v18h24V20M21 38V26h6v12')
+return art.map((path,i)=>`<rect width="48" height="48" fill="${colors[i]}"/>${path}`);
+})();
 function groupMark(id,size=33){
- const symbols=[
- '<path fill="#fff" d="M9 4h6v2h3v3h2v11h-3v-2h-3v2h-4v-2H7v2H4V9h2V6h3Z"/><path fill="#5844D6" d="M8 10h2.8v4H8zm5.2 0H16v4h-2.8z"/>',
- '<g fill="#451b10">'+Array.from({length:10},(_,i)=>'<rect x="10.45" y="2" width="3.1" height="11" transform="rotate('+36*i+' 12 12)"/>').join('')+'</g>',
- '<path d="M2 17 8.4 5H12L5.6 17Zm5.5 0 6.3-12 6.6 12h-4l-2.6-5.6-2.4 5.6Z" fill="#082c30"/><circle cx="19.4" cy="6.1" r="2.2" fill="#082c30"/>',
- '<path d="M12 2q0 10 10 10-10 0-10 10 0-10-10-10Q12 12 12 2" fill="#311845"/>'
- ];
- return `<span class="gmark theme-${id%4}" style="--size:${size}px"><svg viewBox="0 0 24 24" width="78%" height="78%">${symbols[id%4]}</svg></span>`;
+ const n=Number.isSafeInteger(id)&&id>=0?id%groupEmblems30.length:0;
+ return `<svg aria-hidden="true" class="gmark groupIcon" style="--size:${size}px" viewBox="0 0 48 48" width="${size}" height="${size}">${groupEmblems30[n]}</svg>`;
 }
 function groupName(id){return esc(groups[id].name)}
 function roomLabel(key){
