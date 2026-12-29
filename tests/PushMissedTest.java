@@ -54,6 +54,25 @@ public final class PushMissedTest extends PushBridge {
     void empty(){
         assert manager.active.isEmpty()&&notices.missed(profile).length()==0&&opens==0;
     }
+    static void callPresentation()throws Exception{
+        for(int sdk:new int[]{30,31,34,35})for(int mode=0;mode<3;mode++){
+            android.os.Build.VERSION.SDK_INT=sdk;
+            var t=new PushMissedTest();
+            t.manager.noFull=mode==1;t.manager.rejectFull=mode==2;
+            t.profile.put("caller",false);t.show(ID);
+            var n=t.notification();
+            assert t.manager.posts==1&&n.ongoing&&n.timeout>0&&n.timeout<=30000;
+            assert (mode==0?n.full==n.tap:n.full==null)&&n.styled==(sdk>=31&&mode!=2);
+            assert "FrameRoom".equals(n.title)&&"FrameRoom".equals(n.redacted.title);
+            assert "call".equals(n.category)&&"call".equals(n.redacted.category);
+            var b=n.redacted;
+            assert "decline".equals(b.first.tap.intent.action)&&"answer".equals(b.button.tap.intent.action);
+            assert b.first.tap.intent.id.equals(n.tap.intent.id)&&b.button.tap.intent.id.equals(n.tap.intent.id);
+            assert b.button.tap.intent.target==IncomingCall.class&&t.opens==0;
+        }
+        android.os.Build.VERSION.SDK_INT=30;
+        System.out.println("PASS call style, private lock-screen actions and notification fallback on Android API 30, 31, 34, 35");
+    }
     static void cancelAndJournal()throws Exception{
         var t=new PushMissedTest();
         long start=System.currentTimeMillis();
@@ -208,6 +227,6 @@ public final class PushMissedTest extends PushBridge {
         System.out.println("PASS latest 100 pending calls, one current notification and no outstanding alarm");
     }
     public static void main(String[] args)throws Exception{
-        cancelAndJournal();timeoutAndRead();suppression();privacy();bounded();
+        callPresentation();cancelAndJournal();timeoutAndRead();suppression();privacy();bounded();
     }
 }

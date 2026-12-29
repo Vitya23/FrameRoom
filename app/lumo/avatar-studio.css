@@ -1,6 +1,6 @@
 /* Local image coordinates correspond to the guide, with the face at
    x=50 y=130 width=500 height=500 within the 600 × 680 artboard. */
-.lm .av[data-fr-self],.lm .seenBy .av:has([data-flat-avatar]){
+.lm .av[data-fr-self],.lm .seenBy .av[data-friend-preview]{
  position:relative;display:grid;place-items:center;width:var(--size);height:var(--size);flex:none;
 }
 .lm .av[data-fr-self]{isolation:isolate;overflow:visible}
@@ -13,6 +13,15 @@
 .lm .av[data-fr-self] .localPicture{position:absolute;object-fit:fill;max-width:none;max-height:none;border-radius:0;pointer-events:none}
 .lm .av[data-fr-self] .faceImage>img{object-fit:cover;min-width:0;min-height:0;border-radius:0}
 .lm .seenBy [data-flat-avatar]{width:100%;height:100%;border-radius:50%}
+.lm .seenBy .av[data-friend-preview]{border-radius:50%}
+.lm #dialog .profileEditor .avatarActions.hasMotion30{flex-wrap:wrap;justify-content:flex-end;background:var(--base)}
+.lm #dialog .profileEditor .shareMotion30{flex:1 1 305px;min-width:0;min-height:44px;white-space:normal;margin-right:auto}
+.lm #dialog .profileEditor .shareMotion30>.row{width:100%;gap:10px}
+.lm #dialog .profileEditor .shareMotion30 b{font-size:14px;line-height:19px}
+.lm #dialog .profileEditor .shareMotion30 small{display:block;margin:2px 0 0;font-size:13px;line-height:17px;color:var(--sub)}
+@media(max-height:480px){
+ .lm #dialog .profileEditor .avatarActions.hasMotion30{position:static}
+}
 .lm #dialog .avatarTool :is(label,.row){min-width:0}
 .lm #dialog .avatarTool [type=range]{flex:1;min-width:40px}
 .lm #dialog .avatarTool .fitCanvas{flex-shrink:0}

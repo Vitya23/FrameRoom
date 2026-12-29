@@ -301,8 +301,10 @@ dialog #flash{top:12px;bottom:auto;max-width:95%;padding:12px}
 
 #previewSlot{width:100%}
 
-/* The media panel and native dialogs keep their original DOM and handlers. */
-body[data-lumo]>#app{visibility:hidden}
+/* The profile and chat styles load asynchronously. Keep the media panel
+   laid out but off screen from first paint, leaving the PIN dialog usable. */
+body[data-fr-starting]{background:#161623 url("assets/lumo.svg") center / 64px 64px no-repeat}
+body[data-fr-starting]>#app,body[data-lumo]>#app{visibility:hidden}
 body[data-lumo]>#app #flash{visibility:visible}
 body[data-lumo]>#flash{z-index:80;inset:90px 20px auto auto;transform:none;background:#252639;border-color:#393958;color:#fafaff}
 body[data-lumo]>#flash #flashAction{background:#7658fa;color:white}

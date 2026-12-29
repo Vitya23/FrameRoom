@@ -72,13 +72,15 @@ function showCallGuide(manual=false,review=false){
  const request=on?'':openOS?jump('notifications','Открыть уведомления'):
   '<button class="btn primary" '+act('guideEnable')+'>'+(c.notifications?'Включить в FrameRoom':'Разрешить уведомления')+'</button>';
  const intro=fullScreenHint?'Полноэкранные звонки в Android отключены. Чтобы вернуть вызов на весь экран блокировки, нажмите «Открыть доступ».':
-  'Чтобы увидеть входящий на заблокированном телефоне, проверьте настройки. Вызовы приходят, пока FrameRoom на связи.';
+  'В открытом FrameRoom звонок занимает весь экран. Для звонков в фоне проверьте настройки Android.';
+ const delivery=backgroundDelivery.callStatus();
  const content='<p class="call-intro">'+intro+'</p>'+
   step('Уведомления',on,on?'Включены в Android и в профиле.':openOS?'Включите уведомления для FrameRoom в Android.':'Получайте личные сообщения и звонки.',request)+
   (c.calls?'':step('Личные звонки',false,'Выберите высокую важность и разрешите всплывающие уведомления.',jump('calls','Открыть канал звонков')))+
   (c.xiaomi?step('Экран блокировки Xiaomi',vendor,vendor?'Вы подтвердили настройку вручную.':'В «Других разрешениях» включите «Показывать на экране блокировки». FrameRoom не может проверить этот пункт автоматически.',
     (vendor&&!manual&&!guideManual?'':jump('device','О приложении'))+(vendor?'':'<button class="btn quiet" '+act('guideXiaomi')+'>Я проверил</button>')):'')+
   step('На весь экран',c.fullScreen,c.fullScreen?'Android разрешает полноэкранный вызов.':'Без доступа Android может показать только баннер с кнопками.',c.fullScreen?'':jump('full','Открыть доступ'))+
+  (delivery?'<p class="call-intro" data-delivery-status role="status">'+esc(delivery)+'</p>':'')+
   (api.backup.pin()?'<p class="call-intro">PIN профиля скрывает имя звонящего.</p>':'<div class="options">'+callerSwitch()+'</div>');
  const top=S.dialog==='callGuide'?$('.sheet-content',dialog).scrollTop:0;
  present('callGuide','Входящие звонки',content,

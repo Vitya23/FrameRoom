@@ -441,12 +441,24 @@ const backgroundDelivery=(()=>{
  const route=id=>ready&&friend(id)&&endpoint()&&routes[id]?.endpoint===endpoint()&&routes[id];
  const can=i=>!!route(people[i]?.uid);
  function hello(id,force=false){
-  if(!ready||!friend(id)||!api.pushPeer(id)||!android||!endpoint())return;
+  if(!ready||signal.aborted||!friend(id)||!api.pushPeer(id)||!android||!endpoint())return;
   const p=target&&inbound[id];
   if(answer?.from===id&&force)announceAnswer();
   if(!force&&announced.has(id))return;
-  if(p&&!bound)return;
+  // Starting registration, loading the native address and adding a new
+  // friend are not revocations. Wait until their grant has been bound.
+  const caps=android.pushCapabilities;
+  if(target?(!p||!bound||caps.profile!==own()||caps.target!==target||!api.state().alerts):
+    (caps.registering||caps.profile===own()&&caps.target))return;
   if(api.pushRoute(id,p?{endpoint:endpoint(),target,grant:p.grant,key:p.key,checkVoice:true,media:1,mirror:history.access()?.media===1}:{off:true}))announced.add(id);
+ }
+ function persistRoute(id,value,changed){
+  const saved=changed?save():written;
+  return saved.then(()=>!signal.aborted&&friend(id)&&routes[id]===value,()=>{
+   if(signal.aborted||!friend(id)||routes[id]!==value)return false;
+   if(!changed)return persistRoute(id,value,true);
+   toast('Не удалось сохранить доступ к фоновым сообщениям.');return false;
+  });
  }
  function received(id,m){
   if(signal.aborted||!friend(id)||!api.pushPeer(id))return;
@@ -473,16 +485,20 @@ const backgroundDelivery=(()=>{
    return;
   }
   if(!ready||!endpoint())return;
-  if(m.off===true)delete routes[id];
+  if(m.off===true){
+   if(!routes[id])return persistRoute(id,undefined,false);
+   delete routes[id];
+  }
   else{
    if(m.endpoint!==endpoint()||!long(m.target)||!long(m.grant)||!long(m.key))return;
    if(routes[id]?.target===m.target&&routes[id].key===m.key&&routes[id].grant===m.grant&&routes[id].endpoint===m.endpoint&&
       !!routes[id].checkVoice===(m.checkVoice===true)&&routes[id].media===(m.media===1?1:0)&&
-      routes[id].mirror===(m.mirror===true))return;
+      routes[id].mirror===(m.mirror===true))return persistRoute(id,routes[id],false);
    routes[id]={endpoint:m.endpoint,target:m.target,grant:m.grant,key:m.key,checkVoice:m.checkVoice===true,media:m.media===1?1:0,mirror:m.mirror===true};
   }
-  save().catch(()=>toast('Не удалось сохранить доступ к фоновым сообщениям.'));
+  const saved=persistRoute(id,routes[id],true);
   chatOnline();render();
+  return saved;
  }
  function refresh(){
   if(!ready||signal.aborted)return;
@@ -530,6 +546,7 @@ const backgroundDelivery=(()=>{
   for(const i of friends.slice(0,256)){
    const p=people[i],id=p.uid;if(!friend(id))continue;
    if(!inbound[id]){
+    bound='';
     const grant=secret();
     inbound[id]={grant,grantHash:await hash(grant),key:secret()};dirty=true;
    }
@@ -586,7 +603,10 @@ const backgroundDelivery=(()=>{
   clearTimeout(pullRetry);pullFailures=0;
   history.clear();media.clear();api.account?.changed();
   const req=native('pushDisable',{profile});
-  for(const i of friends)hello(people[i].uid,true);
+  for(const i of friends){
+   const id=people[i].uid;
+   if(friend(id)&&api.pushPeer(id)&&api.pushRoute(id,{off:true}))announced.add(id);
+  }
   await save();return (await req).ok;
  }
  let registrationError='',pendingText='',slowStep='',slowTimer=0;
@@ -631,7 +651,21 @@ const backgroundDelivery=(()=>{
   }else if(!text&&target&&!bound)text='Синхронизируем список друзей…';
   return {busy:pending||active,text};
  }
+ function callStatus(){
+  if(meshOnly||!android?.pushCapabilities)return;
+  if(!ready)return 'Не удалось открыть настройки фоновой доставки.';
+  const view=enrollmentView();
+  if(view.text)return view.text;
+  if(!target)return 'Включите «Уведомления через Firebase» для звонков после закрытия приложения.';
+  if(['dnd','invisible'].includes(api.state().me?.presence))return 'Фоновые звонки заглушены текущим статусом профиля.';
+  return 'Телефон зарегистрирован. Чтобы друзья могли звонить после закрытия приложения, один раз откройте FrameRoom одновременно с ними.';
+ }
  function updateSwitch(){
+  if(!signal.aborted&&S.dialog==='callGuide'){
+   const line=$('[data-delivery-status]',dialog);
+   if(line)line.textContent=callStatus()||'';
+   return;
+  }
   if(signal.aborted||!['uiSounds','settings'].includes(S.dialog))return;
   const button=$('[data-do=pushToggle]',dialog),status=$('#pushStatus',dialog);
   if(!button||!status)return;
@@ -685,7 +719,10 @@ const backgroundDelivery=(()=>{
    listen(window,'frameroommissed',()=>loadMissed(true));
    listen(window,'focus',opened);
    listen(window,'frameroomactivity',()=>{
-    if(android.visible)loadMissed(true);
+    if(android.visible){
+     loadMissed(true);
+     if(target&&!bound)refresh();
+    }
     opened();
    });
    listen(document,'visibilitychange',opened);
@@ -1187,6 +1224,7 @@ const backgroundDelivery=(()=>{
   clearTimeout(pullRetry);history.clear();media.clear();
   for(const tag of jobs.keys())forget(tag);
  }
- return {init,history,media,cards,can,hello,received,refresh,settingsRow,toggle,offer,forget,seen,missedRead,handledCall,dial,cancel,onRing,approved,voiceState,destroy,
+ return {init,history,media,cards,can,hello,received,refresh,settingsRow,toggle,offer,forget,seen,missedRead,handledCall,dial,cancel,onRing,approved,voiceState,destroy,callStatus,
+  missingRoute:i=>!!endpoint()&&friend(people[i]?.uid)&&!can(i),
   canCheck:i=>!!route(people[i]?.uid)?.checkVoice&&api.pushPeer(people[i].uid)};
 })();

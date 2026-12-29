@@ -141,7 +141,17 @@ async function run(){
   await send(phone,'Файл получен, проверяю.');await q(pc,'.history .quote').waitFor();
   assert.match(await q(pc,'.history .quote').innerText(),/График встреч\.pdf/);
   await snap(pc,'W095');
-  await q(pc,'.history article.theirs').hover();await act(pc,'reply','.history article.theirs');await snap(pc,'W191');await act(pc,'cancelReply');
+  for(const side of ['mine','theirs']){
+   const msg=q(pc,'.history article.'+side);
+   await msg.hover();
+   const tools=msg.locator('.tools');
+   await tools.waitFor();
+   const sizes=await tools.evaluate(el=>[el,...el.querySelectorAll('button,svg')].map(node=>{
+    const r=node.getBoundingClientRect();return [r.width,r.height];
+   }));
+   assert.deepEqual(sizes,[[64,32],[32,32],[16,16],[32,32],[16,16]],'compact reply and reaction buttons on '+side);
+  }
+  await act(pc,'reply','.history article.theirs');await snap(pc,'W191');await act(pc,'cancelReply');
   await scale(1.25,'W261');await scale(1.5,'W266');
   await look('C02.pattern');await snap(pc,'W192');await look('C02.pattern');
   await act(pc,'theme','.frTitle');await snap(pc,'W216');await act(pc,'theme','.frTitle');

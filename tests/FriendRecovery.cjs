@@ -18,7 +18,7 @@ function build(){
  }
  const window=new EventTarget(),document=new EventTarget();
  window.FrameConnect={network(f){listeners.add(f);return ()=>listeners.delete(f);}};
- const ctx={window,document,VDONinjaSDK:SDK,MediaStream:class{},createFrameProfiles:()=>({valid:()=>true}),
+ const ctx={window,document,VDONinjaSDK:SDK,MediaStream:class{},createFrameProfiles:()=>({valid:()=>true,random:()=>String(++serial).padStart(32,'0')}),
   setTimeout(fn,ms){timeouts.set(++serial,{fn,ms});return serial;},clearTimeout:id=>timeouts.delete(id),
   setInterval(){return 1;},clearInterval(){}};
  vm.runInNewContext(src,ctx);
@@ -58,9 +58,44 @@ const flush=()=>new Promise(ok=>setImmediate(ok));
  live.connectOK();await flush();live.publishOK();await flush();
  assert(net.online);assert.equal(live.views,1);assert.equal(timeouts.size,0);
  let drops=0,probes=0;
- const link={dc:{readyState:'open'},lastBeat:Date.now(),at:Date.now(),received:0,drop(){drops++;},
+ const link={dc:{readyState:'open'},pc:{connectionState:'connected'},lastBeat:Date.now(),at:Date.now(),received:0,drop(){drops++;},
   send(m){if(m.op==='heartbeat'&&m.probe)probes++;return true;}};
  net.links.set('peer',link);
+ // A blocked send must be retried with the latest card, independently
+ // for each authenticated installation, without moving the active call.
+ const oldSend=link.send,delivered=[],other=[];
+ const backup={...link,secondary:true,send:m=>{other.push(m.name);return true;}};
+ net.standby.set('peer',backup);
+ net.cb.profile=()=>({op:'friend',name:'new'});
+ link.send=()=>false;
+ assert.equal(net.send('peer',{op:'friend',name:'old'}),false);
+ assert.equal(link.retryProfile,true);
+ link.send=m=>{delivered.push(m.name);return true;};
+ net.refresh();net.refresh();
+ assert.deepEqual(delivered,['new']);assert.deepEqual(other,['old']);
+ assert.equal(net.links.get('peer'),link);
+ link.send=()=>false;
+ net.send('peer',{op:'friend',name:'last'});
+ net.book.contacts.peer.state='blocked';
+ link.send=m=>{delivered.push(m.name);return true;};net.refresh();
+ assert.deepEqual(delivered,['new']);
+ net.book.contacts.peer.state='friend';net.standby.clear();
+ link.send=oldSend;delete link.retryProfile;delete net.cb.profile;
+ console.log('PASS congestion retries only latest profile, respects block and preserves selected link');
+ const ads=[];
+ link.send=m=>{if(m.op==='pushRoute')ads.push(m);return true;};
+ net.send('peer',{op:'pushRoute',target:'old'});
+ net.send('peer',{op:'pushRoute',off:true});
+ fire(1000);fire(3000);fire(8000);
+ assert.equal(ads.length,5);
+ assert(ads.slice(1).every(m=>m.off&&!m.target&&m.routeId===ads[1].routeId&&m.routeId!==ads[0].routeId));
+ let refreshed=0;
+ net.cb.shareRoute=id=>{assert.equal(id,'peer');refreshed++;net.send(id,{op:'pushRoute',off:true});};
+ net.wake();fire(350);assert.equal(refreshed,1);
+ net.book.contacts.peer.state='blocked';fire(1000);
+ assert.equal(ads.length,6);assert.equal(timeouts.size,0);
+ net.book.contacts.peer.state='friend';delete link.routeId;delete net.cb.shareRoute;link.send=oldSend;
+ console.log('PASS revocation supersedes pending address, retries bounded, resume rechecks consent and block stops delivery');
  move('mobile');fire(350);assert.equal(live.closed,0);
  link.received++;fire(6000);assert.equal(probes,1);assert.equal(drops,0);
  live.emit('reconnecting');fire(15000);fire(8000);

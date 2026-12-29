@@ -265,7 +265,7 @@ async function checkAlerts(phone,pc){
  assert.deepEqual(await notes(),['message','call']);
  await focus(true);
  const area=await q(phone,'#dialog.personal-incoming[open]').boundingBox();
- assert(area&&area.height>=44&&area.width>=phone.viewportSize().width-32&&area.y>=0&&area.y+area.height<=phone.viewportSize().height,'Visible in-app incoming card');
+ assert.deepEqual(area,{x:0,y:0,...phone.viewportSize()},'Full-screen in-app call after returning from the lock screen');
  for(const a of ['accept','decline'])await show(phone,'#dialog.personal-incoming[open] [data-do='+a+']');
  await shot(phone,'incoming');
  assert.equal(await q(phone,'#dialog .close-dialog:visible').count(),0,'Only explicit call actions');
@@ -375,6 +375,16 @@ async function checkAlerts(phone,pc){
  assert.equal((await packet()).token,next.token);
  await focus(true);
  await phone.waitForFunction(()=>!document.querySelector('#frameLumo').shadowRoot.querySelector('#dialog.personal-incoming[open],.phActions,.stageDock'));
+ await phoneSettings(phone);await pc.waitForTimeout(2700);
+ await action(pc,'join','.topbar ');
+ const overlay=q(phone,'dialog.frIncoming:modal');
+ await overlay.waitFor();
+ assert.deepEqual(await overlay.boundingBox(),{x:0,y:0,...phone.viewportSize()});
+ await phone.evaluate(()=>FrameRoomBack());
+ await overlay.locator('[data-do=decline]').click();
+ await overlay.waitFor({state:'hidden'});
+ await show(phone,'#dialog[open] [data-do=alerts]');
+ await modal(phone,'close');
  await toggle(null);
  await phone.waitForFunction(()=>testAlerts.notes.at(-1)==='clear');
  assert.equal(await phone.evaluate(()=>testAlerts.requests),2);

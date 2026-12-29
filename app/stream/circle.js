@@ -292,6 +292,7 @@ window.setupCircle=function(opts){
     routes=integrated?FrameFriendPaths.create({
       platform:window.frameRoomAndroid?'android':'windows',fullMedia:!!window.frameRoomFullMedia,privacy:prefs.relayOnly,identity:me,book:()=>profile,presence:publicPresence,
       signal:(id,m)=>net?.send(id,m),paused:()=>myPresence()==='invisible',
+      profile:publicCard,card:receiveCard,
       canCall:ongoing=>!busy()&&!watching&&!grant&&!changingKey&&
         !(ongoing?voice?.legacyBusy():voice?.busy())&&surface?.canUseMic?.()!==false,
       async save(id,value,handset){
@@ -336,7 +337,8 @@ window.setupCircle=function(opts){
       voice:(id,m,slot)=>voice?.receive(id,m,slot),pending:id=>voice?.pending(id),
       lost:(id,slot)=>voice?.lost(id,slot),extraReady:id=>voice?.linkReady(id),
       recovering:id=>voice?.recovering(id),
-      receive,presence:sendPresence,shareRoute:id=>surface?.pushHello?.(id),ready:id=>{greet(id);voice?.linkReady(id);draw();},
+      receive,profile:friendGreeting,card:receiveCard,
+      presence:sendPresence,shareRoute:id=>surface?.pushHello?.(id),ready:id=>{greet(id);voice?.linkReady(id);draw();},
       gone:id=>{
         if(!routes?.online(id)||voice?.legacyBusy())voice?.gone(id,true);revoke(id,'lost');forget(id);draw();
       }
@@ -564,6 +566,10 @@ window.setupCircle=function(opts){
       return;
     }
     if(!validArt(value)||(photo!==null&&!validAvatar(photo))||value.motion&&!photo)return;
+    const cached=friendArt.get(r);
+    if(cached&&cached.photo===photo&&['motion','ms','banner','effect'].every(k=>cached.value[k]===value[k])){
+      artJobs.delete(r);return;
+    }
     const request={value,photo},existing=artJobs.get(r);
     if(existing){existing.next=request;return;}
     const job={next:request};artJobs.set(r,job);
@@ -583,7 +589,30 @@ window.setupCircle=function(opts){
       return;
     }
   }
-  function friendPhoto(id,r,m){
+  // Send only the same rendered derivatives as the authenticated greeting.
+  // Neither an invitation ticket nor the status belongs to a Mesh card.
+  function publicCard(id){
+    if(!me||signingOut||!anyone(id))return;
+    return {name:book.name,face:book.face,avatar:book.avatar||null,art:book.profileArt||null,
+      cardVersion:book.accountVersions?.profile||0};
+  }
+  function friendGreeting(id){
+    const card=publicCard(id);
+    if(card)return {...card,op:'friend',ticket:book.contacts[id].ticket,presence:publicPresence()};
+  }
+  const seenCards=new WeakMap();
+  function receiveCard(id,m){
+    const r=book?.contacts[id],name=clean(m?.name,24);
+    if(signingOut||r?.state!=='friend'||!name)return;
+    // A paired phone can reconnect with an older copy than the PC.
+    const version=m.cardVersion;
+    if(version!==undefined){
+      if(!Number.isSafeInteger(version)||version<0||version>(Date.now()+300000)*2+1||
+         version<(seenCards.get(r)||0))return;
+      if(version)seenCards.set(r,version);
+    }
+    const face=Number.isInteger(m.face)&&m.face>=0&&m.face<16?m.face:r.face;
+    if(r.name!==name||r.face!==face){r.name=name;r.face=face;contacts();}
     receiveAvatar(id,r,m.avatar);
     receiveArt(id,r,m);
   }
@@ -660,7 +689,9 @@ window.setupCircle=function(opts){
     if(r.state==='sent'){
       r.requestAt=Date.now();send(id,{op:'request',name:book.name,face:book.face,ticket:r.ticket});
     }else if(r.state==='friend'){
-      if(!send(id,{op:'friend',name:book.name,face:book.face,avatar:book.avatar||null,art:book.profileArt||null,ticket:r.ticket,presence:publicPresence()}))sendPresence(id);
+      const greeting=friendGreeting(id);
+      if(!greeting)return;
+      if(!send(id,greeting)){routes?.sendProfile?.(id);sendPresence(id);}
       routes?.hello(id);
       surface?.pushHello?.(id);
       advertise(id);voice?.advertise(id);
@@ -979,21 +1010,20 @@ window.setupCircle=function(opts){
     if(m.op==='reject'&&r.state==='sent'&&m.ticket===r.ticket){delete book.contacts[id];contacts();flash('Заявка отклонена');return;}
     if((m.op==='accept'||m.op==='friend')&&r.state==='sent'&&m.ticket===r.ticket&&name){
       r.state='friend';r.name=name;r.face=face;contacts();greet(id);
-      if(m.op==='friend'){receivePresence(id,m.presence??'online');friendPhoto(id,r,m);}
+      if(m.op==='friend'){receivePresence(id,m.presence??'online');receiveCard(id,m);}
       flash('Теперь вы друзья',window.frameRoomAndroid?name:name+' · '+short(id),window.frameRoomAndroid?'':'Друзья',()=>surface?surface.friends():navigate('people'),true);return;
     }
     if(r.state!=='friend')return;
     switch(m.op){
       case 'presence':receivePresence(id,m.presence);break;
-      case 'pushRoute':surface?.pushRoute?.(id,m);break;
+      case 'pushRoute':return surface?.pushRoute?.(id,m);
       case 'chat':
         if(m.body&&typeof m.body==='object')surface?.receive(id,m.body,true,reply);
         break;
       case 'friend':
         // Pre-2.3.4 peers did not include a status in the greeting.
         receivePresence(id,m.presence??'online');
-        if(name&&(r.name!==name||(face!==undefined&&r.face!==face))){r.name=name;if(face!==undefined)r.face=face;contacts();}
-        if(name)friendPhoto(id,r,m);
+        receiveCard(id,m);
         break;
       case 'remove':
         routes?.forget(id);voice?.gone(id);clearReturn(id);
@@ -1762,7 +1792,11 @@ window.setupCircle=function(opts){
     }catch{
       put('signupError','Не удалось открыть локальный профиль. Проверьте доступ к папке данных FrameRoom и перезапустите приложение.');
       show('signupError',true);
-    }finally{loading=false;$('createUser').disabled=false;opts.render();safety.refresh();}
+    }finally{
+      // The messenger now owns the viewport, or its fallback is ready.
+      document.body.removeAttribute('data-fr-starting');
+      loading=false;$('createUser').disabled=false;opts.render();safety.refresh();
+    }
   }
   $('makeUser').onsubmit=e=>{e.preventDefault();const n=clean($('nick').value,24);if(n)open(n);};
   $('addForm').onsubmit=e=>{e.preventDefault();request($('friendCode').value);};

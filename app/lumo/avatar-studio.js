@@ -345,7 +345,7 @@ function profileAvatar(x,z,dot=false,own=false){
 }
 // The only public animation is an opaque eight-frame filmstrip. Decode
 // originals locally and draw the fully composited result, never its layers.
-async function filmstrip(face,serial){
+async function filmstrip(face,serial,preview){
  const tracks=[],frames=new Map();
  try{
   for(const id of new Set([face.image,...layerKeys.map(k=>face[k]?.src)])){
@@ -354,16 +354,20 @@ async function filmstrip(face,serial){
    const {ends}=gifInfo(item.animated.buffer);
    tracks.push({id,ends,period:ends.at(-1),decoder:new ImageDecoder({type:'image/gif',data:item.animated,preferAnimation:true})});
   }
-  if(!tracks.length)return {motion:'',ms:0};
+  if(!tracks.length)throw Error('gif');
   const period=Math.max(...tracks.map(t=>t.period)),ms=Math.min(4800,Math.max(640,period));
+  for(const t of tracks){
+   t.samples=Array.from({length:8},(_,i)=>t.ends.findIndex(end=>(i*period/8)%t.period<end));
+   // A long first frame or a fast looping decoration can land on the
+   // same frame at every sample. Keep the short change in the loop.
+   if(t.samples.every(n=>n===0))t.samples[7]=t.ends.length-1;
+  }
   const strip=document.createElement('canvas');strip.width=768;strip.height=96;
   const ctx=strip.getContext('2d',{alpha:false});ctx.imageSmoothingQuality='high';
   for(let index=0;index<8;index++){
    for(const t of tracks){
-    if(!inEditor()||revision!==serial)throw Error('cancel');
-    const time=(index*period/8)%t.period;
-    const frameIndex=t.ends.findIndex(e=>time<e);
-    const {image}=await t.decoder.decode({frameIndex,completeFramesOnly:true});
+    if(!inEditor()||revision!==serial||(preview!==undefined&&preview!==draftPreview))throw Error('cancel');
+    const {image}=await t.decoder.decode({frameIndex:t.samples[index],completeFramesOnly:true});
     frames.set(t.id,image);
    }
    ctx.drawImage(await flatten(face,frames),index*96,0,96,96);
@@ -498,12 +502,21 @@ function decorate(scope){
  refreshMotion();
 }
 function friendSample(x,small=false){
- const flat=z=>'<span class="av" data-lumo-style="--size:'+z+'px"><img alt="" data-flat-avatar src="'+esc(personAvatar(people[SELF]))+'"></span>';
+ const flat=z=>'<span class="av" data-friend-preview data-lumo-style="--size:'+z+'px"><img alt="" data-flat-avatar src="'+esc(personAvatar(people[SELF]))+'"></span>';
  return '<div class="seenBy"><div class="friendMessage">'+flat(small?34:42)+'<div><b>'+nameOf(SELF)+'</b> <time>'+new Date().toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit'})+'</time><p>Сообщение в чате</p></div></div>'+
  '<div class="friendVoice">'+icon('sound',16)+' Голосовой канал<div class="samplePerson">'+flat(24)+'<span class="cut">'+nameOf(SELF)+'</span>'+icon('mic',14)+'</div></div></div>';
 }
+const canAnimate=a=>!!api.avatars.validArt&&(isAnimated(a)||canReuseClip(a));
+function shareControl(){
+ const label='Показывать анимацию друзьям';
+ const hint=s.publish?'Друзья увидят короткую анимацию.':'Друзья увидят только стоп-кадр.';
+ return custom('A01.broadcast',label,row('<span class="grow"><b>'+label+'</b><small aria-live="polite">'+hint+'</small></span>',
+  '<span aria-hidden="true" class="switch '+(s.publish?'on':'')+'"></span>'),()=>{s.publish=!s.publish;},
+  'frEnable toggle shareMotion30','aria-pressed="'+!!s.publish+'"');
+}
 function avatarEditor(){
  const a=s.avatarDraft
+ const sharing=canAnimate(a);
  const fields=Object.entries(layers).map(([k,[label,items]])=>{
  const choices=Object.entries({none:'Без '+({hat:'убора',trim:'детали',rim:'рамки'}[k]),...items})
  return `<section class="wardrobe"><div class="paletteHead"><h3>${label}</h3>${layerButtons(k,label)}</div>${myLayersRow(k)}<div class="wearGrid">${choices.map(([id,name])=>{
@@ -512,12 +525,11 @@ function avatarEditor(){
  }).join('')}</div></section>`
  }).join('')
  return `<section class="lookPanel profileEditor">
- <div class="wearPreview"><div class="wearFocus">${profileAvatar(a,92,true)}<div><b class="cut">${esc(s.name)}</b>${link('A01.editorPhoto','Фото или GIF',()=>startPhoto(true),'photo')}</div></div><div class="friendSide"><b>Стоп-кадр</b>${friendSample(a,true)}</div></div>
+ <div class="wearPreview"><div class="wearFocus">${profileAvatar(a,92,true)}<div><b class="cut">${esc(s.name)}</b>${link('A01.editorPhoto','Фото или GIF',()=>startPhoto(true),'photo')}</div></div><div class="friendSide"><b>${sharing&&s.publish?'У друзей · Анимация':'У друзей · Стоп-кадр'}</b>${friendSample(a,true)}</div></div>
  <div class="paletteHead faceShape"><div class="wrap">${Object.entries(shapes).map(([key,t])=>custom('A01.shape.'+key,t,'<span class="shapeGlyph '+key+'"></span>'+t,()=>a.shape=key,a.shape===key?'sel':'secondary','aria-pressed="'+(a.shape===key)+'"')).join('')}</div><div class="wrap">${previewMotion(a)}${link('A01.plain','Снять украшения',()=>Object.assign(a,{hat:'none',trim:'none',rim:'none'}),'x')}</div></div>
  ${fields}
  <div class="assetHelp"><small>Анимация — GIF. Для неподвижных украшений подойдут PNG и WebP с прозрачностью. До 16 МБ на файл.</small><a download="FrameRoom-600x680.svg" href="stream/assets/avatar-guide.svg">Шаблон 600 × 680</a></div>
- ${(isAnimated(a)||canReuseClip(a))&&api.avatars.validArt?custom('A01.broadcast','Показывать анимацию друзьям','Показывать анимацию друзьям '+icon(s.publish?'done':'play',18),()=>s.publish=!s.publish,s.publish?'sel':'secondary','aria-pressed="'+!!s.publish+'"'):''}
- <div class="avatarActions"><small>${(isAnimated(a)||canReuseClip(a))&&s.publish?'Друзья увидят короткую анимацию. Старые версии покажут стоп-кадр.':'Друзья увидят стоп-кадр. Исходники остаются на устройстве.'}</small>${btn('A01.cancelAvatar','Отмена',leaveAvatar)}${main('A01.commit','Сохранить аватар',commitAvatar)}</div>
+ <div class="avatarActions${sharing?' hasMotion30':''}">${sharing?shareControl():'<small>Друзья увидят стоп-кадр. Исходники остаются на устройстве.</small>'}${btn('A01.cancelAvatar','Отмена',leaveAvatar)}${main('A01.commit','Сохранить аватар',commitAvatar)}</div>
  </section>`
 }
 function layerButtons(k,label){
@@ -585,7 +597,7 @@ function photoDialog(){
  '<div class="cropChoices">'+[0,2,5,7].map(i=>custom('A01.sample.'+i,'Выбрать фото '+(i+1),profileAvatar(cleanFace(i),38),()=>Object.assign(s,{tempPhoto:i,tempImage:'',tempBase:null,zoom:100,shift:50,vertical:50}),'secondary')).join('')+
  btn('A01.uploadPhoto','Фото или GIF',()=>{$('#file-photo',dialog).click();return false;},'plus')+
  '<input type="file" hidden id="file-photo" data-layer="photo" accept="image/jpeg,image/png,image/webp,image/gif"></div>',
- sub('Файл до 16 МБ. Показ анимации друзьям можно включить в редакторе.'),
+ sub('Файл до 16 МБ. Перед сохранением можно выбрать, увидят друзья анимацию или стоп-кадр.'),
  slider('A01.zoom','zoom','Масштаб',200,100,'%',100),slider('A01.shift','shift','По горизонтали',100,50),slider('A01.vertical','vertical','По вертикали',100,50)
  ),btn('A01.abort','Отмена',close)+main('A01.apply',s.photoOnly?'Применить':'Примерить',saveCrop));
 }
@@ -635,9 +647,35 @@ listen(dialog,'pointerdown',event=>{
  };
  box.onlostpointercapture=()=>{box.onpointermove=null;};
 });
-let draftPreview=0;
+let draftPreview=0,previewTimer=0,previewClip=null;
+async function clipFor(face,serial,preview){
+ if(canReuseClip(face))return {motion:s.openedMotion,ms:s.openedMs};
+ const stamp=JSON.stringify(face);
+ if(previewClip?.stamp===stamp)return previewClip.clip;
+ const clip=await filmstrip(face,serial,preview);
+ if(preview===draftPreview&&inEditor()&&revision===serial)previewClip={stamp,clip};
+ return clip;
+}
+function previewForFriends(draft,preview){
+ if(!s.publish||!canAnimate(draft)||motionOff()||saving)return;
+ const serial=revision;
+ const current=()=>preview===draftPreview&&serial===revision&&inEditor()&&!saving;
+ previewTimer=setTimeout(async()=>{
+  if(!current())return;
+  try{
+   const clip=await clipFor(draft,serial,preview);
+   if(!current()||motionOff())return;
+   for(const el of $$('[data-friend-preview]',dialog)){
+    el.innerHTML=friendFrames30(clip);applyStyles(el);
+   }
+  }catch{
+   if(current())status('Не удалось подготовить анимацию для друзей. Выберите другой GIF или оставьте стоп-кадр.');
+  }
+ },140);
+}
 function refreshEditor(){
  if(!inEditor())return;
+ clearTimeout(previewTimer);
  const el=$('#avatarStudio3',dialog),tool=s.modal,serial=++draftPreview;
  const previous=$('#overlay',dialog),before=!!previous,scroller=el.closest('.scroll');
  const statusNode=$('#avatarStatus3',dialog);
@@ -658,11 +696,13 @@ function refreshEditor(){
   flatten(draft).then(photo=>{
    if(serial!==draftPreview||!inEditor())return;
    for(const img of $$('img[data-flat-avatar]',dialog))img.src=avatarUrl(photo,draft.photo);
+   previewForFriends(draft,serial);
   }).catch(()=>{if(serial===draftPreview&&inEditor())status('Не удалось подготовить стоп-кадр. Выберите другое изображение.');});
  }
 }
 function discard(){
  if(!s.avatarDraft)return;
+ clearTimeout(previewTimer);previewClip=null;
  revision++;draftPreview++;s.avatarDraft=null;
  s.myLayers={hat:[],trim:[],rim:[]};s.assetBase=null;s.tempImage='';s.modal='';
  s.pausePortrait=s.previousPause;prune();decorate(root);
@@ -682,14 +722,14 @@ async function commitAvatar(){
  const serial=++revision,face=normalizeFace(s.avatarDraft);
  const p=people[SELF],container=$('#avatarStudio3',dialog);
  if(!sameClip()||picture()!==s.openedPhoto||p.face!==s.openedFace)return status('Аватар изменился на другом устройстве. Откройте редактор заново.');
+ clearTimeout(previewTimer);
  saving=true;container.inert=true;status('Сохраняем аватар…');
  try{
   const photo=await flatten(face);
-  const animated=s.publish&&(isAnimated(face)||canReuseClip(face));
+  const animated=s.publish&&canAnimate(face);
   let clip={motion:'',ms:0};
-  if(animated&&canReuseClip(face))clip={motion:s.openedMotion,ms:s.openedMs};
-  else if(animated){
-   try{clip=await filmstrip(face,serial);}
+  if(animated){
+   try{clip=await clipFor(face,serial);}
    catch{if(inEditor())status('Не удалось подготовить анимацию. Выберите другой GIF или отключите показ анимации друзьям.');return;}
   }
   if(!inEditor()||revision!==serial)return;
@@ -699,7 +739,7 @@ async function commitAvatar(){
   if(api.preferences?.()?.studioInitials===true)api.savePreferences({...api.preferences(),studioInitials:false});
   library=s.myLayers;s.identity=face;publicPhoto=photo;publicFace=face.photo;s.previousPause=s.pausePortrait;
   discard();dismiss();render();
-  toast(animated?'Аватар сохранён. Друзья увидят анимацию.':'Аватар сохранён');
+  toast(animated?'Аватар сохранён. Друзья увидят анимацию.':isAnimated(face)?'Аватар сохранён. Друзья увидят стоп-кадр.':'Аватар сохранён');
  }catch(err){
   if(inEditor())status(err.message==='changed'?'Профиль изменился. Откройте редактор заново.':'Аватар не сохранён. Проверьте изображение и свободное место на устройстве.');
  }finally{saving=false;container.inert=false;}
@@ -724,10 +764,12 @@ async function open(photoOnly=false){
  s.openedFace=people[SELF].face;s.openedPhoto=picture();
  const currentArt=api.avatars.art?.(uid());
  s.openedMotion=currentArt?.motion||'';s.openedMs=currentArt?.ms||0;
- s.publish=!!s.openedMotion;
  s.myLayers=Object.fromEntries(layerKeys.map(k=>[k,library[k].map(v=>({...v}))]));
  s.avatarDraft=s.identity&&s.openedPhoto===publicPhoto&&s.openedFace===publicFace?
   normalizeFace(s.identity):{...cleanFace(s.openedFace),base:s.openedPhoto};
+ // Default to the animated rendition for a new GIF. An existing private
+ // composition stays private, even when only a frame or hat is edited.
+ s.publish=!!s.openedMotion||!isAnimated(s.avatarDraft);
  s.openedDraft=JSON.stringify(normalizeFace(s.avatarDraft));
  s.photoOnly=photoOnly;if(photoOnly)startPhoto();
  status();refreshEditor();
@@ -777,7 +819,13 @@ if(typeof MutationObserver==='function'){
  changes.observe(dialog,{childList:true});
  listen(signal,'abort',()=>changes.disconnect());
 }
-return {own,open,onRender};
+function sharingHint(){
+ if(api.avatars.art?.(uid())?.motion)return 'Друзья видят анимацию';
+ if(selfCurrent()&&publicPhoto===picture()&&publicFace===people[SELF].face&&isAnimated(s.identity))
+  return 'Друзья видят стоп-кадр. Нажмите, чтобы включить анимацию.';
+ return '';
+}
+return {own,open,onRender,sharingHint};
 })();
 function ownAvatar3(size,status){return avatarStudio3.own(size,status);}
 function openAvatarStudio(){return avatarStudio3.open();}
@@ -819,7 +867,7 @@ function openSelf30(fromSettings=false){
   '<label>Ваше имя<input id="profileName30" data-id="A01.name" maxlength="24" autocomplete="off" value="'+esc(p.name)+'"></label>'+
   '<div id="profilePending30" hidden><small role="status">Есть несохранённые изменения</small><div class="wrap">'+
   '<button type="button" class="secondary" data-id="A01.discard" data-self30="revert">Отмена</button><button type="button" class="primary" data-id="A01.save" data-self30="save">Сохранить</button></div></div>'+
-  item('photo','Настроить аватар',phone?'Фото, GIF и украшения':'Фото, GIF, головной убор, детали и рамка','avatarStudio','','data-id="A01.avatar"')+
+  item('photo','Настроить аватар',avatarStudio3.sharingHint()||(phone?'Фото, GIF и украшения':'Фото, GIF, головной убор, детали и рамка'),'avatarStudio','','data-id="A01.avatar"')+
   (api.avatars.saveArt?'<button type="button" class="entry" data-self30="banner" data-id="A01.banner">'+frIcon('photo')+'<div class="grow"><b>Баннер и эффекты</b><small>Оформление карточки для друзей</small></div>'+frIcon('next',16)+'</button>':'')+
   '<hr>'+item('user','Статус','<span data-profile-status>'+esc(p.bio)+'</span>','expandSelf30','presencePanel30','data-id="F03.set" aria-expanded="false" aria-controls="presencePanel30"')+
   '<div id="presencePanel30" hidden>'+presencePicker()+'</div>'+
@@ -896,7 +944,9 @@ function encodeArt30(canvas,key,ms=0){
 }
 function motionAvatar30(id){
  if(S.reduce||!api.avatars.art)return '';
- const a=cardArt30(id);
+ return friendFrames30(cardArt30(id));
+}
+function friendFrames30(a){
  if(!a.motion)return '';
  return '<span class="loop30"><img draggable="false" alt="" src="data:image/webp;base64,'+a.motion+'" data-lumo-style="--clip:'+a.ms+'ms"></span>';
 }

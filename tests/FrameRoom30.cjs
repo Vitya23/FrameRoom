@@ -45,8 +45,23 @@ async function run(){
    current=phone?'Android':'Windows';
    p=await participant(name,{hybrid:true,friends:true,androidWeb:phone?web:undefined});
    p.setDefaultTimeout(18000);
-   await p.addInitScript(guest,phone);await p.reload();
+   await p.addInitScript(guest,phone);
+   // Hold back the shadow stylesheet to expose even a short flash of the old desktop.
+   let release;
+   const styles=new Promise(resolve=>{release=resolve;});
+   const resources=phone?web:process.env.FR_DESKTOP_WEB||path.join(__dirname,'../app');
+   await p.route('**/stream/lumo-v3.css',async route=>{
+    await styles;
+    await route.fulfill({path:path.join(resources,'stream/lumo-v3.css')});
+   },{times:1});
+   try{
+    await p.reload({waitUntil:'domcontentloaded'});
+    await p.locator('#frameLumo').waitFor({state:'attached'});
+    assert(await p.isHidden('#frameLumo'));
+    assert(await p.isHidden('body > #app #pageTitle'),'legacy panel visible during startup');
+   }finally{release();}
    await el('[data-do=setup]').waitFor();
+   assert.equal(await p.locator('body[data-fr-starting]').count(),0);
    await p.waitForTimeout(1750);
    await snap(phone?'A045':'W014');
    if(!phone){
@@ -108,6 +123,7 @@ async function run(){
    await p.click('#pinCancel');await sheet('accessPin');assert(await p.isHidden('#pinRemove'));if(!phone)await snap('W075');
    await p.fill('#pinOld',temporary);await p.click('#pinCancel');await sheet('accessLock');
    await p.locator('#pinBox.pinUnlock[open]').waitFor();
+   assert(await p.isHidden('body > #app #pageTitle'));
    assert.equal(await p.inputValue('#pinOld'),'');
    await snap(phone?'A046':'W015');
    await p.fill('#pinOld',temporary);await p.click('#pinSave');

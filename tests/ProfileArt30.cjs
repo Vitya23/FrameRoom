@@ -14,10 +14,10 @@ async function run(){
  const filter=(p,value='all')=>act(p,'filter','#app',value);
  const friends=async p=>{await listIfNeeded(p);await act(p,'navigate','#app .navlist','friends');await filter(p);};
  const row=name=>'.friend-row:has-text("'+name+'")';
- const shot=async(p,k)=>{
+ const shot=async(p,k,animations='disabled')=>{
   if(!out)return;
   fs.mkdirSync(out,{recursive:true});await p.evaluate(()=>document.fonts.ready);await p.waitForTimeout(210);
-  await p.screenshot({path:path.join(out,k+'.png'),animations:'disabled'});
+  await p.screenshot({path:path.join(out,k+'.png'),animations});
  };
  let phase='setup';
  const setup=async(mobile,name)=>{
@@ -46,6 +46,31 @@ async function run(){
   const open=async()=>{await owner();await modal(pc,'avatarStudio');await control('commit').waitFor();};
   const examples=process.env.STUDIO_EXAMPLES;
   assert(examples,'Specify the design kit GIF folder with STUDIO_EXAMPLES');
+  phase='resume with a missed greeting';
+  await act(phone,'profile','.friend-row');
+  const portrait=q(phone,'#dialog .profile-view .av img');
+  await portrait.waitFor();
+  assert.match(await portrait.getAttribute('src'),/face-\d+.webp/);
+  // The sender believed the old channel was still open while the phone slept.
+  await pc.evaluate(()=>{
+   const proto=RTCDataChannel.prototype,send=proto.send;
+   window.skippedCards=0;
+   proto.send=function(data){
+    if(typeof data==='string'&&data.includes('"op":"friend"')){skippedCards++;return;}
+    return send.call(this,data);
+   };
+   window.resumeCards=()=>{proto.send=send;return skippedCards;};
+  });
+  await open();await control('hat.santa').click();await control('rim.lights').click();await commit();
+  assert(await pc.evaluate(()=>resumeCards()>0));
+  assert.match(await portrait.getAttribute('src'),/face-\d+.webp/);
+  await phone.evaluate(()=>window.dispatchEvent(new Event('online')));
+  await q(phone,'#dialog .profile-view .av img[src^="data:image/webp"]').waitFor({timeout:6000});
+  const decorated=await portrait.getAttribute('src');
+  assert.equal(decorated,await pc.evaluate(()=>'data:image/webp;base64,'+book().avatar));
+  await close(phone);
+  assert.equal(await q(phone,'.friend-row .av img').getAttribute('src'),decorated);
+  console.log('PASS Android resumed a stale channel and updated the open card and friend list');
   phase='animated composition';
   await open();
   await control('editorPhoto').click();
@@ -53,11 +78,17 @@ async function run(){
   await q(pc,'#avatarStatus3').waitFor({state:'hidden'});await control('apply').click();
   await q(pc,'#file-hat').setInputFiles(path.join(examples,'CrownLoop.gif'));
   await control('applyFit').waitFor();await control('applyFit').click();await control('rim.laser').click();
-  assert.equal(await control('broadcast').getAttribute('aria-pressed'),'false');
-  await control('broadcast').click();await commit();
+  assert.equal(await control('broadcast').getAttribute('aria-pressed'),'true');
+  const preview=q(pc,'#dialog .friendMessage .loop30 img');
+  await preview.waitFor();
+  const expected=await preview.getAttribute('src');
+  assert.equal(await q(phone,'.friend-row .loop30').count(),0);
+  await shot(pc,'EditorWindows','allow');
+  await commit();
   phase='friend playback';
   const movie=q(phone,'.friend-row .loop30 img');
   await movie.waitFor();
+  assert.equal(await movie.getAttribute('src'),expected,'friend preview did not match the actual animation');
   const check=await movie.evaluate(async img=>{
    await img.decode();
    const c=document.createElement('canvas');c.width=c.height=96;const g=c.getContext('2d');
@@ -66,14 +97,60 @@ async function run(){
    return [img.naturalWidth,img.naturalHeight,frames.size,getComputedStyle(img).animationName,img.src.startsWith('data:image/webp;base64,')];
   });
   assert.deepEqual(check.slice(0,2),[768,96]);assert(check[2]>1);assert.match(check[3],/friendFrames/);assert(check[4]);
-  console.log('PASS explicit animated avatar and GIF layer, locally composited frames on Android',check.slice(0,4));
+  console.log('PASS new animated avatar and GIF layer by default, preview matches Android',check.slice(0,4));
+  phase='Android chat motion';
+  const look=k=>q(phone,'#dialog [data-id="W06.'+k+'"]');
+  const effects=async()=>{
+   await listIfNeeded(phone);await act(phone,'navigate','#app .navlist','account');
+   await act(phone,'appearance3');await look('tab.effects').click();
+  };
+  await effects();
+  await look('style.art').selectOption('arcade');
+  await look('style.fx').selectOption('petal');
+  await look('style.amount').selectOption('44');
+  assert.equal(await look('motion').getAttribute('aria-checked'),'false');
+  await look('motion').click();
+  assert.equal(await q(phone,'.miniFeed .studioFlakes').count(),0);
+  await look('motion').click();
+  await q(phone,'.miniFeed .studioFlakes.petal').waitFor();
+  await close(phone);await friends(phone);
+  for(const p of [pc,phone])await act(p,'dm','.friend-row');
+  await pc.fill('#compose','Проверка анимации');await pc.press('#compose','Enter');
+  const author=q(phone,'.msg.theirs .avatarBtn .av .loop30');
+  await author.waitFor();await phone.evaluate(()=>document.fonts.ready);
+  await q(phone,'.conversation .studioFlakes.petal i').waitFor({state:'attached'});
+  await phone.waitForTimeout(350);
+  // Measure rendered pixels, not just the presence of CSS or the source
+  // sprite. The empty strip above the one message contains no text or UI.
+  const {x,y,width,height}=await q(phone,'.history').boundingBox();
+  const empty={x:x+24,y:y+Math.round(height*.55),width:width-48,height:Math.round(height*.32)};
+  const capture=async clip=>phone.screenshot({clip,animations:'allow'});
+  const changes=async(clip,delay)=>{
+   const first=await capture(clip);
+   for(let n=0;n<5;n++){
+    await phone.waitForTimeout(delay);
+    if(!(await capture(clip)).equals(first))return true;
+   }
+   return false;
+  };
+  await shot(phone,'ChatAndroid','allow');
+  const face=await author.boundingBox();
+  assert(await changes({x:face.x+6,y:face.y+6,width:face.width-12,height:face.height-12},195),'received avatar pixels never changed in chat');
+  assert(await changes(empty,125),'particles exist but are not visible over the Android chat background');
+  await phone.emulateMedia({reducedMotion:'reduce'});
+  await q(phone,'.conversation .studioFlakes').waitFor({state:'detached'});
+  assert.equal(await author.locator('img').evaluate(el=>getComputedStyle(el).animationName),'none');
+  await phone.emulateMedia({reducedMotion:'no-preference'});
+  await q(phone,'.conversation .studioFlakes.petal').waitFor();
+  assert.match(await author.locator('img').evaluate(el=>getComputedStyle(el).animationName),/friendFrames/);
+  console.log('PASS visible Android chat particles and moving friend avatar next to the message');
+  await friends(pc);await friends(phone);
   phase='friend banner';
+  await act(phone,'profile','.friend-row');
   await owner();await control('banner').click();
   await q(pc,'.cardEditor30 input[type=file]').setInputFiles(path.join(examples,'Fox.png'));
   await q(pc,'.cardEditor30 .cover30 img').waitFor();await q(pc,'[data-effect-choice=orbit]').click();
   await shot(pc,'BannerWindows');await q(pc,'[data-commit]').click();await close(pc);
-  await phone.waitForTimeout(420);
-  await act(phone,'profile','.friend-row');
   const art=q(phone,'#dialog .cover30[data-effect=orbit] img');
   await art.waitFor();
   assert.deepEqual(await art.evaluate(async e=>{await e.decode();return [e.naturalWidth,e.naturalHeight]}),[384,128]);
@@ -81,12 +158,53 @@ async function run(){
   await phone.emulateMedia({reducedMotion:'reduce'});
   assert.equal(await movie.evaluate(el=>getComputedStyle(el).animationName),'none');
   await phone.emulateMedia({reducedMotion:'no-preference'});
+  phase='offline friend returning over Mesh before discovery';
+  const before=await phone.evaluate(()=>Object.values(book().contacts)[0].avatar);
+  // Stop the phone's transports with the same lifecycle event used on exit.
+  await phone.evaluate(()=>window.dispatchEvent(new PageTransitionEvent('pagehide')));
+  await q(pc,'.friend-row .status:not(.online)').waitFor({state:'attached'});
+  await open();await control('rim.stars').click();await commit();
+  const changed=await pc.evaluate(()=>book().avatar);
+  assert.notEqual(changed,before);
+  await phone.addInitScript(()=>addEventListener('DOMContentLoaded',()=>{
+   FrameFriendNetwork.prototype.boot=async()=>{};
+  }));
+  await phone.reload();await q(phone,'.my-face').waitFor({state:'attached'});
+  await friends(phone);
+  await phone.waitForFunction(()=>routes.online(Object.keys(book().contacts)[0]),null,{timeout:30000});
+  await phone.waitForFunction(value=>Object.values(book().contacts)[0].avatar===value,changed,{timeout:4000});
+  await movie.waitFor({timeout:4000});
+  assert.equal(await phone.evaluate(()=>!!window.discovery),false);
+  await act(phone,'profile','.friend-row');await art.waitFor();await close(phone);
+  console.log('PASS offline change, restored Mesh only, new photo, animation and banner');
   phase='revoke';
   await open();await control('broadcast').click();await commit();
   await movie.waitFor({state:'detached'});
   await act(phone,'profile','.friend-row');await art.waitFor();
   assert.equal(await q(phone,'#dialog .loop30').count(),0);
+  await close(phone);
   console.log('PASS cropped banner, effect, reduced motion and revocation while retaining banner');
+  phase='previously private GIF';
+  await owner();
+  assert.match(await control('avatar').innerText(),/стоп-кадр/);
+  await modal(pc,'avatarStudio');
+  assert.equal(await control('broadcast').getAttribute('aria-pressed'),'false');
+  await control('broadcast').click();await preview.waitFor();await commit();
+  await movie.waitFor();
+  console.log('PASS existing private GIF stays private until enabled without a re-upload');
+  phase='Android sender';
+  await act(phone,'navigate','#app .navlist','account');await act(phone,'profile','.phProfile');
+  const mobile=id=>q(phone,'#dialog [data-id="A01.'+id+'"]');
+  await mobile('avatar').click();await mobile('editorPhoto').click();
+  await q(phone,'#file-photo').setInputFiles(path.join(examples,'Fox.gif'));
+  await q(phone,'#avatarStatus3').waitFor({state:'hidden'});await mobile('apply').click();
+  assert.equal(await mobile('broadcast').getAttribute('aria-pressed'),'true');
+  await q(phone,'#dialog .friendMessage .loop30 img').waitFor();
+  assert(await mobile('broadcast').locator('small').isVisible());
+  await shot(phone,'EditorAndroid','allow');
+  await mobile('commit').click();await q(phone,'#dialog[open]').waitFor({state:'hidden'});
+  await q(pc,'.friend-row .loop30 img').waitFor();
+  console.log('PASS Android GIF appears on Windows without an extra toggle');
   assert.deepEqual(errors,[]);
  }catch(e){console.error('Phase',phase,e.message.slice(0,380),errors.map(e=>String(e).slice(0,120)));process.exitCode=1;}
  finally{await browser.close();server.close();}

@@ -4,7 +4,7 @@
 const assert=require('node:assert/strict');
 const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
 const {createHash}=require('node:crypto');
-const source=['attachments','push'].map(s=>fs.readFileSync(path.join(__dirname,'../app/lumo/'+s+'.js'),'utf8')).join('\n');
+const source=['attachments','profile-cloud','push'].map(s=>fs.readFileSync(path.join(__dirname,'../app/lumo/'+s+'.js'),'utf8')).join('\n');
 const profile='a'.repeat(32),uid='b'.repeat(32),target='c'.repeat(64);
 const endpoint='https://frameroom.invalid';
 const settle=()=>new Promise(resolve=>setImmediate(resolve));
@@ -23,7 +23,7 @@ async function fixture(){
  button.setAttribute('aria-checked','false');
  const elements={'[data-do=pushToggle]':button,'#pushStatus':status,'.toggle':track};
  const calls=[],routes=[],timers=new Map();
- let stored,serial=0,enableReply,syncOK=true;
+ let stored,serial=0,enableReply,syncOK=true,failWrite=false;
  const android=window.FrameAndroid={
   visible:true,foreground:true,takePushOpen:()=>null,pushCapabilities:{endpoint,...off},
   async push(op,data){
@@ -46,13 +46,18 @@ async function fixture(){
   crypto:{getRandomValues:bytes=>bytes.fill(++serial),subtle:{
    digest:async(_,bytes)=>createHash('sha256').update(bytes).digest()
   }},
-  chatStore:{async pushData(bytes){if(bytes)stored=Buffer.from(bytes);else return stored;}},
+  chatStore:{async pushData(bytes){
+   if(!bytes)return stored;
+   if(failWrite){failWrite=false;throw Error('storage');}
+   stored=Buffer.from(bytes);
+  }},
   signal:new AbortController().signal,listen:(node,type,fn)=>node.addEventListener(type,fn),
   setTimeout(fn,ms){timers.set(++serial,{fn,ms});return serial;},clearTimeout:key=>timers.delete(key),
   chatOnline(){},render(){},toast(){}
  });
  await controller.init();await settle();
  return {controller,button,status,routes,
+  failWrite(){failWrite=true;},saved:()=>JSON.parse(stored.toString()).routes[uid],
   requests:op=>calls.filter(call=>call.op===op),
   grants:()=>routes.filter(r=>r.target),
   reply(value){assert(enableReply,'expected a pending pushEnable');enableReply(value);},
@@ -94,8 +99,11 @@ async function lateSuccess(){
 async function inProgress(){
  // A recreated WebView has no JS request of its own while Android is busy.
  const f=await fixture();
+ const sent=f.routes.length;
  for(const registrationStage of ['installation','token','bind']){
   await f.report({...off,profile,registering:true,registrationStage});
+  f.controller.hello(uid,true);
+  assert.equal(f.routes.length,sent,'a pending registration revoked a working route');
   assert.equal(f.button.disabled,true,'a native registration allowed a second tap at '+registrationStage);
   assert(f.status.textContent,'the registration stage is not visible');
   assert.equal(f.requests('pushSync').length,0);
@@ -144,9 +152,23 @@ async function nativeReset(){
  f.controller.destroy();
  console.log('PASS empty native target clears an open settings screen and stops route publication');
 }
+async function durableRoute(){
+ const f=await fixture();
+ const packet={endpoint,target,grant:'d'.repeat(64),key:'e'.repeat(64)};
+ f.failWrite();
+ assert.equal(await f.controller.received(uid,packet),false,'failed write was acknowledged');
+ assert.equal(await f.controller.received(uid,packet),true);
+ assert.equal(f.saved().target,target);
+ f.failWrite();
+ assert.equal(await f.controller.received(uid,{off:true}),false);
+ assert.equal(await f.controller.received(uid,{off:true}),true);
+ assert.equal(f.saved(),undefined);
+ f.controller.destroy();
+ console.log('PASS advertisement and revocation acknowledged only after durable save');
+}
 async function test(){
  let failures=0;
- for(const run of [lateSuccess,inProgress,syncRecovery,nativeReset]){
+ for(const run of [lateSuccess,inProgress,syncRecovery,nativeReset,durableRoute]){
   try{await run();}catch(error){console.error(run.name,error);failures++;}
  }
  if(failures)process.exitCode=1;

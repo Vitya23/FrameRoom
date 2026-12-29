@@ -541,8 +541,15 @@ function studioExample(){
 function studioChat(){
  return studioExample()+'<div class="studioFields">'+[['feed','Вид сообщений'],['radius','Скругление облачков'],['size','Размер текста'],['weight','Насыщенность'],['spacing','Между сообщениями']].map(x=>optSet(...x)).join('')+'</div>'+toggle('C01.dense','dense','Плотный список бесед',()=>{s.appearance.compactList=s.dense;saveLook()})+toggle('C02.pattern','pattern','Узор на фоне переписки',()=>{s.appearance.patterned=s.pattern;saveLook()})+'<small>В ленте сообщения выстроены слева. Скругление применяется только к облачкам.</small>'
 }
+function motionControl(){
+ const hint=reduce.matches?'Система ограничивает движение. Аватары и эффекты чата приостановлены независимо от этого переключателя.':
+  s.still?'Анимация аватаров и эффекты чата приостановлены на этом устройстве.':'';
+ return toggle('W06.motion','still','Уменьшить движение',saveLook)+(hint?'<small role="status">'+hint+'</small>':'');
+}
 function studioEffects(){
- return studioExample()+toggle('W06.scenery','showArt','Иллюстрация в чате',()=>{s.appearance.scenery=s.showArt;saveLook()})+'<div class="studioFields">'+[['art','Иллюстрация'],['depth','Яркость фона'],['fx','Эффект в чате'],['amount','Количество частиц'],['tempo','Скорость переходов']].map(x=>optSet(...x)).join('')+'</div>'+toggle('W06.motion','still','Уменьшить движение',saveLook)+'<small>При уменьшении движения в приложении или в системе анимации и частицы отключены.</small>'
+ const o=s.appearance;
+ const hint=o.fx==='auto'&&sceneEffects[o.skin]==='none'?'<small>У этой темы нет анимации фона. Выберите эффект в списке «Эффект в чате».</small>':'';
+ return studioExample()+toggle('W06.scenery','showArt','Иллюстрация в чате',()=>{s.appearance.scenery=s.showArt;saveLook()})+'<div class="studioFields">'+[['art','Иллюстрация'],['depth','Яркость фона'],['fx','Эффект в чате'],['amount','Количество частиц'],['tempo','Скорость переходов']].map(x=>optSet(...x)).join('')+'</div>'+hint+motionControl()
 }
 function restoreLook(st,cached){
  Object.assign(st,defaultLook());unpackStudio(st,cached);s.pattern=st.patterned;s.dense=st.compactList
@@ -590,7 +597,7 @@ function themeChoices(){
  <section><div class="paletteHead"><h3>Шрифт</h3><small>${typefaces[o.font][0]}</small></div><div class="fontList">${fonts}</div></section></div>
  <div class="lookDemo">${ava(SELF,32)}<div><b>${nameOf(SELF)}</b> <time>${clock()}</time><p>Так выглядит сообщение.</p></div><div class="demoReply">Ваш ответ</div></div>
  <div class="paletteHead"><h3>Расположение</h3>${choice('W06.layout',['FrameRoom','Discord'],o.layout==='frame'?'FrameRoom':'Discord',t=>{o.layout=t==='FrameRoom'?'frame':'discord';saveLook()})}</div>
- ${toggle('W06.motion','still','Уменьшить движение',saveLook)}
+ ${motionControl()}
  `
 }
 function savedStudio(){
@@ -849,10 +856,15 @@ function flakes(scope){
   old?.remove();
   const layer=document.createElement('div');
   layer.className='studioFlakes flakes '+fx;layer.setAttribute('aria-hidden','true');
+  // Rebuilding the message list should not rewind the weather.
+  const elapsed=performance.now()/1000;
   for(let i=0;i<+o.amount;i++){
    const p=document.createElement('i');
-   p.style.left=((i*49+3)%100)+'%';p.style.setProperty('--size',(i%3+2)+'px');
-   p.style.setProperty('--time',(11+i%9)+'s');p.style.setProperty('--lag','-'+(i*29%18)+'s');
+   // R2 sequence spreads both position and phase even with just 10 particles.
+   const left=(.5+i*.754877666)%1,phase=(.5+i*.569840296)%1;
+   p.style.left=left*100+'%';p.style.setProperty('--size',(i%3+2)+'px');
+   const seconds=11+i%9,duration=seconds*o.tempo;
+   p.style.setProperty('--time',seconds+'s');p.style.setProperty('--lag','-'+((phase*duration+elapsed)%duration)+'s');
    layer.append(p);
   }
   parent.append(layer);
@@ -889,10 +901,10 @@ function onRender(){
  if(typeof avatarStudio3!=='undefined')avatarStudio3.onRender();
 }
 install('appearance3','appearance3',open,(fn,el)=>{
- const tab=s.styleTab,layout=s.appearance.layout,old=JSON.stringify(snapshot());
+ const tab=s.styleTab,layout=s.appearance.layout,still=s.still,old=JSON.stringify(snapshot());
  alert='';fn(el);
  if(old!==JSON.stringify(snapshot())){
-  if(layout!==s.appearance.layout)render();
+  if(layout!==s.appearance.layout||still!==s.still)render();
   else{flakes(app);avatarStudio3.onRender();}
  }
  panel();

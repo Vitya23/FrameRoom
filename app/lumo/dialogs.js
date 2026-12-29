@@ -254,7 +254,7 @@ function showProfile(id,compactSelf=false){
  const entry=(action,value,sym,label,sub,mark)=>'<button type="button" class="entry" data-id="'+mark+'" '+act(action,value)+'>'+frIcon(sym)+
   '<span class="grow"><b class="cut">'+label+'</b><small class="cut">'+sub+'</small></span>'+frIcon('next',16)+'</button>';
  present('profile',displayName(id),'<div class="stack friendCard30">'+
-  cardBanner30(id)+'<div class="row profile-view" data-profile-id="'+id+'">'+ava(id,64,true)+'<div class="grow"><b class="cut">'+displayName(id)+'</b><small class="cut" data-profile-status>'+note(id)+'</small></div></div>'+
+  cardBanner30(id)+'<div class="row profile-view" data-profile-id="'+id+'" data-portrait="'+api.avatars.version+'-'+p.face+'">'+ava(id,64,true)+'<div class="grow"><b class="cut">'+displayName(id)+'</b><small class="cut" data-profile-status>'+note(id)+'</small></div></div>'+
   '<div class="wrap"><button type="button" class="primary" data-id="F01.write" '+act('dm',id)+'>'+frIcon('chat')+'<span>Написать</span></button>'+
   (inCall(dm(id))?'<button class="secondary" '+act('room',dm(id))+'>'+frIcon('phone')+'Вернуться в разговор</button>':
    '<button type="button" class="secondary" data-id="F01.call" '+act('dial',id)+(available&&!S.share?'':' disabled')+'>'+frIcon('phone')+'<span>Позвонить</span></button>')+'</div>'+
@@ -278,6 +278,18 @@ function refreshProfilePresence(){
  if(!card)return;
  const id=Number(card.dataset.profileId),p=people[id];
  if(!p)return;
+ if(id!==SELF&&card.hasAttribute('data-portrait')){
+  const version=api.avatars.version+'-'+p.face;
+  if(card.dataset.portrait!==version){
+   card.dataset.portrait=version;
+   $('.cover30',card.parentElement)?.remove();
+   card.insertAdjacentHTML('beforebegin',cardBanner30(id));
+   $('.av',card).outerHTML=ava(id,64,true);
+   applyStyles(card);
+  }
+  const label=p.display||p.name;
+  for(const el of [$('#dialogTitle',dialog),$('b.cut',card)])if(el&&el.textContent!==label)el.textContent=label;
+ }
  const text=$('[data-profile-status]',card),dot=$('.status',card);
  if(text.textContent!==p.bio)text.textContent=p.bio;
  if(dot&&dot.dataset.presence!==presenceOf(id))dot.outerHTML=presenceDot(id);

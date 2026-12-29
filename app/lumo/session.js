@@ -4,8 +4,11 @@ function applyStyles(container){
  for(const el of $$('[data-lumo-style]',container)){
   const [key,value]=el.dataset.lumoStyle.split(':');
   el.removeAttribute('data-lumo-style');
-  if(['--person','--size','--cols','--fraction','--clip','height'].includes(key)&&value&&!/[;{}]/.test(value))
+  if(['--person','--size','--cols','--fraction','--clip','height'].includes(key)&&value&&!/[;{}]/.test(value)){
    el.style.setProperty(key,value);
+   // Recreated message rows stay in phase with the same friend's avatar.
+   if(key==='--clip'&&/^[1-9]\d{2,3}ms$/.test(value))el.style.animationDelay=-(performance.now()%parseInt(value,10))+'ms';
+  }
  }
 }
 const appearance=['paper','dark','reduce','hideSound','defaultQuality','sounds'];
@@ -102,6 +105,7 @@ const canRestartLumo=()=>(!meshSession||meshSession.state().automatic&&meshSessi
  !dialog.open&&!recording&&!posting.size&&!S.call&&!voiceModel?.incoming&&
  !Object.keys(S.pendingFile).length&&chatStore.canRestart();
 function androidBack(){
+ if(typeof foldedRing!=='undefined'&&foldedRing?.open)return true;
  if(frUI.querySelector('.frStartup[open]')&&typeof stopLaunch3==='function'&&stopLaunch3())return true;
  if(dialog.open){dialog.dispatchEvent(new Event('cancel',{cancelable:true}));return true;}
  if(!popup.hidden){closePopup();return true;}
@@ -130,6 +134,8 @@ function destroy(){
  clearInterval(clockTimer);clearTimeout(hintTimer);clearTimeout(toastTimer);
  if(dialog.open)dialog.close();
  api.voice()?.surface(null);voiceDispose();destroyShare();
+ // Cover the gap while replacing a profile or reloading after a lock.
+ document.body.setAttribute('data-fr-starting','');
  oldPanel.inert=false;document.body.removeAttribute('data-lumo');
  host.remove();
  return destroyMessages();

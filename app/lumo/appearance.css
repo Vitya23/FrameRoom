@@ -62,6 +62,10 @@
 .lm #lookPanel3,.lm #avatarStudio3{min-width:0}
 .lm #lookStatus:not([hidden]),.lm #avatarStatus3:not([hidden]){padding:10px 12px;margin-bottom:12px;background:var(--soft);color:var(--fg);border-radius:10px;font-size:14px}
 .lm .studioGuest{width:34px;height:34px;display:grid;place-items:center;flex:0 0 34px;border-radius:50%;background:var(--soft);color:var(--accent)}
+/* On phones .phoneThread uses display:contents. Its children need the
+   actual chat surface to keep negative layers above the app background. */
+.lm #app.android.ph-chat .phMain,.lm #app .chat.conversation{position:relative;isolation:isolate}
+.lm #app.android.ph-chat .phMain::before{z-index:-2}
 .lm #app .conversation>.studioFlakes{inset:0 0 75px}
 .lm #app .conversation .history{background-color:transparent}
 .lm #app .conversation .history.pattern,.lm .miniHistory.pattern{background-image:radial-gradient(var(--line) 1px,transparent 1px);background-size:20px 20px}

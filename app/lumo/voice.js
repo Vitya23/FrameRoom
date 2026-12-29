@@ -300,7 +300,9 @@ function ringBar30(){
 function outgoing(key,video,offline){
  if(dialog.open)voiceCloseDialog();
  const unknown=offline&&api.state().discovery==='retry';
- retryDial30=offline?{key,video,reason:unknown?'Нет связи с сервером':'Сейчас не в сети'}:null;
+ const missing=offline&&rooms[key]?.kind==='direct'&&!meshOnly&&!meshRoom(key)&&backgroundDelivery.missingRoute(rooms[key].dm);
+ retryDial30=offline?{key,video,reason:unknown?'Нет связи с сервером':missing?
+  'Нет связи и адреса для фонового звонка. Откройте FrameRoom одновременно с другом.':'Сейчас не в сети'}:null;
  queueVoiceRender();
 }
 function requestCall(key,video=false,selected=null,callback=null){

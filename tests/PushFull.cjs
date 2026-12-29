@@ -6,6 +6,7 @@ const assert=require('node:assert/strict');
 const {createHash,randomBytes,webcrypto:{subtle}}=require('node:crypto');
 const {setTimeout:delay}=require('node:timers/promises');
 const {openClients}=require('./ClientHarness.cjs');
+const {settings,direct,listIfNeeded}=require('./StudioRoutes.cjs');
 const site=process.env.FR_FULL_WEB;
 const random=()=>randomBytes(32).toString('hex');
 const hash=x=>createHash('sha256').update(x).digest('hex');
@@ -65,7 +66,7 @@ function guest({phone,endpoint}){
  };
  // Observe consent on the authenticated peer channel, without bypassing the
  // actual friend handshake or injecting credentials into application state.
- window.observed={routes:0,off:0,voice:[],probes:0,swallowProbe:false};
+ window.observed={routes:0,off:0,voice:[],probes:0,swallowProbe:false,dropFirstRoute:false,dropFirstAck:false,acks:0};
  const original=RTCDataChannel.prototype.send;
  RTCDataChannel.prototype.send=function(data){
   if(typeof data==='string'&&data[0]==='{'){
@@ -74,7 +75,14 @@ function guest({phone,endpoint}){
     if(payload.wakeCheck){
      observed.probes++;
      if(observed.swallowProbe)return;
-    }else if(!payload.wakeReply)observed[payload.off?'off':'routes']++;
+    }else if(payload.target){
+     observed.routes++;
+     if(observed.dropFirstRoute){observed.dropFirstRoute=false;return;}
+    }else if(payload.off)observed.off++;
+   }
+   if(payload?.op==='routeSaved'){
+    if(observed.dropFirstAck){observed.dropFirstAck=false;return;}
+    observed.acks++;
    }
    if(payload?.op==='voice')observed.voice.push([payload.type,payload.sid]);
   }
@@ -85,7 +93,7 @@ function guest({phone,endpoint}){
   channel.port1.onmessage=e=>recv(e.data);
   addEventListener('load',async()=>{
    postMessage('FrameRoomCompanion/1',location.origin,[channel.port2]);
-   send({type:'callCapabilities',allowed:true,calls:true,notifications:true,xiaomi:false});
+   send({type:'callCapabilities',allowed:false,calls:true,notifications:true,xiaomi:false});
    send(await nativePhone({op:'capabilities'}));
    const open=await nativePhone({op:'action'});
    if(open)send(open);
@@ -214,19 +222,26 @@ async function run(){
   }
   assert.equal(box,null);assert.equal(notices.length,0);
   stage='enable';
-  await act(phone,'settings');await modal(phone,'alerts');
-  await q(phone,'#dialog[open]').waitFor({state:'hidden'});await act(phone,'settings');
+  await settings(phone);await modal(phone,'alerts');
+  await q(phone,'#dialog[open]').waitFor({state:'hidden'});await settings(phone);
   await modal(phone,'pushToggle');
   await q(phone,'#pushStatus:has-text("Подождите минуту")').waitFor();
   const toggle=q(phone,'[data-do=pushToggle]');
   assert.equal(await toggle.getAttribute('aria-checked'),'false');
   assert(await toggle.isEnabled());assert.equal(box,null);
+  await phone.evaluate(()=>{observed.dropFirstRoute=true;});
   await modal(phone,'pushToggle');
   await wait('native registration did not receive a confirmed friend',()=>box?.grants?.length===1);
-  await phone.waitForFunction(()=>observed.routes>0);
+  await phone.waitForFunction(()=>!observed.dropFirstRoute);
+  const received=await pc.evaluate(()=>{observed.dropFirstAck=true;return observed.acks;});
+  await phone.waitForFunction(()=>observed.routes>=3);
+  await pc.waitForFunction(last=>observed.acks>last,received);
+  assert.equal(events.filter(op=>op==='pushSync').length,1,'address recovery must stay on the friend channel');
+  console.log('PASS dropped phone route and lost save confirmation repair over authenticated WebRTC');
   assert.equal(await toggle.getAttribute('aria-checked'),'true');
   assert.equal(await q(phone,'#pushStatus').textContent(),'');
   await modal(phone,'close');
+  await direct(phone);
   assert.equal(peers[0].name,'Компьютер');
   await text(pc,'Проверка прямого соединения');
   await q(phone,'.entry:has-text("Проверка прямого соединения")').waitFor();
@@ -265,7 +280,6 @@ async function run(){
   await shut(phone);await restore(phone,url);await dm(phone);
   assert.equal(await phone.locator(entry).count(),1,'Message not durable after second launch');
   await restore(pc,url);
-  await q(phone,'.my-face .online').waitFor();
   await dm(pc);
   await pc.locator(entry+' .msg-state.read').waitFor();
   assert.equal(await pc.locator(entry+' .retry-message').count(),0);
@@ -275,9 +289,10 @@ async function run(){
   console.log('PASS cold encrypted DM after network failure, native preview, sender offline, durable ACK, restart and no duplicate');
   stage='offline call';
   await shut(phone);
+  await shut(pc);await restore(pc,url);
   await click(pc,'.navlist [data-val=friends]');await click(pc,'[data-val=all]');
   await q(pc,'.friend-row .status.online').waitFor({state:'hidden',timeout:24000});
-  await click(pc,'.friend-row [data-do=dm]');await click(pc,'.dial-tools [data-do=join]');
+  await click(pc,'.friend-row [data-do=dm]');await click(pc,'.topbar [data-do=join]');
   await wait('offline call missing',()=>notices.some(n=>n.kind==='call'));
   const call=notices.find(n=>n.kind==='call');
   assert(Number(call.until)>Date.now()&&Number(call.until)<=Date.now()+32000);
@@ -300,7 +315,7 @@ async function run(){
   await wait('call did not leave relay',()=>notices.some(n=>n.kind==='cancel'&&n.id===call.id));
   assert(await pc.evaluate(id=>observed.voice.some(([type,sid])=>type==='ring'&&sid===id),call.id));
   assert(await phone.evaluate(id=>observed.voice.some(([type,sid])=>type==='accept'&&sid===id),call.id));
-  await click(phone,'.dock [data-do=leave]');
+  await click(phone,'.phActions [data-do=leave]');await modal(phone,'mediaHang');
   await q(pc,'.dock').waitFor({state:'hidden'});
   console.log('PASS lost HTTP reply, delayed native answer, exact ring/accept ID, live two-way Opus and cancellation');
   stage='nonmatching call action';
@@ -308,12 +323,29 @@ async function run(){
   await pc.waitForTimeout(2650);
   await phone.evaluate(({grantHash,profile})=>deliverTestAction({type:'pushOpen',kind:'call',id:crypto.randomUUID().replaceAll('-',''),
    delivery:crypto.randomUUID().replaceAll('-',''),profile,grantHash,until:Date.now()+25000}),{grantHash:call.grantHash,profile});
-  await click(pc,'.dial-tools [data-do=join]');
+  await phone.setViewportSize({width:320,height:568});
+  await click(pc,'.topbar [data-do=join]');
   await q(phone,'#dialog.personal-incoming[open]').waitFor();
   await phone.waitForTimeout(450);
   assert(await q(phone,'#dialog.personal-incoming[open]').isVisible());
+  for(const size of [{width:320,height:568},{width:568,height:320}]){
+   await phone.setViewportSize(size);
+   await phone.waitForFunction(()=>{
+    const box=document.querySelector('#frameLumo').shadowRoot.querySelector('#dialog.personal-incoming:modal');
+    if(!box)return false;
+    const r=box.getBoundingClientRect();
+    return r.x===0&&r.y===0&&r.width===innerWidth&&r.height===innerHeight&&
+     ['accept','decline'].every(a=>{
+      const b=box.querySelector('[data-do='+a+']').getBoundingClientRect();
+      return b.height>=48&&b.top>=0&&b.bottom<=innerHeight&&b.left>=0&&b.right<=innerWidth;
+     });
+   });
+  }
+  await modal(phone,'mediaRingMic');
   assert(await phone.evaluate(()=>fixture.noise.every(n=>n.track.readyState==='ended')));
   await modal(phone,'decline');
+  await phone.setViewportSize({width:1100,height:690});
+  console.log('PASS full-screen in-app ring with OS full-screen permission denied in portrait and landscape');
   console.log('PASS mismatched wake ID leaves the direct call unanswered and microphone closed');
   // Preserve an authenticated but stale "online" route. Only the liveness
   // probe is lost; any accidental ring on this route remains observable.
@@ -326,14 +358,14 @@ async function run(){
   const originalRings=await ringCount(),previousChecks=await probeCount(),beforeCancel=outgoing.length;
   await pc.waitForTimeout(2650);
   await pc.evaluate(()=>observed.swallowProbe=true);
-  await click(pc,'.dial-tools [data-do=join]');
+  await click(pc,'.topbar [data-do=join]');
   await pc.waitForFunction(n=>observed.probes>n,previousChecks);
   await modal(pc,'close');
   await pc.waitForTimeout(1850);
   assert.equal(outgoing.length,beforeCancel,'Cancel during a probe must not contact the relay');
   assert.equal(await ringCount(),originalRings);
   stage='stale presence fallback';
-  await click(pc,'.dial-tools [data-do=join]');
+  await click(pc,'.topbar [data-do=join]');
   await wait('stale online friend did not get a push',()=>notices.filter(n=>n.kind==='call').length===2);
   const stale=notices.filter(n=>n.kind==='call')[1];
   assert.equal(sentCalls().length,2);
@@ -356,11 +388,12 @@ async function run(){
   assert.equal(await pc.evaluate(id=>observed.voice.filter(([type,sid])=>type==='ring'&&sid===id).length,stale.id),1);
   assert.equal(await phone.evaluate(id=>observed.voice.filter(([type,sid])=>type==='accept'&&sid===id).length,stale.id),1);
   assert.equal(sentCalls().length,2,'A lost probe must not enqueue a second wake');
-  await click(phone,'.dock [data-do=leave]');
+  await click(phone,'.phActions [data-do=leave]');await modal(phone,'mediaHang');
   await q(pc,'.dock').waitFor({state:'hidden'});
   console.log('PASS stale presence, early cancellation, one FCM wake, native claim, matching direct ring and two-way audio');
   stage='channel without cloud';
   await phone.setViewportSize({width:1100,height:690});
+  await listIfNeeded(phone);
   const channel='.channels-tree .channel-row[data-channel-key]:has-text("Общий")';
   for(const p of [pc,phone])await click(p,'.navlist [data-val=channels]');
   await act(pc,'newgroup');await pc.fill('#newName','Без облака');await modal(pc,'saveName');
@@ -382,7 +415,7 @@ async function run(){
   assert.equal(sends(),before);
   console.log('PASS channel remains direct-only, including messages sent with the phone closed');
   stage='revoke';
-  await act(phone,'settings');await modal(phone,'pushToggle');
+  await settings(phone);await modal(phone,'pushToggle');
   await wait('Unbind missing',()=>events.includes('pushDisable')&&box===null);
   await phone.waitForFunction(()=>observed.off>0);
   assert.deepEqual(errors,[]);assert.deepEqual(failures,[]);
@@ -392,7 +425,7 @@ async function run(){
   for(const p of [pc,phone])if(p)console.error(await p.evaluate(()=>{
    const root=document.querySelector('#frameLumo')?.shadowRoot;
    return {online:!!root?.querySelector('.friend-row .status.online'),dialog:root?.querySelector('dialog[open]')?.className,
-    routes:window.observed?.routes,discovery:!!window.discovery,calls:window.fixture?.calls().length,
+    routes:window.observed?.routes,acks:window.observed?.acks,off:window.observed?.off,discovery:!!window.discovery,calls:window.fixture?.calls().length,
     phases:window.observed?.voice?.map(v=>v[0]).slice(-12),media:window.fixture?.pcs?.filter(pc=>pc.getTransceivers().length).map(pc=>[pc.connectionState,pc.getTransceivers().map(t=>[t.receiver.track.kind,t.currentDirection])])};
   }).catch(()=>null));
   throw e;

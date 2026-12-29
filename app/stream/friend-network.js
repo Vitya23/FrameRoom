@@ -53,7 +53,12 @@ class Network {
       const moved=this.changed;this.changed=false;
       // An SCTP channel can still report "open" after Android changed
       // networks. Probe it before retiring it, including a call on standby.
-      if(moved)for(const l of [...this.links.values(),...this.standby.values()])this.probe(l);
+      for(const [id,l] of [...this.links,...this.standby]){
+        if(moved||Date.now()-l.at>37000)this.probe(l);
+        else if(this.cb.profile&&this.book.contacts[id]?.state==='friend')this.beat(l);
+        // After a long sleep ask the live profile for current consent.
+        if(l.routeId&&!l.routeTimer&&this.book.contacts[id]?.state==='friend')this.cb.shareRoute?.(id);
+      }
       // Never replace an SDK carrying a live authenticated data channel.
       if(!this.links.size&&(moved||!this.online&&!this.connecting)){
         this.retire();this.boot();
@@ -65,13 +70,41 @@ class Network {
     const serial=l.received;
     // Congestion can itself be a symptom of an obsolete network path.
     // Even if the probe cannot be queued, allow inbound traffic to prove life.
-    l.send?.({op:'heartbeat',probe:true});
+    this.beat(l,true);
     l.probe=setTimeout(()=>{
       l.probe=0;
       if(this.destroyed||l.received!==serial)return;
       l.drop();
       if(!this.links.size)this.wake(true);
     },6000);
+  }
+  // Echo the last greeting seen on this authenticated data channel. A
+  // suspended phone can miss a whole change without the socket closing.
+  beat(link,probe=false){
+    link.send?.({op:'heartbeat',probe,seenCard:this.cb.profile?link.receivedCard||'':undefined});
+  }
+  sendProfile(id,link,packet=this.cb.profile?.(id)){
+    if(!link||!packet||this.destroyed||this.book.contacts[id]?.state!=='friend')return false;
+    if(!this.cb.profile)return link.send(packet);
+    const cardId=random(16);
+    link.retryProfile=!link.send({...packet,cardId});
+    if(!link.retryProfile)link.sentCard=cardId;
+    return !link.retryProfile;
+  }
+  // Each installation must save its own address for offline delivery. An
+  // open SCTP channel only confirms queuing, not that the peer is ready.
+  sendRoute(id,link,packet){
+    if(!link||this.destroyed||this.book.contacts[id]?.state!=='friend')return false;
+    clearTimeout(link.routeTimer);
+    const routeId=link.routeId=random(16),delays=[1000,3000,8000];
+    const send=()=>{
+      if(this.destroyed||link.routeId!==routeId||this.book.contacts[id]?.state!=='friend'||
+         this.links.get(id)!==link&&this.standby.get(id)!==link)return false;
+      const sent=link.send({...packet,routeId});
+      link.routeTimer=delays.length?setTimeout(send,delays.shift()):0;
+      return sent;
+    };
+    return send();
   }
   watch(s){
     clearTimeout(this.timeout);
@@ -148,7 +181,8 @@ class Network {
     for(const [id,l] of this.standby){
       if(l.dc.readyState!=='open'||now-l.at>95000){l.drop();continue;}
       if(!l.secondary&&!this.cb.busy?.())this.activate(id,l);
-      if(now-l.lastBeat>18500){l.send({op:'heartbeat'});l.lastBeat=now;}
+      if(l.retryProfile)this.sendProfile(id,l);
+      if(now-l.lastBeat>18500){this.beat(l);l.lastBeat=now;}
     }
     for(const [id,l] of this.links){
       const backup=this.standby.get(id);
@@ -156,8 +190,9 @@ class Network {
          (l.pc.connectionState==='failed'||l.pc.connectionState==='disconnected'||now-l.at>13000&&backup.at>l.at)){
         l.drop();continue;
       }
+      if(l.retryProfile)this.sendProfile(id,l);
       if(l.retryPresence&&this.book.contacts[id]?.state==='friend')this.cb.presence(id);
-      if(now-l.lastBeat>(backup?4000:18500)){l.send({op:'heartbeat',probe:!!backup});l.lastBeat=now;}
+      if(now-l.lastBeat>(backup?4000:18500)){this.beat(l,!!backup);l.lastBeat=now;}
     }
     for(const [id,r] of Object.entries(this.book.contacts)){
       if(!this.cb.paths&&r.mesh||r.state==='blocked'||r.state==='declined')continue;
@@ -174,9 +209,17 @@ class Network {
       return this.links.get(id)?.send(payload)===true||extra===true;
     }
     const other=this.standby.get(id);
-    if(other&&(payload.op==='presence'||payload.op==='remove'||payload.op==='friend'||
+    if(payload.op==='pushRoute'&&(payload.target||payload.off)){
+      if(other)this.sendRoute(id,other,payload);
+      return this.sendRoute(id,this.links.get(id),payload);
+    }
+    if(payload.op==='friend'){
+      if(other)this.sendProfile(id,other,payload);
+      return this.sendProfile(id,this.links.get(id),payload);
+    }
+    if(other&&(payload.op==='presence'||payload.op==='remove'||
        payload.op==='chat'&&['ack','reject'].includes(payload.body?.op)||
-       payload.op==='pushRoute'&&(payload.wakeReply||payload.target||payload.off)))other.send(payload);
+       payload.op==='pushRoute'&&payload.wakeReply))other.send(payload);
     return this.links.get(id)?.send(payload)===true;
   }
   channel(s,d){
@@ -198,7 +241,7 @@ class Network {
       try{dc.send(JSON.stringify({pipe:{[tag]:data}}));return true;}catch{return false;}
     };
     const drop=()=>{
-      if(dead)return;dead=true;clearTimeout(deadline);clearTimeout(l.probe);
+      if(dead)return;dead=true;clearTimeout(deadline);clearTimeout(l.probe);clearTimeout(l.routeTimer);
       const selected=this.links.get(peer)===l,backup=this.standby.get(peer)===l;
       if(backup)this.standby.delete(peer);
       if((selected||backup)&&!this.destroyed)this.cb.lost?.(peer,l.secondary);
@@ -248,6 +291,7 @@ class Network {
           if(!l.secondary&&!this.cb.busy?.())this.activate(peer,l);
           else{
             this.standby.set(peer,l);
+            this.sendProfile(peer,l);
             this.cb.extraReady?.(peer);
             this.cb.presence(peer);
             this.cb.shareRoute?.(peer);
@@ -263,9 +307,32 @@ class Network {
         if(this.links.get(peer)!==l&&this.standby.get(peer)!==l)return;
         l.at=Date.now();l.received++;
         if(l.probe){clearTimeout(l.probe);l.probe=0;}
-        if(p.op==='heartbeat'){if(p.probe===true)l.send({op:'heartbeat'});return;}
         if(this.book.contacts[peer]?.state==='blocked')return drop();
+        if(p.op==='routeSaved'){
+          if(l.routeId&&p.routeId===l.routeId){clearTimeout(l.routeTimer);l.routeId='';}
+          return;
+        }
+        if(p.op==='pushRoute'&&valid(p.routeId)&&(p.target||p.off===true)){
+          if(this.book.contacts[peer]?.state!=='friend')return;
+          // Do not block signaling or voice traffic behind a storage write.
+          const saved=this.cb.receive(peer,p);
+          saved?.then?.(ok=>{
+            if(ok&&!dead&&this.book.contacts[peer]?.state==='friend')l.send({op:'routeSaved',routeId:p.routeId});
+          },()=>{});
+          return;
+        }
+        if(p.op==='heartbeat'){
+          if(p.probe===true)this.beat(l);
+          if(this.cb.profile&&this.book.contacts[peer]?.state==='friend'&&
+             (p.seenCard===''||valid(p.seenCard))&&p.seenCard!==l.sentCard&&Date.now()-(l.lastRepair||0)>4000){
+            l.lastRepair=Date.now();this.sendProfile(peer,l);
+          }
+          return;
+        }
+        if(p.op==='friend'&&valid(p.cardId))l.receivedCard=p.cardId;
         if(this.standby.get(peer)===l){
+          // Artwork from a second installation must not select it for calls.
+          if(p.op==='friend')return this.cb.card?.(peer,p);
           // A reply or an outgoing call can originate on either installation.
           // Only the selected installation can receive a new incoming ring.
           if(p.op==='voice'&&(p.type==='ring'&&!this.cb.busy?.()||

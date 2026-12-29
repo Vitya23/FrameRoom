@@ -6,11 +6,9 @@ import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
-import android.app.Person;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
-import android.os.Build;
 import android.os.SystemClock;
 import java.lang.ref.WeakReference;
 import java.util.Map;
@@ -198,25 +196,9 @@ final class PushNotices {
         String handle=PushCodec.random();
         JSONObject meta=obj("handle",handle,"id",id,"kind",kind,"grantHash",hash,"until",until,
             "deadline",SystemClock.elapsedRealtime()+remaining,"caller",allowName);
-        Notification.Builder note=base(channel,title,preview.isEmpty()?generic:preview)
-            .setCategory(call?Notification.CATEGORY_CALL:Notification.CATEGORY_MESSAGE)
-            .setVisibility(Notification.VISIBILITY_PRIVATE).setTimeoutAfter(remaining)
-            .setPublicVersion(base(channel,call?title:"FrameRoom",generic).build());
         if(call){
             if(ring!=null&&request(ring,ring.optString("handle")))return;
             if(ring!=null)unanswered();
-            PendingIntent open=intent(handle,"ring"),reject=intent(handle,"decline"),answer=intent(handle,"answer");
-            note.setContentIntent(open);
-            if(Build.VERSION.SDK_INT>=31){
-                Person person=new Person.Builder().setName(title).setImportant(true).build();
-                note.setStyle(Notification.CallStyle.forIncomingCall(person,reject,answer));
-            }else{
-                note.addAction(new Notification.Action.Builder(R.drawable.notice,"Отклонить",reject).build());
-                note.addAction(new Notification.Action.Builder(R.drawable.notice,"Принять",answer).build());
-            }
-            try{
-                if(Build.VERSION.SDK_INT<34||manager.canUseFullScreenIntent())note.setFullScreenIntent(open,true);
-            }catch(RuntimeException unavailable){/* Keep the banner with actions. */}
             meta.put("showMs",Math.max(0,Math.min(until-System.currentTimeMillis(),
                 meta.getLong("deadline")-SystemClock.elapsedRealtime())));
             meta.put("profile",c.optString("profile")).put("at",now).put("video",Boolean.TRUE.equals(decoded.opt("video")));
@@ -224,12 +206,21 @@ final class PushNotices {
             gate=new AnswerGate();unlockDelay=-1;answerPath="none";
             ring=meta;ringConfig=c;verifiedRing=meta;
         }else{
-            note.setContentIntent(intent(handle,"message")).setAutoCancel(true);
-            if(!preview.isEmpty())note.setStyle(new Notification.BigTextStyle().bigText(preview));
             if(!bridge.vault.write("message",meta))return;
             message=meta;
         }
-        try{manager.notify(call?CALL:MESSAGE,note.build());}
+        try{
+            if(call)IncomingNotice.post(app,manager,CALL,channel,title,remaining,
+                intent(handle,"ring"),intent(handle,"decline"),intent(handle,"answer"));
+            else{
+                Notification.Builder note=base(channel,title,preview.isEmpty()?generic:preview)
+                    .setCategory(Notification.CATEGORY_MESSAGE).setVisibility(Notification.VISIBILITY_PRIVATE)
+                    .setTimeoutAfter(remaining).setPublicVersion(base(channel,"FrameRoom",generic).build())
+                    .setContentIntent(intent(handle,"message")).setAutoCancel(true);
+                if(!preview.isEmpty())note.setStyle(new Notification.BigTextStyle().bigText(preview));
+                manager.notify(MESSAGE,note.build());
+            }
+        }
         catch(RuntimeException denied){if(call)end();else clearMessage();return;}
         seen(hash,id,true);
         if(call){

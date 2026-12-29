@@ -33,6 +33,19 @@
   function announce(id){
    if(friend(id)&&online(id))current(id).send({op:'presence',presence:o.presence?.()||'online'});
   }
+  // Mesh can reconnect before discovery restores a WebRTC data channel.
+  // The thumbnail and banner fit one 24 KiB record. The optional strip
+  // fits another. Never forward a ticket, a path grant or an arbitrary op.
+  function sendProfile(id){
+   if(!friend(id)||!online(id)||remotePhone(id))return;
+   const card=o.profile?.(id);
+   if(!card)return;
+   const link=current(id),art=card.art;
+   if(!art?.motion)return link.send({op:'friendCard',...card});
+   const token=random(16);
+   if(!link.send({op:'friendFrames',token,motion:art.motion,ms:art.ms}))return false;
+   return link.send({op:'friendCard',...card,token,art:{banner:art.banner,effect:art.effect,motion:'',ms:0}});
+  }
   const inCall=()=>[...links.keys()].find(id=>current(id)?.state().call!=='idle');
   const remotePhone=id=>record(id)?.handset===true;
   const clean=id=>{
@@ -74,11 +87,21 @@
       if(m?.op==='presence'){
        if(!['online','away','dnd','offline'].includes(m.presence)||m.presence===item.presence)return;
        item.presence=m.presence;o.change(id);
+      }else if(m?.op==='friendFrames'&&o.card){
+       if(valid(m.token)&&typeof m.motion==='string'&&m.motion.length<=23552&&Number.isInteger(m.ms))
+        item.frames={token:m.token,motion:m.motion,ms:m.ms};
+      }else if(m?.op==='friendCard'&&o.card){
+       const frames=item.frames;delete item.frames;
+       if(m.token!==undefined){
+        if(!frames||m.token!==frames.token||!m.art)return;
+        m.art={...m.art,motion:frames.motion,ms:frames.ms};
+       }
+       o.card(id,m);
       }else if(m?.op==='chat'||m?.op==='remove')o.packet(id,m);
      },
      onState:s=>{
       if(!allowed(id)||s.peer?.id!==id)return;
-      if(s.phase==='online'&&!item.live){item.live=true;announce(id);}
+      if(s.phase==='online'&&!item.live){item.live=true;announce(id);sendProfile(id);}
       if(!phone&&s.webRTC&&s.phase==='online'&&native===id)native='';
       o.change(id);
      },
@@ -87,7 +110,7 @@
     if(!item.api)return release();
     item.api.observe(()=>{
      if(!allowed(id)||state()?.phase==='online')return;
-     item.live=false;delete item.presence;o.change(id);
+     item.live=false;delete item.presence;delete item.frames;o.change(id);
     });
    }catch{release();}
   }
@@ -151,7 +174,7 @@
    for(const id of [...links.keys()])clean(id);
    partners.clear();pending.clear();
   }
-  return {start,close,receive,hello,forget:clean,restore,ensure,online,current,inCall,remotePhone,presence,announce,
+  return {start,close,receive,hello,forget:clean,restore,ensure,online,current,inCall,remotePhone,presence,announce,sendProfile,
    known:id=>!!saved(id),mode:policy,
    test(){
     restore();

@@ -455,24 +455,28 @@ function sharedStage(){
   ${join}</section>`;
 }
 
-// N02/V03. A ring is not permission to dismiss an active dialog, request
-// hardware or focus a control. The card can coexist with a draft dialog.
+// N02/V03. Keep drafts and permissions intact while presenting the ring.
 let foldedRing=null;
 let ringAudio30=null;
 const ringWithMic30=ring=>voicePreview?.incoming?.sid===ring.sid?voicePreview.mic:ringAudio30?.sid===ring.sid?ringAudio30.mic:joinWithMic();
 function mediaIncomingMarkup(ring){
  const wait=ring.waiting,masked=!!S.share||!!draft?.selected,phone=mediaPhone();
- const who=masked?frIcon('phone',28):ava(personIndex(ring),phone?36:52);
+ const full=phone&&!wait;
+ const who=masked?frIcon('phone',full?60:28):ava(personIndex(ring),full?104:phone?36:52);
  const guest=!!(ring.group||ring.channel||ring.redirected);
- const type=wait?(phone?'Второй вызов':'Приглашение · текущий звонок сохранится'):guest?(ring.channel?'Канал':'Разговор')+' · гости и прямой IP':ring.mesh?'Mesh · только голос':ring.video?'Видео · ответ без камеры':'Входящий звонок';
+ const type=wait?(phone?'Второй вызов':'Приглашение · текущий звонок сохранится'):guest?(ring.channel?'Канал':'Разговор')+' · гости и прямой IP':ring.mesh?'Mesh · только голос':ring.video?(full?'Входящий видеозвонок':'Видео · ответ без камеры'):'Входящий звонок';
  const title=mediaTitle(masked?'Входящий звонок':ring.name,masked?'FrameRoom':type);
  const caption=wait?(S.call?.channel?'Пригласить в канал':'Подключить к разговору'):'Принять';
  const take=`<button class="primary" data-id="${wait?'V03.add':'N02.accept'}" ${act(wait?'connectCaller':'accept',ring.sid,caption)} ${wait&&!voiceSeats()?'disabled':''}>${frIcon(wait?'add':'phone',20)}<span>${caption}</span></button>`;
- const reject=`<button class="red ${phone?'hangPh ico':''}" data-id="N02.decline" ${act(wait?'declineCaller':'decline',ring.sid,'Отклонить')}>${frIcon('end',20)}${phone?'':'<span>Отклонить</span>'}</button>`;
+ const reject=`<button class="red ${phone&&wait?'hangPh ico':''}" data-id="N02.decline" ${act(wait?'declineCaller':'decline',ring.sid,'Отклонить')}>${frIcon('end',20)}${phone&&wait?'':'<span>Отклонить</span>'}</button>`;
  const mic=!wait&&!guest?mediaKey('N02.mic','mediaRingMic',ringWithMic30(ring)?'mic':'mute',ringWithMic30(ring)?'Ответить без микрофона':'Ответить с микрофоном','tiny',ring.sid):'';
  const video=!wait&&!guest&&ring.video&&!ring.mesh?mediaKey('V10.input','mediaRingCamera','cam','Предпросмотр камеры','tiny',ring.sid):'';
  const detail=wait?voiceSeats()?'Друг подтвердит вход. Участники увидят имя.':'Все места заняты или идёт подключение.':
   ringWithMic30(ring)?'Ответ с микрофоном, без вашей камеры.':'Ответ без микрофона и камеры.';
+ if(full)return `<div class="phoneRing30" data-zone="N02">
+  <strong>FrameRoom</strong><div class="ringWho30">${who}${title}</div>
+  <div class="ringOptions30">${mic}${video}<small aria-live="polite">${guest?'Перед входом вы увидите условия подключения.':detail}</small></div>
+  <div class="ringButtons30">${reject}${take}</div></div>`;
  return phone?`<div class="phBand ringPh" data-zone="N02">${who}${title}${mic}${reject}${video}${take}</div>`:
   `<div class="floating stack" data-zone="N02"><div class="row">${who}${title}</div>${wait?'<div class="note">'+detail+'</div>':'<div class="row ringDetail30"><small>'+detail+'</small>'+mic+video+'</div>'}<div class="wrap">${take}${reject}</div></div>`;
 }
@@ -483,9 +487,10 @@ function waitingCall(){
 }
 function clearIncoming30(){
  if(voiceModel?.incoming?.sid!==ringAudio30?.sid)ringAudio30=null;
- foldedRing?.remove();foldedRing=null;
+ foldedRing?.close?.();foldedRing?.remove();foldedRing=null;
  if(dialog.classList.contains('frIncoming')){
-  dialog.removeAttribute('open');dialog.replaceChildren();dialog.className='';
+  if(mediaPhone())dialog.close();else dialog.removeAttribute('open');
+  dialog.replaceChildren();dialog.className='';
   dialog.setAttribute('aria-labelledby','dialogTitle');dialog.removeAttribute('aria-label');
   if(S.dialog==='incoming')S.dialog=null;
  }
@@ -495,15 +500,22 @@ function mediaIncoming30(ring){
  if(!ring||ring.waiting||!mediaPhone()&&(ring.group||ring.channel||ring.redirected)||voicePreview?.incoming)return false;
  clearIncoming30();
  if(dialog.open){
-  foldedRing=document.createElement('aside');
-  foldedRing.className='frIncoming';foldedRing.setAttribute('role','alert');
-  foldedRing.innerHTML=mediaIncomingMarkup(ring);dialog.append(foldedRing);applyStyles(foldedRing);
+  // Keep an open settings sheet or draft intact beneath the phone call.
+  foldedRing=document.createElement(mediaPhone()?'dialog':'aside');
+  foldedRing.className='frIncoming';foldedRing.setAttribute('role',mediaPhone()?'alertdialog':'alert');
+  foldedRing.setAttribute('aria-label','Входящий звонок');
+  foldedRing.innerHTML=mediaIncomingMarkup(ring);
+  (mediaPhone()?dialog.parentElement:dialog).append(foldedRing);applyStyles(foldedRing);
+  if(mediaPhone()){
+   foldedRing.oncancel=e=>e.preventDefault();
+   foldedRing.showModal();
+  }
  }else{
   S.dialog='incoming';dialog.className='personal-incoming frIncoming';
   dialog.removeAttribute('aria-labelledby');dialog.setAttribute('aria-label','Входящий звонок');
   dialog.innerHTML=mediaIncomingMarkup(ring);applyStyles(dialog);
-  // show() and showModal() move focus away from the message composer.
-  dialog.setAttribute('open','');
+  // Only the desktop card leaves keyboard focus in the composer.
+  if(mediaPhone())dialog.showModal();else dialog.setAttribute('open','');
  }
  layoutShare();return true;
 }

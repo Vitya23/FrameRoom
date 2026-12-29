@@ -58,7 +58,14 @@
 .lm[data-skin=winter] .shell .railSpace .addRoom{color:var(--accent)}
 .flakes{position:absolute;overflow:hidden;inset:67px 0 70px;pointer-events:none;z-index:-1}
 .flakes i{position:absolute;top:-6px;width:var(--size);height:var(--size);background:#fff;border-radius:50%;animation:snowDrift var(--time) linear var(--lag) infinite}
-@keyframes snowDrift{0%{opacity:0;transform:translate(0,0)}18%{opacity:.85}68%{transform:translate(-13px,51vh)}100%{transform:translate(20px,94vh);opacity:0}}
+/* Rotate the particle after positioning it. Rotating the entire path
+   sends most petals and sparks off the side of a portrait display. */
+@keyframes snowDrift{
+ 0%{opacity:0;transform:translate(0,0) rotate(var(--tilt,0deg))}
+ 18%{opacity:.85}
+ 68%{transform:translate(-13px,51vh) rotate(var(--tilt,0deg))}
+ 100%{opacity:0;transform:translate(20px,94vh) rotate(var(--tilt,0deg))}
+}
 /* Раскладка Discord. Команды и идентификаторы FrameRoom остаются общими. */
 .dcRoster{display:none}
 .lm[data-layout=discord] .shell:not(.alt) .rail{width:72px;min-width:72px;flex:0 0 72px;--navItem:44px;--navPad:12px;--cap:6px}
@@ -200,10 +207,10 @@
 .lm[style*="--pref-spacing:"] .shell .chat .history .msg{margin-block:var(--pref-spacing)}
 .lm[data-feed=bubbles][style*="--pref-radius:"] .shell .chat .history .msg>.grow{border-radius:var(--pref-radius)}
 .flakes i{animation-duration:calc(var(--time) * var(--tempo,1))}
-.flakes.petal i{width:9px;height:6px;border-radius:85% 0;background:#ffb7cd;rotate:38deg}
+.flakes.petal i{width:9px;height:6px;border-radius:85% 0;background:#ffb7cd;--tilt:38deg}
 .flakes.flame i{width:5px;height:5px;background:#ecff95;box-shadow:0 0 9px 2px #dffe54ab;animation-direction:reverse}
 .flakes.star i,.flakes.spark i{width:10px;height:10px;clip-path:polygon(50% 0,61% 38%,100% 50%,61% 61%,50% 100%,39% 61%,0 50%,39% 38%);background:#fff8bd}
-.flakes.spark i{background:#ff79dd;rotate:45deg;animation-direction:reverse}
+.flakes.spark i{background:#ff79dd;--tilt:45deg;animation-direction:reverse}
 .flakes.bubble i{width:10px;height:10px;border:1px solid #bffaff;background:#99e4ff2b;animation-direction:reverse}
 .lm.still .flakes{display:none}
 @media(prefers-reduced-motion:reduce){.flakes{display:none}}

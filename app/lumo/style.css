@@ -53,10 +53,10 @@ small{font-size:13px;color:var(--muted);font-weight:430}
 .taskbar i{height:64%;aspect-ratio:1;background:#1588ed;border-radius:22%}.taskbar i:nth-child(2){background:#ffcd56}.taskbar i:nth-child(3){background:#b15bef}.taskbar i:nth-child(4){background:#ee7d24}.taskbar i:nth-child(5){background:#76dabb}
 .editor-ui{font-size:1.1cqw;position:absolute;inset:0;color:#eee;background:transparent}
 .scene-form img{width:83%;object-fit:cover;object-position:center}
-.edit-title,.tools,.tree{position:absolute;background:#2a2c31;padding:1cqw}
+.edit-title,.scene .tools,.tree{position:absolute;background:#2a2c31;padding:1cqw}
 .edit-title{width:100%;top:0}
-.tools{top:6%;bottom:0;width:4%;display:flex;align-items:center;gap:1.8cqw;flex-direction:column}
-.tools svg{width:1.9cqw;height:1.9cqw}
+.scene .tools{top:6%;bottom:0;width:4%;display:flex;align-items:center;gap:1.8cqw;flex-direction:column}
+.scene .tools svg{width:1.9cqw;height:1.9cqw}
 .tree{top:6%;right:0;width:17%;height:100%;line-height:2;background:#38393c}
 .tree hr{border:0;border-top:1px solid #575961;margin:1cqw 0}
 .tree i{display:block;width:98%;height:1.55cqw;border-radius:.4cqw;background:#555;margin:1cqw auto}

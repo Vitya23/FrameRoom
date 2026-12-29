@@ -6,7 +6,6 @@ import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
-import android.app.Person;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.net.Uri;
@@ -243,33 +242,23 @@ final class PrivateAlerts implements PushPort.Ring {
             String name=secured&&!allowSender?"":clean(data.optString("name",""),48);
             String text=call||name.isEmpty()||(secured&&!allowText)?"":clean(data.optString("text",""),160);
             String title=name.isEmpty()?"FrameRoom":name;
-            Notification.Builder note=base(id,title,text.isEmpty()?generic:text)
-                .setVisibility(Notification.VISIBILITY_PRIVATE)
-                .setPublicVersion(base(id,call?title:"FrameRoom",generic).build())
-                .setCategory(call?Notification.CATEGORY_CALL:Notification.CATEGORY_MESSAGE);
             if(call){
                 end();
                 token=key;caller=name;deadline=SystemClock.elapsedRealtime()+remaining;
                 owner=new WeakReference<>(this);handler.postDelayed(expire,remaining);
-                PendingIntent open=action("ring"),decline=action("decline"),accept=action("answer");
-                note.setContentIntent(open).setTimeoutAfter(remaining);
-                if(Build.VERSION.SDK_INT>=31){
-                    Person person=new Person.Builder().setName(title).setImportant(true).build();
-                    note.setStyle(Notification.CallStyle.forIncomingCall(person,decline,accept));
-                }else{
-                    note.addAction(new Notification.Action.Builder(R.drawable.notice,"Отклонить",decline).build());
-                    note.addAction(new Notification.Action.Builder(R.drawable.notice,"Принять",accept).build());
-                }
-                if(fullScreen())note.setFullScreenIntent(open,true);
+                IncomingNotice.post(host,manager,CALL,id,title,remaining,action("ring"),action("decline"),action("answer"));
             }else{
+                Notification.Builder note=base(id,title,text.isEmpty()?generic:text)
+                    .setVisibility(Notification.VISIBILITY_PRIVATE)
+                    .setPublicVersion(base(id,"FrameRoom",generic).build()).setCategory(Notification.CATEGORY_MESSAGE);
                 if(!text.isEmpty())note.setStyle(new Notification.BigTextStyle().bigText(text));
                 if(channelPost)channelToken=key;else messageToken=key;
                 // The opaque handle is checked in memory and only valid for the current page.
                 Intent open=appIntent().setAction(OPEN).setIdentifier(key);
                 note.setContentIntent(PendingIntent.getActivity(host,0,open,PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_ONE_SHOT))
                     .setAutoCancel(true);
+                manager.notify(channelPost?CHANNEL:MESSAGE,note.build());
             }
-            manager.notify(call?CALL:channelPost?CHANNEL:MESSAGE,note.build());
         }catch(RuntimeException unavailable){
             if(call)end();
         }
