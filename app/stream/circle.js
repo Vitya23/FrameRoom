@@ -177,7 +177,7 @@ window.setupCircle=function(opts){
     if(window.frameRoomHybrid&&value==='invisible'&&mesh?.state().automatic&&!meshId)mesh.close();
     if(value==='dnd'){clearChannelNotice();window.FrameAndroid?.privateNotice?.('clear');}
     if(value==='invisible')clearChannelNotice();
-    for(const [id] of friends())sendPresence(id);
+    for(const [id] of friends()){sendPresence(id);portraitChanged(id);}
     draw();return true;
   }
   function receivePresence(id,value){
@@ -386,6 +386,7 @@ window.setupCircle=function(opts){
       lost:(id,slot,dc)=>{voice?.lost(id,slot,dc);surface?.chatLost?.(dc);},extraReady:id=>voice?.linkReady(id),
       recovering:id=>voice?.recovering(id),mediaActive:id=>voice?.mediaActive(id),
       receive,profile:friendGreeting,card:receiveCard,
+      portraits:standalone||prefs.relayOnly||['turn','udp'].includes(routes?.mode)?null:portraitTransport,
       presence:sendPresence,shareRoute:id=>surface?.pushHello?.(id),ready:id=>{greet(id);voice?.linkReady(id);surface?.chatReady?.(id);draw();},
       gone:id=>{
         if(!routes?.online(id)||voice?.legacyBusy())voice?.gone(id,true);revoke(id,'lost');forget(id);draw();
@@ -596,7 +597,7 @@ window.setupCircle=function(opts){
     if(!id||!me)return;
     if(id===me.id)return book.profileArt;
     const r=book.contacts[id],item=r?.state==='friend'&&friendArt.get(r);
-    if(item&&item.photo===(r.avatar||null))return item.value;
+    if(item&&item.photo===(r.avatar||null)&&(!item.value.motion||!withdrawn.has(r)))return item.value;
   }
   function setArt(value){
     if(value===null){delete book.profileArt;return;}
@@ -611,12 +612,18 @@ window.setupCircle=function(opts){
     const value=m.art,photo=m.avatar;
     if(value===null){
       artJobs.delete(r);
+      withdrawPortrait(id,r);
       if(friendArt.delete(r)){avatarVersion++;draw();}
       return;
     }
     if(!validArt(value)||(photo!==null&&!validAvatar(photo))||value.motion&&!photo)return;
+    if(!value.motion&&!withdrawn.has(r)){
+      withdrawPortrait(id,r);
+      if(friendArt.get(r)?.value.motion){avatarVersion++;draw();}
+    }
     const cached=friendArt.get(r);
     if(cached&&cached.photo===photo&&['motion','ms','banner','effect'].every(k=>cached.value[k]===value[k])){
+      if(value.motion&&withdrawn.delete(r)){avatarVersion++;draw();}
       artJobs.delete(r);return;
     }
     const request={value,photo},existing=artJobs.get(r);
@@ -637,7 +644,10 @@ window.setupCircle=function(opts){
       if(book?.contacts[id]!==r||r.state!=='friend'||artJobs.get(r)!==job)return;
       if(next!==job.next)continue;
       artJobs.delete(r);
-      if(ok){friendArt.set(r,next);avatarVersion++;draw();}
+      if(ok){
+        if(next.value.motion)withdrawn.delete(r);
+        friendArt.set(r,next);avatarVersion++;draw();
+      }
       return;
     }
   }
@@ -656,12 +666,22 @@ window.setupCircle=function(opts){
     if(clip&&(!validArt({...book.profileArt,motion:clip})||motionFrames(clip)<motionFrames(p.motion)))return false;
     rendition={source:{...p},still,clip};return true;
   }
+  // For a single installation there is no account sync clock. Reuse the
+  // existing public version field on both friend paths so a late Mesh
+  // snapshot cannot undo an edit (including an explicit withdrawal) that
+  // already arrived over WebRTC. This clock is never stored or synced.
+  let localCardVersion=Date.now();
+  function profileEdited(){
+    if(!book.accountDevice)localCardVersion=Math.max(Date.now(),localCardVersion+1);
+    contacts();
+    for(const [id] of friends())greet(id);
+  }
   function publicCard(id){
     if(!me||signingOut||!anyone(id))return;
     if(rendition&&!samePortrait(rendition.source))rendition=null;
     const art=rendition?.clip?{...book.profileArt,motion:rendition.clip}:book.profileArt;
     return {name:book.name,face:book.face,avatar:rendition?.still||book.avatar||null,art:art||null,
-      cardVersion:book.accountVersions?.profile||0};
+      cardVersion:book.accountDevice?book.accountVersions?.profile||0:localCardVersion};
   }
   function friendGreeting(id){
     const card=publicCard(id);
@@ -683,11 +703,92 @@ window.setupCircle=function(opts){
     receiveAvatar(id,r,m.avatar);
     receiveArt(id,r,m);
   }
+  // Optional high-resolution animation never enters the contact book. A
+  // session represents one exact, already authenticated WebRTC channel.
+  const portraitSessions=new Map(),portraitListeners=new Set(),withdrawn=new WeakSet();
+  const portraitFriend=id=>!!(me&&!signingOut&&valid(id)&&id!==me.id&&book?.contacts[id]?.state==='friend');
+  function portraitPath(id){
+    if(!portraitFriend(id)||!net||net.destroyed||net.book!==book||standalone||direct(id)||
+       prefs.relayOnly||routes?.mode==='udp'||routes?.mode==='turn'||myPresence()==='invisible')return;
+    const link=net.links.get(id);
+    if(!link?.hdVisible||!link.hd||link.peer!==id||link.dc.readyState!=='open')return;
+    try{
+      const ice=link.pc.sctp.transport.iceTransport;
+      const pair=ice.getSelectedCandidatePair();
+      if(link.pc.connectionState==='connected'&&[pair.local,pair.remote].every(c=>['host','srflx','prflx'].includes(c.type)))return link;
+    }catch{} // An unknown or changing route is not evidence of a direct path.
+  }
+  function portraitEvent(id,type,data,token){
+    for(const fn of portraitListeners){
+      try{fn(id,type,data,token)?.catch?.(()=>{});}catch{}
+    }
+  }
+  function portraitChanged(id){
+    const prior=portraitSessions.get(id),link=portraitPath(id);
+    if(prior?.link===link)return;
+    if(prior){
+      portraitSessions.delete(id);
+      portraitEvent(id,'close',undefined,prior.token);
+    }
+    if(link&&portraitPath(id)===link&&!portraitSessions.has(id)){
+      const token=Object.freeze({});
+      portraitSessions.set(id,{link,token});
+      portraitEvent(id,'open',undefined,token);
+    }
+  }
+  function portraitPacket(data){
+    if(!data||typeof data!=='object'||Array.isArray(data))return false;
+    const keys=Object.keys(data);
+    if(!keys.length||keys.length>16)return false;
+    for(const key of keys){
+      const v=data[key];
+      if(!/^[a-zA-Z][a-zA-Z0-9_]{0,31}$/.test(key)||key==='constructor'||key==='prototype'||
+         !(v===null||typeof v==='boolean'||Number.isFinite(v)||typeof v==='string'&&v.length<=16384))return false;
+    }
+    return encoder.encode(JSON.stringify(data)).length<=16384;
+  }
+  const portraitTransport={
+    change:portraitChanged,
+    receive(id,link,data){
+      const active=portraitSessions.get(id);
+      if(active?.link===link&&portraitPath(id)===link&&portraitPacket(data))
+        portraitEvent(id,'message',data,active.token);
+    }
+  };
+  function withdrawPortrait(id,r){
+    if(withdrawn.has(r))return;
+    withdrawn.add(r);portraitEvent(id,'withdraw');
+  }
+  const directPortrait=Object.freeze({
+    friend:portraitFriend,
+    withdrawn:id=>portraitFriend(id)&&withdrawn.has(book.contacts[id]),
+    current(){
+      if(!me||signingOut)return;
+      const local=samePortrait(rendition?.source)?rendition:null;
+      return {photo:local?.still||book.avatar||null,motion:local?.clip||book.profileArt?.motion||'',ms:book.profileArt?.ms||0};
+    },
+    subscribe(fn){
+      if(typeof fn!=='function')throw TypeError('Portrait listener required');
+      portraitListeners.add(fn);
+      return ()=>portraitListeners.delete(fn);
+    },
+    peers:()=>[...portraitSessions.keys()].filter(id=>portraitSessions.get(id).link===portraitPath(id)),
+    session(id){
+      const entry=portraitSessions.get(id);
+      if(entry&&entry.link===portraitPath(id))return entry.token;
+    },
+    send(id,data,token){
+      const active=portraitSessions.get(id);
+      if(!active||token!==active.token||active.link!==portraitPath(id)||
+         active.link.dc.bufferedAmount>32768||!portraitPacket(data))return false;
+      return active.link.send({op:'portraitHD',data});
+    }
+  });
   const avatars={
-    validArt,motionFrames,art:profileArt,usePortrait,
+    direct:directPortrait,validArt,motionFrames,art:profileArt,usePortrait,
     saveArt:value=>{
       if(!me||!validArt(value)||value.motion!==(book.profileArt?.motion||'')||value.ms!==(book.profileArt?.ms||0))return false;
-      setArt(value);avatarVersion++;contacts();for(const [id] of friends())greet(id);return true;
+      setArt(value);avatarVersion++;profileEdited();return true;
     },
     size:avatarSize,valid:validAvatar,
     get version(){return avatarVersion;},
@@ -1098,7 +1199,8 @@ window.setupCircle=function(opts){
       case 'remove':
         routes?.forget(id);voice?.gone(id);clearReturn(id);
         if(restoring?.saved.host===id)cancelRestore();
-        revoke(id,'lost');invited.delete(id);forget(id);delete book.contacts[id];contacts();break;
+        revoke(id,'lost');invited.delete(id);forget(id);delete book.contacts[id];
+        portraitChanged(id);portraitEvent(id,'withdraw');contacts();break;
       case 'room':roomAd(id,m.room);break;
       case 'restarting':peerRestart(id,m);break;
       case 'decline':
@@ -1161,6 +1263,7 @@ window.setupCircle=function(opts){
       voice?.gone(id);send(id,{op:'remove'});
       routes?.forget(id);if(id===meshId)mesh?.close();
       book.contacts[id]={state:'blocked'};
+      portraitChanged(id);portraitEvent(id,'withdraw');
       forget(id);contacts();net.s?.stopViewing?.(streamCode(id));net.forget(id);
     });
   }
@@ -1635,7 +1738,7 @@ window.setupCircle=function(opts){
     account=FrameAccountLink.sync({book,uid:me.id,phone:!!window.frameRoomAndroid,relay:()=>prefs.relayOnly,
       save,validAvatar,validArt,history:surface.accountHistory,logout:replaced,
       voice:data=>voice?.deviceMessage(data),voiceStatus:on=>voice?.deviceStatus(on),
-      remove:id=>{routes?.forget(id);net?.forget(id);voice?.gone(id);forget(id);},
+      remove:id=>{routes?.forget(id);net?.forget(id);voice?.gone(id);forget(id);portraitEvent(id,'withdraw');},
       update:()=>{
         avatarVersion++;draw();surface?.pushChanged?.();
         for(const [id] of friends())greet(id);
@@ -1790,7 +1893,7 @@ window.setupCircle=function(opts){
           if(avatar)book.avatar=avatar;else delete book.avatar;
           avatarVersion++;
         }
-        book.name=n;book.face=face;contacts();for(const [id] of friends())greet(id);
+        book.name=n;book.face=face;profileEdited();
         return true;
       },
       send:(id,body)=>!!me&&anyone(id)&&send(id,{op:'chat',body}),
@@ -1831,6 +1934,7 @@ window.setupCircle=function(opts){
       pushRoute:(id,data,slot)=>!!me&&anyone(id)&&(slot===undefined?net?.send(id,{...data,op:'pushRoute'}):
         net?.link(id,slot)?.send({...data,op:'pushRoute'})),
       pushPeer:(id,slot)=>!!me&&anyone(id)&&!!net?.link(id,slot),
+      retryFriend:id=>!!(me&&anyone(id)&&!direct(id)&&net?.retryFriend(id)),
       pushWatch:id=>me&&anyone(id)?net?.watchWake(id):undefined,
       pushConnect:id=>!!(me&&anyone(id)&&net?.dial(id,true)),
       pushPresence:id=>{if(me&&anyone(id)&&net?.links.has(id))sendPresence(id);},
@@ -1974,7 +2078,7 @@ window.setupCircle=function(opts){
     e.preventDefault();const n=clean($('editName').value,24);if(!n)return;
     const face=desk.profileFace();
     if(face!==(book.face??3)&&book.avatar){delete book.avatar;clearMotion();avatarVersion++;}
-    book.name=n;book.face=face;$('profileBox').close();contacts();for(const [id] of friends())greet(id);
+    book.name=n;book.face=face;$('profileBox').close();profileEdited();
   };
   function showCaller(){
     return !me?.pinSalt&&(book?.phoneCaller??(book?.phonePreview!==false))===true;

@@ -313,7 +313,7 @@ function ringBar30(){
  const video=pending?pending.video:call?S.call.video:failed.video;
  const state=pending?.answered?'Соединяем…':pending?'Проверяем связь…':
   call?.peers.some(p=>p.recovering)?'Восстанавливаем связь…':call?.peers.some(p=>p.ringing)?'Идут гудки…':'Вызываем…';
- const caption=failed?failed.reason:(video?'Видеозвонок':'Аудиозвонок')+' · '+state;
+ const caption=failed?(r.kind==='direct'&&online(r.dm)?'Связь восстановлена. Можно позвонить.':failed.reason):(video?'Видеозвонок':'Аудиозвонок')+' · '+state;
  const name=r.adhoc?call.peers.map(p=>p.name).join(', '):r.name;
  return `<div class="callbar ringing frRinging30" data-zone="V02">${threadImage(key,40)}
   <div class="grow" role="status"><b class="cut">${esc(name)}</b><small class="cut">${esc(caption)}</small></div>
@@ -324,7 +324,8 @@ function outgoing(key,video,offline){
  if(dialog.open)voiceCloseDialog();
  const unknown=offline&&api.state().discovery==='retry';
  const missing=offline&&rooms[key]?.kind==='direct'&&!meshOnly&&!meshRoom(key)&&backgroundDelivery.missingRoute(rooms[key].dm);
- retryDial30=offline?{key,video,reason:unknown?'Нет связи с сервером':missing?
+ const checking=missing&&api.retryFriend?.(people[rooms[key].dm]?.uid);
+ retryDial30=offline?{key,video,reason:checking?'Запросили подключение. Когда друг появится в сети, повторите звонок.':unknown?'Нет связи с сервером':missing?
   'Нет связи и адреса для фонового звонка. Откройте FrameRoom одновременно с другом.':'Сейчас не в сети'}:null;
  queueVoiceRender();
 }
@@ -899,7 +900,9 @@ function mountMicLevel(options){
  watchMicLevel();
 }
 function previewMicSettings(){
- if(micCheck)micCheck.audio.preview({threshold:voiceOptions.threshold,micVolume:voiceOptions.micVolume,ptt:false});
+ if(micCheck?.kind==='room')stopMicCheck();
+ if(micCheck?.kind==='listen')monitorChange();
+ else if(micCheck)micCheck.audio.preview({threshold:voiceOptions.threshold,micVolume:voiceOptions.micVolume,ptt:false});
  updateMicLevel();
 }
 function voiceInput(el){
@@ -910,6 +913,18 @@ function voiceInput(el){
   if(p?.id&&p.phase==='active')voiceActions.volume(p.id,+el.value/100);
   el.nextElementSibling.textContent=el.value+'%';el.style.setProperty('--fraction',el.value/2+'%');
   el.setAttribute('aria-valuetext',el.value+'%');return true;
+ }
+ if(el.id==='voiceListenLevel'&&voiceOptions){
+  el.style.setProperty('--fraction',el.value+'%');
+  $('#voiceListenPercent',dialog).textContent=el.value+'%';
+  el.setAttribute('aria-valuetext',el.value+'%');
+  if(micCheck?.live)micCheck.audio.monitorVolume(+el.value);
+  return true;
+ }
+ if(el.id==='voiceHold'&&voiceOptions){
+  voiceOptions.holdMs=+el.value;
+  $('#voiceHoldTime',dialog).textContent=el.value+' мс';
+  el.style.setProperty('--fraction',(el.value-120)/4.8+'%');monitorChange();return true;
  }
  if(el.id==='voiceMicVolume'&&voiceOptions){
   voiceOptions.micVolume=+el.value;el.style.setProperty('--fraction',el.value/2+'%');
@@ -932,35 +947,112 @@ function voiceSettingsError(message){
  box.textContent=message;box.hidden=!message;
  if(message)box.scrollIntoView({block:'nearest'});
 }
-// A separate audio graph with no peers, playback, recorder or persistence.
+// The output of this temporary graph is connected to a local sink only
+// after an explicit click. No recorder, sample buffers or call peers.
 let micCheck=null;
+function micBusy(){
+ return S.dialog!=='voiceSettings'||!dialog.open||document.hidden||S.call||voiceModel?.incoming||
+  recording||S.share||api.voice()?.busy()||!voiceOptions||window.FrameAndroid?.foreground===false;
+}
+function monitorFeedback(check,force=false){
+ if(check!==micCheck||!check.live)return;
+ const mode=micMode(check.audio.processing);
+ if(!force&&mode===check.mode)return;
+ check.mode=mode;
+ check.hint.textContent=(voiceOptions.micVolume?'':'Без звука · ')+mode;
+}
+function monitorChange(){
+ const check=micCheck;
+ if(check?.kind!=='listen'||!check.live||check.refreshing)return;
+ if(micBusy()||voiceOptions.ptt){stopMicCheck();return;}
+ const version=++check.version;
+ check.audio.configure({...voiceOptions}).then(ok=>{
+  if(check!==micCheck||version!==check.version)return;
+  if(ok)monitorFeedback(check,true);
+  else{
+   // Keep the same capture and the last working controls when the device
+   // refuses a live filter change. Never request a replacement microphone.
+   check.refreshing=true;
+   Object.assign(voiceOptions,check.audio.settings);
+   refreshVoiceControls();
+   check.refreshing=false;
+   check.hint.textContent='Устройство отклонило смену фильтра. Слышите прежние настройки.';
+  }
+ }).catch(()=>{if(micCheck===check&&version===check.version)stopMicCheck('failed','Не удалось обновить обработку.');});
+}
 function stopMicCheck(status='stopped',message='Проверка остановлена'){
  const check=micCheck;
  if(!check)return;
- micCheck=null;clearTimeout(check.timer);check.audio.close();
- check.button.textContent='Проверить микрофон';
+ micCheck=null;clearTimeout(check.timer);clearInterval(check.clock);check.audio.close();
+ check.button.innerHTML=check.label;
+ if(check.kind==='listen'){
+  check.button.setAttribute('aria-pressed','false');
+  check.button.closest('.mic-signal')?.classList.remove('listening');
+ }
+ for(const b of $$('.micTools button',dialog))b.disabled=false;
  check.hint.textContent=message;check.hint.dataset.result=status;
+ const meter=$('#micProgress',dialog);if(meter)meter.hidden=true;
  watchMicLevel();
  window.FrameAndroid?.micStatus?.(status);
 }
-async function testMic(button){
+function micMode(actual){
+ if(!actual)return '';
+ return actual.local?'RNNoise · на устройстве':actual.noise===true?'Системное шумоподавление':
+  actual.noise===false?'Шумоподавление выключено':'Устройство не сообщает о шумоподавлении';
+}
+function micAdvice(check){
+ const peak=Math.max(-100,...check.levels);
+ if(peak>=-1)return 'Слишком громко. Уменьшите усиление на микрофоне.';
+ if(peak<-55)return 'Почти не слышно. Проверьте микрофон или подойдите ближе.';
+ if(!check.heard)return 'Порог заглушает сигнал. Включите автоматическую чувствительность.';
+ if(peak<-32)return 'Тихо. Подойдите ближе к микрофону.';
+ return 'Звук проходит без перегрузки.';
+}
+function micCalibration(check){
+ const result=FrameVoiceAudio.calibrate(check.phases,voiceOptions.agc);
+ if(!result){
+  stopMicCheck('silent','Голос и фон трудно различить. Подойдите ближе и повторите три шага. Ничего не изменено.');
+  return;
+ }
+ const {threshold,micVolume,strong,background}=result;
+ const mode=voiceOptions.noise&&!voiceOptions.system?(strong?'Сильное':'Авто'):'Как выбрано';
+ stopMicCheck('signal','Фон '+micDb(background)+'. Порог '+micDb(FrameVoiceAudio.thresholdDb(threshold))+
+  ', громкость '+micVolume+'%. Шумоподавление · '+mode+'. Послушайте результат перед сохранением.');
+ // Keep explicit Off, system DSP, PTT, routes and all unrelated preferences.
+ Object.assign(voiceOptions,{threshold,micVolume});
+ if(voiceOptions.noise&&!voiceOptions.system)voiceOptions.strong=strong;
+ refreshVoiceControls();
+}
+function monitorRouteChanged(check,removed=false){
+ if(check?.kind!=='listen')return false;
+ const current=window.FrameAndroid?.routes?.current;
+ // The first device list may arrive with the permission response.
+ if(!check.route&&current)check.route=current;
+ if(!removed&&(!check.route||check.route===current))return false;
+ if(check===micCheck)stopMicCheck('stopped','Аудиоустройство изменилось. Прослушивание остановлено.');
+ return true;
+}
+async function testMic(button,kind='meter'){
  if(micCheck){stopMicCheck();return;}
- if(S.dialog!=='voiceSettings'||!voiceOptions||!dialog.open)return;
- if(S.call||voiceModel?.incoming||recording||S.share||api.voice()?.busy()){
+ if(micBusy()){
   voiceSettingsError('Сначала завершите звонок, запись или показ.');return;
  }
  if(!voiceOptions.micVolume||voiceOptions.ptt){
   voiceSettingsError(voiceOptions.ptt?'Для проверки отключите режим по нажатию.':'Увеличьте громкость микрофона.');return;
  }
  voiceSettingsError('');
- const hint=$('#micCheckHint',dialog);
+ const hint=$('#micCheckHint',dialog),meter=$('#micProgress',dialog);
  hint.hidden=false;
- const check=micCheck={button,hint,heard:false};
- button.textContent='Остановить проверку';
+ const check=micCheck={button,hint,heard:false,kind,route:window.FrameAndroid?.routes?.current,levels:[],phases:[[],[],[]],label:button.innerHTML};
+ check.outputsKnown=!!voiceOptions.output||!window.FrameAndroid?.watchRoutes&&$('#voiceOut',dialog).options.length>1;
+ for(const b of $$('.micTools button',dialog))b.disabled=b!==button;
+ button.textContent='Остановить';
  hint.textContent='Подключаем микрофон…';hint.dataset.result='opening';
  window.FrameAndroid?.micStatus?.('opening');
  check.audio=new FrameVoiceAudio({
-  initial:voiceOptions,
+  initial:voiceOptions,purpose:kind,
+  // A late worklet fallback changes the active mode without a UI edit.
+  changed:()=>monitorFeedback(check),
   error:message=>{if(micCheck===check)stopMicCheck('failed',message);},
   speaking:(id,on)=>{
    if(micCheck!==check||id!=='self')return;
@@ -971,19 +1063,106 @@ async function testMic(button){
  try{
   const opened=await check.audio.enable(true);
   if(micCheck!==check)return;
-  if(!opened||document.hidden||S.dialog!=='voiceSettings'){stopMicCheck();return;}
-  hint.textContent='Печатайте, затем скажите фразу.';
+  if(!opened||micBusy()){stopMicCheck();return;}
+  if(kind==='listen'){
+   if(monitorRouteChanged(check))return;
+   const level=$('#voiceListenLevel',dialog);
+   voiceInput(level);
+   if(!await check.audio.listenLocal(+level.value)){
+    if(micCheck===check)stopMicCheck('failed','Проверьте выбранные наушники.');return;
+   }
+   if(micCheck!==check||monitorRouteChanged(check))return;
+   if(micBusy()){stopMicCheck();return;}
+   check.live=true;check.version=0;
+   button.closest('.mic-signal').classList.add('listening');
+   button.innerHTML=frIcon('square',17)+'Остановить';button.setAttribute('aria-pressed','true');
+   hint.dataset.result='listening';watchMicLevel();
+   window.FrameAndroid?.micStatus?.('listening');monitorChange();
+   return;
+  }
+  const start=performance.now(),duration=kind==='room'?11:5;
+  meter.max=duration;meter.value=0;meter.hidden=false;
   hint.dataset.result='listening';watchMicLevel();
   window.FrameAndroid?.micStatus?.('listening');
+  const tick=()=>{
+   if(micCheck!==check)return;
+   if(micBusy()){stopMicCheck();return;}
+   const t=(performance.now()-start)/1000,phase=t<3?0:t<8?1:2;
+   const db=check.audio.level()?.db;
+   if(Number.isFinite(db)){
+    check.levels.push(db);
+    if(t-[0,3,8][phase]>.35)check.phases[phase].push(db);
+   }
+   meter.value=t;
+   const msg=kind==='room'?['1 из 3 · Помолчите, измеряем фон','2 из 3 · Говорите обычным голосом','3 из 3 · Скажите фразу тихо'][phase]:
+    'Скажите несколько слов';
+   const left=Math.max(0,Math.ceil((kind==='room'?[3,8,11][phase]:duration)-t));
+   const line=msg+' · '+left+' с';
+   if(hint.textContent!==line)hint.textContent=line;
+  };
+  check.clock=setInterval(tick,80);tick();
   check.timer=setTimeout(()=>{
    if(micCheck!==check)return;
-   if(check.heard)stopMicCheck('signal','Микрофон работает. Звук обнаружен.');
-   else stopMicCheck('silent','Микрофон открыт, но звука не слышно. Проверьте устройство и порог микрофона.');
-  },5000);
+   if(kind==='room')micCalibration(check);
+   else stopMicCheck(check.heard?'signal':'silent',micAdvice(check)+' '+micMode(check.audio.processing)+'.');
+  },duration*1000);
  }catch{if(micCheck===check)stopMicCheck('failed','Не удалось запустить проверку звука.');}
 }
 listen(document,'visibilitychange',()=>{if(document.hidden)stopMicCheck();});
 listen(window,'frameroomactivity',()=>{if(!window.FrameAndroid?.foreground)stopMicCheck();});
+listen(window,'pagehide',()=>stopMicCheck());
+if(navigator.mediaDevices?.addEventListener)listen(navigator.mediaDevices,'devicechange',()=>{
+ if(micCheck?.kind!=='listen')return;
+ if(!monitorRouteChanged(micCheck,micCheck.live||micCheck.outputsKnown))micCheck.outputsKnown=true;
+});
+function markVoiceChanges(){
+ const footer=$('.settingFoot30',dialog),note=$('#audioApply30',dialog);
+ if(footer)footer.hidden=false;
+ if(note)note.hidden=true;
+}
+function drawNoiseModes(){
+ const options=voiceOptions;
+ const mode=options.system?'system':options.strong?'strong':'auto';
+ for(const b of $$('[data-do=micMode]',dialog)){
+  b.setAttribute('aria-pressed',String(options.noise&&mode===b.dataset.val));
+ }
+ $('#noiseHelp',dialog).textContent=!options.noise?'Шумоподавление отключено.':
+  options.system?'Только фильтр устройства.':
+  options.strong?'Для шумных мест. Тихие звуки могут стать слабее.':
+  'Подстраивается под фон и сохраняет тихую речь.';
+}
+function refreshVoiceControls(){
+ for(const b of $$('.audioToggle30[data-do]',dialog)){
+  const k=b.dataset.do.slice(6);
+  b.setAttribute('aria-checked',String(!!voiceOptions[k]));$('.toggle',b).classList.toggle('on',!!voiceOptions[k]);
+ }
+ for(const [id,k] of [['voiceMicVolume','micVolume'],['voiceThreshold','threshold'],['voiceHold','holdMs']]){
+  const el=$('#'+id,dialog);el.value=voiceOptions[k];voiceInput(el);
+ }
+ drawNoiseModes();markVoiceChanges();
+}
+function installMicTools(){
+ const panel=$('.audioPage30',dialog);
+ panel.addEventListener('click',e=>{
+  const option=e.target.closest('[data-do=micMode]');
+  if(option){
+   if(micCheck?.kind!=='listen')stopMicCheck();
+   voiceOptions.noise=true;voiceOptions.system=option.dataset.val==='system';
+   voiceOptions.strong=option.dataset.val==='strong';refreshVoiceControls();
+  }
+  if(e.target.closest('#micDefaults')){
+   if(micCheck?.kind!=='listen')stopMicCheck();
+   const {input,output,outputVolume,route,ptt,micVolume}=voiceOptions;
+   Object.assign(voiceOptions,FrameVoiceAudio.defaults(),{input,output,outputVolume,route,ptt});
+   if(micVolume===0)voiceOptions.micVolume=0;
+   refreshVoiceControls();
+  }
+ });
+ panel.addEventListener('input',e=>{
+  if(e.target.matches('select')||micCheck?.kind==='room')stopMicCheck();
+ });
+ drawNoiseModes();
+}
 const routeNames={phone:'Телефон',speaker:'Громкая связь',wired:'Проводные наушники',
  usb:'Гарнитура USB',bluetooth:'Bluetooth',aid:'Слуховой аппарат',other:'Аудиоустройство'};
 function routeChoices(data){
@@ -1012,11 +1191,12 @@ function drawRoutes(event){
   const key=voiceOptions.route??data.saved;
   select.replaceChildren(...items.map(item=>new Option(item.name,item.id)));
   select.value=items.some(item=>item.id===key)?key:'';
+  if(event)monitorRouteChanged(micCheck,data.error==='removed');
   if(voiceOptions.route!==undefined)voiceOptions.route=select.value;
   select.disabled=items.length===1;
-  select.onchange=()=>{voiceOptions.route=select.value;};
+  select.onchange=()=>{stopMicCheck();voiceOptions.route=select.value;};
   $('#routeNote',dialog).textContent=key&&!select.value?'Сохранённый выход недоступен. Звук выберет Android.':
-   'Для звонков и голосовых каналов на этом телефоне.';
+   '';
  }
  if(S.dialog!=='routeCall')return;
  const list=$('#routeList',dialog);
@@ -1047,11 +1227,14 @@ listen(dialog,'click',event=>{
 async function voiceSettings(deviceId=''){
  stopMicCheck();
  if(!voiceActions||!voiceModel)return toast('Откройте профиль для настройки звука');
- const options=voiceOptions={micVolume:100,outputVolume:100,...voiceModel.settings};
+ const options=voiceOptions={...FrameVoiceAudio.defaults(),...voiceModel.settings};
  const mobile=!!window.frameRoomAndroid;
- const device=(id,label)=>`<label class="camera-device${deviceId===id?' requested-device':''}">${label}<select id="${id}" disabled><option>Системное устройство</option></select></label>`;
- const gain=(id,out,label,max,value)=>`<label class="gain30" for="${id}">${label}<span>
-  <input type="range" id="${id}" min="0" max="${max}" value="${value}"><output id="${out}" for="${id}"></output></span></label>`;
+ const device=(id,label,icon)=>`<label class="camera-device${deviceId===id?' requested-device':''}">
+   <span class="audioHeading30">${frIcon(icon,18)}${label}</span>
+   <select id="${id}" disabled><option>Системное устройство</option></select>
+  </label>`;
+ const gain=(id,out,label,max,value)=>`<label class="gain30" for="${id}">${mobile&&id!=='voiceListenLevel'?'Громкость':label}<span>
+  <input type="range" aria-label="${label}" id="${id}" min="0" max="${max}" value="${value}"><output id="${out}" for="${id}"></output></span></label>`;
  const switches=[['noise','Шумоподавление'],['echo','Эхоподавление'],['agc','Автогромкость']];
  const toggle=(k,t)=>`<button type="button" class="audioToggle30" ${k==='auto'?'id="voiceAutomatic30"':act('voice-'+k)}
   role="switch" aria-checked="${k==='auto'?!options.threshold:!!options[k]}"><span>${t}</span>
@@ -1060,21 +1243,53 @@ async function voiceSettings(deviceId=''){
  const notices=actual?switches.filter(([k])=>actual[k]!==options[k]).map(([k,t])=>t+' · '+(actual[k]==null?'нет данных':actual[k]?'сейчас включено':'сейчас выключено')):[];
  const testingAllowed=!S.call&&!recording&&!S.share;
  const settings=`<div class="audio-prefs audioPage30" data-zone="V08">
-  ${meshCall()?'<small class="audio-notice">В Mesh используются системные устройства. Здесь настраиваются обычные звонки.</small>':''}
-  <div class="devices30">${device('voiceIn','Микрофон')}${device('voiceOut',mobile?'Вывод при ответе':'Наушники')}</div>
-  ${window.FrameAndroid?.watchRoutes?'<small id="routeNote"></small>':''}
-  ${gain('voiceOutputVolume','voiceOutputLevel','Громкость собеседников у меня',100,options.outputVolume)}
-  <div class="mic-signal" data-tone="idle">
-   ${testingAllowed?`<button type="button" class="secondary" ${act('testMic')}>${frIcon('mic',18)}Проверить микрофон</button>`:''}
-   <div class="meterTrack30"><div id="micCheckLevel" role="meter" aria-label="Уровень входа до усиления" aria-valuemin="-100" aria-valuemax="0" aria-valuenow="-100"><i></i></div>
-    <output id="voicePercent30">0%</output></div>
-   <div class="reading30"><span id="micGateState"></span><span id="micDb"></span></div>
-   ${testingAllowed?'<small id="micCheckHint" role="status" aria-label="Проверка 5 секунд. Без записи и отправки." hidden></small>':''}
+  ${meshCall()?'<small class="audio-notice">В Mesh очистка меняется при следующем включении микрофона. Звук и отключение микрофона управляются в самом звонке.</small>':''}
+  <div class="mic-signal${testingAllowed?' micTools':' callSignal30'}" data-tone="idle">
+   <div class="checkTitle30">
+    <span class="checkIcon30">${frIcon('wave',24)}</span>
+    <div><b>${testingAllowed?'Проверка голоса':'Уровень микрофона'}</b>
+     ${testingAllowed?'<small class="micPrivacy">В наушниках, без записи и отправки</small>':''}
+     ${testingAllowed?'<small id="micCheckHint" role="status" hidden></small>':''}
+    </div>
+   </div>
+   ${testingAllowed?`<button type="button" ${act('micListen')} aria-pressed="false">${frIcon('head',18)}Слышать себя</button>`:''}
+   <div class="checkMeter30">
+    <div class="meterTrack30"><div id="micCheckLevel" role="meter" aria-label="Уровень входа до усиления" aria-valuemin="-100" aria-valuemax="0" aria-valuenow="-100"><i></i></div>
+     <output id="voicePercent30">0%</output></div>
+    <div class="reading30"><span id="micGateState"></span><span id="micDb"></span></div>
+   </div>
+   ${testingAllowed?`
+    <progress id="micProgress" hidden aria-label="Ход проверки"></progress>
+    ${gain('voiceListenLevel','voiceListenPercent','Громкость проверки',100,60)}
+    <div class="checkTasks30">
+     <button type="button" ${act('testMic')}>${frIcon('stats',16)}Проверить уровень</button>
+     <button type="button" ${act('micRoom')} title="Настроить микрофон под шум в комнате">${frIcon('tune',16)}Автонастройка</button>
+    </div>`:''}
   </div>
-  ${gain('voiceMicVolume','voiceMicLevel','Громкость микрофона',200,options.micVolume)}
-  <button type="button" id="voiceMicReset">Сбросить до 100%</button>
-  <div class="processing30">
-   ${toggle('auto','Автоматический порог')}
+  <div class="devices30">
+   <div class="soundDevice30">
+    ${device('voiceIn','Микрофон','mic')}
+    <div class="deviceVolume30">${gain('voiceMicVolume','voiceMicLevel','Громкость микрофона',200,options.micVolume)}
+     <button type="button" id="voiceMicReset" title="Сбросить до 100%" aria-label="Сбросить громкость микрофона до 100%">${frIcon('retry',16)}</button>
+    </div>
+   </div>
+   <div class="soundDevice30">
+    ${device('voiceOut',mobile?'Звук в звонке':'Вывод звука','head')}
+    <div class="deviceVolume30">${gain('voiceOutputVolume','voiceOutputLevel','Громкость собеседников',100,options.outputVolume)}</div>
+    ${window.FrameAndroid?.watchRoutes?'<small id="routeNote"></small>':''}
+   </div>
+  </div>
+  <div class="processing30 voiceClean30">
+   <div class="noisePick30">
+    ${toggle('noise','Шумоподавление')}
+    <div role="group" aria-label="Режим шумоподавления" class="noiseModes">
+     <button type="button" ${act('micMode','auto')}>Авто</button>
+     <button type="button" ${act('micMode','strong')}>Сильное</button>
+     <button type="button" ${act('micMode','system')}>Система</button>
+    </div>
+    <small id="noiseHelp"></small>
+   </div>
+   ${toggle('auto','Автоматическая чувствительность')}
    <div class="manualGate30" hidden>
     <div class="mic-scale"><span class="mic-mark" aria-hidden="true"></span>
      <input id="voiceThreshold" type="range" min="0" max="100" step="1" value="${options.threshold}" aria-describedby="micGateTip">
@@ -1084,25 +1299,38 @@ async function voiceSettings(deviceId=''){
      <button type="button" id="voiceAuto" aria-label="Автоматический порог речи" aria-pressed="false">Авто</button></div>
     <small id="micGateTip"></small>
    </div>
-   ${switches.map(([k,t])=>toggle(k,t)).join('')}
-   <small>${notices.length?notices.join(' · '):actual?'Обработка соответствует выбранным параметрам.':'Фактическая поддержка зависит от устройства. Сейчас нет данных.'}</small>
+   ${switches.slice(1).map(([k,t])=>toggle(k,t)).join('')}
+   ${actual?'<small>'+micMode(actual)+(notices.length?' · '+notices.join(' · '):'')+'</small>':''}
    ${!mobile||voiceActions.hold||options.ptt?toggle('ptt',mobile?'Говорить по нажатию':'Говорить по Ctrl+Пробел')+
-    '<small>'+(mobile?'Удерживайте кнопку в разговоре, чтобы вас слышали.':'Удерживайте для передачи, отпустите для паузы.')+'</small>':''}
+    '<small class="holdHelp30"'+(options.ptt?'':' hidden')+'>В Mesh микрофон включается отдельно.</small>':''}
+   <details class="micAdvanced"><summary>${frIcon('tune',17)}Дополнительные настройки${frIcon('fold',16)}</summary>
+   <div class="processing30">
+    <label class="gain30" for="voiceHold">Задержка закрытия микрофона<span>
+     <input id="voiceHold" type="range" min="120" max="600" step="10" value="${options.holdMs}">
+     <output id="voiceHoldTime" for="voiceHold"></output></span></label>
+    ${toggle('rumble','Убрать низкий гул')}
+    ${toggle('limiter','Смягчать громкие пики при усилении')}
+    <small>Эхоподавление и автогромкость зависят от устройства. Если локальная модель недоступна, используется системная очистка.</small>
+    <button type="button" id="micDefaults">Сбросить обработку и усиление</button>
+   </div>
+   </details>
   </div>
-  ${mobile?'':'<small id="audioApply30">Изменения вступят в силу после сохранения.</small>'}
+  ${mobile?'':'<small id="audioApply30">Для звонков изменения вступят в силу после сохранения.</small>'}
   <small id="voiceSettingsError"  class="danger-text" role="alert" hidden></small></div>`;
  presentSetting30('voiceSettings','Микрофон и звук',settings,'voice',actions('voiceSave','Сохранить'));
  if(!mobile){
   // Do not change the live input, push-to-talk or routing on preview.
-  const panel=$('.audioPage30',dialog),footer=$('.settingFoot30',dialog),note=$('#audioApply30',dialog);
+  const panel=$('.audioPage30',dialog),footer=$('.settingFoot30',dialog);
   footer.hidden=true;
-  const dirty=()=>{footer.hidden=false;note.hidden=true;};
+  const dirty=event=>{if(event?.target.id!=='voiceListenLevel')markVoiceChanges();};
   panel.addEventListener('input',dirty);
   panel.addEventListener('change',dirty);
   panel.addEventListener('click',e=>{
    if(e.target.closest('.audioToggle30,#voiceMicReset,#voiceAuto'))dirty();
   });
  }
+ installMicTools();
+ voiceInput($('#voiceHold',dialog));
  voiceInput($('#voiceOutputVolume',dialog));
  if(window.FrameAndroid?.watchRoutes){
   options.output='';drawRoutes();window.FrameAndroid.watchRoutes(true);
@@ -1124,8 +1352,16 @@ async function voiceSettings(deviceId=''){
    select.title=select.selectedOptions[0].text;
    if(deviceId===select.id&&root.activeElement===dialog&&!select.disabled)select.focus();
    select.onchange=()=>{
-    if(key==='input')stopMicCheck('stopped','Устройство изменено. Повторите проверку.');
+    stopMicCheck('stopped','Устройство изменено. Повторите проверку.');
     options[key]=select.value;select.title=select.selectedOptions[0].text;
+    if(key==='input'){
+     const profile=FrameVoiceAudio.profile(select.value);
+     if(profile){
+      const silent=options.micVolume===0;
+      Object.assign(options,profile);if(silent)options.micVolume=0;
+      refreshVoiceControls();
+     }
+    }
    };
   }
  }catch{if(voiceOptions===options)voiceSettingsError('Не удалось получить список устройств. Текущий выбор сохранён.');}
@@ -1241,6 +1477,9 @@ function voiceAction(a,v,button){
   break;
  case 'voiceSettings':voiceSettings(v);break;
  case 'testMic':testMic(button);break;
+ case 'micListen':testMic(button,'listen');break;
+ case 'micRoom':testMic(button,'room');break;
+ case 'micMode':break;
  case 'verify30':case 'mismatch30':case 'mismatchLeave30':{
   if(S.dialog!=='voicePrivacy'||!canCompare30(voiceModel?.call))break;
   if(a==='verify30'&&!reportMismatch30){checkedRoster30=true;dismiss();toast('Состав сверен');}
@@ -1257,11 +1496,15 @@ function voiceAction(a,v,button){
   break;
  case 'voiceSave':saveVoiceSettings(button);break;
  case 'voiceResume':voiceActions?.resume();break;
+ case 'voice-rumble':case 'voice-limiter':
  case 'voice-echo':case 'voice-noise':case 'voice-ptt':case 'voice-agc':{
   const key=a.slice(6);
   if(!voiceOptions)break;
-  stopMicCheck('stopped','Настройки изменены. Повторите проверку.');
+  if(key==='ptt'||micCheck?.kind!=='listen')stopMicCheck('stopped','Настройки изменены. Повторите проверку.');
   const on=voiceOptions[key]=!voiceOptions[key];
+  if(key==='ptt')$('.holdHelp30',dialog).hidden=!on;
+  if(key==='noise')drawNoiseModes();
+  monitorChange();
   button.setAttribute('aria-checked',String(on));$('.toggle',button).classList.toggle('on',on);break;
  }
  case 'inviteFromThread30':{

@@ -29,7 +29,7 @@ class Node {
   connect(node){this.link=node;return node;}
   disconnect(){this.link=null;}
 }
-function setup(){
+function setup(linkedAndroid=false){
   const f={requests:[],contexts:[],playback:[],gates:[],timers:new Set(),errors:[],
     speaking:[],published:[],changes:0,devices:[],stored:null,gains:[],outputs:[]};
   class Context {
@@ -95,6 +95,7 @@ function setup(){
     }
   }
   const page=new EventTarget();
+  if(linkedAndroid)page.MeshAndroid={};
   Object.assign(page,{window:page,AudioContext:Context,AudioWorkletNode:Worklet,
     MediaStream:Stream,Audio,HTMLMediaElement:Audio,
     localStorage:{getItem:()=>f.stored,setItem:(k,v)=>{f.stored=v;}},
@@ -316,6 +317,21 @@ async function meterAndClicks(){
     gate.process([[new Float32Array(1024).fill(.3)]],[[clean]]);
     assert(clean.subarray(0,512).every(x=>x===0),'No retained samples across a mute');
   }
+}
+async function linkedFilters(){
+  const f=setup(true),e=f.engine;
+  f.supported=dsp;
+  assert(await e.configure({input:'usb',noise:false,agc:false}));
+  const opening=e.enable(true);
+  const {audio}=f.requests[0].options;
+  assert.equal(audio.deviceId.exact,'usb');
+  assert.equal(audio.noiseSuppression.ideal,false);
+  assert.equal(audio.autoGainControl.ideal,false);
+  assert.equal(audio.echoCancellation.ideal,true);
+  const raw=f.grant(0,microphoneTrack({},'reject'));
+  assert(await opening);
+  assert.equal(raw.count,0);assert.equal(e.processing.noise,true);
+  assert.equal(f.requests.length,1);f.finish();
 }
 async function filters(){
   const f=setup(),e=f.engine;
@@ -657,7 +673,7 @@ async function peerBoostRaces(){
   unavailable.finish();
 }
 (async()=>{
-  await microphone();await micVolume();await meterAndClicks();await races();await filters();await filterRaces();
+  await microphone();await micVolume();await meterAndClicks();await races();await linkedFilters();await filters();await filterRaces();
   await exclusiveFilters();await sharedProcessing();await exclusiveFailures();await exclusiveRace();await peers();
   await peerBoost();await peerBoostRaces();
   console.log('Voice audio OK: peer boost, mic volume, peak limiting, consent, verified processing, same-input retries, rollback, PTT, speech gate, routing and stale permission cleanup');

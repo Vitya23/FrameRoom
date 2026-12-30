@@ -7,7 +7,7 @@ $base=Join-Path $PSScriptRoot '../app'
 $js=@("window.createFrameLumo=async function(api){","'use strict';")
 $sources=Get-Content -Raw -Encoding utf8 -LiteralPath "$PSScriptRoot/../src/ChatVideo.rules"
 $js+="const videoRules30="+(ConvertTo-Json -InputObject $sources -Compress)+";"
-foreach ($module in 'mount','resources','fr-icons','data','app','conversations','messages','channel-files','attachments','profile-cloud','push','archive','mentions','voice','noticeCards','native30','noticeCenter','noticeActions','calls','channels','rooms','avatar','dialogs','appearance','avatar-studio','call-guide','access','backup','devices','companion','controls','layout','documents30','video-links','video-previews','messenger','share','media30','sound-editor','sounds','participant','channel-alerts','events','shell30','session') {
+foreach ($module in 'mount','resources','fr-icons','data','app','conversations','messages','channel-files','attachments','profile-cloud','push','archive','mentions','voice','noticeCards','native30','noticeCenter','noticeActions','calls','channels','rooms','avatar','dialogs','appearance','portrait-hd','avatar-studio','call-guide','access','backup','devices','companion','controls','layout','documents30','video-links','video-previews','messenger','share','media30','sound-editor','sounds','participant','channel-alerts','events','shell30','session') {
     $source=Get-Content -Raw -Encoding utf8 -LiteralPath (Join-Path $base "lumo/$module.js")
     $js+="// $module.js"
     $js+=$source.Replace(' style="',' data-lumo-style="')

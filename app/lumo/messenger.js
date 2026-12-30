@@ -52,8 +52,7 @@ function endCapture(p){
  clearInterval(p.timer);clearTimeout(p.until);
  try{p.recognition?.abort();}catch{}
  try{if(p.recorder?.state==='recording')p.recorder.stop();}catch{}
- p.stream?.getTracks().forEach(t=>t.stop());
- p.context?.close().catch(()=>{});
+ p.voiceInput?.close();
 }
 function resetRecording(){
  const p=recording;recording=null;S.writing=null;
@@ -91,9 +90,17 @@ async function beginRecording(){
  S.writing=Date.now();stopAudio();
  try{
   if(!window.MediaRecorder||!navigator.mediaDevices?.getUserMedia)throw Error();
-  const input=navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true},video:false});
+  stopMicCheck();
+  const pref=FrameVoiceAudio.current();
+  if(!pref.micVolume)throw Error();
+  // Starting a note is an explicit record action independent of a call's
+  // push-to-talk button. Never re-use a call sender or fall back to raw input.
+  const audio=p.voiceInput=new FrameVoiceAudio({initial:{...pref,ptt:false},purpose:'note',
+   error:()=>{if(p.start)captureError(p);}});
+  const input=audio.enable(true);
   render();
-  p.stream=await input;
+  if(!await input)throw Error();
+  p.stream=audio.local.out.stream;
   if(recording!==p||p.key!==S.room||signal.aborted){endCapture(p);return;}
   const t=p.stream.getAudioTracks()[0];t.onended=()=>captureError(p);
   const mimeType=['audio/webm;codecs=opus','audio/ogg;codecs=opus','audio/mp4'].find(s=>MediaRecorder.isTypeSupported(s));
@@ -114,7 +121,7 @@ async function beginRecording(){
   };
   rec.start(1000);p.start=S.writing=Date.now();
   try{
-   const ctx=p.context=new AudioContext(),meter=ctx.createAnalyser();
+   const ctx=audio.context,meter=ctx.createAnalyser();
    meter.fftSize=256;ctx.createMediaStreamSource(p.stream).connect(meter);
    const values=new Float32Array(meter.fftSize);
    p.sample=()=>{meter.getFloatTimeDomainData(values);p.samples.push(Math.min(24,Math.round(100*Math.max(...values))));};
@@ -246,7 +253,7 @@ function insertEarlier30(list,ms,start,prior){
   let lo=0,hi=rows.length;
   while(lo<hi){
    const mid=(lo+hi)>>1;
-   if(ms[rows[mid].dataset.msg].at<=m.at)lo=mid+1;else hi=mid;
+   if(messageTime30(ms[rows[mid].dataset.msg])<=messageTime30(m))lo=mid+1;else hi=mid;
   }
   const next=rows[lo],before=next&&divider&&divider.nextElementSibling===next?divider:next;
   const html=message(m,i,false);
@@ -254,7 +261,7 @@ function insertEarlier30(list,ms,start,prior){
   else list.insertAdjacentHTML('beforeend',html);
   const row=before?before.previousElementSibling:list.lastElementChild;
   rows.splice(lo,0,row);
-  if(m.unread&&(!divider||unreadStart30?.room!==S.room||m.at<unreadStart30.first.at)){
+  if(m.unread&&(!divider||unreadStart30?.room!==S.room||messageTime30(m)<messageTime30(unreadStart30.first))){
    unreadStart30={room:S.room,first:m};
    if(divider)row.before(divider);
    else{
@@ -262,6 +269,8 @@ function insertEarlier30(list,ms,start,prior){
     divider=row.previousElementSibling;
    }
   }
+  joinDirectRow30(row,ms);
+  joinDirectRow30(row.nextElementSibling,ms);
   applyStyles(row);
  }
  return true;
@@ -283,7 +292,7 @@ function refreshText30(k,id,bottom=false){
   if(!prior)return false;
   let earlier=false;
   for(let j=start;j<ms.length;j++){
-   if(ms[j].at<(j===start?prior:ms[j-1]).at){earlier=true;break;}
+   if(messageTime30(ms[j])<messageTime30(j===start?prior:ms[j-1])){earlier=true;break;}
   }
   if(ms.slice(start).some(m=>m.file||m.offer||m.voice||m.reply!=null||m.mentions||/https?:/i.test(m.text)))return false;
   const follow=bottom||h.scrollHeight-h.scrollTop-h.clientHeight<32;
@@ -292,6 +301,7 @@ function refreshText30(k,id,bottom=false){
   }else{
    const tail=list.lastElementChild;
    list.insertAdjacentHTML('beforeend',messageDates(ms,false,start,prior));
+   joinDirectRow30(tail.nextElementSibling,ms);
    for(let row=tail.nextElementSibling;row;row=row.nextElementSibling)applyStyles(row);
   }
   drawn.count=ms.length;drawn.tail=ms.at(-1);
@@ -312,31 +322,65 @@ function refreshText30(k,id,bottom=false){
 }
 // Keep storage indices for quotes, reactions, attachments and read receipts.
 // Sorting the view also repairs the order of already saved, late arrivals.
+function messageTime30(m){return Number.isSafeInteger(m.arrived)?m.arrived:m.at;}
 function messageOrder30(ms,start=0){
  const indices=[];
  let sorted=true;
  for(let i=start;i<ms.length;i++){
-  if(i>start&&ms[i].at<ms[i-1].at)sorted=false;
+  if(i>start&&messageTime30(ms[i])<messageTime30(ms[i-1]))sorted=false;
   indices.push(i);
  }
- return sorted?indices:indices.sort((a,b)=>ms[a].at-ms[b].at||a-b);
+ return sorted?indices:indices.sort((a,b)=>messageTime30(ms[a])-messageTime30(ms[b])||a-b);
 }
 function latestMessage30(ms){
- return ms?.reduce((last,m)=>!last||m.at>=last.at?m:last,null);
+ return ms?.reduce((last,m)=>!last||messageTime30(m)>=messageTime30(last)?m:last,null);
 }
 function messageClock30(m){
  const d=new Date(m.at);
  return String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0');
 }
 const unreadMarker30='<div class="date unread30" role="separator">Новые сообщения</div>';
+// Group neighbouring rows only in display order. Storage indices, receipts,
+// quotes, reactions and per-message actions remain independent.
+function sameRun30(a,b){
+ if(!a||!b||a.user!==b.user||b===unreadStart30?.first)return false;
+ return Math.abs(messageTime30(b)-messageTime30(a))<=300000&&
+  new Date(a.at).toDateString()===new Date(b.at).toDateString();
+}
+function joinDirectRow30(row,ms){
+ if(!row)return;
+ const before=row.previousElementSibling;
+ const joined=sameRun30(ms[before?.dataset.msg],ms[row.dataset.msg]);
+ row.classList.toggle('continues30',joined);
+ before?.classList.toggle('more30',joined);
+}
+function authorHue30(id){
+ const uid=people[id]?.uid||String(id);
+ let value=0;
+ for(let i=0;i<uid.length;i++)value=(value*31+uid.charCodeAt(i))>>>0;
+ return value%8;
+}
+function authorPalette30(room){
+ const palette=new Map(),used=new Set();
+ if(room.kind==='direct')return palette;
+ const ids=conversationMembers(room).sort((a,b)=>
+  String(people[a]?.uid).localeCompare(String(people[b]?.uid)));
+ for(const id of ids){
+  let hue=authorHue30(id);
+  while(used.size<8&&used.has(hue))hue=(hue+3)%8;
+  palette.set(id,hue);used.add(hue);
+ }
+ return palette;
+}
 function messageDates(ms,compact,start=0,prior=null){
+ const palette=authorPalette30(here());
  const order=messageOrder30(ms,start),today=new Date().toDateString();
  let previous=prior?new Date(prior.at).toDateString():'';
  const keep=unreadStart30?.room===S.room&&ms.includes(unreadStart30.first);
  const first=ms[order.find(i=>ms[i].unread)];
- if(!keep||first&&first.at<unreadStart30.first.at)
+ if(!keep||first&&messageTime30(first)<messageTime30(unreadStart30.first))
   unreadStart30=first?{room:S.room,first}:null;
- return order.map(i=>{
+ return order.map((i,pos)=>{
   const m=ms[i],date=new Date(m.at),day=date.toDateString();
   let header='';
   if(previous!==day){
@@ -345,7 +389,8 @@ function messageDates(ms,compact,start=0,prior=null){
    previous=day;
   }
   const divider=m===unreadStart30?.first?unreadMarker30:'';
-  return header+divider+message(m,i,compact);
+  return header+divider+message(m,i,compact,
+   sameRun30(pos?ms[order[pos-1]]:prior,m),sameRun30(m,ms[order[pos+1]]),palette.get(m.user));
  }).join('');
 }
 function voiceNote(m,i){
@@ -463,20 +508,27 @@ async function filePreview30(r,i){
    preview.textContent=content+(blob.size>max?'\n… Показано начало файла.':'');
  }catch{if(preview.isConnected)preview.textContent='Не удалось прочитать файл.';}
 }
-function message(m,i,compact){
+function message(m,i,compact,continues=false,more=false,hue=authorHue30(m.user)){
  const {user,text,reactions,reply,file}=m,ref=here().messages[reply],time=messageClock30(m);
  const mine=user===SELF;
  const loading=chatStore.photo(m),picture=m.local;
  const links=typeof videoLinks30==='undefined'?'':videoLinks30.html(m,i);
  const caption=links?videoLinks30.caption(m):text;
  const line=m.voice?voiceNote(m,i):loading?'<div class="picture" aria-busy="true" aria-label="Загружается фото"></div>':file&&!picture?fileCard30(file,i):'';
- return `<article class="entry msg ${mine?'mine':'theirs'} ${picture||loading?'has-picture':''}${links?' has-clip':''}" id="m-${i}" data-msg="${i}">
- <button class="avatarBtn" data-id="F01.author" ${act('profile',user)} aria-label="${nameOf(user)}">${ava(user,compact?30:36)}</button>
- <div class="grow"><div class="row"><b class="cut">${nameOf(user)}</b><time>${esc(time)}${mine?messageStatus(m,i):''}</time></div>
+ const group=here().kind!=='direct',author=group&&!mine;
+ const stamp=`<time class="stamp30">${esc(time)}${mine?messageStatus(m,i):''}</time>`;
+ const plain=!line&&!picture&&!m.offer&&!links;
+ const label=author&&!continues?`<button type="button" class="author30 cut hue${hue}" ${act('profile',user)}>${nameOf(user)}</button>`:
+  !author?`<b class="lineAuthor30 cut hue${hue}">${mine?'Вы':nameOf(user)}</b>`:'';
+ return `<article class="entry msg ${mine?'mine':'theirs'} ${group?'group30':'dm30'}${continues?' continues30':''}${more?' more30':''}${picture||loading?' has-picture':''}${links?' has-clip':''}" id="m-${i}" data-msg="${i}" aria-label="${mine?'Вы':nameOf(user)}">
+ ${author&&!more?`<button class="avatarBtn" data-id="F01.author" ${act('profile',user)} aria-label="${nameOf(user)}">${ava(user,compact?28:32,false,true)}</button>`:''}
+ <div class="grow">${label}
  ${ref?`<button class="quote" data-id="C02.original" ${act('jumpMessage',reply)}><b>${nameOf(ref.user)}</b><span class="truncate">${esc(ref.text||ref.file?.name||ref.offer?.name||'Вложение')}</span></button>`:''}
+ ${plain?'<div class="bodyLine30">':''}
  ${!m.voice&&caption&&text!==m.offer?.name?`<p class="body-text">${mentions.html(caption===text?m:{...m,text:caption})}</p>`:''}
+ ${plain?stamp+'</div>':''}
  ${picture?`<button class="picture" data-id="C05.photo" ${act('zoom',i,'Посмотреть фото')}><img loading="lazy" src="${picture}" alt="${esc(file?.name||'Фото из переписки')}"></button>`:''}
- ${m.offer?channelFileCard(m,i):line}${links}
+ ${m.offer?channelFileCard(m,i):line}${links}${plain?'':stamp}
  ${!meshRoom(S.room)&&Object.values(reactions).some(r=>r.count)?`<div class="message-reactions">${Object.entries(reactions).filter(([,r])=>r.count).map(([e,r])=>`<button data-id="C02.react" class="r-chip ${r.mine?'applied':''}" ${act('react',i+'|'+e)} aria-pressed="${r.mine}"><span>${e}</span>${r.count}</button>`).join('')}</div>`:''}
  </div>${chatKey30('messageMenu30','more','Действия с сообщением',i,'tiny',16)}
  ${meshRoom(S.room)?'':`<div class="tools">${chatKey30('reply','reply','Ответить',i,'tiny',16)}${chatKey30('smile','smile','Добавить реакцию',i,'tiny',16)}</div>`}

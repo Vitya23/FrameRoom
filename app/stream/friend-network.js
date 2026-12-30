@@ -12,6 +12,7 @@ class Network {
     this.links=new Map();this.standby=new Map();this.nextTry=new Map();
     this.online=false;this.connecting=false;this.destroyed=false;
     this.generation=0;this.channels=new WeakSet();
+    this.carriers=new Set();this.dialBudget=new Map();this.manual=new Map();
     // Per-session totals only. No identifiers, message content or disk writes.
     this.quality={checks:0,stalls:0,rerouted:0,blocked:0,retried:0,voice:0,resumed:0,overlap:0,late:0,media:0};
     // Private transport builds must never start legacy discovery, including retries.
@@ -39,11 +40,52 @@ class Network {
     clearInterval(this.timer);clearTimeout(this.retry);clearTimeout(this.timeout);clearTimeout(this.waking);
     for(const link of [...this.standby.values(),...this.links.values()])link.drop();
     this.retire();this.links.clear();
+    for(const sdk of this.carriers)sdk.disconnect().catch(()=>{});
+    this.carriers.clear();this.manual.clear();this.dialBudget.clear();
   }
   retire(){
     clearTimeout(this.timeout);
     const s=this.s;this.s=null;this.connecting=false;this.online=false;
-    s?.disconnect().catch(()=>{});
+    if(!s)return;
+    // A dead discovery socket can still own authenticated RTC transports.
+    // Keep just those links until the final channel closes. New handshakes
+    // and discovery events are accepted exclusively from the current SDK.
+    if(!this.destroyed&&this.carries(s)){
+      this.carriers.add(s);
+      // Bundled VDO.Ninja 1.6.2 disconnect() also sends BYE to healthy peers.
+      // Cancel only its signalling generation, including any reconnect that
+      // is still awaiting a socket when the discovery watchdog expires.
+      if(typeof s._closeSignalingSocket==='function'&&s._pendingConnectionWaits instanceof Set){
+        s._intentionalDisconnect=true;
+        ++s._reconnectGeneration;
+        clearTimeout(s._reconnectTimer);s._reconnectTimer=null;
+        for(const cancel of s._pendingConnectionWaits)cancel();
+        const socket=s.signaling;s.signaling=null;
+        if(socket)s._closeSignalingSocket(socket).catch(()=>{});
+      }
+    }
+    else s.disconnect().catch(()=>{});
+  }
+  carries(s){
+    for(const collection of [this.links,this.standby])
+      for(const link of collection.values())if(link.sdk===s)return true;
+    return false;
+  }
+  release(s){
+    if(!this.carriers.has(s)||this.carries(s))return;
+    this.carriers.delete(s);s.disconnect().catch(()=>{});
+  }
+  retryFriend(id){
+    if(this.destroyed||this.cb.standalone||!valid(id)||this.book.contacts[id]?.state!=='friend'||
+       this.cb.recovering?.(id)||this.cb.mediaActive?.(id))return false;
+    const now=Date.now();
+    if((this.manual.get(id)||0)>now)return false;
+    this.manual.set(id,now+8000);
+    const link=this.links.get(id);
+    if(link){this.probe(link);return true;}
+    if(this.connecting)return true;
+    if(!this.online){this.boot();return true;}
+    return this.dial(id,true)===true;
   }
   status(on,stage=on?'online':'connecting'){
     this.online=on;this.stage=stage;this.cb.status(on,stage);
@@ -65,7 +107,7 @@ class Network {
         // After a long sleep ask the live profile for current consent.
         if(l.routeId&&!l.routeTimer&&this.book.contacts[id]?.state==='friend')this.cb.shareRoute?.(id);
       }
-      // Never replace an SDK carrying a live authenticated data channel.
+      // A wake on its own must not disturb a live authenticated channel.
       if(!this.links.size&&(moved||!this.online&&!this.connecting)){
         this.retire();this.boot();
       }else if(this.online){this.nextTry.clear();this.refresh();}
@@ -167,12 +209,11 @@ class Network {
   }
   ready(){
     clearTimeout(this.timeout);clearTimeout(this.retry);this.timeout=this.retry=0;
-    this.connecting=false;this.nextTry.clear();this.status(true);this.refresh();
+    this.connecting=false;this.nextTry.clear();this.dialBudget.clear();this.status(true);this.refresh();
   }
   async boot(){
     if(this.cb.standalone||this.destroyed||this.connecting||this.online)return;
     clearTimeout(this.retry);
-    if(this.links.size){this.restart();return;}
     this.retire();this.connecting=true;this.nextTry.clear();this.status(false);
     let s;
     try{
@@ -182,8 +223,11 @@ class Network {
       on('connectionFailed',()=>{if(this.cb.relay)this.cb.failed();});
       on('reconnecting',()=>{this.status(false,'retry');this.watch(s);});
       on('reconnected',()=>this.ready());
-      on('reconnectFailed',()=>this.restart());
-      on('disconnected',d=>{if(!d?.willReconnect)this.restart();});
+      // A terminal SDK may still finish an old publish/reconnect promise.
+      // Detach its discovery callbacks now, preserving only verified links.
+      const terminal=()=>{this.retire();this.restart(true);};
+      on('reconnectFailed',terminal);
+      on('disconnected',d=>{if(!d?.willReconnect)terminal();});
       // Includes the WebSocket handshake and publication. Old promises can
       // settle after a network change and must not unlock a newer attempt.
       this.watch(s);
@@ -193,12 +237,18 @@ class Network {
       if(this.s===s)this.ready();
     }catch{if(!s||this.s===s)this.restart();}
   }
-  restart(){
+  restart(exhausted=false){
     if(this.destroyed)return;
     clearTimeout(this.timeout);clearTimeout(this.retry);
     if(!this.links.size)this.retire();
     this.connecting=false;this.status(false,'retry');
-    const retry=this.retry=setTimeout(()=>{if(this.retry===retry)this.boot();},8000);
+    const retry=this.retry=setTimeout(()=>{
+      if(this.retry!==retry)return;
+      // Allow one grace interval for a still-reconnecting SDK. A terminal
+      // failure must not loop forever merely because a friend is connected.
+      if(!exhausted&&this.links.size&&this.s)return this.restart(true);
+      this.boot();
+    },8000);
   }
   link(id,secondary){
     const main=this.links.get(id),extra=this.standby.get(id);
@@ -209,18 +259,29 @@ class Network {
     if(!valid(id)||id===this.me.id||(!this.cb.paths&&this.book.contacts[id]?.mesh)||!this.online||this.link(id,slot))return;
     const until=this.nextTry.get(id)||0;
     if(until>Date.now()&&!immediate)return;
-    this.nextTry.set(id,Date.now()+27000+Math.random()*4200);
+    const now=Date.now(),period=27000+Math.random()*4200;
+    // Bring only the first cold retry forward. The following one stays on
+    // its original two-period budget, without continuous faster polling.
+    const r=this.book.contacts[id];
+    if(slot===undefined&&!until&&(r?.state==='sent'||!immediate&&
+       (r?.state==='friend'||r?.state==='incoming'))){
+      this.dialBudget.set(id,now+2*period);
+      this.nextTry.set(id,now+8100+Math.random()*1100);
+    }else{
+      this.nextTry.set(id,Math.max(now+period,this.dialBudget.get(id)||0));
+      this.dialBudget.delete(id);
+    }
     const view=secondary=>this.s.view(streamCode(id,secondary),{audio:false,video:false,downloads:false}).catch(()=>{});
     if(slot!==undefined){view(slot);return true;}
     view(false);
     // Phones also dial out. Look up the extra slot for new requests, known
     // two-device friends and phone-to-phone recovery without a running PC.
-    const r=this.book.contacts[id];
     if(this.cb.secondary||r?.multiple||r?.state==='sent')view(true);
     return true;
   }
   forget(id){
     this.standby.get(id)?.drop();this.links.get(id)?.drop();
+    this.manual.delete(id);this.dialBudget.delete(id);this.nextTry.delete(id);
   }
   activate(id,link){
     this.standby.delete(id);
@@ -229,6 +290,7 @@ class Network {
     this.links.set(id,link);
     this.cb.selected?.(id,link.secondary);
     this.cb.ready(id);
+    this.cb.portraits?.change(id);
   }
   refresh(){
     if(this.destroyed)return;
@@ -245,8 +307,14 @@ class Network {
          (l.pc.connectionState==='failed'||l.pc.connectionState==='disconnected'||now-l.at>13000&&backup.at>l.at)){
         l.drop();continue;
       }
+      if(!l.probe&&!this.cb.mediaActive?.(id)&&!this.cb.recovering?.(id)&&
+         (now-l.at>28500||l.pc.connectionState==='failed'||l.pc.connectionState==='disconnected')){
+        this.probe(l);l.lastBeat=now;
+      }
       if(l.retryProfile)this.sendProfile(id,l);
       if(l.retryPresence&&this.book.contacts[id]?.state==='friend')this.cb.presence(id);
+      // Some WebViews expose the selected pair a little after SCTP opens.
+      if(l.hd)this.cb.portraits?.change(id);
       if(now-l.lastBeat>(backup?4000:18500)){this.beat(l,!!backup);l.lastBeat=now;}
     }
     for(const [id,r] of Object.entries(this.book.contacts)){
@@ -290,28 +358,33 @@ class Network {
     }
     const n=random(16),me=this.me;
     let peer='',nonce='',key=null,ok=false,dead=false;
+    const authorized=()=>!this.destroyed&&(s===this.s||ok&&this.carriers.has(s)&&
+      (this.links.get(peer)===l||this.standby.get(peer)===l));
     const emit=data=>{
       // Keep a small reserve for membership revocation and teardown.
       const p=data.p;
       const control=p?.op==='voice'&&['members','sync','handoff','end','leave'].includes(p.type);
       // File traffic can fill the ordinary buffer. Keep a small lane for
       // short handshake/receipt packets below the teardown reserve.
-      const urgent=p?.op==='voice'&&(['ring','ringing','accept','check','confirm','ready','ice','decline','busy'].includes(p.type)||
+      const urgent=p?.op==='voice'&&(['ring','ringing','accept','check','confirm','ready','ice','decline','busy','rosterAck'].includes(p.type)||
         (p.type==='offer'||p.type==='answer')&&p.sdp?.length<=8192)||
         p?.op==='pushRoute'&&(p.wakeCheck||p.wakeReply||p.wakeAnswered)||
         p?.op==='heartbeat'&&(p.challenge||p.echo)||
         p?.op==='chat'&&(['ack','reject'].includes(p.body?.op)||
           p.body?.op==='begin'&&p.body.body?.kind==='message'&&!p.body.body.file&&p.body.body.text?.length<=3000);
-      if(dead||dc.readyState!=='open'||dc.bufferedAmount>(control?163840:urgent?147456:131072)||s!==this.s)return false;
+      if(dead||dc.readyState!=='open'||dc.bufferedAmount>(control?163840:urgent?147456:131072)||!authorized())return false;
       try{dc.send(JSON.stringify({pipe:{[tag]:data}}));return true;}catch{return false;}
     };
     const drop=()=>{
       if(dead)return;dead=true;clearTimeout(deadline);clearTimeout(l.probe);clearTimeout(l.recheck);l.probe=0;l.waiters=null;clearTimeout(l.routeTimer);
+      l.ice?.removeEventListener?.('selectedcandidatepairchange',pairChanged);
+      if(l.hd)pc.removeEventListener?.('connectionstatechange',pairChanged);
       const selected=this.links.get(peer)===l,backup=this.standby.get(peer)===l;
       if(backup)this.standby.delete(peer);
       if((selected||backup)&&!this.destroyed)this.cb.lost?.(peer,l.secondary,dc);
       if(peer&&this.links.get(peer)===l){
         this.links.delete(peer);this.nextTry.delete(peer);
+        this.cb.portraits?.change(peer);
         const next=this.standby.get(peer);
         if(next&&!this.destroyed&&(this.book.contacts[peer]?.state==='friend'||this.cb.pending?.(peer))&&next.dc.readyState==='open'){
           this.activate(peer,next);
@@ -320,12 +393,14 @@ class Network {
       }
       if(dc.readyState==='open')dc.close();
       if(pc.connectionState!=='closed')pc.close();
+      this.release(s);
     };
-    const l={dc,pc,received:0,at:Date.now(),lastBeat:Date.now(),send:p=>ok&&emit({t:'msg',p}),drop};
+    const l={sdk:s,dc,pc,received:0,at:Date.now(),lastBeat:Date.now(),send:p=>ok&&emit({t:'msg',p}),drop};
+    const pairChanged=()=>{if(!dead&&this.links.get(peer)===l)this.cb.portraits?.change(peer);};
     const deadline=setTimeout(()=>{if(!ok)drop();},18000);
     const bytes=(...a)=>encoder.encode(JSON.stringify([tag,...a]));
     const process=async a=>{
-      if(dead||s!==this.s||!a||typeof a!=='object')return;
+      if(dead||!authorized()||!a||typeof a!=='object')return;
       if(a.t==='hello'&&!peer){
         if(!valid(a.n)||typeof a.pub!=='string'||a.pub.length>115)return drop();
         // Check the actual transport of the authenticated control channel.
@@ -355,8 +430,15 @@ class Network {
         const prev=this.links.get(peer),spare=this.standby.get(peer);
         const same=prev?.secondary===l.secondary?prev:spare;
         const preferred=(peer>me.id?'viewer':'publisher')===d.type;
-        if(same&&same.dc!==dc&&same.dc.readyState==='open'&&!preferred)return drop();
-        this.nextTry.delete(peer);l.send({op:'hello',delivery:1});
+        if(same&&same.dc!==dc&&same.dc.readyState==='open'&&!preferred){
+          const suspect=Date.now()-same.at>28500||['failed','disconnected'].includes(same.pc.connectionState);
+          if(!suspect||this.cb.mediaActive?.(peer)||this.cb.recovering?.(peer))return drop();
+        }
+        this.dialBudget.delete(peer);this.manual.delete(peer);
+        this.nextTry.delete(peer);
+        // No profile, discovery or Mesh extension. Earlier peers ignore
+        // the optional capability on the existing authenticated hello.
+        l.send({op:'hello',delivery:1,hd:this.cb.portraits?1:undefined});
         if(prev&&prev.secondary!==l.secondary){
           if(spare){this.standby.delete(peer);spare.drop();}
           if(!l.secondary&&!this.cb.busy?.())this.activate(peer,l);
@@ -372,16 +454,36 @@ class Network {
           if(prev&&prev.dc!==dc)prev.drop();
           this.cb.selected?.(peer,l.secondary);
           this.cb.ready(peer);
+          this.cb.portraits?.change(peer);
         }
       }else if(ok&&a.t==='msg'&&a.p){
         const p=a.p;
         if(this.links.get(peer)!==l&&this.standby.get(peer)!==l)return;
         l.at=Date.now();l.received++;
-        if(p.op==='hello'&&p.delivery===1)l.feedback=true;
+        if(p.op==='hello'&&p.delivery===1){
+          l.feedback=true;
+          if(this.cb.portraits&&p.hd===1&&!l.hd){
+            l.hd=true;
+            l.ice=pc.sctp?.transport?.iceTransport;
+            l.ice?.addEventListener?.('selectedcandidatepairchange',pairChanged);
+            pc.addEventListener?.('connectionstatechange',pairChanged);
+            pairChanged();
+          }
+        }
         if(l.probe&&(!l.proof||p.op==='heartbeat'&&p.echo===l.proof)){
           clearTimeout(l.probe);clearTimeout(l.recheck);l.probe=0;l.proof=undefined;l.waiters=null;
         }
         if(this.book.contacts[peer]?.state==='blocked')return drop();
+        if(p.op==='portraitHD'){
+          if(l.hd&&this.links.get(peer)===l&&this.book.contacts[peer]?.state==='friend')
+            this.cb.portraits?.receive(peer,l,p.data);
+          return;
+        }
+        if(this.cb.portraits&&(p.op==='friend'||p.op==='presence')){
+          // Presence belongs to this installation, not its standby peer.
+          l.hdVisible=['online','away','dnd'].includes(p.presence);
+          pairChanged();
+        }
         if(p.op==='routeSaved'){
           if(l.routeId&&p.routeId===l.routeId){clearTimeout(l.routeTimer);l.routeId='';}
           return;

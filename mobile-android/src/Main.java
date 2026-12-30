@@ -272,6 +272,10 @@ public final class Main extends Activity {
                 headers.put("Content-Security-Policy","default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; "+
                     "font-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'"+(external?" wss://wss.vdo.ninja https://turnservers.vdo.ninja":"")+"; "+
                     "base-uri 'none'; frame-src 'none'; frame-ancestors 'none'; form-action 'none'; object-src 'none'");
+                // Only this fixed, input-free compiler worker can compile the packaged model.
+                // The document, audio worklet and all other scripts retain the original policy.
+                if("/stream/voice-model.js".equals(path)||"/voice-model.js".equals(path))
+                    headers.put("Content-Security-Policy","default-src 'none'; script-src 'wasm-unsafe-eval'; base-uri 'none'; frame-ancestors 'none'");
                 return new WebResourceResponse(type,type.startsWith("text/")?"UTF-8":null,200,"OK",headers,data);
             }catch(IOException unavailable){return denied();}
         }

@@ -7,7 +7,7 @@ const source=['data','fr-icons','app','conversations','messages','channel-files'
 // Only the simulated clients see this clock. The runner, queue and
 // IndexedDB mock retain their real timers.
 class ClientDate extends Date {static now(){return this.instant??Date.now();}}
-const create=new Function('api','indexedDB','crypto','document','window','innerWidth','root','navigator','MediaRecorder','Date',[
+const create=new Function('api','indexedDB','crypto','document','window','innerWidth','root','navigator','MediaRecorder','Date','FrameVoiceAudio','stopMicCheck',[
  "const signal=new AbortController().signal,render=()=>{},toast=api.toast,ICONS={},ASSETS={};",
  'const heading30=()=>"",directViewer30=()=>false,chatKey30=(a,ic)=>frIcon(ic),applyStyles=()=>{},personAvatar=()=>"",soundMention=api.mention,soundChannelMessage=api.message;',
  'const listen=()=>{},roomOpen=()=>false,stream=()=>null,inCall=()=>false,joinWithMic=()=>true,voiceUids=()=>[];',
@@ -47,6 +47,21 @@ function database(id){
 let mediaInput,stops=0;
 const devices={mediaDevices:{getUserMedia:()=>mediaInput}};
 const stream=()=>{const track={stop(){stops++;}};return {getTracks:()=>[track],getAudioTracks:()=>[track]};};
+// The capture session owns its tracks, even if permission arrives after
+// cancellation. Real audio processing is exercised by VoiceMonitor.
+class NoteAudio {
+ static current(){return {micVolume:100};}
+ constructor({purpose,initial}){assert.equal(purpose,'note');assert.equal(initial.ptt,false);}
+ async enable(){
+  this.local={out:{stream:await devices.mediaDevices.getUserMedia()}};
+  if(this.closed){this.close();return false;}
+  return true;
+ }
+ close(){
+  this.closed=true;
+  this.local?.out.stream.getTracks().forEach(t=>t.stop());this.local=null;
+ }
+}
 class Recorder {
  static isTypeSupported(){return true;}
  start(){this.state='recording';}
@@ -77,7 +92,7 @@ async function make(id,secret=secrets.get(id),relay){
   if(filterPacket?.(id,peer,copy))return true;
   if(!dropped&&copy.op==='ack'){dropped=true;return true;}
   queueMicrotask(()=>clients.get(peer).receiveChat(id,copy));return true;
- }},database(id),crypto,doc,win,1400,doc,devices,Recorder,ClientDate);
+ }},database(id),crypto,doc,win,1400,doc,devices,Recorder,ClientDate,NoteAudio,()=>{});
  const offer=x.backgroundDelivery.offer;
  x.backgroundDelivery.offer=(q,connected)=>{
   assert.equal(q.body.a,'','Group or channel reached push');

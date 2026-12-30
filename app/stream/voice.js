@@ -417,6 +417,7 @@ window.createFrameVoice=function(api){
   }
   function closePeer(p){
     clearTimeout(p.rosterTimer);p.rosterTimer=null;
+    clearTimeout(p.rosterReceipt);clearTimeout(p.syncRetry);
     clearAudioWatch(p);
     if(p.track)p.track.onmute=p.track.onunmute=p.track.onended=null;
     clearPeerTimer(p);clearTimeout(p.retry);clearTimeout(p.switchGrace);clearTimeout(p.signalTimer);clearTimeout(p.ringProbe);
@@ -490,7 +491,7 @@ window.createFrameVoice=function(api){
       next.checked=true;
       // Handoffs arrive on different links. The new coordinator pushes a
       // roster to early switchers and answers late switchers individually.
-      if(next.ready)send(next.id,'sync');
+      if(next.ready){if(call.channel)requestRoster(next);else send(next.id,'sync');}
     }
     api.draw();
   }
@@ -539,7 +540,39 @@ window.createFrameVoice=function(api){
       if(count!==(peer.lastCount||0)&&send(peer.id,'seats',{count}))peer.lastCount=count;
     }
   }
-  function sendRoster(p,ids,addition=false){
+  // A bounded repair is scoped to the coordinator's current authenticated
+  // connection. Never use the public directory as media authorization.
+  function requestRoster(host,missing){
+    if(!call?.channel||owner()||!host?.joined||!host.checked||host.id!==call.host||
+       !current(host)||!valid(host.key)||!eligible(host.id))return;
+    const waiting=missing||host;
+    clearTimeout(waiting.syncRetry);
+    const pair=missing&&{repair:missing.id,grant:missing.key};
+    const seen=host.rosterSeen||0;
+    const attempt=left=>{
+      if(!current(host)||host.id!==call.host||owner()||!eligible(host.id)||
+         (missing?!current(missing)||!missing.repairing||!eligible(missing.id):(host.rosterSeen||0)!==seen))return;
+      if(onLink(host))send(host.id,'sync',pair);
+      if(left)waiting.syncRetry=setTimeout(()=>attempt(left-1),left===2?850:2300);
+    };
+    attempt(2);
+  }
+  function repairGuest(p){
+    if(!call?.channel||owner()||!current(p)||p.move||p.id===call.host||!p.joined||
+       !valid(p.key)||!eligible(p.id)||!api.allowed())return false;
+    const host=call.peers.get(call.host);
+    if(!host?.secure||!host.checked||!onLink(host))return false;
+    if(p.repairing)return true;
+    // Preserve the admission but release every media resource immediately.
+    // Only a new coordinator-issued pair grant may restart this connection.
+    closePeer(p);audio.remove(p.id);
+    p.pc=p.sender=p.cameraSender=p.track=p.videoTrack=null;
+    p.secure=p.speaking=p.ready=false;p.verificationCode='';
+    p.repairing=p.relinking=true;p.phase='connecting';p.epoch=(p.epoch||0)+1;
+    armPeer(p,()=>fail(p),connectMs);
+    requestRoster(host,p);api.draw();return true;
+  }
+  function sendRoster(p,ids,addition=false,attempt=0){
     // A participant joining later must reach the current installation,
     // including when it is a phone and the default chat path is the PC.
     const list=ids.filter(id=>id!==p.id).map(id=>({
@@ -547,7 +580,18 @@ window.createFrameVoice=function(api){
     }));
     // A control revision and a recipient have their own ordered updates.
     const order=call.channel?(p.rosterOrder=(p.rosterOrder||0)+1):undefined;
-    return send(p.id,'members',{list,order},addition);
+    const ok=send(p.id,'members',{list,order},addition);
+    if(call?.channel){
+      clearTimeout(p.rosterReceipt);
+      // A successful queue write is not a receipt. Recompute from joined
+      // seats, never replay a withdrawn invitation or an obsolete key.
+      if(attempt<2&&(!addition||ok))p.rosterReceipt=setTimeout(()=>{
+        if(!current(p)||!owner()||!p.joined||p.rosterOrder!==order||p.ackOrder===order||
+           !eligible(p.id)||!onLink(p))return;
+        sendRoster(p,[self,...joined().map(o=>o.id)],false,attempt+1);
+      },attempt?2400:1100);
+    }
+    return ok;
   }
   function roster(notified){
     const peers=joined(),ids=[self,...peers.map(p=>p.id)];
@@ -1158,7 +1202,7 @@ window.createFrameVoice=function(api){
     p.queue=Promise.resolve();p.ice=[];p.iceCount=0;
     armPeer(p,()=>{
       if(p.recovering&&p.id===call.host)inherit(p);
-      else fail(p);
+      else if(!repairGuest(p))fail(p);
     },p.until?Math.max(1,leftOf(p)):connectMs);
     ensureLink(p);
     // A lost admission message leaves the callee unable to answer ready.
@@ -1176,7 +1220,7 @@ window.createFrameVoice=function(api){
     return sendSignal(p,'ready',{name,face,cameraCapable:!!surface,continuity:1});
   }
   function ensureLink(p){
-    if(!current(p)||p.ready||!p.key)return;
+    if(!current(p)||p.ready||!p.key||p.repairing)return;
     clearTimeout(p.retry);
     if(onLink(p))hello(p);
     // The preferred viewer (the offerer) redials first. Give it one
@@ -1187,7 +1231,8 @@ window.createFrameVoice=function(api){
     p.retry=setTimeout(()=>ensureLink(p),p.recovering?1800:3500);
   }
   function enqueue(p,task){
-    p.queue=p.queue.then(()=>current(p)&&task()).catch(()=>{
+    p.queue=p.queue.then(()=>current(p)&&!p.repairing&&task()).catch(()=>{
+      if(!current(p)||p.repairing)return;
       if(p.recovering&&!onLink(p)&&recover(p))return;
       fail(p);
     });
@@ -1304,7 +1349,7 @@ window.createFrameVoice=function(api){
   // authorization, host and local input. Both sides advance to the same
   // revision, even if both detect the loss before the next ready arrives.
   function recover(p,remote=false){
-    if(!current(p)||!p.continuity||!p.established||!eligible(p.id))return false;
+    if(!current(p)||p.repairing||!p.continuity||!p.established||!eligible(p.id))return false;
     if(p.recovering&&!p.ready&&!remote)return true;
     // A guest link can close before the commit on its replacement arrives.
     // Hold the verified candidate briefly, without sending on either link.
@@ -1318,6 +1363,7 @@ window.createFrameVoice=function(api){
     if(candidates.has(p.id))unstage(candidates.get(p.id));
     const {id,key,slot,profile,volume,restoreVolume,coordinated,checked,muted,deaf}=p;
     const next={id,slot,profile,volume,restoreVolume,coordinated,checked,muted,deaf,
+      rosterOrder:p.rosterOrder,
       joined:true,established:true,continuity:true,recovering:true,
       rev:(p.rev||0)+1,until:p.until||Date.now()+ringMs,deadline:p.until?p.deadline:clock()+ringMs};
     call.peers.set(id,next);
@@ -1350,7 +1396,7 @@ window.createFrameVoice=function(api){
     if(p.id===call.host&&p.established&&joined().length>1){
       p.phase='connecting';refresh();return;
     }
-    fail(p);
+    if(!repairGuest(p))fail(p);
   }
   // A receiver can end or stop delivering packets before the aggregate
   // connection changes state. Never infer failure from volume or silence.
@@ -1462,7 +1508,9 @@ window.createFrameVoice=function(api){
       p.ready=true;hello(p);
       if(p.move){enqueue(p,()=>openPeer(p));return;}
       status(p);
-      if((call.syncing||p.recovering)&&p.id===call.host)send(p.id,'sync');
+      if((call.syncing||p.recovering)&&p.id===call.host){
+        if(call.channel)requestRoster(p);else send(p.id,'sync');
+      }
       enqueue(p,()=>openPeer(p));return;
     }
     if(!p.ready)return;
@@ -1579,12 +1627,25 @@ window.createFrameVoice=function(api){
     }
     // A friend may leave and re-enter before an old teardown arrives.
     if((call.channel||p?.rev)&&p&&['members','end','leave'].includes(m.type)&&(m.key??null)!==(p.key||p.ticket||null))return;
+    if(m.type==='rosterAck'&&owner()&&call.channel&&p?.joined&&valid(p.key)&&m.key===p.key&&
+       Number.isSafeInteger(m.order)&&m.order===p.rosterOrder){
+      p.ackOrder=m.order;clearTimeout(p.rosterReceipt);return;
+    }
     if(m.type==='sync'&&p?.joined&&m.key===p.key){
       // Sync can arrive before our own handoff. Wait for it before
       // offering removal, or the other peer would still see the old host.
       p.coordinated=true;
       if(owner()){
-        sendRoster(p,[self,...joined().map(o=>o.id)]);
+        const ids=[self,...joined().map(o=>o.id)];
+        if(call.channel&&p.secure&&valid(m.repair)&&m.repair!==id&&valid(m.grant)){
+          const guest=call.peers.get(m.repair),name=pair(id,m.repair);
+          if(guest?.joined&&eligible(guest.id)&&call.keys.get(name)===m.grant&&
+             (!p.repairAt||clock()-p.repairAt>8000)){
+            p.repairAt=clock();call.keys.set(name,token());
+            sendRoster(guest,ids);
+          }
+        }
+        sendRoster(p,ids);
         p.lastCount=0;notifySeats();refresh();
       }
       return;
@@ -1633,10 +1694,15 @@ window.createFrameVoice=function(api){
           p.rosterSeen=m.order;
           canRejoin=p.joined&&valid(p.key)&&p.key===m.key;
         }
-        return updateMembers(m.list,canRejoin);
+        updateMembers(m.list,canRejoin);
+        if(current(p)&&call.channel&&m.order!==undefined){
+          clearTimeout(p.syncRetry);
+          send(id,'rosterAck',{order:m.order});
+        }
+        return;
       }
     }
-    if(p?.joined&&p.key&&p.key===m.key)signal(p,m);
+    if(p?.joined&&!p.repairing&&p.key&&p.key===m.key)signal(p,m);
   }
   function gone(id,transportLost=false){
     cooldown.delete(id);channels.delete(id);
@@ -1651,7 +1717,7 @@ window.createFrameVoice=function(api){
     if(trusted&&p&&initialDirect(p)){
       p.relinking=true;refresh();return;
     }
-    if(transportLost&&p&&recover(p))return;
+    if(transportLost&&p&&(recover(p)||repairGuest(p)))return;
     if(p?.joined&&id===call.host)return inherit(p);
     if(p)fail(p,'Участник отключился.',false);
   }
@@ -1768,6 +1834,7 @@ window.createFrameVoice=function(api){
       const p=call?.peers.get(id);
       // A late preferred channel can supersede the one carrying our SDP.
       // Only restart an unfinished revision on a genuine replacement.
+      if(p?.repairing){requestRoster(call.peers.get(call.host),p);return;}
       if(p?.relinking&&call.channel&&!p.established&&p.joined&&p.ready&&onLink(p)){
         // Recheck the certificate, membership and epoch after the gap.
         const epoch=p.epoch;

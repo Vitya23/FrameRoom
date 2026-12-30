@@ -242,3 +242,171 @@
  .lm #app .compactCall30 .controls{gap:0}
  .lm #app .compactCall30 .voiceInfo time{display:none}
 }
+
+/* Voice settings. The same groups flow into a single column on a narrow sheet. */
+.lm #dialog.frSettings30 .audioPage30{
+ --sound-edge:color-mix(in srgb,var(--fg) 10%,transparent);
+ --sound-fill:color-mix(in srgb,var(--fg) 4%,var(--base));
+ --sound-gap:18px;
+ display:flex;flex-direction:column;flex:none;gap:14px;border:0;padding:0;container:audio / inline-size;
+}
+.lm #dialog.frSettings30 .audioPage30 :is(.mic-signal,.devices30,.voiceClean30){
+ border-radius:18px;border:1px solid var(--sound-edge);background:var(--sound-fill);
+}
+.lm #dialog.frSettings30 .audioPage30 .mic-signal{
+ display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:12px 16px;
+ padding:16px var(--sound-gap) 6px;
+ border-color:color-mix(in srgb,var(--accent) 25%,var(--base));
+ background:linear-gradient(115deg,color-mix(in srgb,var(--accent) 13%,var(--base)),color-mix(in srgb,var(--accent) 5%,var(--base)));
+}
+.lm #dialog.frSettings30 .audioPage30 :is(.checkTitle30,.audioHeading30,.checkMeter30,.checkTasks30,.micAdvanced summary){
+ display:flex;align-items:center;gap:10px;min-width:0;
+}
+.lm #dialog.frSettings30 .checkTitle30>div{min-width:0;flex:1}
+.lm #dialog.frSettings30 .checkTitle30 b,.lm #dialog.frSettings30 .audioHeading30,.lm #dialog.frSettings30 .noisePick30 .audioToggle30{
+ font:700 16px/22px var(--font);letter-spacing:-.018em;color:var(--fg)
+}
+.lm #dialog.frSettings30 .audioPage30 .checkTitle30 small{text-align:left;margin-top:2px;text-wrap:pretty}
+.lm #dialog.frSettings30 .checkIcon30{
+ display:grid;place-items:center;background:color-mix(in srgb,var(--accent) 17%,transparent);
+ border-radius:14px;width:44px;height:44px;color:var(--accent);flex:none
+}
+.lm #dialog.frSettings30 .audioPage30 .checkTitle30:has(#micCheckHint:not([hidden])) .micPrivacy{display:none}
+.lm #dialog.frSettings30 .audioPage30 .micTools :is(button,[data-do=testMic]),.lm #dialog.frSettings30 .audioPage30 .noiseModes button,.lm #dialog.frSettings30 .audioPage30 #micDefaults{
+ display:flex;align-items:center;justify-content:center;gap:7px;width:auto;
+ min-width:0;margin:0;padding:8px 12px;min-height:38px;height:auto;background:none;border:0;
+ font:640 13px/18px var(--font);color:var(--fg);border-radius:10px;white-space:normal;text-align:center;
+}
+.lm #dialog.frSettings30 .audioPage30 .micTools [data-do=micListen]{
+ background:var(--accent);color:var(--onAccent);padding:10px 18px;min-width:165px;font-size:14px;
+}
+.lm #dialog.frSettings30 .audioPage30 .micTools [data-do=micListen]:hover{filter:brightness(.96)}
+.lm #dialog.frSettings30 .checkMeter30,.lm #dialog.frSettings30 .checkTasks30,.lm #dialog.frSettings30 .mic-signal .gain30,
+.lm #dialog.frSettings30 .audioPage30 #micProgress{grid-column:1/-1}
+.lm #dialog.frSettings30 .audioPage30 .checkMeter30{gap:12px;min-height:20px}
+.lm #dialog.frSettings30 .audioPage30 #micCheckLevel{
+ height:12px;min-width:38px;border-radius:3px;background:color-mix(in srgb,var(--fg) 14%,transparent);
+ mask-image:repeating-linear-gradient(90deg,#000 0 calc(100% / 48 - 3px),transparent calc(100% / 48 - 3px) calc(100% / 48));
+}
+.lm #dialog.frSettings30 .mic-signal[data-tone=quiet] #micCheckLevel i{background:var(--sub)}
+.lm #dialog.frSettings30 .audioPage30 .reading30,.lm #dialog.frSettings30 .audioPage30 #voicePercent30{
+ font-variant-numeric:tabular-nums;white-space:nowrap;font-size:12px
+}
+.lm #dialog.frSettings30 .audioPage30 #voicePercent30{min-width:32px;text-align:right}
+.lm #dialog.frSettings30 .audioPage30 .checkTasks30{
+ justify-content:center;gap:10px;padding-top:4px;border-top:1px solid var(--sound-edge)
+}
+.lm #dialog.frSettings30 .audioPage30 .micTools .checkTasks30 button[data-do]{flex:1 1 0;color:var(--fg);width:0}
+.lm #dialog.frSettings30 .checkTasks30 button svg,.lm #dialog.frSettings30 .audioHeading30 svg,
+.lm #dialog.frSettings30 .micAdvanced summary svg:first-child{color:var(--accent);flex:none}
+.lm #dialog.frSettings30 .checkTasks30::after{content:'';width:1px;height:16px;background:var(--sound-edge)}
+.lm #dialog.frSettings30 .checkTasks30 button:last-child{order:1}
+.lm #dialog.frSettings30 .audioPage30 .checkTasks30 button:not(:disabled):hover,
+.lm #dialog.frSettings30 .audioPage30 .noiseModes button:not([aria-pressed=true]):hover{background:var(--sound-edge)}
+.lm #dialog.frSettings30 .audioPage30 .micTools button:disabled{opacity:.48}
+.lm #dialog.frSettings30 .audioPage30 #micProgress{height:5px;accent-color:var(--accent);width:100%}
+.lm #dialog.frSettings30 .audioPage30 .mic-signal :is(.gain30,[hidden]){display:none}
+.lm #dialog.frSettings30 .audioPage30 .mic-signal:is(.listening,.callSignal30){padding-bottom:14px}
+.lm #dialog.frSettings30 .audioPage30 .mic-signal.listening{
+ position:sticky;top:0;z-index:4;box-shadow:0 5px 10px #0001;row-gap:7px;padding-block:12px
+}
+.lm #dialog.frSettings30 .audioPage30 .mic-signal.listening .checkTasks30{display:none}
+.lm #dialog.frSettings30 .audioPage30 .mic-signal.listening .gain30{
+ display:flex;flex-direction:row;align-items:center;gap:12px;font:600 13px/18px var(--font)
+}
+.lm #dialog.frSettings30 .audioPage30 .mic-signal.listening .gain30 span{flex:1;gap:4px}
+.lm #dialog.frSettings30 .audioPage30 .mic-signal.listening~* :is(button,select,input,summary,label){scroll-margin-top:166px}
+.lm #dialog.frSettings30 .audioPage30 .devices30{
+ padding:0;gap:0;grid-template-columns:repeat(2,minmax(0,1fr))
+}
+.lm #dialog.frSettings30 .soundDevice30{position:relative;padding:16px var(--sound-gap) 10px;min-width:0}
+.lm #dialog.frSettings30 .soundDevice30+.soundDevice30{border-left:1px solid var(--sound-edge)}
+.lm #dialog.frSettings30 .audioPage30 .devices30 .camera-device{gap:11px}
+.lm #dialog.frSettings30 .audioPage30 .devices30 select{
+ font-size:14px;letter-spacing:0;font-weight:570;background-color:var(--base);color:var(--fg);
+ border:1px solid var(--sound-edge);border-radius:10px;padding:8px 10px;
+}
+.lm #dialog.frSettings30 .audioPage30 .devices30 select:disabled{opacity:1;color:var(--sub)}
+.lm #dialog.frSettings30 .deviceVolume30{margin-top:12px}
+.lm #dialog.frSettings30 .audioPage30 .gain30{gap:4px;font:570 13px/20px var(--font);color:var(--sub)}
+.lm #dialog.frSettings30 .audioPage30 .deviceVolume30 .gain30{padding:0}
+.lm #dialog.frSettings30 .audioPage30 .deviceVolume30 .gain30 span{gap:4px}
+.lm #dialog.frSettings30 .audioPage30 #voiceMicReset{
+ position:absolute;top:10px;bottom:auto;right:calc(var(--sound-gap) - 6px);color:var(--sub);width:32px;min-width:0;height:32px;min-height:0;
+ padding:0;display:grid;place-items:center;border-radius:50%;background:none
+}
+.lm #dialog.frSettings30 .audioPage30 #voiceMicReset:hover{background:var(--soft);color:var(--accent)}
+.lm #dialog.frSettings30 .audioPage30 .gain30 input::-webkit-slider-runnable-track{height:5px}
+.lm #dialog.frSettings30 .audioPage30 .gain30 input::-webkit-slider-thumb{width:15px;height:15px;margin-top:-5px;box-shadow:0 0 0 2px var(--sound-fill)}
+.lm #dialog.frSettings30 .audioPage30 .processing30{gap:0;padding-inline:var(--sound-gap)}
+.lm #dialog.frSettings30 .audioPage30 .processing30 .audioToggle30{min-height:47px;white-space:normal;font-size:14px}
+.lm #dialog.frSettings30 .audioPage30 .processing30>.audioToggle30{border-radius:0;border-top:1px solid var(--sound-edge)}
+.lm #dialog.frSettings30 .audioPage30 .micAdvanced{border-top:1px solid var(--sound-edge)}
+.lm #dialog.frSettings30 .audioPage30 .noisePick30{padding:6px 0 14px}
+.lm #dialog.frSettings30 .audioPage30 .noisePick30 .audioToggle30{font-size:16px}
+.lm #dialog.frSettings30 .audioPage30 .noiseModes{
+ display:flex;gap:4px;padding:4px;border-radius:12px;background:var(--base);border:1px solid var(--sound-edge);
+}
+.lm #dialog.frSettings30 .audioPage30 .noiseModes button{flex:1;padding:7px 3px;font-size:14px;min-height:34px;color:var(--sub);border-radius:8px}
+.lm #dialog.frSettings30 .audioPage30 .noiseModes button[aria-pressed=true]::before{content:'';width:6px;height:6px;border-radius:50%;background:currentColor}
+.lm #dialog.frSettings30 .audioPage30 #noiseHelp{margin-top:8px}
+.lm #dialog.frSettings30 .audioPage30 .processing30>small,.lm #dialog.frSettings30 .manualGate30{padding-bottom:12px}
+.lm #dialog.frSettings30 .audioPage30 [data-do=voice-ptt][aria-checked=false]+.holdHelp30{display:none}
+.lm #dialog.frSettings30 .audioPage30 .micAdvanced summary{cursor:pointer;min-height:49px;font:620 14px/20px var(--font)}
+.lm #dialog.frSettings30 .audioPage30 .micAdvanced summary::-webkit-details-marker{display:none}
+.lm #dialog.frSettings30 .micAdvanced summary svg:last-child{margin-left:auto;color:var(--sub)}
+.lm #dialog.frSettings30 .micAdvanced[open] summary svg:last-child{transform:rotate(180deg)}
+.lm #dialog.frSettings30 .audioPage30 .micAdvanced .processing30{padding:4px 0 16px}
+.lm #dialog.frSettings30 .audioPage30 #voiceHoldTime{min-width:62px}
+.lm #dialog.frSettings30 .audioPage30 #micDefaults{align-self:start;background:var(--base);border:1px solid var(--sound-edge)}
+.lm #dialog.frSettings30 .doc:has(>.audioPage30){
+ padding-bottom:0;scroll-padding-bottom:80px
+}
+.lm #dialog.frSettings30 .audioPage30+.settingFoot30{
+ position:sticky;bottom:0;z-index:3;background:var(--base);padding:10px 0 max(12px,env(safe-area-inset-bottom));border-top:1px solid var(--seam)
+}
+.lm #dialog.frSettings30 .audioPage30 #audioApply30{margin-bottom:18px}
+.lm #dialog.frSettings30 .audioPage30 .noiseModes button[aria-pressed=true]{
+ background:color-mix(in srgb,var(--accent) 19%,var(--base));color:var(--accent)
+}
+.lm #dialog.frSettings30.android .audioPage30 #voiceMicReset{width:44px;height:44px;top:0;right:calc(var(--sound-gap) - 9px)}
+.lm #dialog.frSettings30.android .audioPage30 .deviceVolume30 .gain30{display:flex;align-items:center;flex-direction:row;gap:12px}
+.lm #dialog.frSettings30.android .audioPage30 .deviceVolume30 .gain30>span{flex:1;min-width:0}
+.lm #dialog.frSettings30.android .audioPage30 :is(.micTools,.noiseModes) button{min-height:44px}
+@container audio (max-width:590px){
+ .lm #dialog.frSettings30 .audioPage30>*{--sound-gap:14px}
+ .lm #dialog.frSettings30 .audioPage30 .devices30{grid-template-columns:minmax(0,1fr)}
+ .lm #dialog.frSettings30 .soundDevice30{padding-block:13px 6px}
+ .lm #dialog.frSettings30 .soundDevice30+.soundDevice30{border-left:none;border-top:1px solid var(--sound-edge)}
+ .lm #dialog.frSettings30 .audioPage30 .devices30 .camera-device{gap:7px}
+ .lm #dialog.frSettings30 .audioPage30 .deviceVolume30{margin-top:5px}
+ .lm #dialog.frSettings30 .audioPage30 .mic-signal{gap:10px;padding-top:14px}
+ .lm #dialog.frSettings30 .audioPage30 .mic-signal:not(.listening){grid-template-columns:minmax(0,1fr)}
+ .lm #dialog.frSettings30 .audioPage30 .micTools:not(.listening) [data-do=micListen]{grid-row:3;width:100%}
+ .lm #dialog.frSettings30 .audioPage30 .micTools .checkTasks30{gap:4px;padding:3px 0 0}
+ .lm #dialog.frSettings30 .audioPage30 .micTools .checkTasks30 button{font-size:12px;line-height:16px;padding:4px 3px;gap:5px}
+ .lm #dialog.frSettings30 .audioPage30 .mic-signal.listening .checkIcon30{display:none}
+ .lm #dialog.frSettings30 .audioPage30 .mic-signal.listening [data-do=micListen]{min-width:0;padding:8px 12px;font-size:13px}
+ .lm #dialog.frSettings30 .audioPage30 .mic-signal.listening .checkTitle30 b{display:none}
+ .lm #dialog.frSettings30 .audioPage30 .mic-signal.listening .checkTitle30 small{margin:0;line-height:17px}
+ .lm #dialog.frSettings30 .audioPage30 .checkMeter30{gap:8px}
+ .lm #dialog.frSettings30 .audioPage30 #micCheckLevel{
+  mask-image:repeating-linear-gradient(90deg,#000 0 calc(100% / 24 - 2px),transparent calc(100% / 24 - 2px) calc(100% / 24))
+ }
+ .lm #dialog.frSettings30 .audioPage30 .noiseModes button{font-size:13px}
+ .lm #dialog.frSettings30 .audioPage30 .noiseModes button[aria-pressed=true]::before{display:none}
+ .lm #dialog.frSettings30 .audioPage30 .gain30>span{gap:5px}
+ .lm #dialog.frSettings30 .audioPage30 .processing30 .audioToggle30{font-size:14px;line-height:19px;padding-block:9px}
+ .lm #dialog.frSettings30 .audioPage30 .noisePick30 .audioToggle30{font-size:15px}
+ .lm #dialog.frSettings30 .audioPage30 .mic-signal.listening .gain30{gap:5px}
+}
+@container audio (max-width:310px){
+ .lm #dialog.frSettings30 .audioPage30 .mic-signal.listening [data-do=micListen] svg,
+ .lm #dialog.frSettings30 .audioPage30 .checkTasks30 svg,.lm #dialog.frSettings30 .audioPage30 .reading30 #micDb{display:none}
+ .lm #dialog.frSettings30 .audioPage30 .checkTitle30 .checkIcon30{width:32px;height:32px}
+ .lm #dialog.frSettings30 .audioPage30 .noiseModes button{font-size:12px}
+}
+@media(max-height:510px){
+ .lm #dialog.frSettings30 .audioPage30 .mic-signal.listening .checkMeter30{display:none}
+ .lm #dialog.frSettings30 .audioPage30 .mic-signal.listening{row-gap:0;padding-block:5px}
+}

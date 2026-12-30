@@ -576,6 +576,17 @@ async function checkChannelArrival(){
   host.voice.audience(address,[second.id,third.id]);await flush();
   console.log('PASS access revocation while a visitor waits cancels retries without issuing a media grant');
   third.voice.join(host.id,sid);await flush();intact(2);
+  const beforePair=last(second.id,third.id,'ready').key;
+  const repair={...last(second.id,host.id,'ready'),type:'sync',repair:third.id,grant:beforePair};
+  host.voice.receive(second.id,{...repair,grant:token()});await flush();
+  assert.equal(last(second.id,third.id,'ready').key,beforePair,'invalid grant accepted');
+  host.voice.receive(second.id,repair);await flush();intact(2);active(third,2);
+  const repaired=last(second.id,third.id,'ready').key;
+  assert.notEqual(repaired,beforePair);
+  assert.equal(last(third.id,second.id,'ready').key,repaired);
+  host.voice.receive(second.id,repair);await flush();intact(2);
+  assert.equal(last(second.id,third.id,'ready').key,repaired,'old repair replayed');
+  console.log('PASS guest repair changes only the verified pair, rejects stale or mismatched grants');
   const stale=last(host.id,second.id,'members'),old=last(second.id,third.id,'ready');
   const oldPc=second.pcs.at(-1);
   // A channel survives a reconnect. Lose both leave notices to this

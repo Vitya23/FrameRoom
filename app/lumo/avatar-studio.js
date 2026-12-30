@@ -12,6 +12,9 @@ const layerKeys=['hat','trim','rim'];
 const media=new Map(),urls=new Set();
 let loading=null,storageError=false,ready=false,revision=0,saving=false;
 let owner='',publicPhoto=null,publicFace=-1,storedIds=new Set(),library={hat:[],trim:[],rim:[]};
+// Undefined belongs exclusively to older manifests. A saved private GIF has
+// an explicit null and can never acquire permission from another device.
+let approvedMotion;
 const selfCurrent=()=>!!(owner&&uid()===owner&&!signal.aborted);
 const inEditor=()=>selfCurrent()&&dialog.open&&S.dialog==='avatarStudio'&&!!s.avatarDraft;
 const isAnimated=x=>[x?.image,...layerKeys.map(k=>x?.[k]?.src)].some(id=>id?.startsWith('gif:'));
@@ -122,6 +125,7 @@ async function load(){
    const face=normalizeFace(data.identity||{});
    for(const k of layerKeys)library[k]=Array.isArray(data.library?.[k])?data.library[k].map(validLayer).filter(Boolean):[];
    publicPhoto=validPhoto(data.publicPhoto);publicFace=face.photo;
+   approvedMotion=data.approvedMotion;
    storedIds=idsFor(face,library);
    if(publicPhoto===picture()&&publicFace===people[SELF].face){
     for(const id of idsFor(face,{hat:[],trim:[],rim:[]}))await readArt(id);
@@ -132,7 +136,7 @@ async function load(){
   ready=true;
  }catch{storageError=true;}
 }
-async function storeFace(identity,items,photo,serial){
+async function storeFace(identity,items,photo,serial,approvedMotion){
  if(storageError||!db||!key)throw Error('storage');
  const keep=idsFor(identity,items),writes=[];
  for(const id of keep){
@@ -141,7 +145,7 @@ async function storeFace(identity,items,photo,serial){
   writes.push(await seal(id,m.still));
   if(m.animated)writes.push(await seal(id+'/gif',m.animated));
  }
- const json=JSON.stringify({version:1,identity,library:items,publicPhoto:photo,paused:s.pausePortrait});
+ const json=JSON.stringify({version:1,identity,library:items,publicPhoto:photo,paused:s.pausePortrait,approvedMotion});
  writes.push(await seal('manifest',new TextEncoder().encode(json)));
  if(!inEditor()||serial!==revision||!sameClip()||picture()!==s.openedPhoto)throw Error('cancel');
  await new Promise((ok,no)=>{
@@ -292,6 +296,51 @@ function portraitMask(img,count){
  ctx.putImageData(pixels,0,0);
  return {extent:guide.extent,mask:sheet.toDataURL('image/png')};
 }
+// Improve large portraits locally, using only the two already validated
+// public derivatives. Never ask for the original GIF or expand wire limits.
+// Align the 128 px still with each frame. No frame is dropped or blended.
+const detailSheets=new Map(),pendingDetails=new Map();
+// Only one portrait is prepared at a time, even when joining a full call.
+let detailQueue=Promise.resolve();
+async function enhancePortrait(img,strip,count,art){
+ const id=Number(strip.dataset.portrait);
+ const avatar=strip.closest('.av');
+ if(!Number.isInteger(id)||!people[id]?.uid||!avatar||!img.isConnected||img.classList.contains('blend30')||
+    ![16,32,64].includes(count)||S.reduce||reduce.matches||document.hidden)return;
+ const side=img.naturalHeight,src=img.getAttribute('src');
+ if(side>=96||!src?.startsWith('data:image/webp;base64,')||api.avatars.motionFrames?.(src.slice(23),img)!==count)return;
+ if(!strip.closest('.peerBody,.phVideo')&&avatar.getBoundingClientRect().width<=side+6)return;
+ const uid=people[id].uid,photo=api.avatars.get(uid);
+ const key=src+'|'+(photo||'');
+ let task=detailSheets.get(key)||pendingDetails.get(key);
+ if(!task){
+  if(pendingDetails.size>=8)return;
+  task=detailQueue.then(async()=>{
+   if(signal.aborted||document.hidden||pendingDetails.get(key)!==task||img.getAttribute('src')!==src)return null;
+   const still=photo&&photo.length<=8192?await image(avatarUrl(photo)):null;
+   if(img.getAttribute('src')!==src)return null;
+   return window.FramePortraitDetail(img,count,side,still,signal);
+  }).catch(()=>null);
+  detailQueue=task.then(result=>{
+   pendingDetails.delete(key);
+   if(!result||signal.aborted)return;
+   if(detailSheets.size>=4)detailSheets.delete(detailSheets.keys().next().value);
+   detailSheets.set(key,result);
+  });
+  pendingDetails.set(key,task);
+ }
+ const sheet=await task;
+ if(!sheet||signal.aborted||S.reduce||reduce.matches||!img.isConnected||img.getAttribute('src')!==src||strip.querySelector('canvas'))return;
+ if(people[id]?.uid!==uid||api.avatars.get(uid)!==photo||cardArt30(id).motion!==src.slice(23))return;
+ const canvas=document.createElement('canvas');
+ canvas.width=sheet.width;canvas.height=sheet.height;
+ canvas.setAttribute('aria-hidden','true');canvas.className='portraitDetail30';
+ canvas.getContext('2d').drawImage(sheet,0,0);
+ canvas.style.setProperty('--clip',img.style.getPropertyValue('--clip'));
+ canvas.style.animationDelay=-(performance.now()%(parseInt(img.style.getPropertyValue('--clip'),10)||1600))+'ms';
+ if(art)canvas.style.maskImage=img.style.maskImage;
+ img.after(canvas);
+}
 // Derive one local mask per validated picture, not a canvas per row or per
 // animation frame. A changed photo must also clear the previous guide.
 listen(root,'load',event=>{
@@ -310,12 +359,13 @@ listen(root,'load',event=>{
  box.classList.toggle('portraitArt30',!!art);
  if(art)box.dataset.guide=art.extent;else delete box.dataset.guide;
  img.style.maskImage=art?'url("'+art.mask+'")':'';
+ if(strip?.dataset.portrait){refreshHD();enhancePortrait(img,strip,count,art).catch(()=>{});}
 },true);
 function portraitExtent(x){
  if(!layerKeys.some(k=>x[k]!=='none'))return 250;
  return x.hat!=='none'||layerKeys.some(k=>typeof x[k]==='object')?380:300;
 }
-async function flatten(x,frames=null,images=new Map(),measureLegacy=false){
+async function flatten(x,frames=null,images=new Map(),measureLegacy=false,n=api.avatars.size){
  const still=src=>{
   if(!images.has(src))images.set(src,image(src));
   return images.get(src);
@@ -323,7 +373,7 @@ async function flatten(x,frames=null,images=new Map(),measureLegacy=false){
  const dressed=layerKeys.some(k=>x[k]!=='none');
  if(!dressed&&!x.image&&x.shape==='round'&&x.zoom===100)return x.base||null;
  const art=frames?.get(x.image)||await still(source(x,true));
- const canvas=document.createElement('canvas'),n=api.avatars.size;
+ const canvas=document.createElement('canvas');
  canvas.width=canvas.height=n;
  const g=canvas.getContext('2d',{alpha:false});
  g.imageSmoothingQuality='high';
@@ -457,6 +507,13 @@ async function filmstrip(face,serial,preview,upgrade=null){
   // Measure the eight-frame rendition for this exact composition. Never send
   // it alongside the denser one, or trade a larger packet for smoother motion.
   const base=encodeArt30(reference.canvas,'motion',ms);
+  if(upgrade?.verify){
+   const clip=upgrade.verify;
+   if(ms!==clip.ms)return false;
+   if(clip.motion===base)return true;
+   const match=options.find(o=>o.count===api.avatars.motionFrames?.(clip.motion));
+   return !!match&&clip.motion===encodeArt30(match.canvas,'motion',ms,base.length,match.side===32 ? .2 : 0);
+  }
   if(upgrade&&(base!==upgrade.source.motion||ms!==upgrade.source.ms))throw Error('different source');
   const reuse=!upgrade&&canReuseClip(face),budget=reuse?Math.min(base.length,s.openedMotion.length):base.length;
   for(const {canvas} of options.reverse()){
@@ -469,6 +526,140 @@ async function filmstrip(face,serial,preview,upgrade=null){
  }finally{
   for(const frame of frames.values())frame.close();
   for(const t of tracks)t.decoder.close();
+ }
+}
+// A matching still alone is not consent to share a local animation. In
+// particular, a linked device can replace just the public motion strip.
+function motionApproved(motion,ms){
+ return approvedMotion===undefined||!!approvedMotion&&approvedMotion.motion===motion&&approvedMotion.ms===ms;
+}
+function portraitHDSource(){
+ const face=s.identity;
+ if(!ready||!selfCurrent()||saving||!face||!publicPhoto||picture()!==publicPhoto||
+    people[SELF].face!==publicFace||!isAnimated(face)||typeof ImageDecoder!=='function')return null;
+ const {motion,ms}=cardArt30(SELF);
+ return motion&&motionApproved(motion,ms)?face:null;
+}
+
+// Retain the actual change times, including changes to animated decorations.
+// Uniform sampling is only needed for unusually long or very dense loops.
+function portraitTimeline(tracks){
+ const period=Math.max(...tracks.map(t=>t.period)),duration=Math.min(period,12000);
+ const changes=new Set([0]);
+ outer:for(const t of tracks)for(let start=0;start<period;start+=t.period){
+  for(const end of t.ends){
+   if(start+end>=period)break;
+   changes.add(start+end);
+   if(changes.size>120)break outer;
+  }
+ }
+ const starts=changes.size>120?Array.from({length:120},(_,i)=>i*period/120):[...changes].sort((a,b)=>a-b);
+ const timeline=[];
+ for(const start of starts){
+  const time=Math.round(start*duration/period),previous=timeline.at(-1);
+  if(duration-time<20||previous&&time-previous.time<20)continue;
+  const indices=tracks.map(t=>t.ends.findIndex(end=>start%t.period<end));
+  if(previous&&indices.every((n,i)=>n===previous.indices[i]))continue;
+  if(previous)previous.ms=time-previous.time;
+  timeline.push({time,indices,ms:duration-time});
+ }
+ return timeline;
+}
+
+// Only a fresh, opaque canvas export leaves the compositor. Some platforms
+// add a colour profile. Copy the VP8 chunk alone into a new WebP container.
+async function portraitVP8(canvas,limit,current){
+ for(const quality of [.94,.84,.68,.46,.28]){
+  if(!current())return null;
+  const blob=await new Promise(ok=>canvas.toBlob(ok,'image/webp',quality));
+  if(blob?.type!=='image/webp'||!current())return null;
+  if(blob.size>limit+4096)continue;
+  const bytes=new Uint8Array(await blob.arrayBuffer()),v=new DataView(bytes.buffer);
+  if(bytes.length<30||v.getUint32(0)!==0x52494646||v.getUint32(8)!==0x57454250)return null;
+  for(let i=12;i+8<=bytes.length;){
+   const size=v.getUint32(i+4,true),end=i+8+size+size%2;
+   if(end>bytes.length)return null;
+   if(v.getUint32(i)===0x56503820){
+    if(12+end-i>limit)break;
+    const result=new Uint8Array(12+end-i);
+    result.set(bytes.subarray(0,12));
+    new DataView(result.buffer).setUint32(4,result.length-8,true);
+    result.set(bytes.subarray(i,i+8+size),12);
+    return result;
+   }
+   i=end;
+  }
+ }
+ return null;
+}
+
+// Compose once from the saved local sources, not the editor draft. Bound
+// both the input decoding work and the output. Keep only one decoded image
+// per layer plus a single output canvas, including on Android WebView.
+async function renderPortraitHD(requested=()=>true){
+ const face=portraitHDSource();
+ if(!face)return null;
+ const {motion,ms}=cardArt30(SELF);
+ const current=()=>requested()&&portraitHDSource()===face&&cardArt30(SELF).motion===motion&&cardArt30(SELF).ms===ms;
+ const tracks=[],decoded=new Map(),images=new Map(),frames=[];
+ try{
+  if(!current())return null;
+  let pixels=0;
+  for(const id of new Set([face.image,...layerKeys.map(k=>face[k]?.src)])){
+   if(!id?.startsWith('gif:'))continue;
+   const data=media.get(id)?.animated;
+   if(!data)return null;
+   const {width,height,ends}=gifInfo(data.buffer);
+   pixels+=width*height;
+   if(pixels>8000000)return null;
+   tracks.push({id,data,pixels:width*height,ends,period:ends.at(-1)});
+  }
+  if(!tracks.length)return null;
+  const timeline=portraitTimeline(tracks);
+  if(timeline.length<2)return null;
+  const side=timeline.length<=30?512:256;
+  let work=0;
+  for(const [i,t] of tracks.entries()){
+   let last=-1;
+   for(const {indices} of timeline){
+    const n=indices[i];
+    work+=t.pixels*(n<last?n+1:n-last);
+    last=n;
+   }
+  }
+  if(work>160000000)return null;
+  // A pre-HD manifest does not record permission. Require its public
+  // preview and the animation to match this particular source byte for byte.
+  if(approvedMotion===undefined){
+   if(await flatten(face,null,images)!==publicPhoto&&await flatten(face,null,images,true)!==publicPhoto)return null;
+   if(!current()||!await filmstrip(face,revision,undefined,{current,verify:{motion,ms}}))return null;
+  }
+  if(!current())return null;
+  for(const t of tracks)t.decoder=new ImageDecoder({type:'image/gif',data:t.data,preferAnimation:true});
+  let remaining=3*1024*1024-4096;
+  for(const step of timeline){
+   for(const [i,t] of tracks.entries()){
+    if(!current())return null;
+    const index=step.indices[i];
+    if(index===t.index)continue;
+    decoded.get(t.id)?.close();decoded.delete(t.id);
+    const {image}=await t.decoder.decode({frameIndex:index,completeFramesOnly:true});
+    decoded.set(t.id,image);t.index=index;
+   }
+   if(!current())return null;
+   const canvas=await flatten(face,decoded,images,false,side);
+   const limit=Math.min(256*1024,Math.floor(remaining/(timeline.length-frames.length)));
+   const bytes=await portraitVP8(canvas,limit,current);
+   canvas.width=canvas.height=1;
+   if(!bytes||!current())return null;
+   remaining-=bytes.length;
+   frames.push({ms:step.ms,bytes});
+  }
+  return {side,frames};
+ }catch{return null;}
+ finally{
+  for(const frame of decoded.values())frame.close();
+  for(const t of tracks)t.decoder?.close();
  }
 }
 function position(el,x,y,w,h,size,angle){
@@ -501,7 +692,7 @@ function drawMotion(el,frame,index){
   surface=document.createElement('canvas');
   surface.setAttribute('aria-hidden','true');surface.className=el.className;
   const extent=Number.parseFloat(el.closest('[data-fr-self]')?.style.getPropertyValue('--size'))||140;
-  const dim=Math.min(540,Math.ceil(2*extent));
+  const dim=Math.min(540,Math.ceil(extent>=64?Math.max(256,extent*3):extent*2));
   const scale=Math.min(1,dim/Math.max(frame.displayWidth,frame.displayHeight));
   surface.width=Math.max(1,Math.round(scale*frame.displayWidth));surface.height=Math.max(1,Math.round(scale*frame.displayHeight));
   if(el.dataset.position)position(surface,...el.dataset.position.split(',').map(Number));
@@ -509,6 +700,7 @@ function drawMotion(el,frame,index){
  }
  if(surface.dataset.avatarFrame===String(index))return;
  const ctx=surface.getContext('2d');if(!ctx)return;
+ ctx.imageSmoothingQuality='high';
  ctx.clearRect(0,0,surface.width,surface.height);
  ctx.drawImage(frame,0,0,surface.width,surface.height);
  surface.dataset.avatarFrame=index;el.hidden=true;
@@ -544,6 +736,19 @@ async function tickMotion(state){
 }
 // Observe the container, since rendering into a canvas hides its image.
 const observed=new Set();
+// The optional friend cache never goes through profile sync or backups.
+const refreshHD=api.avatars.direct&&typeof directPortraits30==='function'?directPortraits30({
+ direct:api.avatars.direct,source:portraitHDSource,compose:renderPortraitHD,observed,guides,reduce,
+ storage:{
+  read,seal,current:()=>ready&&selfCurrent(),
+  write:(writes,deletions)=>new Promise((resolve,reject)=>{
+   const tx=db.transaction(store,'readwrite'),records=tx.objectStore(store);
+   tx.oncomplete=()=>resolve();tx.onabort=tx.onerror=()=>reject(tx.error);
+   for(const id of deletions)records.delete(path(id));
+   for(const [name,value] of writes)records.put(value,name);
+  })
+ }
+}):()=>{};
 const visibility=typeof IntersectionObserver==='function'?new IntersectionObserver(entries=>{
  let changed=false;
  for(const {target,isIntersecting} of entries){
@@ -553,21 +758,24 @@ const visibility=typeof IntersectionObserver==='function'?new IntersectionObserv
   if(target.hasAttribute('data-fr-self'))changed=true;
  }
  if(changed)refreshMotion();
+ refreshHD();
 }):null;
 function observePortrait(node){
- if(!visibility||!node||observed.has(node)||signal.aborted)return;
- observed.add(node);visibility.observe(node);
+ if(!node||observed.has(node)||signal.aborted)return;
+ observed.add(node);visibility?.observe(node);refreshHD();
 }
 function releasePortraits(){
  let changed=false;
  for(const node of observed)if(!node.isConnected){
-  visibility.unobserve(node);observed.delete(node);
+  visibility?.unobserve(node);observed.delete(node);
   if(node.hasAttribute('data-fr-self'))changed=true;
  }
  if(changed&&!signal.aborted)refreshMotion();
+ refreshHD();
 }
-listen(signal,'abort',()=>{visibility?.disconnect();observed.clear();});
+listen(signal,'abort',()=>{visibility?.disconnect();observed.clear();pendingDetails.clear();detailSheets.clear();});
 function refreshMotion(){
+ refreshHD();
  const nodes=new Map(),still=motionOff()||document.hidden;
  for(const el of $$('img[data-art]',root)){
   const id=el.dataset.art,item=media.get(id);
@@ -609,6 +817,14 @@ function refreshMotion(){
 listen(signal,'abort',stopMotion);
 function motionVisibility(){
  frUI.classList.toggle('hiddenMotion30',document.hidden);
+ if(!document.hidden&&!motionOff()){
+  for(const strip of $$(':is(.phVideo,.peerBody,dialog[open]) .loop30[data-portrait]',root)){
+   const img=strip.querySelector('img');
+   if(img?.naturalHeight&&!strip.querySelector('canvas')){
+    enhancePortrait(img,strip,Number(strip.dataset.frames),strip.classList.contains('portraitArt30')).catch(()=>{});
+   }
+  }
+ }
  refreshMotion();
 }
 listen(document,'visibilitychange',motionVisibility);
@@ -632,7 +848,7 @@ function friendSample(x,small=false){
 const canAnimate=a=>!!api.avatars.validArt&&(isAnimated(a)||canReuseClip(a));
 function shareControl(){
  const label='Показывать анимацию друзьям';
- const hint=s.publish?'Друзья увидят короткую анимацию.':'Друзья увидят только стоп-кадр.';
+ const hint=s.publish?'При прямой связи друзья получат аватар в высоком качестве. Исходный файл остаётся у вас.':'Друзья увидят только стоп-кадр.';
  return custom('A01.broadcast',label,row('<span class="grow"><b>'+label+'</b><small aria-live="polite">'+hint+'</small></span>',
   '<span aria-hidden="true" class="switch '+(s.publish?'on':'')+'"></span>'),()=>{s.publish=!s.publish;},
   'frEnable toggle shareMotion30','aria-pressed="'+!!s.publish+'"');
@@ -859,11 +1075,12 @@ async function commitAvatar(){
    catch{if(inEditor())status('Не удалось подготовить анимацию. Выберите другой GIF или отключите показ анимации друзьям.');return;}
   }
   if(!inEditor()||revision!==serial)return;
-  await storeFace(face,s.myLayers,photo,serial);
+  const approval=animated&&isAnimated(face)?{motion:clip.motion,ms:clip.ms}:null;
+  await storeFace(face,s.myLayers,photo,serial,approval);
   if(!inEditor()||revision!==serial)return;
   if(!sameClip()||picture()!==s.openedPhoto||p.face!==s.openedFace||!api.rename(p.name,face.photo,photo,api.avatars.validArt?{...cardArt30(SELF),...clip}:undefined))throw Error('changed');
   if(api.preferences?.()?.studioInitials===true)api.savePreferences({...api.preferences(),studioInitials:false});
-  library=s.myLayers;s.identity=face;publicPhoto=photo;publicFace=face.photo;s.previousPause=s.pausePortrait;
+  library=s.myLayers;s.identity=face;publicPhoto=photo;publicFace=face.photo;approvedMotion=approval;s.previousPause=s.pausePortrait;
   discard();dismiss();render();
   toast(animated?'Аватар сохранён. Друзья увидят анимацию.':isAnimated(face)?'Аватар сохранён. Друзья увидят стоп-кадр.':'Аватар сохранён');
  }catch(err){
@@ -895,8 +1112,9 @@ async function open(photoOnly=false){
   normalizeFace(s.identity):{...cleanFace(s.openedFace),base:s.openedPhoto};
  // Default to the animated rendition for a new GIF. An existing private
  // composition stays private, even when only a frame or hat is edited.
- s.publish=!!s.openedMotion||!isAnimated(s.avatarDraft);
- s.openedDraft=JSON.stringify(normalizeFace(s.avatarDraft));
+ const sameSource=!isAnimated(s.avatarDraft)||motionApproved(s.openedMotion,s.openedMs);
+ s.publish=!!s.openedMotion&&sameSource||!isAnimated(s.avatarDraft);
+ s.openedDraft=sameSource?JSON.stringify(normalizeFace(s.avatarDraft)):'';
  s.photoOnly=photoOnly;if(photoOnly)startPhoto();
  status();refreshEditor();
 }
@@ -940,12 +1158,14 @@ function onRender(){
  if(!loading){
   owner=uid();loading=load();
   loading.then(()=>{
+   refreshHD();
    if(!ready||!selfCurrent()||!s.identity)return;
    if(!host.hidden)render();
    // Optional, local-only. Old cards remain usable if the source is missing.
    upgradePortrait().catch(()=>{});
   });
  }
+ refreshHD();
  if(s.avatarDraft&&!inEditor())discard();
  if(s.identity||s.avatarDraft)decorate(root);
 }
@@ -1117,12 +1337,13 @@ function encodeArt30(canvas,key,ms=0,budget=0,minQuality=0){
 }
 function motionAvatar30(id){
  if(S.reduce||!api.avatars.art)return '';
- return friendFrames30(cardArt30(id));
+ return friendFrames30(cardArt30(id),id);
 }
-function friendFrames30(a){
+function friendFrames30(a,id){
  if(!a.motion)return '';
  const count=api.avatars.motionFrames?.(a.motion)||8;
- return '<span class="loop30" data-frames="'+count+'"><img draggable="false" alt="" src="data:image/webp;base64,'+a.motion+'" data-lumo-style="--clip:'+a.ms+'ms"></span>';
+ const who=Number.isInteger(id)?' data-portrait="'+id+'"':'';
+ return '<span class="loop30"'+who+' data-frames="'+count+'"><img draggable="false" alt="" src="data:image/webp;base64,'+a.motion+'" data-lumo-style="--clip:'+a.ms+'ms"></span>';
 }
 function cardBanner30(id,a=cardArt30(id)){
  if(!a.banner&&a.effect==='none')return '';

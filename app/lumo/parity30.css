@@ -303,3 +303,83 @@
 .lm .av>img.portraitArt30,.lm .av>.loop30.portraitArt30 img{mask-size:100% 100%;mask-repeat:no-repeat}
 .lm .av:has(>.portraitArt30)>.status{z-index:3}
 .lm.hiddenMotion30 .av .loop30 img,.lm .av .loop30.outOfView30 img{animation-play-state:paused!important}
+
+/* The small original remains the fallback until the full local sheet is ready. */
+.lm .av .loop30:has(>.portraitDetail30)>img{visibility:hidden;animation-play-state:paused}
+.lm .av .loop30>.portraitDetail30{
+ position:absolute;inset:0 auto auto 0;max-width:none!important;width:calc(100% * var(--frames))!important;
+ height:100%!important;border-radius:0!important;mask-size:100% 100%;mask-repeat:no-repeat;
+ animation:friendFrames30 var(--clip,1600ms) steps(var(--frames),end) infinite
+}
+.lm.still .av .loop30>.portraitDetail30{animation:none}
+.lm.hiddenMotion30 .av .loop30>.portraitDetail30,.lm .av .loop30.outOfView30>.portraitDetail30{animation-play-state:paused}
+@media(prefers-reduced-motion:reduce){.lm .av .loop30>.portraitDetail30{animation:none}}
+/* Keep the compact public card as an immediate fallback. */
+.lm .av .loop30>.portraitHD30{
+ position:absolute;inset:0;max-width:none!important;width:100%!important;height:100%!important;
+ border-radius:0!important;pointer-events:none
+}
+.lm .av .loop30:has(>.portraitHD30)>:is(img,.portraitDetail30){visibility:hidden;animation-play-state:paused}
+.lm.still .av .loop30>.portraitHD30,.lm.hiddenMotion30 .av .loop30>.portraitHD30{display:none}
+/* Message runs. History uses one still portrait per incoming group run.
+   The header and profile keep the live avatar. */
+.lm #app .history .msg{
+ --author-space:42px;min-height:0;padding:0;gap:6px;
+ margin:var(--pref-spacing,8px) 0 0;align-items:flex-end
+}
+.lm #app .history .msg.continues30{margin-top:3px}
+.lm #app .history .msg.group30.theirs{padding-inline-start:var(--author-space)}
+.lm #app .history .msg.group30>.avatarBtn{
+ display:flex;position:absolute;left:0;bottom:0;align-items:center;justify-content:flex-start;
+ width:var(--author-space);height:34px;min-height:0;padding:0;margin:0;background:none
+}
+.lm #app.android .history .msg{--author-space:40px}
+.lm #app.android .history .msg.group30>.avatarBtn{height:44px;bottom:-5px}
+.lm #app .msg>.grow>.lineAuthor30{display:none}
+.lm #app .msg>.grow>.author30,
+.lm[data-feed=line] #app .msg:not(.continues30)>.grow>.lineAuthor30{
+ display:block;text-align:left;max-width:100%;min-width:0;width:fit-content;min-height:0;height:auto;
+ padding:0;background:none;border:none;border-radius:0;margin:0 0 1px;white-space:nowrap;
+ overflow:hidden;text-overflow:ellipsis;font:700 13px/18px var(--font);color:var(--ink-author,var(--accent))
+}
+.lm #app .msg .author30:hover{text-decoration:underline}
+.lm .hue0{--ink-author:#76caff}.lm .hue1{--ink-author:#fea968}
+.lm .hue2{--ink-author:#96dda3}.lm .hue3{--ink-author:#ff939d}
+.lm .hue4{--ink-author:#c5a5ff}.lm .hue5{--ink-author:#70dacd}
+.lm .hue6{--ink-author:#ffc969}.lm .hue7{--ink-author:#f4a0d4}
+.lm.light .hue0{--ink-author:#125ea8}.lm.light .hue1{--ink-author:#a5490e}
+.lm.light .hue2{--ink-author:#1c713e}.lm.light .hue3{--ink-author:#bb3549}
+.lm.light .hue4{--ink-author:#7046b1}.lm.light .hue5{--ink-author:#08756c}
+.lm.light .hue6{--ink-author:#855c05}.lm.light .hue7{--ink-author:#a6357a}
+.lm:not([data-feed=line]) #app .history .msg>.grow{
+ padding:7px 12px;min-width:0;max-width:min(82%,660px);flex:0 1 auto;
+ border-radius:var(--pref-radius,16px)
+}
+.lm:not([data-feed=line]) #app .history .msg.theirs>.grow{border-bottom-left-radius:5px}
+.lm:not([data-feed=line]) #app .history .msg.mine>.grow{border-bottom-right-radius:5px}
+.lm:not([data-feed=line]) #app .history .msg.theirs.continues30>.grow{border-top-left-radius:5px}
+.lm:not([data-feed=line]) #app .history .msg.mine.continues30>.grow{border-top-right-radius:5px}
+.lm:not([data-feed=line]) #app.android .history .msg>.grow{max-width:90%}
+.lm #app .history .msg .bodyLine30{display:flow-root;min-width:0;overflow-wrap:anywhere}
+.lm #app .history .msg .bodyLine30>.body-text{display:inline;margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
+.lm #app .history .msg time.stamp30{
+ display:flex;align-items:center;justify-content:flex-end;gap:3px;color:var(--sub);
+ font:500 11px/16px var(--font);white-space:nowrap;font-variant-numeric:tabular-nums;
+ min-height:16px;margin:4px 0 0 auto;letter-spacing:0;width:fit-content
+}
+.lm #app .history .msg .bodyLine30>time.stamp30{float:right;margin:7px 0 -2px 9px}
+.lm #app .history .msg .stamp30 :is([data-id="C04.state"],.retry-message){
+ display:inline-flex;align-items:center;justify-content:center;background:none;
+ width:22px;height:20px;min-width:0;min-height:0;padding:0;margin:-2px -3px -2px 0
+}
+.lm #app.android .history .msg .stamp30 :is([data-id="C04.state"],.retry-message){
+ width:42px;height:40px;margin:-14px -10px -10px -8px
+}
+.lm #app .history .msg .message-reactions:has(>:only-child){position:static;margin-top:5px}
+.lm[data-feed=line] #app .history .msg{align-items:flex-start}
+.lm[data-feed=line] #app .history .msg>.grow{max-width:100%;padding-block:2px}
+.lm[data-feed=line] #app .history .msg .bodyLine30>time.stamp30{float:none;display:inline-flex;margin:0 0 0 10px}
+@container chat (max-width:480px){
+ .lm #app .chat .history .msg{--author-space:36px;gap:3px}
+ .lm:not([data-feed=line]) #app .chat .history .msg>.grow{max-width:calc(100% - 36px);padding-inline:10px}
+}

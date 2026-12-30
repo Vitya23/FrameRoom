@@ -56,9 +56,9 @@ using System.Reflection;
         '/r:System.Web.Extensions.dll','/r:System.Windows.Forms.dll',
         "/out:$exe","/resource:$key,public.xml",'/resource:app/index.html,index.html',
         '/resource:app/player.html,player.html','/resource:app/help.txt,help.txt')
-    foreach ($file in 'icon.svg','panel.css','gallery.css','gallery.js','frames.js','mixer.css','mixer.js','pcm.js','lumo.css','desk.css','desk.js','voice-audio.js','voice-ui.js','voice.js','voice.css','panel.js','watch.js','watch.css','profile-backup.js','profile.js','device-link.js','device-client.js','linked-devices.js','friend-network.js','friend-paths.js','mesh-routes.js','mesh-vdo.js','mesh-meet.js','connect-audio.js','connect.js','connect-ui.js','connect.css','circle.js',
+    foreach ($file in 'icon.svg','panel.css','gallery.css','gallery.js','frames.js','mixer.css','mixer.js','pcm.js','lumo.css','desk.css','desk.js','voice-audio.js','voice-model.js','LICENSE-rnnoise.txt','voice-ui.js','voice.js','voice.css','panel.js','watch.js','watch.css','profile-backup.js','profile.js','device-link.js','device-client.js','linked-devices.js','friend-network.js','friend-paths.js','mesh-routes.js','mesh-vdo.js','mesh-meet.js','connect-audio.js','connect.js','connect-ui.js','connect.css','circle.js',
         'security.js','security.css','room-media.js','hevc.js','native-player.js','native-preview.js','relay-codec.js','relay-plan.js','relay-wire.js','relay-timing.js','relay-rtp.js','relay-media.js','relay-settings.js',
-        'fr-document.js','fr-document-worker.js','LICENSE-pdfjs.txt','NOTICE-pdfjs.txt','quality.js','updates.js','updates.css','vdoninja-sdk.js','LICENSE-vdoninja.txt') {
+        'avatar-detail.js','fr-document.js','fr-document-worker.js','LICENSE-pdfjs.txt','NOTICE-pdfjs.txt','quality.js','updates.js','updates.css','vdoninja-sdk.js','LICENSE-vdoninja.txt') {
         $opts += "/resource:app/stream/$file,stream/$file"
     }
     $opts += '/resource:app/stream/lumo-v3.js,stream/lumo-v3.js','/resource:app/stream/lumo-v3.css,stream/lumo-v3.css',

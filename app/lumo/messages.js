@@ -605,6 +605,9 @@ const chatStore=(()=>{
    if(b.transcript)m.transcript=b.transcript;
    unsaved.set(fileId,raw);
   }
+  // The author clock is for display, replies and forwarding. Only a fresh
+  // group event gets a local ordering time, never a backfill or queued copy.
+  if(r.kind!=='direct'&&fresh(b))m.arrived=Date.now();
   r.messages.push(m);
   const k=keyOf(r);
   if(m.unread){S.unread[k]=(S.unread[k]||0)+1;mentions.count(k,m,1);}

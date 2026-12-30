@@ -20,7 +20,7 @@ function build(){
  }
  const window=new EventTarget(),document=new EventTarget();
  window.FrameConnect={network(f){listeners.add(f);return ()=>listeners.delete(f);}};
- const ctx={window,document,VDONinjaSDK:SDK,MediaStream:class{},createFrameProfiles:()=>({valid:()=>true,random:()=>String(++serial).padStart(32,'0')}),
+ const ctx={window,document,Set,VDONinjaSDK:SDK,MediaStream:class{},createFrameProfiles:()=>({valid:()=>true,random:()=>String(++serial).padStart(32,'0')}),
   setTimeout(fn,ms){timeouts.set(++serial,{fn,ms});return serial;},clearTimeout:id=>timeouts.delete(id),
   setInterval(){return 1;},clearInterval(){}};
  vm.runInNewContext(src,ctx);
@@ -106,6 +106,67 @@ async function pushDialRecovery(){
  const isolated=make(true);
  isolated.wake(true);isolated.boot();isolated.close();
  assert.equal(clients.length,0);assert.equal(listeners.size,0);
+ {
+ const test=build(),recovery=test.make(false);
+ const first=test.clients[0];first.connectOK();await flush();first.publishOK();await flush();
+ const original={sdk:first,dc:{readyState:'open'},at:Date.now(),lastBeat:Date.now(),pc:{connectionState:'connected'},
+  received:1,drop(){recovery.links.delete('peer');recovery.release(first);},send(){return true;}};
+ recovery.links.set('peer',original);
+ first.emit('reconnectFailed');first.emit('reconnected');
+ assert(!recovery.online,'terminal SDK must not cancel replacement');test.fire(8000);
+ assert.equal(test.clients.length,2);assert.equal(first.closed,0);
+ const next=test.clients.at(-1);next.connectOK();await flush();next.publishOK();await flush();
+ assert(recovery.online);assert.equal(recovery.links.get('peer'),original);
+ first.emit('reconnectFailed');assert(recovery.online);
+ assert(!recovery.retryFriend('stranger'));recovery.book.contacts.peer.state='blocked';assert(!recovery.retryFriend('peer'));
+ recovery.book.contacts.peer.state='friend';original.drop();assert.equal(first.closed,1);
+ assert(recovery.retryFriend('peer'));assert(!recovery.retryFriend('peer'));assert.equal(next.views,1);
+ recovery.close();assert(!test.timeouts.size);
+ console.log('PASS discovery replaced after terminal failure, authenticated carrier drains independently and manual recovery is bounded');
+ }
+ {
+ const test=build(),recovery=test.make(false),first=test.clients[0];
+ first.connectOK();await flush();first.publishOK();await flush();
+ let cancelled=0,closed;
+ const socket=first.signaling={};
+ first._closeSignalingSocket=async s=>{closed=s;};
+ first._reconnectGeneration=4;
+ first._pendingConnectionWaits=new Set([()=>cancelled++]);
+ const timer=first._reconnectTimer=test.ctx.setTimeout(()=>assert.fail('duplicate discovery'),60000);
+ const carrier={sdk:first,drop(){recovery.links.delete('peer');recovery.release(first);}};
+ recovery.links.set('peer',carrier);
+ first.emit('reconnecting');test.fire(15000);test.fire(8000);test.fire(8000);
+ assert.equal(test.clients.length,2);assert(!test.timeouts.has(timer));
+ assert.equal(first._reconnectGeneration,5);assert(first._intentionalDisconnect);
+ assert.equal(cancelled,1);assert.equal(closed,socket);assert.equal(first.signaling,null);
+ assert.equal(first.closed,0);assert.equal(recovery.links.get('peer'),carrier);
+ recovery.close();assert.equal(first.closed,1);assert(!test.timeouts.size);
+ console.log('PASS watchdog cancels stale discovery without closing its active RTC channel');
+ }
+ {
+ const test=build();let now=1000000;
+ test.ctx.Date={now:()=>now};
+ const net=test.make(false),first=test.clients[0];
+ first.connectOK();await flush();first.publishOK();await flush();
+ assert.equal(first.views,1);
+ now+=4800;net.refresh();assert.equal(first.views,1);
+ now+=4800;net.refresh();assert.equal(first.views,2);
+ for(let i=0;i<9;i++){now+=4800;net.refresh();}
+ assert.equal(first.views,2,'cold boost cannot create extra polling');
+ now+=10000;net.refresh();assert.equal(first.views,3);
+ net.book.contacts.invited={state:'sent'};
+ net.dial('invited',true);assert.equal(first.views,5);
+ now+=9600;net.refresh();assert.equal(first.views,7,'both invitation slots retried');
+ net.forget('invited');delete net.book.contacts.invited;
+ const passive={dc:{readyState:'open'},pc:{connectionState:'connected'},peer:'peer',received:0,at:now-29000,lastBeat:now,
+  send(){return true;},drop(){net.links.delete('peer');}};
+ net.links.set('peer',passive);
+ net.cb.mediaActive=()=>true;net.refresh();assert(!passive.probe);
+ net.cb.mediaActive=()=>false;net.refresh();assert(passive.probe);
+ test.fire(6000);assert(!net.links.size);
+ net.close();
+ console.log('PASS cold retry on second tick, bounded discovery, stale open checked without interrupting media');
+ }
  const net=make(false);
  move('mobile');move('mobile');assert.equal(timeouts.size,1);
  fire(15000);

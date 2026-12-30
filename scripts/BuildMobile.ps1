@@ -9,7 +9,7 @@ $assets=Join-Path $WebRoot 'assets'
 $files=@{
     'mobile'=@('index.html','mobile.js','mobile.css','client.js','local-profile.js')
     'mobile/vendor'=@('jsQR.js','LICENSE-jsQR.txt')
-    'stream'=@('vdoninja-sdk.js','LICENSE-vdoninja.txt','call-security.js','device-link.js','profile-backup.js','profile.js','friend-network.js','friend-paths.js','mesh-routes.js','mesh-meet.js','mesh-vdo.js','connect-audio.js','connect.js','connect-ui.js','connect.css','qrcode.js','LICENSE-qr.txt')
+    'stream'=@('vdoninja-sdk.js','LICENSE-vdoninja.txt','call-security.js','device-link.js','profile-backup.js','profile.js','friend-network.js','friend-paths.js','mesh-routes.js','mesh-meet.js','mesh-vdo.js','voice-audio.js','voice-model.js','LICENSE-rnnoise.txt','connect-audio.js','connect.js','connect-ui.js','connect.css','qrcode.js','LICENSE-qr.txt')
     'stream/assets'=@('lumo.svg','pattern.svg','Onest-cyrillic.woff2','Onest-latin.woff2','Onest.txt','Lucide.txt') + @(0..15 | ForEach-Object { "face-$_.webp" })
 }
 $manifest=[Collections.Generic.List[string]]::new()

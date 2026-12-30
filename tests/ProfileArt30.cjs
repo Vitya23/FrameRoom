@@ -22,7 +22,17 @@ async function run(){
  let phase='setup';
  const setup=async(mobile,name)=>{
   const p=await participant(name,{hybrid:true,friends:true,androidWeb:mobile?process.env.FR_FULL_WEB:undefined});
-  p.setDefaultTimeout(36000);await p.addInitScript(guest,mobile);await p.reload();
+  p.setDefaultTimeout(36000);await p.addInitScript(guest,mobile);
+  // Exercise the existing compact renderer with a peer that does not
+  // advertise the optional HD extension. AvatarDirect30 tests HD itself.
+  await p.addInitScript(()=>{
+   const send=RTCDataChannel.prototype.send;
+   RTCDataChannel.prototype.send=function(raw){
+    if(typeof raw==='string'&&raw.includes('"op":"hello"'))raw=raw.replace(',"hd":1','');
+    return send.call(this,raw);
+   };
+  });
+  await p.addInitScript(()=>localStorage.setItem('frameroom.calls.setup.1.done','1'));await p.reload();
   await act(p,'setup');await p.fill('#nickname',name);await modal(p,'saveIdentity');await q(p,'.my-face .online').waitFor();
   await friends(p);return p;
  };
@@ -142,7 +152,9 @@ async function run(){
   await close(phone);await friends(phone);
   for(const p of [pc,phone])await act(p,'dm','.friend-row');
   await pc.fill('#compose','Проверка анимации');await pc.press('#compose','Enter');
-  const author=q(phone,'.msg.theirs .avatarBtn .av .loop30');
+  await q(phone,'.msg.theirs').waitFor();
+  assert.equal(await q(phone,'.msg.theirs .avatarBtn,.msg.theirs .loop30').count(),0);
+  const author=q(phone,'.topbar .av .loop30');
   await author.waitFor();await phone.evaluate(()=>document.fonts.ready);
   await q(phone,'.conversation .studioFlakes.petal i').waitFor({state:'attached'});
   await phone.waitForTimeout(350);
@@ -169,7 +181,7 @@ async function run(){
   await phone.emulateMedia({reducedMotion:'no-preference'});
   await q(phone,'.conversation .studioFlakes.petal').waitFor();
   assert.match(await author.locator('img').evaluate(el=>getComputedStyle(el).animationName),/friendFrames/);
-  console.log('PASS visible Android chat particles and moving friend avatar next to the message');
+  console.log('PASS visible Android chat particles and moving friend avatar only in the direct chat header');
   await friends(pc);await friends(phone);
   phase='friend banner';
   await act(phone,'profile','.friend-row');
@@ -180,7 +192,27 @@ async function run(){
   const art=q(phone,'#dialog .cover30[data-effect=orbit] img');
   await art.waitFor();
   assert.deepEqual(await art.evaluate(async e=>{await e.decode();return [e.naturalWidth,e.naturalHeight]}),[384,128]);
-  await shot(phone,'FriendAndroid');await close(phone);
+  const detail=q(phone,'#dialog .av .portraitDetail30');
+  await detail.waitFor();
+  const sharp=await detail.evaluate(c=>{
+   const original=c.parentElement.querySelector('img');
+   const n=Number(c.parentElement.dataset.frames);
+   const contrast=node=>{
+    const canvas=document.createElement('canvas');
+    const side=canvas.width=canvas.height=c.height,g=canvas.getContext('2d');
+    g.imageSmoothingQuality='high';
+    g.drawImage(node,0,0,node===c?side:original.naturalHeight,node===c?side:original.naturalHeight,0,0,side,side);
+    const data=g.getImageData(0,0,side,side).data;
+    let edges=0;
+    for(let i=0;i<data.length-4;i+=4)if((i/4+1)%side)edges+=(data[i]-data[i+4])**2;
+    return edges;
+   };
+   return {edgeGain:contrast(c)/contrast(original),side:c.height,raw:original.naturalHeight,frames:c.width/c.height,n,
+    timing:getComputedStyle(c).animationTimingFunction};
+  });
+  assert(sharp.side>sharp.raw&&sharp.n===sharp.frames&&sharp.timing.startsWith('steps('+sharp.n));
+  console.log('PASS large portrait uses full local detail sheet with unchanged cadence',sharp);
+  await shot(phone,'FriendAndroid','allow');await close(phone);
   await phone.emulateMedia({reducedMotion:'reduce'});
   assert.equal(await movie.evaluate(el=>getComputedStyle(el).animationName),'none');
   await phone.emulateMedia({reducedMotion:'no-preference'});
@@ -232,6 +264,37 @@ async function run(){
   await q(pc,'.friend-row .loop30 img').waitFor();
   await inspectMovie(q(pc,'.friend-row .loop30 img'),phone);
   console.log('PASS Android GIF appears on Windows without an extra toggle');
+  phase='call tiles';
+  await friends(phone);
+  for(const p of [pc,phone])await act(p,'dm','.friend-row');
+  await act(phone,'join','.topbar');await modal(pc,'accept');
+  // The answer transition replaces the ringing poster with the active tile.
+  await phone.waitForTimeout(1800);
+  for(const p of [phone,pc]){
+   const tile=q(p,':is(.peerBody,.phVideo) .portraitDetail30');
+   await tile.waitFor();
+   const outcome=await tile.evaluate(async c=>{
+    const seen=new Set(),start=performance.now(),root=c.getRootNode();
+    let gaps=0,swaps=0;
+    while(performance.now()-start<1100){
+     await new Promise(resolve=>requestAnimationFrame(resolve));
+     if(!c?.isConnected){
+      c=root.querySelector(':is(.peerBody,.phVideo) .portraitDetail30');
+      if(!c){gaps++;continue;}
+      swaps++;
+     }
+     const tx=new DOMMatrixReadOnly(getComputedStyle(c).transform);
+     seen.add(Math.round(-tx.m41/c.parentElement.clientWidth));
+    }
+    const css=getComputedStyle(c);
+    return {side:c.height,moved:seen.size,gaps,swaps,width:c.getBoundingClientRect().width/c.parentElement.getBoundingClientRect().width,
+      timing:css.animationTimingFunction,source:getComputedStyle(c.parentElement.querySelector('img')).visibility};
+   });
+   assert(outcome.side>48&&outcome.moved>=7&&Math.abs(outcome.width-32)<.02&&outcome.source==='hidden',JSON.stringify(outcome));
+   console.log('PASS call tile',p===pc?'Windows':'Android',JSON.stringify(outcome));
+   await shot(p,p===pc?'TileWindows':'TileAndroid','allow');
+  }
+  await act(phone,'leave','.phActions');await modal(phone,'mediaHang');
   assert.deepEqual(errors,[]);
  }catch(e){console.error('Phase',phase,e.message.slice(0,380),errors.map(e=>String(e).slice(0,120)));process.exitCode=1;}
  finally{await browser.close();server.close();}

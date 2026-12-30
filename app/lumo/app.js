@@ -20,9 +20,9 @@ function presenceDot(id){
  const mode=presenceOf(id),name=presenceLabels[mode]||'Не в сети';
  return `<i class="status ${mode}" data-presence="${mode}" role="img" aria-label="${name}"></i>`;
 }
-const ava=(id,size=36,status=false)=>{
- if(id===SELF&&typeof ownAvatar3==='function'){const custom=ownAvatar3(size,status);if(custom)return custom;}
- const motion=typeof motionAvatar30==='function'?motionAvatar30(id):'';
+const ava=(id,size=36,status=false,still=false)=>{
+ if(!still&&id===SELF&&typeof ownAvatar3==='function'){const custom=ownAvatar3(size,status);if(custom)return custom;}
+ const motion=!still&&typeof motionAvatar30==='function'?motionAvatar30(id):'';
  return `<span class="avatar av" style="--size:${size}px">${motion||'<img src="'+esc(personAvatar(people[id]))+'" alt="" draggable="false">'}${status&&(id===SELF?people[id].uid:people[id]?.friend)?presenceDot(id):''}</span>`;
 };
 // Vector emblems from the FrameRoom 3.0 kit, shared by both clients.

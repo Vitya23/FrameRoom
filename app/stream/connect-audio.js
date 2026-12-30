@@ -4,7 +4,7 @@
  'use strict';
  const rate=16000, block=512;
  window.FrameConnectAudio=({permit,release,send,ended})=>{
-  let ctx,stream,source,processor,output,level=1,deadline=0,closed=false,enabled=false,muted=false;
+  let ctx,stream,source,processor,inputAudio,output,level=1,deadline=0,closed=false,enabled=false,muted=false;
   let pending=new Int16Array(block),used=0,revision=0;
   // Local meter only. Inspect blocks already being sent or played. A short
   // tail covers syllable gaps and expires even when packets stop arriving.
@@ -65,16 +65,22 @@
    // Preserve the original click on WebView2. Android first needs the
    // one-shot grant from its foreground activity.
    if(permission!==true&&!await permission||closed||token!==revision)throw Error('permission');
-   const media=await navigator.mediaDevices.getUserMedia({
-    audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true,channelCount:1},video:false
-   });
-   if(closed||token!==revision){media.getTracks().forEach(t=>t.stop());return;}
-   stream=media;
-   const track=media.getAudioTracks()[0];
+   // Mesh owns its grant, mute and 16 kHz transport. Share only the
+   // capture processing. A closed/replaced session cannot publish late audio.
+   const prefs=FrameVoiceAudio.current();
+   if(inputAudio)inputAudio.close();
+   const mic=inputAudio=new FrameVoiceAudio({purpose:'mesh',initial:{...prefs,ptt:false},
+    error:(_,reason)=>{if(!closed&&token===revision&&reason==='inputLost')ended();}});
+   mic.deafen(muted||!enabled);
+   const opened=await mic.enable(true);
+   if(closed||token!==revision){mic.close();return;}
+   if(!opened){mic.close();inputAudio=null;throw Error('microphone');}
+   stream=mic.local.out.stream;
+   const track=stream.getAudioTracks()[0];
    if(!track||track.readyState!=='live')throw Error('no input');
-   track.enabled=!muted;
+   mic.local.raw.enabled=!muted;
    track.onended=()=>{if(!closed&&revision===token)ended();};
-   source=ctx.createMediaStreamSource(media);
+   source=ctx.createMediaStreamSource(stream);
    // ScriptProcessor is still available in both target WebViews. Keep the
    // render graph silent locally. The remote side alone plays these samples.
    processor=ctx.createScriptProcessor(ctx.sampleRate===rate?block:1024,1,1);
@@ -101,6 +107,7 @@
   }
   function dropInput(){
    revision++;used=0;pending.fill(0);
+   inputAudio?.close();inputAudio=null;
    stream?.getTracks().forEach(track=>{track.onended=null;track.stop();});
    if(processor){processor.onaudioprocess=null;processor.disconnect();}
    source?.disconnect();
@@ -114,8 +121,8 @@
    ctx?.close().catch(()=>{});
   }
   function mute(value){
-   used=0;muted=value;
-   stream?.getAudioTracks().forEach(t=>{t.enabled=!muted;});
+   used=0;muted=value;pending.fill(0);inputAudio?.deafen(muted||!enabled);
+   if(inputAudio?.local?.raw)inputAudio.local.raw.enabled=!muted;
    if(muted)quiet(local);
   }
   function volume(value){
@@ -123,7 +130,7 @@
    if(!level)quiet(remote);
    if(output&&!closed)output.gain.value=value;
   }
-  return {start,input,dropInput,stop,play,mute,volume,enable(){enabled=true;},
+  return {start,input,dropInput,stop,play,mute,volume,enable(){enabled=true;inputAudio?.deafen(muted);},
    onSpeech(fn){if(!closed)speech=fn;}
   };
  };

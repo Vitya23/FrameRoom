@@ -231,7 +231,23 @@ async function checkArrival(host,second,third,mode){
  await Promise.all([open(host,'Ведущий',phoneHost),open(second,'Второй',!phoneHost),open(third,'Третий',phoneThird)]);
  await friends(second,host);
  await groupTab(host,'friends');
+ const cold=process.argv.includes('--lose-first-view');
+ if(cold)await third.evaluate(()=>{
+  const proto=VDONinjaSDK.prototype,view=proto.view;
+  proto.view=async function(id){
+   if(id.startsWith('pf4')){
+    if(!window.lostView){window.lostView=performance.now();return;}
+    window.retriedAfter=performance.now()-window.lostView;proto.view=view;
+   }
+   return view.call(this,id);
+  };
+ });
  await friends(third,host);
+ if(cold){
+  const ms=await third.evaluate(()=>window.retriedAfter);
+  assert(ms>=8000&&ms<16000,'expected bounded cold invitation retry, got '+ms);
+  console.log('PASS lost first invitation lookup, second attempt after',Math.round(ms),'ms');
+ }
  if(mode==='--join-reentry'){
   await both(second,third,p=>groupTab(p,'friends'));await friends(second,third);
  }
@@ -247,6 +263,14 @@ async function checkArrival(host,second,third,mode){
   pc.addEventListener('connectionstatechange',()=>{if(pc.connectionState!=='connected')state.losses++;});
   link.dc.addEventListener('close',()=>state.losses++);
  })));
+ if(mode==='--join-roster')await host.evaluate(()=>{
+  const link=existingSeat.link,send=link.send;
+  window.missedRoster=0;
+  link.send=m=>{
+   if(m.op==='voice'&&m.type==='members'&&m.list.length===2&&missedRoster<2){missedRoster++;return true;}
+   return send(m);
+  };
+ });
  if(mode==='--join-blocked')await host.evaluate(()=>{
   const link=existingSeat.link,send=link.send;
   window.refused=0;
@@ -296,6 +320,32 @@ async function checkArrival(host,second,third,mode){
   if(process.argv.includes('--late-dtls')){
    for(const p of all)assert(await p.evaluate(()=>lateTransports.size>=3&&network.links.size>=2&&voice.scope().ids.length===2));
    console.log('PASS live SCTP and media DTLS evidence with stale properties on all three clients');
+  }
+  if(mode==='--join-roster'){
+   const visibleRoster=()=>Promise.all(all.map(p=>p.waitForFunction(()=>{
+    const root=document.getElementById('frameLumo').shadowRoot;
+    const tiles=[...root.querySelectorAll('.peerTile,.phTile')].filter(t=>t.getClientRects().length);
+    const channel=[...root.querySelectorAll('.channel-item')].find(el=>el.innerText.includes('Игровая'));
+    const count=channel?.querySelector('.seat-count');
+    return tiles.length===3&&new Set(tiles.map(t=>t.dataset.peer)).size===3&&
+     tiles.every(t=>t.hasAttribute('data-peer')&&!t.querySelector('.reconnecting')&&!/Подключение|Восстановление/.test(t.innerText))&&
+     !channel?.querySelector('.channel-person.connecting')&&(!count||count.textContent.trim()==='3/6');
+   },null,{timeout:5000})));
+   await visibleRoster();
+   assert.equal(await host.evaluate(()=>missedRoster),2);
+   for(const p of all)assert(await p.evaluate(()=>voice.scope()?.ids.length===2));
+   const target=await third.evaluate(()=>network.me.id);
+   await second.evaluate(id=>{
+    const link=network.links.get(id);window.droppedGuest=link;
+    if(!link||link===existingSeat.link)throw Error('guest link missing');
+    link.drop();
+   },target);
+   await second.waitForFunction(id=>network.links.has(id)&&network.links.get(id)!==droppedGuest,target);
+   await Promise.all(all.map(p=>audio(p,2)));await intact();
+   for(const p of all)assert(await p.evaluate(s=>voice.scope()?.sid===s&&voice.scope()?.ids.length===2,sid));
+   await visibleRoster();
+   console.log('PASS all three screens show three peers with no stuck connecting labels before and after recovery');
+   console.log('PASS two lost rosters, third guest control loss, six inbound audio paths and original host pair intact');
   }
   if(mode==='--join-progress'){
    // A muted event with advancing inbound audio is not a failed link.

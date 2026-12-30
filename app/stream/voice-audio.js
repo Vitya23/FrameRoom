@@ -2,33 +2,185 @@
 (()=>{
 'use strict';
 const processor='frameroom-voice';
-// Audio cadence is independent of UI timers. Only speech transitions and
-// aggregate pre-gate levels leave the processor, never microphone samples.
+// Two real transforms packed into one 512-point FFT. Estimate attenuation from
+// the neural signal, but resynthesise from the original phase and magnitude.
+// Adjacent sine windows overlap by 240 samples (5 ms) and sum to unity squared.
+class VoiceMask {
+  constructor(){
+    this.re=new Float32Array(512);this.im=new Float32Array(512);
+    this.cos=new Float32Array(256);this.sin=new Float32Array(256);
+    this.rev=new Uint16Array(512);this.win=new Float32Array(480);
+    this.prev=new Float32Array(240);this.ref=new Float32Array(240);this.tail=new Float32Array(240);
+    this.ratio=new Float32Array(257);this.bed=new Float32Array(257);
+    for(let i=0;i<512;i++){
+      this.rev[i]=(this.rev[i>>1]>>1)|((i&1)<<8);
+      if(i<480)this.win[i]=Math.sin(Math.PI*(i+.5)/480);
+      if(i<256){
+        this.cos[i]=Math.cos(Math.PI*i/256);
+        this.sin[i]=Math.sin(Math.PI*i/256);
+      }
+    }
+  }
+  clear(){this.prev.fill(0);this.ref.fill(0);this.tail.fill(0);this.bed.fill(0);}
+  fft(inverse){
+    const {re,im,rev,cos,sin}=this;
+    for(let i=0;i<512;i++){
+      const j=rev[i];
+      if(i<j){
+        const r=re[i],v=im[i];re[i]=re[j];im[i]=im[j];re[j]=r;im[j]=v;
+      }
+    }
+    for(let step=1;step<512;step*=2){
+      const stride=256/step;
+      for(let start=0;start<512;start+=2*step){
+        for(let i=start,k=0;i<start+step;i++,k+=stride){
+          const j=i+step,c=cos[k],s=inverse?sin[k]:-sin[k];
+          const a=re[j]*c-im[j]*s,b=im[j]*c+re[j]*s;
+          re[j]=re[i]-a;im[j]=im[i]-b;re[i]+=a;im[i]+=b;
+        }
+      }
+    }
+  }
+  apply(dry,offset,wet,out,mix,floor,talking,strong){
+    const {re,im,win,prev,ref,tail,ratio}=this;
+    for(let base=0;base<480;base+=240){
+      for(let i=0;i<240;i++){
+        re[i]=prev[i]*win[i];im[i]=ref[i]*win[i];
+        prev[i]=dry[offset+base+i];ref[i]=wet[base+i]/32768;
+        re[i+240]=prev[i]*win[i+240];im[i+240]=ref[i]*win[i+240];
+      }
+      re.fill(0,480);im.fill(0,480);
+      this.fft(false);
+      for(let i=0;i<=256;i++){
+        const j=(512-i)&511;
+        const a=(re[i]+re[j])*.5,b=(im[i]-im[j])*.5;
+        const c=(im[i]+im[j])*.5,d=(re[j]-re[i])*.5;
+        // A correction near unity avoids dulling formants on clean speech.
+        const power=a*a+b*b+1e-12;
+        if(!talking)this.bed[i]+=(power-this.bed[i])*.045;
+        const estimate=Math.min(1,1.14*Math.sqrt((c*c+d*d)/power));
+        // A reliable voice harmonic well above the local noise floor should
+        // not be erased merely because the network colour differs.
+        const bed=this.bed[i]+240*Math.max(.0008,floor)**2;
+        const keep=talking?1-(strong?14:5)*bed/power:0;
+        ratio[i]=Math.max(estimate,keep);
+        re[i]=a;im[i]=b;
+      }
+      for(let i=0;i<=256;i++){
+        const j=(512-i)&511;
+        const mask=.76*ratio[i]+.12*(ratio[i?i-1:0]+ratio[i===256?256:i+1]);
+        const gain=1-mix*(1-mask);
+        re[i]*=gain;im[i]*=gain;
+        re[j]=re[i];im[j]=-im[i];
+      }
+      this.fft(true);
+      for(let i=0;i<240;i++){
+        out[base+i]=tail[i]+re[i]*win[i]/512;
+        tail[i]=re[i+240]*win[i+240]/512;
+      }
+    }
+  }
+}
+// RNNoise estimates the clean signal two 10 ms frames behind the input.
+// One more frame bridges 128-sample render quanta and the model's 480 samples.
+// Mix against that *same* input frame. Mixing with live input would add comb filtering.
+class VoiceClean {
+  constructor(module){
+    const x=this.x=new WebAssembly.Instance(module,{a:{a:()=>0,b:(d,s,n)=>{
+      this.heap.copyWithin(d,s,s+n);return d;
+    }}}).exports;
+    x.d();this.heap=new Uint8Array(x.c.buffer);
+    this.state=x.h(0);this.ptr=x.e(480*4);
+    if(!this.ptr||!this.state)throw Error();
+    this.frame=new Float32Array(x.c.buffer,this.ptr,480);
+    this.dry=new Float32Array(1440);this.result=new Float32Array(480);
+    this.mask=new VoiceMask();this.reset();
+  }
+  reset(){
+    this.x.g(this.state,0);this.mask.clear();
+    this.dry.fill(0);this.frame.fill(0);this.result.fill(0);
+    this.index=this.cursor=this.speech=this.floor=this.mix=this.age=0;
+  }
+  push(value,strong){
+    const i=this.index,y=this.result[i];
+    this.dry[this.cursor]=value;
+    if(++this.cursor===1440)this.cursor=0;
+    this.frame[i]=value*32768;
+    if(++this.index===480){
+      this.index=0;this.enhance(strong);
+    }
+    return y;
+  }
+  enhance(strong){
+    const probability=this.x.j(this.state,this.ptr,this.ptr);
+    if(!Number.isFinite(probability))throw Error();
+    const offset=this.cursor;
+    let raw=0,clean=0;
+    for(let i=0;i<480;i++){
+      raw+=this.dry[offset+i]**2;
+      clean+=(this.frame[i]/32768)**2;
+    }
+    if(!Number.isFinite(clean))throw Error();
+    const rms=Math.sqrt(raw/480),kept=Math.sqrt(clean/(raw+1e-10));
+    // Use confidence as a hint, never as a binary switch for quiet consonants.
+    this.speech=Math.max(probability,this.speech*.92);
+    if(this.age++>=2&&probability<.32&&kept<.55){
+      const ambient=Math.min(.035,rms);
+      this.floor+=(ambient-this.floor)*(ambient<this.floor?.09:.04);
+    }
+    const noisy=Math.min(1,Math.max(0,(this.floor-.00045)/.0035));
+    // In a quiet room leave clear speech virtually untouched. Blend in a
+    // time-aligned dry floor during speech, even if the model misses a syllable.
+    const talking=this.speech>.36||kept>.58;
+    const wet=strong?(talking?.93:.985):talking?.16+.71*noisy:.94;
+    const target=talking&&kept<.38&&rms>this.floor*1.35?Math.min(wet,strong?.78:.57):wet;
+    const end=this.mix+(target-this.mix)*(target>this.mix?.48:.78);
+    this.mask.apply(this.dry,offset,this.frame,this.result,end,this.floor,talking,strong);
+    this.mix=end;
+  }
+}
+// Only level aggregates and speech transitions leave the processor port.
+// Local monitoring branches from the same output without storing PCM.
 function voiceGate(Base,sampleRate){
   return class extends Base {
     constructor(){
       super();
       this.live=true;this.sound=false;this.noise=.0015;this.remaining=0;
       this.frames=0;this.peak=0;this.db=-100;this.hold=0;
-      this.attack=0;this.cursor=0;
-      // The default context runs at 48 kHz. Four 128-frame blocks retain
-      // the onset while we distinguish brief isolated clicks from speech.
       this.delay=new Float32Array(Math.round(sampleRate*.01067));
+      this.block=new Float32Array(128);this.clear();
       this.port.onmessage=({data})=>{
-        if(data==='close'){this.live=false;this.delay.fill(0);return;}
+        if(data==='close'){
+          this.live=false;this.clear();this.dsp=null;return;
+        }
+        if(!this.live)return;
+        if(data.model&&sampleRate===48000){
+          try{this.dsp=new VoiceClean(data.model);}
+          catch{this.failed();}
+          return;
+        }
         this.target=(data.micVolume??100)/100;
         if(!this.active||!data.active)this.gain=this.target;
         this.active=data.active&&this.target>0;this.ptt=data.ptt;
         this.measure=data.measure;this.revision=data.revision;
         this.threshold=data.threshold?10**((-66+.54*data.threshold)/20):0;
         const filter=data.noise===true&&!this.ptt;
-        if(!this.active||filter!==this.filter){
-          this.delay.fill(0);this.attack=this.cursor=0;
-        }
-        this.filter=filter;
-        if(!this.active){this.remaining=0;this.sound=false;}
+        const enhance=!!(data.local&&this.dsp);
+        if(!this.active||filter!==this.filter||enhance!==this.enhance||data.reset)this.clear();
+        this.filter=filter;this.enhance=enhance;this.strong=data.strong;
+        this.hang=Math.round(sampleRate*(data.holdMs||220)/1000);
+        this.rumble=data.rumble;this.limiter=data.limiter!==false;
+        this.continuous=data.continuous;
         if(!this.measure){this.frames=this.peak=this.hold=0;this.db=-100;}
       };
+    }
+    clear(){
+      this.delay.fill(0);this.block.fill(0);this.attack=this.cursor=this.remaining=0;
+      this.x=this.y=0;this.sound=false;this.noise=.0015;
+      if(this.dsp)try{this.dsp.reset();}catch{this.failed();}
+    }
+    failed(){
+      this.dsp=null;this.enhance=false;this.port.postMessage({fallback:true});
     }
     meter(rms,limit,n){
       this.peak=Math.max(this.peak,rms);this.frames+=n;
@@ -37,8 +189,8 @@ function voiceGate(Base,sampleRate){
       if(db>=this.db){this.db=db;this.hold=sampleRate*.08;}
       else if(this.hold>0)this.hold-=this.frames;
       else this.db=Math.max(db,this.db-72*this.frames/sampleRate);
-      this.port.postMessage({revision:this.revision,db:this.db,thresholdDb:20*Math.log10(limit)});
       this.peak=this.frames=0;
+      this.port.postMessage({revision:this.revision,db:this.db,thresholdDb:20*Math.log10(limit)});
     }
     process(inputs,outputs){
       if(!this.live)return false;
@@ -46,37 +198,49 @@ function voiceGate(Base,sampleRate){
       const src=inputs[0][0],out=outputs[0][0],start=this.gain,end=this.target;
       this.gain=end;
       const step=(end-start)/out.length;
-      // ScriptProcessor fallback supplies 1024 frames. Apply the exact
-      // same decision cadence to the WebView and the desktop worklet.
       for(let offset=0;offset<out.length;offset+=128){
         const stop=Math.min(offset+128,out.length),n=stop-offset;
-        let power=0;
-        if(src)for(let i=offset;i<stop;++i)power+=src[i]*src[i];
+        let power=0,rawPower=0;
+        for(let i=offset;i<stop;i++){
+          let sample=src?src[i]:0;
+          rawPower+=sample*sample;
+          if(this.active&&this.rumble){
+            // First-order DC / desk rumble rejection, ~68 Hz at 48 kHz.
+            this.y=.9911*(this.y+sample-this.x);this.x=sample;sample=this.y;
+          }
+          if(this.active&&this.enhance){
+            try{sample=this.dsp.push(sample,this.strong);}catch{this.failed();}
+          }
+          this.block[i-offset]=sample;power+=sample*sample;
+        }
         const rms=Math.sqrt(power/n);
-        const limit=this.threshold||Math.max(.004,this.noise*3);
-        if(this.measure)this.meter(rms,limit,n);
+        const confident=this.enhance&&this.dsp.speech>.45;
+        const limit=this.threshold||(confident?Math.max(.001,this.noise*1.4):Math.max(.003,this.noise*2.8));
+        if(this.measure)this.meter(Math.sqrt(rawPower/n),limit,n);
         if(!this.active)continue;
-        if(rms>=limit*(this.sound ? .65 : 1)){
+        if(rms>=limit*(this.sound?.65:1)){
           this.attack+=n;
-          if(this.sound||!this.filter||this.attack>this.delay.length)this.remaining=sampleRate*.22;
+          if(this.sound||!this.filter||this.attack>this.delay.length||confident)this.remaining=this.hang;
         }else{
           this.attack=0;
           this.remaining=Math.max(0,this.remaining-n);
-          if(!this.sound&&!this.threshold)this.noise+=(rms-this.noise)*.005;
+          if(!this.sound&&!this.threshold&&!confident)this.noise+=(rms-this.noise)*.005;
         }
         const speaking=this.remaining>0;
         if(this.sound!==speaking){this.sound=speaking;this.port.postMessage(speaking);}
         for(let i=offset;i<stop;++i){
-          let sample=src?src[i]:0;
+          let sample=this.block[i-offset];
           if(this.filter){
             const delayed=this.delay[this.cursor];this.delay[this.cursor]=sample;
             if(++this.cursor===this.delay.length)this.cursor=0;
             sample=delayed;
           }
-          if(!speaking&&!this.ptt)continue;
-          const gain=start+(i+1)*step,x=sample*gain;
-          // Soft knee for boosted peaks only. Preserve exact unity samples.
-          out[i]=gain>1&&Math.abs(x)>.9?Math.sign(x)*(1-.01/(Math.abs(x)-.8)):x;
+          const gain=start+(i+1)*step;
+          // Fade only the last 6 ms of an idle gate. PTT bypasses this gate,
+          // never the explicit mute. Voice notes keep a continuous waveform.
+          const tail=this.ptt||this.continuous?1:Math.min(1,this.remaining/(sampleRate*.006));
+          const x=sample*gain*tail;
+          out[i]=this.limiter&&gain>1&&Math.abs(x)>.9?Math.sign(x)*(1-.01/(Math.abs(x)-.8)):Math.max(-1,Math.min(1,x));
         }
       }
       return true;
@@ -107,7 +271,9 @@ function webViewGate(ctx){
   return node;
 }
 const storage='frameroom.voice.audio.v1';
-const defaults={input:'',output:'',noise:true,echo:true,agc:true,threshold:0,ptt:false,micVolume:100,outputVolume:100};
+const defaults={input:'',output:'',noise:true,echo:true,agc:true,threshold:0,ptt:false,micVolume:100,outputVolume:100,
+  strong:false,system:false,rumble:false,limiter:true,holdMs:220};
+const profileKeys=['micVolume','threshold','noise','strong','system','echo','agc','rumble','limiter','holdMs'];
 function settings(values,current=defaults){
   const next={...current};
   for(const key of Object.keys(defaults)){
@@ -117,12 +283,68 @@ function settings(values,current=defaults){
     if(key==='threshold'&&(!Number.isInteger(value)||value<0||value>100))continue;
     if(key==='micVolume'&&(!Number.isInteger(value)||value<0||value>200))continue;
     if(key==='outputVolume'&&(!Number.isInteger(value)||value<0||value>100))continue;
+    if(key==='holdMs'&&(!Number.isInteger(value)||value<120||value>600))continue;
     next[key]=value;
   }
   return Object.freeze(next);
 }
 function load(){
   try{return settings(JSON.parse(localStorage.getItem(storage)));}catch{return settings();}
+}
+function profiles(){
+  try{
+    const entries=JSON.parse(localStorage.getItem(storage+'.inputs'));
+    if(Array.isArray(entries))return entries.slice(-12).filter(v=>typeof v?.input==='string'&&v.input.length<=512);
+  }catch{}
+  return [];
+}
+function profileFor(device){
+  const p=profiles().find(v=>v.input===device);
+  return p?Object.fromEntries(profileKeys.map(k=>[k,settings(p)[k]])):null;
+}
+function save(next){
+  // Keep the original v1 format when new controls are at their defaults.
+  const compact={...next};
+  for(const k of ['strong','system','rumble','limiter','holdMs'])if(next[k]===defaults[k])delete compact[k];
+  try{
+    const others=profiles().filter(v=>v.input!==next.input).slice(-11);
+    const entry={input:next.input};
+    for(const key of profileKeys)entry[key]=next[key];
+    localStorage.setItem(storage+'.inputs',JSON.stringify([...others,entry]));
+  }catch{}
+  try{localStorage.setItem(storage,JSON.stringify(compact));}catch{}
+}
+// Only the installed page opts in. No remote loader, data URL or policy exception
+// in the document or audio worklet. A slow/unavailable engine keeps WebRTC DSP.
+const ownScript=globalThis.document?.currentScript;
+const root=ownScript?.getAttribute('src')==='voice-audio.js'?'':'stream/';
+const bundled=ownScript?.dataset.voiceModel==='local';
+let compiled,retryAfter=0;
+function engine(newCapture=false){
+  // A cold worker can time out under load. Retry only on a later explicit
+  // capture, never from a timer, while tuning controls or mid-stream.
+  if(newCapture&&retryAfter&&performance.now()>=retryAfter){
+    compiled=null;retryAfter=0;
+  }
+  if(!compiled)compiled=new Promise(resolve=>{
+    let worker,timer;
+    const finish=value=>{
+      clearTimeout(timer);worker?.terminate();
+      if(!value)retryAfter=performance.now()+60000;
+      resolve(value);
+    };
+    try{
+      worker=new Worker(root+'voice-model.js');
+      worker.onmessage=e=>finish(e.data instanceof WebAssembly.Module?e.data:null);
+      worker.onerror=()=>finish(null);
+      timer=setTimeout(()=>finish(null),900);
+    }catch{finish(null);}
+  });
+  return compiled;
+}
+function eligible(ctx,choice){
+  return bundled&&ctx.sampleRate===48000&&choice.noise&&!choice.system&&
+    navigator.mediaDevices.getSupportedConstraints?.().noiseSuppression;
 }
 const filters={noise:'noiseSuppression',echo:'echoCancellation',agc:'autoGainControl'};
 const filterKeys=Object.keys(filters);
@@ -193,8 +415,9 @@ function dropBoost(p){
   stop(b.out?.stream);
 }
 window.FrameVoiceAudio=class FrameVoiceAudio {
-  constructor({changed=noop,speaking=noop,error=noop,track=noop,initial=null}={}){
+  constructor({changed=noop,speaking=noop,error=noop,track=noop,initial=null,purpose="call"}={}){
     this.changed=changed;this.speaking=speaking;this.error=error;this.track=track;
+    this.purpose=purpose;
     this.previewOnly=!!initial;
     this.settings=initial?settings(initial,load()):load();this.mic=null;this.local=null;this.context=null;
     this.deaf=false;this.held=false;this.closed=false;
@@ -202,6 +425,20 @@ window.FrameVoiceAudio=class FrameVoiceAudio {
     // A global shortcut remains held when focus moves back to a game.
     this.release=()=>{if(!(window.frameRoomVoice&&window.chrome?.webview))this.hold(false);};
     window.addEventListener('blur',this.release);
+  }
+  static profile(input){return profileFor(input);}
+  static defaults(){return {...defaults};}
+  static current(){return load();}
+  static calibrate(phases,agc){
+    if(!Array.isArray(phases)||phases.length!==3||phases.some(arr=>!Array.isArray(arr)||arr.length<9||!arr.every(Number.isFinite)))return null;
+    const q=(a,f)=>a.slice().sort((a,b)=>a-b)[Math.floor((a.length-1)*f)];
+    const background=q(phases[0],.7),speech=q(phases[1],.8),soft=q(phases[2],.72);
+    if(speech<-53||speech<background+9||soft<background+5||soft<-60)return null;
+    const target=Math.max(-62,Math.min(-28,soft-6,speech-11,background+8));
+    const threshold=Math.max(1,Math.min(100,Math.round((target+66)/.54)));
+    const desired=Math.min(-18-speech,-4-q(phases[1],.98));
+    const micVolume=Math.max(55,Math.min(agc?115:155,Math.round(100*10**(desired/20))));
+    return {threshold,micVolume,background,strong:background>-39&&speech>background+12};
   }
   static thresholdDb(value){
     return Number.isInteger(value)&&value>0&&value<=100?-66+.54*value:null;
@@ -223,7 +460,33 @@ window.FrameVoiceAudio=class FrameVoiceAudio {
     this.gate();return true;
   }
   get muted(){return !this.mic?.enabled;}
-  get processing(){return processing(read(this.local?.raw));}
+  get processing(){
+    const actual=processing(read(this.local?.raw));
+    const local=!!(this.local?.usingModel&&actual.noise===false);
+    return {...actual,noise:local||actual.noise,local};
+  }
+  async listenLocal(volume=60){
+    const s=this.local,ctx=this.context;
+    if(this.purpose!=='listen'||!this.previewOnly||!s?.node||s.monitor||this.muted)return false;
+    // Connect only on the explicit listen gesture. Never substitute another
+    // speaker if a selected headset cannot be used.
+    if(this.settings.output)await ctx.setSinkId(this.settings.output);
+    if(ctx.state==='suspended')await ctx.resume();
+    if(this.local!==s||this.closed||this.muted||ctx.state!=='running')return false;
+    const tap=s.monitor=ctx.createGain();
+    tap.gain.value=0;
+    s.node.connect(tap);tap.connect(ctx.destination);
+    this.monitorVolume(volume);
+    return true;
+  }
+  monitorVolume(value){
+    // Monitor level belongs only to the local sink. It cannot change a
+    // sender's gain, the saved profile or another person's playback level.
+    const s=this.local;
+    if(!s?.monitor)return;
+    if(Number.isFinite(value))s.listenGain=Math.min(100,Math.max(0,value))/100;
+    s.monitor.gain.setTargetAtTime(this.muted?0:s.listenGain??0,this.context.currentTime,.012);
+  }
   get output(){return (this.config?.next||this.settings).output;}
   get needsResume(){
     if(this.context&&this.context.state!=='running')return true;
@@ -269,6 +532,7 @@ window.FrameVoiceAudio=class FrameVoiceAudio {
   async configure(values){
     if(this.closed)return false;
     const old=this.settings,next=settings(values,old);
+    if(this.previewOnly&&(this.purpose!=='listen'||next.input!==old.input||next.output!==old.output||next.ptt))return false;
     const request=this.config={next};
     if(old.ptt!==next.ptt||next.micVolume===0)this.held=false;
     const switching=this.local&&this.local.choice.input!==next.input;
@@ -288,7 +552,16 @@ window.FrameVoiceAudio=class FrameVoiceAudio {
       if(s){
         // Older constraints can complete out of order. Serialize operations
         // on this source, and re-check the latest request on both sides.
-        const apply=async()=>await s.opening&&current()&&this.applyFilters(s,next,current);
+        const apply=async()=>{
+          if(!await s.opening||!current())return false;
+          const wants=eligible(this.context,next)&&s.supportsModel&&!s.failed&&typeof read(s.raw).noiseSuppression==='boolean';
+          const model=wants&&(s.model||await engine());
+          if(!current())return false;
+          const hw=model?{...next,noise:false}:next;
+          if(!await this.applyFilters(s,hw,current)||!current())return false;
+          if(model&&!s.model)this.install(s,model);
+          return true;
+        };
         const task=s.filters?s.filters.then(apply):apply();
         s.filters=task;
         const applied=await task;
@@ -299,7 +572,7 @@ window.FrameVoiceAudio=class FrameVoiceAudio {
       if(old.outputVolume!==next.outputVolume)for(const p of this.peers.values()){
         this.applyVolume(p);this.listen(p);
       }
-      try{localStorage.setItem(storage,JSON.stringify(next));}catch{}
+      if(!this.previewOnly)save(next);
       ok=true;return true;
     }finally{
       if(this.config===request){
@@ -315,7 +588,8 @@ window.FrameVoiceAudio=class FrameVoiceAudio {
   async applyFilters(s,next,current){
     const raw=s.raw,before=read(raw),old=s.choice;
     const changed=filterKeys.filter(k=>old[k]!==next[k]);
-    if(!s.dirty&&!changed.length&&!mismatch(before,next).length)return true;
+    // A fixed hardware filter must not block local gain, gate or EQ.
+    if(!s.dirty&&!changed.length&&(this.purpose==='listen'||!mismatch(before,next).length))return true;
     const known=reported(before);
     let required=known;
     let failed=changed;
@@ -343,6 +617,7 @@ window.FrameVoiceAudio=class FrameVoiceAudio {
     if(!current())return false;
     const unrestored=mismatch(read(s.raw),old,known);
     s.dirty=!!unrestored.length;
+    if(this.purpose==='listen'&&!s.dirty)return false;
     this.error(filterError(failed.length?failed:filterKeys,true));
     return false;
   }
@@ -354,7 +629,7 @@ window.FrameVoiceAudio=class FrameVoiceAudio {
     const allowed=()=>current()&&this.mic&&(this.mic.enabled||this.settings.ptt||next.ptt||
       this.settings.micVolume===0||next.micVolume===0)&&!this.deaf&&!s.raw.muted&&
       s.raw.readyState==='live'&&revision===s.revision;
-    if(!device||alias(device)&&!before.groupId||!allowed())return false;
+    if(this.previewOnly||!device||alias(device)&&!before.groupId||!allowed())return false;
     // Only reuse an existing microphone grant. Do not prompt from a settings
     // change. The user can explicitly turn the microphone off and on again.
     const grant=await navigator.permissions?.query({name:'microphone'});
@@ -422,7 +697,7 @@ window.FrameVoiceAudio=class FrameVoiceAudio {
     source.connect(s.node);
     this.releaseInput(s);
     s.input=stream;s.source=source;
-    this.bindRaw(s,raw);return true;
+    this.bindRaw(s,raw);s.reset=true;return true;
   }
   bindRaw(s,raw){
     s.raw=raw;
@@ -441,22 +716,56 @@ window.FrameVoiceAudio=class FrameVoiceAudio {
     s.opening=this.open(s);
     return s.opening;
   }
+  install(s,model){
+    s.model=model;
+    try{s.node.port.postMessage({model});}catch{this.systemFallback(s);}
+  }
+  systemFallback(s){
+    if(this.local!==s||s.failed)return;
+    s.model=null;s.failed=true;s.usingModel=false;
+    const raw=s.raw;
+    const recover=async()=>{
+      if(this.local!==s||s.raw!==raw||!this.settings.noise)return;
+      const choice={...s.choice,noise:true};
+      try{await raw.applyConstraints(constraints(choice,choice.input,true));}catch{}
+      if(this.local!==s||s.raw!==raw)return;
+      s.choice=choice;s.dirty=true;this.gate();this.changed();
+    };
+    s.filters=Promise.resolve(s.filters).then(recover);
+  }
   async open(s){
     let unsupported;
     try{
       const ctx=this.ensure();
-      const android=window.frameRoomAndroid===true;
-      if(!ctx.audioWorklet&&!android||!navigator.mediaDevices?.getUserMedia)throw Error();
+      // The linked and compact Android panels expose only the native Mesh bridge.
+      const android=window.frameRoomAndroid===true||!!window.MeshAndroid;
+      if(!navigator.mediaDevices?.getUserMedia||(!ctx.audioWorklet&&!android&&!['mesh','note'].includes(this.purpose)))throw Error();
       // Android may do signal processing in hardware. Keep the selected input
       // strict but allow the system to negotiate individual DSP capabilities.
-      const stream=await navigator.mediaDevices.getUserMedia({video:false,audio:constraints(s.choice,s.choice.input,android)});
+      const pending=eligible(ctx,s.choice)?engine(true):null;
+      const audio=constraints(s.choice,s.choice.input,android);
+      // Preserve Android's one-shot foreground permission. A late model must
+      // never initiate another capture or substitute another device.
+      if(pending)audio.noiseSuppression={ideal:false};
+      const stream=await navigator.mediaDevices.getUserMedia({video:false,audio});
       // A permission prompt can outlive a call, a mute or a device change.
       if(this.local!==s){stop(stream);return false;}
       s.input=stream;
       const raw=s.raw=stream.getAudioTracks()[0];
       if(raw?.readyState!=='live')throw Error();
       this.bindRaw(s,raw);
-      const first=read(raw),mismatched=mismatch(first,s.choice);
+      const model=pending&&await pending;
+      if(this.local!==s)return false;
+      let first=read(raw);
+      s.supportsModel=typeof first.noiseSuppression==='boolean'&&(!pending||first.noiseSuppression===false);
+      const local=model&&first.noiseSuppression===false;
+      if(local)s.choice={...s.choice,noise:false};
+      else if(pending&&first.noiseSuppression!==true){
+        try{await raw.applyConstraints(constraints(s.choice,s.choice.input,true));}catch{}
+        if(this.local!==s)return false;
+        first=read(raw);
+      }
+      const mismatched=mismatch(first,s.choice);
       if(first.deviceId&&s.choice.input&&!alias(s.choice.input)&&first.deviceId!==s.choice.input){
         throw new DOMException('','NotFoundError');
       }
@@ -469,13 +778,13 @@ window.FrameVoiceAudio=class FrameVoiceAudio {
         unsupported=null;
       }
       try{
-        this.module??=ctx.audioWorklet.addModule('stream/voice-audio.js').catch(e=>{this.module=null;throw e;});
+        this.module??=ctx.audioWorklet.addModule(root+'voice-audio.js').catch(e=>{this.module=null;throw e;});
         await this.module;
         if(this.local!==s)return false;
         s.node=new AudioWorkletNode(ctx,processor,{channelCount:1,channelCountMode:'explicit',outputChannelCount:[1]});
       }catch(error){
         if(this.local!==s)return false;
-        if(!android||!ctx.createScriptProcessor)throw error;
+        if(!(android||this.purpose==='mesh'||this.purpose==='note')||!ctx.createScriptProcessor)throw error;
         s.node=webViewGate(ctx);
       }
       if(raw.readyState!=='live')throw Error();
@@ -483,12 +792,14 @@ window.FrameVoiceAudio=class FrameVoiceAudio {
       s.node.onprocessorerror=()=>this.lost(s);
       s.node.port.onmessage=({data})=>{
         if(this.local!==s)return;
+        if(data?.fallback){this.systemFallback(s);return;}
         if(typeof data==='boolean'){
           if(!this.muted)this.indicate(s,data);
         }else if(data?.revision===s.revision&&Number.isFinite(data.db)&&Number.isFinite(data.thresholdDb)){
           s.level={db:data.db,thresholdDb:data.thresholdDb,at:Date.now()};
         }
       };
+      if(local)this.install(s,model);
       s.out=ctx.createMediaStreamDestination();s.out.channelCount=1;
       s.source.connect(s.node);s.node.connect(s.out);
       this.mic=s.out.stream.getAudioTracks()[0];
@@ -519,6 +830,7 @@ window.FrameVoiceAudio=class FrameVoiceAudio {
     const s=this.local;
     this.local=null;this.held=false;
     if(!s)return;
+    s.monitor?.disconnect();s.monitor=null;
     this.releaseInput(s);
     if(s.node){
       s.node.onprocessorerror=s.node.port.onmessage=null;
@@ -534,10 +846,14 @@ window.FrameVoiceAudio=class FrameVoiceAudio {
     const ptt=this.settings.ptt||!!this.config?.next.ptt;
     const active=micVolume>0&&this.config?.next.micVolume!==0&&!!s.raw&&!this.deaf&&!s.raw.muted&&(!ptt||this.held);
     if(!active&&this.mic.enabled)s.revision++;
-    this.mic.enabled=active;
+    this.mic.enabled=active;this.monitorVolume();
     const measure=!!s.raw&&!this.deaf&&!s.raw.muted;
     if(!measure)s.level=null;
-    s.node.port.postMessage({threshold,ptt,active,micVolume,noise:this.settings.noise,measure,revision:s.revision});
+    const {noise,strong,system,rumble,limiter,holdMs}=this.settings;
+    const local=s.usingModel=!!(s.model&&noise&&!system&&read(s.raw).noiseSuppression===false);
+    s.node.port.postMessage({threshold,ptt,active,micVolume,noise,measure,revision:s.revision,
+      local,strong,rumble,limiter,holdMs,reset:s.reset,continuous:this.purpose==='note'});
+    s.reset=false;
     if(!active)this.indicate(s,false);
   }
   hold(on){

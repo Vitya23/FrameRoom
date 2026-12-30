@@ -95,7 +95,12 @@ async function run(){
   await ui(phone,'#avatarStatus3').waitFor({state:'hidden'});await ctl(phone,'apply').click();
   await ui(phone,'#file-hat').setInputFiles(path.join(examples,'CrownLoop.gif'));
   await ctl(phone,'applyFit').click();await ctl(phone,'rim.laser').click();
-  await ctl(phone,'broadcast').click();await ctl(phone,'commit').click();
+  // New GIFs can already have animation enabled. Keep it on so the test
+  // exercises the public animated card and its original size ceiling.
+  const publish=ctl(phone,'broadcast');
+  if(await publish.getAttribute('aria-pressed')!=='true')await publish.click();
+  assert.equal(await publish.getAttribute('aria-pressed'),'true');
+  await ctl(phone,'commit').click();
   await ui(phone,'#dialog[open]').waitFor({state:'hidden'});
   await wait(()=>stored()&&stored()!==original,'Avatar upload missing');
   const avatar=stored();
@@ -106,6 +111,7 @@ async function run(){
   await wait(()=>stored()&&stored()!==avatar,'Banner upload missing');
   const full=stored();
   assert(full.length>24576&&full.length<=65536);
+  console.log('Encrypted card characters',full.length);
   assert.deepEqual(Object.keys(card(target)).sort(),['body','permit','revision']);
   assert(!Buffer.from(full,'base64url').toString('utf8').includes(name));
   await shut(phone);

@@ -6,7 +6,7 @@ $dst="$Web/stream"
 [void][IO.Directory]::CreateDirectory("$dst/assets")
 $doc=[IO.File]::ReadAllText("$app/index.html")
 & "$PSScriptRoot/../scripts/BundleLumo.ps1" -AndroidCss "$dst/lumo-v3.css"
-$files=@('fr-document.js','fr-document-worker.js','LICENSE-pdfjs.txt','NOTICE-pdfjs.txt','frames.js','pcm.js','airplay.js','watch.css','LICENSE-vdoninja.txt','LICENSE-qr.txt')
+$files=@('voice-model.js','LICENSE-rnnoise.txt','fr-document.js','fr-document-worker.js','LICENSE-pdfjs.txt','NOTICE-pdfjs.txt','frames.js','pcm.js','airplay.js','watch.css','LICENSE-vdoninja.txt','LICENSE-qr.txt')
 foreach($match in [regex]::Matches($doc,'(?:src|href)="stream/([a-zA-Z0-9_.-]+\.(?:js|css|svg))[\?"]')){
     $files+=$match.Groups[1].Value
 }
