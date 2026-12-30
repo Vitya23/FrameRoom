@@ -811,6 +811,7 @@ const chatStore=(()=>{
   if(m.user===SELF||people[SELF]?.presence==='dnd')return;
   const mention=mentions.mine(m),id=uid(m.user)+m.id;
   const room=rooms[k];
+  if(window.frameRoomDesktop&&typeof deskSilenced30==='function'&&deskSilenced30(room?.kind==='direct'?from:'','message'))return;
   if(room?.kind==='direct'){
    if(room.dm===m.user&&uid(m.user)===from&&m.unread&&friend(from)&&
       m.targets?.length===1&&m.targets[0]===self()){
@@ -842,7 +843,10 @@ const chatStore=(()=>{
       m.targets?.includes(self()))api.notifyLiveChannel?.(from,k,room.name,messagePreview(m));
    return;
   }
-  if(!window.frameRoomAndroid&&(document.hidden||!document.hasFocus()))api.notifyChannel?.(k);
+  if(!window.frameRoomAndroid){
+   if(window.frameRoomDesktop)api.notifyChannel?.(k,m.id);
+   else if(document.hidden||!document.hasFocus())api.notifyChannel?.(k);
+  }
   if(mention)soundMention(id,k);else soundChannelMessage(id,k);
  }
  // The direct channel and a mailbox pull may reach the same tag while
@@ -964,6 +968,26 @@ const chatStore=(()=>{
    if(j.offset===j.bytes.length){rx.delete(path);return accept(from,tag,j.body,j.bytes,j.peerLive&&peerLive,null,j.share,reply);}
   }
  }
+ // Only acknowledge through the exact local message behind the clicked
+ // notification. Later arrivals and a different conversation stay unread.
+ function readThrough(k,target){
+  const r=rooms[k];
+  if(!writable(r))return false;
+  const end=r.messages.indexOf(target);
+  if(end<0||target.user===SELF)return false;
+  let changed=false;
+  for(let i=0;i<=end;i++){
+   const m=r.messages[i];
+   if(!m.unread||m.user===SELF)continue;
+   m.unread=false;mentions.count(k,m,-1);receipt(r,m,'read');changed=true;
+  }
+  if(changed){
+   S.unread[k]=r.messages.filter(m=>m.unread).length;
+   if(!S.unread[k]&&r.g!=null)api.clearChannelNotice?.(k);
+   commit();renderSoon();
+  }
+  return true;
+ }
  function readFromPhone(k,id){
   const r=rooms[k];
   if(dead||!ready||r?.kind!=='direct'||!writable(r))return;
@@ -980,7 +1004,8 @@ const chatStore=(()=>{
   if(S.writing&&(!$('.record-length')||recording?.key!==S.room||!writable(rooms[S.room])))resetRecording();
   if(S.activeThread!==previous){previous=S.activeThread;schedule();}
   const k=S.room,r=rooms[k],node=$('.history');
-  if(!r||!node||!foregroundCues()||document.hidden||!document.hasFocus()||!node.getClientRects().length||dialog.open)return;
+  if(!r||!node||!foregroundCues()||document.hidden||!document.hasFocus()||
+     window.frameRoomDesktop&&deskHidden30||!node.getClientRects().length||dialog.open)return;
   if(!node.dataset.receipts){
    node.dataset.receipts='1';node.addEventListener('scroll',()=>{if(node=== $('.history'))mark();},{passive:true});
   }
@@ -1343,7 +1368,8 @@ const chatStore=(()=>{
   busy:id=>jobs.has(id)||[...pending.values()].some(q=>q.to===id),
   repaint:()=>renderSoon()
  }):null;
- return {init,receive,mark,readFromPhone,destroy,localCue,accountHistory,posters,
+ return {init,receive,mark,readFromPhone,readThrough,destroy,localCue,accountHistory,posters,
+   deskPreferences:bytes=>localData('desktop-alert-options-v1',bytes),
    pushData:bytes=>localData('private-delivery-v1',bytes),pushedAck,
    // At most sixteen encrypted part slots per profile, outside the catalog,
    // direct account snapshots, backups and the outgoing message queue.

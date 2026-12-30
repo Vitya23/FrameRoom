@@ -10,7 +10,7 @@
 *{box-sizing:border-box}
 body{background:var(--side);color:var(--fg);margin:0;overflow:hidden;font:500 16px/24px Manrope,"Segoe UI Variable Text","Segoe UI",sans-serif;letter-spacing:-.018em;user-select:none}
 @keyframes appear{from{opacity:0;translate:0 5px}to{opacity:1;translate:0 0}}
-@media(prefers-reduced-motion:no-preference){body.showPanel{animation:appear 180ms cubic-bezier(.2,.75,.3,1)}}
+@media(prefers-reduced-motion:no-preference){body.showPanel:not(.still,.alerts){animation:appear 180ms cubic-bezier(.2,.75,.3,1)}}
 [hidden]{display:none!important}
 .row,button{display:flex;align-items:center;gap:8px}
 button{padding:6px 12px;border:0;min-height:36px;cursor:pointer;justify-content:center;border-radius:10px;font:650 14px/20px Manrope,"Segoe UI",sans-serif;letter-spacing:-.018em;color:inherit;background:none;white-space:nowrap;transition:background-color .135s,color .13s,box-shadow .15s,border-color .14s,transform .11s;transition-timing-function:cubic-bezier(.2,.75,.3,1);app-region:no-drag;-webkit-app-region:no-drag}
@@ -28,7 +28,6 @@ button:active{transform:scale(.97)}
 svg,.avatar{flex:none}
 .avatar{display:grid;place-items:center;width:36px;height:36px;border-radius:50%;background:var(--soft);color:var(--fg);font-size:18px;font-weight:750;overflow:hidden}
 .avatar img{width:100%;height:100%;object-fit:cover}
-#incoming .avatar{width:52px;height:52px;font-size:24px}
 small{display:block;font-weight:520;font-size:13px;line-height:18px;letter-spacing:-.01em;color:var(--sub)}
 body,button,small{font-variant-numeric:tabular-nums}
 .name{flex:1;min-width:0;text-align:left}
@@ -48,16 +47,22 @@ b{font-size:16px;line-height:24px;font-weight:740;letter-spacing:-.027em}
 #share>.row{margin-top:8px}
 #mix,#stop{font-weight:600}
 #stop{margin-left:auto}
-#incoming,#notice{padding:16px}
-#incoming>small{margin:12px 0}
-#notice button:first-child{width:100%;height:calc(100vh - 32px);padding:10px 12px;display:block;text-align:left;white-space:normal;border-radius:11px}
-#notice button:first-child *{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
-#notice b{display:block;line-height:22px}
-#notice #body{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;white-space:normal;overflow-wrap:anywhere}
-#dismiss{position:absolute;top:14px;right:14px;opacity:0;background:var(--side)}
-#notice:hover :is(#from,#heading),#notice:focus-within :is(#from,#heading){padding-right:18px}
-#dismiss:hover{background:var(--raised)}
-#notice:hover #dismiss,#dismiss:focus-visible{opacity:1}
+__CARD_STYLE__
+.ncCard{height:100vh}
+#composeQuick{display:flex;gap:6px;align-items:center;flex:none;height:60px;padding:6px 12px 12px}
+#composeQuick input{flex:1;min-width:0;height:40px;padding:6px 10px;font:560 14px/20px Manrope,"Segoe UI",sans-serif;color:var(--fg);outline:0;border:1px solid var(--nc-accent);border-radius:11px;background:var(--surface)}
+#composeQuick button{height:38px;width:38px;padding:0;border-radius:11px;color:var(--sub);background:var(--surface)}
+#composeQuick #sendQuick{background:var(--accent);color:var(--onAccent)}
+#composeQuick button:disabled{opacity:.5}
+#quickError{font-size:12px;color:var(--danger);height:22px;padding:0 14px}
+.ncCard .ncCircle{overflow:visible}
+.ncCard .ncOpen:focus-visible{outline-offset:-4px}
+body:not(.keyboard) .ncCard button:focus-visible{outline:0}
+.ncCard .ncDetail svg{height:15px;width:15px}
+.ncCard #hint{display:flex;gap:6px;align-items:center;justify-content:inherit;flex-wrap:wrap}
+.ncCard.ncTight #hint{gap:4px}
+.ncCard.ncTight .ncStatus+.ncStatus{margin-left:0}
+@media(max-height:185px){.ncCall{min-height:0!important}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important;transform:none!important}}
 </style>
 </head>
@@ -83,23 +88,56 @@ b{font-size:16px;line-height:24px;font-weight:740;letter-spacing:-.027em}
   <button id="stop" class="danger" data-cmd="stop" data-icon="stop">Остановить показ</button>
  </div>
 </section>
-<section hidden id="incoming">
- <div class="row"><span class="avatar" id="caller"></span><div class="name"><b id="who"></b><small id="kind"></small></div></div>
- <small id="hint"></small>
- <div class="row">
-  <button class="primary" data-icon="phone" data-cmd="answer"><span id="answer"></span></button>
-  <button class="danger" data-icon="end" data-cmd="decline">Отклонить</button>
- </div>
-</section>
-<section hidden id="notice">
- <button data-cmd="open"><small id="from"></small><b id="heading"></b><span id="body"></span></button>
- <button id="dismiss" data-cmd="hideNotice" class="tiny" data-icon="x" title="Скрыть уведомление"></button>
-</section>
+<section hidden id="incoming" class="ncCard ncCall" role="alertdialog" aria-labelledby="who" aria-describedby="kind hint"></section>
+<section hidden id="notice" class="ncCard ncMessage" aria-live="polite"></section>
 <script nonce="__PANEL_NONCE__">
 'use strict';
 const outlines={"phone":"M4 3h4l2 5-3 2q2 5 7 7l2-3 5 2v4q0 2-5 1C9 19 3 13 3 5q0-2 1-2Z","end":"M2 13q10-9 20 0l-1 4-5-1v-3q-4-2-8 0v3l-5 1Z","pin":"M12 3l9 9-3 1-3 4-1 4L3 10l4-1 4-3Zm-4 13-5 5","min":"M4 12h16","mic":"M9 6a3 3 0 0 1 6 0v6a3 3 0 0 1-6 0ZM5 11a7 7 0 0 0 14 0m-7 7v3m-3 0h6","mute":"M9 5q3-5 6 0v5M9 9v3q0 4 5 3M5 11q0 9 11 6m3-6-1 3m-6 4v3M3 3l18 18","head":"M3 16v-4a9 9 0 1 1 18 0v4M3 14h5v7H6q-3 0-3-3ZM21 14h-5v7h2q3 0 3-3Z","quiet":"M3 18v-7q0-2 1-4M8 4q13-4 13 9v3M3 14h5v7H6q-3 0-3-3ZM16 16v5h3M3 3l18 18","cam":"M5 6h9q2 0 2 2v8q0 2-2 2H5q-2 0-2-2V8q0-2 2-2ZM16 10l5-3v10l-5-3","nocam":"M3 3l18 18M9 6h6v5l6-4v9M3 7v11h12v-3","share":"M8 18H3V4h18v14h-5m-4 3V9m-4 4 4-4 4 4","stop":"M3 4H21V18H3ZM8 21h8M10 9h4v4h-4Z","tune":"M3 7h4m4 0h10M7 4h4v6H7ZM3 17h10m4 0h4m-8-3h4v6h-4Z","pause":"M8 5v14M16 5v14","play":"M6 4l14 8-14 8Z","x":"M5 5l14 14M19 5 5 19"};
+outlines.send="M21 3 3 10l8 3 3 8 7-18ZM11 13 21 3";
+outlines.read="M2 12l4 4L16 6M10 14l3 3 9-10";
+outlines.snooze="M5 17h14l-1-4m-1-5A6 6 0 0 0 8 5m-3 3v5l-1 3m6 4h4M3 3l18 18";
+outlines.photo="M3 5h18v14H3ZM4 17l5-5 4 4 3-3 5 5M15 9h.2";
+outlines.file="M5 3h9l5 5v13H5ZM14 3v6h5M9 13h6m-6 4h4";
+outlines.message="M5 4h14q2 0 2 2v10q0 2-2 2H10l-5 3v-3q-2 0-2-2V6q0-2 2-2ZM8 9h8m-8 4h5";
 const by=id=>document.getElementById(id);
-let current=null,clock=0;
+__CARD_MARKUP__
+by('incoming').innerHTML=noticeCallFrame30({
+ type:'<span id="kind"></span>',face:'<span id="caller"></span>',title:'<span id="who"></span>',
+ detail:'<span id="hint"></span>',
+ decline:'<button data-icon="end" data-cmd="decline">Отклонить</button>',
+ accept:'<button data-icon="phone" data-cmd="answer"><span id="answer"></span></button>'
+});
+by('notice').innerHTML=noticeMessageFrame30({
+ face:'<span id="badge"></span>',title:'<span id="heading"></span>',count:'<span class="ncCount" id="count"></span>',
+ time:'<span id="from"></span>',body:'',open:'data-cmd="open"',
+ close:'<button data-cmd="hideNotice" class="ncDismiss tiny" data-icon="x" title="Скрыть уведомление"></button>',
+ tools:'<div class="ncTools" id="quick" hidden>'+
+  '<button data-cmd="edit" id="edit" data-icon="message">Ответить</button>'+
+  '<button data-cmd="read" id="read" data-icon="read">Прочитано</button>'+
+  '<button data-cmd="snooze" id="snooze" data-icon="snooze" title="Отключить уведомления на час">На час</button>'+
+  '<button data-cmd="redial" id="redial" data-icon="phone">Перезвонить</button></div>'+
+  '<span id="quickError" role="status" hidden>Не отправлено. Попробуйте ещё раз.</span>'+
+  '<div id="composeQuick" hidden><input id="quickText" aria-label="Быстрый ответ" placeholder="Написать ответ…" maxlength="500" autocomplete="off" spellcheck="false">'+
+  '<button id="sendQuick" title="Отправить" data-cmd="reply" data-icon="send"></button>'+
+  '<button data-cmd="cancelReply" title="Отменить ответ" data-icon="x"></button></div>'
+});
+document.querySelector('.ncText').id='body';
+// Initial WebView focus must not highlight a destructive action.
+document.addEventListener('keydown',e=>{if(e.key==='Tab')document.body.classList.add('keyboard');});
+document.addEventListener('pointerdown',()=>document.body.classList.remove('keyboard'));
+let current=null,clock=0,themeKeys=[];
+function hoverCard(event){
+ if(!event.isTrusted||!current?.notice)return;
+ window.chrome.webview.postMessage(current.state.revision+(event.type==='pointerenter'?':hover':':resume'));
+}
+by('notice').addEventListener('pointerenter',hoverCard);
+by('notice').addEventListener('pointerleave',hoverCard);
+by('quickText').addEventListener('keydown',e=>{
+ if(!e.isTrusted||e.isComposing||!current?.notice||!current.state.editing)return;
+ if(e.key==='Enter'||e.key==='Escape'){
+  e.preventDefault();postAction(e.key==='Enter'?'reply':'cancelReply');
+ }
+});
 function icon(el,name){
  const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
  const size=el.classList.contains('tiny')?'16':'20';
@@ -129,23 +167,48 @@ function tick(){
  }
 }
 function avatar(id,src,title){
- const spot=by(id);spot.replaceChildren();
+ const spot=by(id);
+ if(src&&spot.firstElementChild?.getAttribute('src')===src)return;
+ spot.replaceChildren();
  if(typeof src==='string'&&src.startsWith('data:image/webp;base64,')){
   const img=document.createElement('img');img.alt='';img.src=src;spot.append(img);
  }else if(title)spot.textContent=Array.from(title)[0].toUpperCase();
  else icon(spot,'phone');
 }
 window.chrome.webview.addEventListener('message',event=>{
+ const old=current?.state;
  const model=current=event.data;
  clearInterval(clock);
  document.body.classList.toggle('showPanel',!!model);
- for(const key of ['conversation','share','incoming','notice'])by(key).hidden=true;
+ document.body.classList.toggle('alerts',!!(model?.notice||model?.ring));
+ for(const [key,part] of [['conversation','compact'],['share','share'],['incoming','ring'],['notice','notice']])
+  by(key).hidden=!model?.[part];
+ if(!model?.state.editing||old?.revision!==model.state.revision)by('quickText').value='';
  if(!model){
-  for(const id of ['person','caller','title','elapsed','sourceTitle','detail','who','from','heading','body'])by(id).replaceChildren();
+  document.querySelector('.ncAura').replaceChildren();
+  document.querySelector('.ncThumb')?.remove();
+  for(const id of ['person','caller','title','elapsed','sourceTitle','detail','who','kind','hint','from','heading','body','badge','count'])by(id).replaceChildren();
   return;
  }
  const s=model.state;
- for(const [key,value] of Object.entries(s.theme||{}))if(/^#[a-f0-9]{6}$/i.test(value))document.documentElement.style.setProperty('--'+key,value);
+ document.body.classList.toggle('light',!!s.light);
+ document.body.classList.toggle('still',!!s.still);
+ const card=by(model.ring?'incoming':'notice');
+ if(model.ring||model.notice){
+  card.classList.toggle('ncTight',!!s.tight||model.ring&&innerHeight<310);
+  card.classList.toggle('ncStill',!!s.still);
+  card.dataset.tone=s.tone||'auto';
+  card.dataset.effect=s.effect||'float';
+  card.dataset.radius=String(s.radius||16);
+ }
+ const style=document.documentElement.style;
+ for(const key of themeKeys)if(!Object.hasOwn(s.theme||{},key))style.removeProperty('--'+key);
+ themeKeys=Object.keys(s.theme||{});
+ for(const key of themeKeys){
+  const value=s.theme[key];
+  if(/^#[a-f0-9]{6}$/i.test(value))style.setProperty('--'+key,value);
+  else style.removeProperty('--'+key);
+ }
  if(model.compact){
   by('conversation').hidden=false;
   by('title').textContent=s.title;avatar('person',s.avatar,s.title);
@@ -167,29 +230,83 @@ window.chrome.webview.addEventListener('message',event=>{
  }
  if(model.ring){
   by('incoming').hidden=false;
-  avatar('caller',s.ringAvatar,s.caller);by('who').textContent=s.caller||'Входящий вызов';
-  by('kind').textContent=s.waiting?'Приглашение · текущий звонок сохранится':(s.video?'Видеозвонок':'Голосовой вызов')+
-    ' · '+new Date(s.until-32000).toLocaleTimeString('ru',{hour:'2-digit',minute:'2-digit'});
-  by('hint').textContent=s.waiting?'Друг сам подтвердит вход в разговор.':s.withMic?'Ответ с микрофоном, без вашей камеры.':'Ответ без микрофона и камеры.';
-  by('answer').textContent=s.waiting?'Подключить':'Принять';
+  avatar('caller',s.ringAvatar,s.caller);
+  const aura=document.querySelector('.ncAura');
+  const portrait=by('caller').querySelector('img');
+  if(!portrait)aura.replaceChildren();
+  else if(aura.firstChild?.src!==portrait.src)aura.replaceChildren(portrait.cloneNode());
+  by('who').textContent=s.caller||'Входящий звонок';
+  by('kind').textContent=s.waiting?'Второй вызов':s.review?'Приглашение':s.video?'Видеозвонок':'Голосовой вызов';
+  const hint=by('hint');
+  if(s.waiting||s.review)hint.textContent=s.review?'Перед входом проверьте условия подключения':s.busy?'Сейчас нет свободных мест':'Текущий разговор сохранится';
+  else{
+   hint.replaceChildren();
+   for(const [name,text] of [[s.withMic?'mic':'mute',s.withMic?'С микрофоном':'Без микрофона'],['nocam','Без камеры']]){
+    const mute=name==='mic';
+    const item=document.createElement(mute?'button':'span');
+    if(mute){
+     item.dataset.cmd='answerMuted';item.className='ncMuted';
+     tip(item,'Ответить без микрофона и камеры');
+     item.textContent='Принять без микрофона';icon(item,'mute');
+    }else{item.className='ncStatus';item.textContent=text;icon(item,name);}
+    hint.append(item);
+   }
+  }
+  by('answer').textContent=s.waiting?'Подключить':s.review?'Открыть':'Принять';
+  by('answer').parentElement.disabled=!!s.busy;
  }
  if(model.notice){
   by('notice').hidden=false;
-  by('from').textContent='FrameRoom · '+new Date(s.until-12000).toLocaleTimeString('ru',{hour:'2-digit',minute:'2-digit'});
+  by('from').textContent=new Date(s.noticeAt).toLocaleTimeString('ru',{hour:'2-digit',minute:'2-digit'});
+  by('count').textContent=s.noticeCount>1?(s.noticeCount>=100?'99+':s.noticeCount):'';
+  if(s.name)avatar('badge',s.noticeAvatar,s.name);
+  else{
+   by('badge').replaceChildren();
+   icon(by('badge'),s.label==='Пропущенный вызов'?'end':'message');
+  }
   const mention=s.label==='Упоминание в канале';
   const label=s.label==='Новое личное сообщение'&&!s.name?'Новое сообщение':s.label;
   by('heading').textContent=mention?label:s.name||label;
   by('body').textContent=mention?'Открыть упоминание':s.body||(s.name?label:'');
+  const media={photo:'photo',voice:'mic',video:'cam',audio:'play',file:'file'}[s.media];
+  if(media)icon(by('body'),media);
+  const thumb=document.querySelector('.ncThumb');
+  if(!s.thumb?.startsWith('data:image/webp;base64,'))thumb?.remove();
+  else{
+   const img=thumb||document.createElement('img');
+   img.className='ncThumb';img.alt='Фото';
+   if(img.src!==s.thumb)img.src=s.thumb;
+   if(!thumb)document.querySelector('.ncContent').append(img);
+  }
+  by('quick').hidden=!!s.editing||!(s.canReply||s.canRead||s.canMute||s.canDial);
+  by('edit').hidden=!s.canReply;
+  by('read').hidden=!s.canRead;
+  by('snooze').hidden=!s.canMute;
+  by('redial').hidden=!s.canDial;
+  by('composeQuick').hidden=!s.editing;
+  by('quickError').hidden=!s.failed;
+  by('quickText').disabled=by('sendQuick').disabled=!!s.pending;
+  if(s.editing&&(!old?.editing||old?.pending&&!s.pending))by('quickText').focus();
+
  }
- clock=setInterval(tick,500);tick();
+ if(model.compact)clock=setInterval(tick,1000);
+ tick();
 });
 document.addEventListener('click',event=>{
  const target=event.target.closest('[data-cmd]');
- if(!event.isTrusted||!target||!current||target.closest('[hidden]'))return;
+ if(!event.isTrusted||!target||target.disabled||!current||target.closest('[hidden]'))return;
+ postAction(target.dataset.cmd);
+});
+function postAction(command){
  const {state}=current;
  if((current.notice||current.ring)&&state.until<=Date.now())return;
- window.chrome.webview.postMessage(state.revision+':'+target.dataset.cmd);
-});
+ if(command==='reply'){
+  const text=by('quickText').value.trim();
+  if(!current.notice||!state.editing||state.pending||!state.canReply||!text||text.length>500)return;
+  command+=':'+text;
+ }
+ window.chrome.webview.postMessage(state.revision+':'+command);
+}
 window.chrome.webview.postMessage('ready');
 </script>
 </body></html>

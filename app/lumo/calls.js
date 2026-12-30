@@ -127,7 +127,7 @@ function unreadMiss(item){
 function missedCallCount(){return callRows().filter(unreadMiss).length;}
 function journalVisible(){
  return !signal.aborted&&S.view==='calls'&&!dialog.open&&!host.hidden&&!document.hidden&&
-  (window.frameRoomAndroid?window.FrameAndroid?.foreground===true:document.hasFocus?.()!==false);
+  (window.frameRoomAndroid?window.FrameAndroid?.foreground===true:!(window.frameRoomDesktop&&deskHidden30)&&document.hasFocus?.()!==false);
 }
 function journalViewChanged(){
  if(signal.aborted)return;

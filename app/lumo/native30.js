@@ -1,9 +1,12 @@
 // A native action is valid only while its owning profile, call and capture still
 // match. The host receives random UI handles, never peer IDs, routes or keys.
 const desktop30=!window.frameRoomAndroid&&window.frameRoomDesktop===true?window.chrome?.webview:null;
-const nativePrefs30={tray:false,remember:false,standard:false,savePosition:true,badge:true,over:true,protect:true};
+const nativePrefs30={tray:false,remember:false,standard:false,savePosition:true,badge:true,over:true,protect:true,
+ cardMessages:true,cardCalls:true,animateCards:true,density:'normal',tone:'auto',corner:'br',seconds:'12',
+ glass:'100',radius:'16',effect:'float',monitor:'auto',hours:false,quietFrom:'22:00',quietTo:'08:00'};
 let deskBounds30='',deskZoom30=false,deskFull30=false,deskModel30='',deskRevision30='',deskCall30='',deskBar30='';
-let deskRing30=null,deskNotice30=null,deskQueued30=false;
+let deskRing30=null,deskQueued30=false,deskHidden30=false;
+const deskNotes30=[];
 const deskFaces30=new Map();
 const deskWaiting30=new Map();
 function deskAvatar30(slot,member){
@@ -18,11 +21,16 @@ function deskAvatar30(slot,member){
  image.onload=()=>{
   if(signal.aborted||deskFaces30.get(slot)!==photo)return;
   const canvas=document.createElement('canvas');
-  canvas.width=canvas.height=52;
   try{
-   canvas.getContext('2d').drawImage(image,0,0,52,52);
-   const data=canvas.toDataURL('image/webp',.65);
-   if(data.length<2300)photo.data=data;
+   // A ringing portrait is larger than a message thumbnail. Downsample
+   // locally before falling back to an initial.
+   for(const size of (slot==='ring'?[96,72,52,36]:[60,46,36])){
+    canvas.width=canvas.height=size;
+    const ctx=canvas.getContext('2d');
+    ctx.imageSmoothingQuality='high';ctx.drawImage(image,0,0,size,size);
+    const data=canvas.toDataURL('image/webp',size>50 ? .78 : .58);
+    if(data.length<(slot==='ring'?5000:2400)){photo.data=data;break;}
+   }
   }catch{}
   nativeSync30();
  };
@@ -40,6 +48,7 @@ function nativeTitleBar30(){
    '<button type="button" class="green deskDeferred" data-id="P05.wait" '+act('legacy','updatesButton','Обновление отложено')+'>Обновление отложено</button>':'')+
   (active?'<button type="button" class="universal" data-id="C01.quick" '+act('search','','Поиск по FrameRoom')+'>'+frIcon('search',16)+'Поиск по FrameRoom<kbd>Ctrl K</kbd></button>':'')+
   '<span class="space"></span><small class="deskCallLabel"></small>'+
+  (active&&desktop30?deskIcon30('bell','Центр уведомлений','nativeInbox30','N01.inbox'):'')+
   (active?deskIcon30('sun','Сменить тему · правой кнопкой открыть оформление','theme','W06.theme'):'')+
   (windows?'<div>'+deskIcon30('min','Свернуть на панель задач','deskMin','W01.min')+
    deskIcon30(deskZoom30?'restore':'max',deskZoom30?'Восстановить размер':'Развернуть','deskMax','W01.max')+
@@ -51,7 +60,7 @@ function refreshCaption30(){
 }
 if(!window.frameRoomAndroid)listen(window,'frameupdatedeferred',refreshCaption30);
 function nativeCheck30(key,id,label,disabled=false){
- const on=key==='preview'?api.preferences()?.deskPreview===true&&!disabled:nativePrefs30[key];
+ const on=key==='alerts'?api.state().alerts:key==='preview'?api.preferences()?.deskPreview===true&&!disabled:nativePrefs30[key];
  return '<button type="button" data-id="'+id+'" class="deskCheck" role="switch" aria-checked="'+!!on+'" data-native-pref="'+key+'"'+
   (disabled?' disabled':'')+'><span>'+label+'</span><span aria-hidden="true" class="switch'+(on?' on':'')+'"></span></button>';
 }
@@ -71,16 +80,79 @@ function nativeOptions30(){
   nativeCheck30('over','W06.over','Компактная панель поверх обычных окон')+
   '<small>При отключении монитора окно вернётся в рабочую область основного экрана.</small></div>';
 }
+const deskStyles30={
+ density:{normal:'Обычный',tight:'Компактный'},
+ tone:{auto:'Из темы',iris:'Лаванда',sea:'Мята',rose:'Коралл',sky:'Небо'},
+ corner:{br:'Справа внизу',bl:'Слева внизу',tr:'Справа вверху',tl:'Слева вверху'},
+ glass:{100:'Непрозрачно',95:'95%',90:'90%',85:'85%'},
+ radius:{4:'Почти прямые',12:'Мягкие',16:'Обычные',24:'Круглые'},
+ effect:{float:'Плавное',slide:'Сдвиг',zoom:'Приближение'},
+ seconds:{5:'5 секунд',8:'8 секунд',12:'12 секунд',20:'20 секунд'}
+};
+function deskChoice30(key,label){
+ const options=Object.entries(deskStyles30[key]).map(([value,text])=>
+  '<option value="'+value+'"'+(nativePrefs30[key]===value?' selected':'')+'>'+text+'</option>').join('');
+ return '<label class="deskChoice">'+label+'<select data-notice-style="'+key+'">'+options+'</select></label>';
+}
+function deskCardAttrs30(ring){
+ return 'class="ncCard '+(ring?'ncCall':'ncMessage')+(nativePrefs30.density==='tight'?' ncTight':'')+
+  (!nativePrefs30.animateCards||frUI.classList.contains('still')?' ncStill':'')+'" data-tone="'+nativePrefs30.tone+'" data-radius="'+nativePrefs30.radius+'" data-glass="'+nativePrefs30.glass+'" data-effect="'+nativePrefs30.effect+'"';
+}
+function deskSample30(ring,preview){
+ // Only bundled artwork and fictitious data. No OS notifications, account
+ // information, message history, call commands or audio in the sample.
+ const face=preview?'<img src="'+ASSETS['face-3']+'" alt="">':frIcon(ring?'phone':'chat',28);
+ const sample=ring?noticeCallFrame30({
+  type:'Голосовой вызов',face,glow:preview?face:'',title:preview?'Марина':'Входящий звонок',
+  detail:'<button type="button" class="ncMuted">'+frIcon('mute',15)+'Принять без микрофона</button><span class="ncStatus">'+frIcon('nocam',15)+'Без камеры</span>',
+  decline:'<button type="button">'+frIcon('end',20)+'Отклонить</button>',
+  accept:'<button type="button">'+frIcon('phone',20)+'Принять</button>'
+ }):noticeMessageFrame30({
+  face,title:preview?'Марина':'Новое сообщение',time:'18:42',open:'',
+  count:preview?'<span class="ncCount">2</span>':'',body:preview?'Созвонимся сегодня вечером?':'',
+  close:'<button type="button" class="ncDismiss">'+frIcon('x',16)+'</button>',
+  tools:'<span class="ncTools">'+(preview?'<button type="button">'+frIcon('chat',15)+'Ответить</button>':'')+
+   '<button type="button">'+frIcon('read',15)+'Прочитано</button><button type="button">'+frIcon('silent',15)+'На час</button></span>'
+ });
+ return '<div inert aria-hidden="true" '+deskCardAttrs30(ring)+'>'+sample+'</div>';
+}
+function deskRedraw30(){
+ const pane=$('.deskNotices30',dialog);
+ if(!pane)return;
+ const sample=$('.deskSample30',pane);
+ if(sample)sample.innerHTML=deskSample30(!!$('[data-sample="call"][aria-pressed="true"]',pane),
+  !!$('[data-native-pref="preview"][aria-checked="true"]',pane));
+}
 function nativeNotifications30(){
- if(!desktop30)return '';
+ if(!desktop30||!people[SELF]?.uid)return '';
  const pin=!!api.security?.snapshot().pin;
- const disabled=!api.state().alerts;
- return '<div class="deskOptions deskNotices30">'+nativeCheck30('preview','N01.preview','Показывать текст и имя в уведомлениях',pin)+
-  (pin?'<small>Пока профиль защищён PIN, имя и текст скрыты.</small>':'')+
-  nativeCheck30('protect','N01.screen','Скрывать карточки при показе монитора')+
-  (people[SELF]?.uid?'<button type="button" class="deskCheck" role="switch" data-id="N01.disabled" '+act('alerts')+
-   ' aria-checked="'+disabled+'"><span>Не показывать системные уведомления</span><span aria-hidden="true" class="switch'+
-   (disabled?' on':'')+'"></span></button>':'')+'</div>';
+ const preview=api.preferences()?.deskPreview===true&&!pin;
+ return `<div class="deskOptions deskNotices30">
+  ${nativeCheck30('alerts','N01.desktop','Уведомления на компьютере')}
+  <small>Работает и в трее. На экране до трёх карточек. В полноэкранных играх они скрываются.</small>
+  <details class="deskLook30"><summary>Вид и расположение карточек</summary>
+   <div class="deskSamples30" role="group" aria-label="Пример уведомления">
+    <button type="button" data-sample="message" aria-pressed="true">${frIcon('chat',16)}Сообщение</button>
+    <button type="button" data-sample="call" aria-pressed="false">${frIcon('phone',16)}Звонок</button>
+   </div>
+   <div class="deskSample30">${deskSample30(false,preview)}</div>
+   <div class="deskFields30">
+    ${deskChoice30('density','Размер')}${deskChoice30('tone','Акцент')}
+    ${deskChoice30('corner','Угол для сообщений')}${deskChoice30('seconds','Показывать сообщение')}
+    ${deskChoice30('glass','Непрозрачность')}${deskChoice30('radius','Углы')}
+    ${deskChoice30('effect','Появление')}
+    <label class="deskChoice">Монитор<select data-dn-monitor>${deskDisplayOptions30()}</select></label>
+   </div>
+   ${nativeCheck30('animateCards','N01.animate','Анимация карточек')}
+   <small>Цвет фона берётся из темы FrameRoom. Параметр «Уменьшить движение» отключает анимацию.</small>
+  </details>
+  <div class="deskKinds30">${nativeCheck30('cardMessages','N01.messages','Сообщения и заявки')}
+   ${nativeCheck30('cardCalls','N01.calls','Звонки и пропущенные')}</div>
+  ${nativeCheck30('preview','N01.preview','Показывать имя, аватар и текст',pin)}
+  <small>${pin?'Пока профиль защищён PIN, личные данные скрыты.':'Быстрый ответ доступен при включённом предпросмотре в личной переписке. Групповые сообщения остаются скрытыми.'}</small>
+  ${nativeCheck30('protect','N01.screen','Скрывать карточки при показе монитора')}
+  ${deskRules30()}
+ </div>`;
 }
 function saveNative30(){
  if(!nativePrefs30.savePosition)deskBounds30='';
@@ -95,8 +167,8 @@ function nativeCaptureControl30(d){
   (d.busy?' disabled':'')+'><span>Скрыть текст и карточки FrameRoom на время показа</span><span aria-hidden="true" class="switch'+(on?' on':'')+'"></span></button>';
 }
 function nativeQuiet30(){
- return !!desktop30&&(host.hidden||signal.aborted||ownPresence()==='dnd'||!api.state().alerts||
-  window.Notification?.permission!=='granted'||(S.share?.hideCards30??ownShow?.hideCards30??nativePrefs30.protect)&&!!capture.state().active);
+ return !!desktop30&&(host.hidden||signal.aborted||ownPresence()==='dnd'||deskScheduled30()||!api.state().alerts||
+  (S.share?.hideCards30??ownShow?.hideCards30??nativePrefs30.protect)&&!!capture.state().active);
 }
 function deskText30(value,limit=72){
  return Array.from(String(value||'').slice(0,limit*2).replace(/[\u0000-\u001f\u007f-\u009f\u061c\u200b\u200e\u200f\u2028-\u202e\u2066-\u2069\ufeff\s]+/gu,' ').trim()).slice(0,limit).join('');
@@ -113,25 +185,47 @@ function nativeNoticeLines30(info){
  if(!context)return 2;
  context.font='650 14px Manrope, "Segoe UI", sans-serif';
  context.letterSpacing='-0.252px';
- return context.measureText(text).width<=324?1:2;
+ return context.measureText(text).width<=(info.tight?222:286)-(info.thumb?54:0)?1:2;
+}
+function deskAllows30(kind){
+ return kind==='call'||kind==='missed'?nativePrefs30.cardCalls:nativePrefs30.cardMessages;
+}
+function deskReading30(kind,options){
+ if(deskHidden30||document.hidden||!document.hasFocus()||!roomOpen()||dialog.open)return false;
+ const open=rooms[S.room];
+ return kind==='message'&&open?.kind==='direct'&&open.dm===byUid.get(options.from)||kind==='channel'&&S.room===options.key;
 }
 function nativeNotice30(kind,options={}){
  if(!desktop30)return null;
- if(nativeQuiet30())return {close(){}};
+ if(nativeQuiet30()||!deskAllows30(kind)||deskSilenced30(options.from,kind)||deskReading30(kind,options))return {suppressed:true,close(){}};
  const isRing=kind==='call';
- const record={...options,kind,until:Date.now()+(isRing?32000:12000)};
+ const at=Date.now(),until=isRing?Math.min(at+32000,Number.isSafeInteger(options.until)?options.until:Infinity):at+Number(nativePrefs30.seconds)*1000;
+ if(until<=at)return {suppressed:true,close(){}};
+ const record={...options,kind,at,until,count:1,nid:crypto.randomUUID()};
+ if(kind==='message'||kind==='channel'){
+  const prev=deskNotes30.find(x=>x.kind===kind&&(kind==='message'?x.from===record.from:x.key===record.key)&&!x.editing);
+  if(prev){
+   if(prev.until>at)record.count=Math.min(100,prev.count+1);
+   prev.note.close();
+  }
+ }
  if(kind==='channel'){
   // Keep the jump target entirely inside the unlocked message store. A channel
   // notification must not carry an author, channel title or message preview.
   const messages=rooms[options.key]?.messages||[];
-  const last=messages[messages.length-1];
+  const last=messages.findLast(m=>m.id===record.mid);
   if(last?.unread&&mentions.mine(last)){
    record.mention=last;record.label='Упоминание в канале';
   }
  }
  const note={onclick:null,onclose:null,close(){
-  if((isRing?deskRing30:deskNotice30)!==record)return;
-  if(isRing)deskRing30=null;else deskNotice30=null;
+  if(isRing){
+   if(deskRing30!==record)return;
+   deskRing30=null;
+  }else{
+   const i=deskNotes30.indexOf(record);if(i<0)return;
+   deskNotes30.splice(i,1);deskFaces30.delete(record.nid);
+  }
   clearTimeout(record.timer);
   note.onclose?.();nativeSync30();
  }};
@@ -141,8 +235,16 @@ function nativeNotice30(kind,options={}){
   deskWaiting30.set(record.sid,Date.now()+90000);
   deskRing30?.note.close();deskRing30=record;
  }
- else{deskNotice30?.note.close();deskNotice30=record;}
- record.timer=setTimeout(()=>note.close(),isRing?32000:12000);
+ else{
+  if(deskNotes30.length>=3){
+   const oldest=deskNotes30.findLast(x=>!x.editing&&!x.hover);
+   if(!oldest)return {suppressed:true,close(){}};
+   oldest.note.close();
+  }
+  const fixed=deskNotes30.findLastIndex(x=>x.editing||x.hover);
+  deskNotes30.splice(fixed+1,0,record);
+ }
+ record.timer=setTimeout(()=>note.close(),until-at);
  nativeSync30();return note;
 }
 function nativeOpenMessage30(item){
@@ -173,35 +275,32 @@ function nativeMissed30(quiet){
  // A timeout alone never implies a missed call: a second device can answer.
  if(quiet){deskWaiting30.clear();return;}
  const rows=callRows();
- if(deskNotice30?.kind==='missed'&&!rows.some(row=>row.sid===deskNotice30.sid&&unreadMiss(row)))
-  deskNotice30.note.close();
  for(const [sid,until] of deskWaiting30){
   if(Date.now()>until||S.call?.sid===sid){deskWaiting30.delete(sid);continue;}
   if(voiceModel?.incoming?.sid===sid)continue;
   const entry=rows.find(row=>row.sid===sid);
   if(!entry)continue;
   deskWaiting30.delete(sid);
-  if(unreadMiss(entry)&&(document.hidden||!document.hasFocus())){
+  if(unreadMiss(entry)&&(deskHidden30||document.hidden||!document.hasFocus())){
    const peer=people[byUid.get(entry.uid)];
-   nativeNotice30('missed',{label:'Пропущенный вызов',name:peer?.name||'',sid});
+   nativeNotice30('missed',{label:'Пропущенный вызов',from:entry.uid,name:peer?.name||'',sid});
   }
  }
 }
 function nativeCommand30(a){
  if(signal.aborted||host.hidden||!people[SELF]?.uid)return;
  const ring=voiceModel?.incoming;
- if(a==='answer'||a==='decline'){
-  if(!ring||ring.sid!==deskRing30?.sid||Date.now()>=deskRing30.until||nativeQuiet30())return;
+ if(a==='answer'||a==='answerMuted'||a==='decline'){
+  if(!ring||ring.sid!==deskRing30?.sid||Date.now()>=deskRing30.until||!nativePrefs30.cardCalls||nativeQuiet30())return;
+  // Invitations with additional participants require review in the main
+  // window. The host restores it after the click without joining here.
+  if(deskSilenced30(ring.id,'call')||a==='answerMuted'&&ring.waiting)return;
+  if(a!=='decline'&&(ring.waiting?!voiceSeats():ring.group||ring.channel||ring.redirected))return;
   deskRing30.note.close();
   if(ring.waiting)voiceAction(a==='answer'?'connectCaller':'declineCaller',ring.sid);
-  else phoneCallAction(ring.sid,a);
+  else phoneCallAction(ring.sid,a==='answerMuted'?'answer':a,a==='answerMuted');
  }else if(a==='open'||a==='hideNotice'){
-  const item=deskNotice30;
-  if(!item)return;
-  if(a==='open'&&Date.now()<item.until&&!nativeQuiet30()){
-   item.note.onclick?.();nativeOpenMessage30(item);
-  }
-  item.note.close();
+  deskAction30(deskNotes30[0],a);
  }else if(a==='settings'){if(!dialog.open)settings();}
  else if(a==='pin'){nativePrefs30.over=!nativePrefs30.over;saveNative30();}
  else if(a.startsWith('status-')&&Object.hasOwn(presenceLabels,a.slice(7)))api.setPresence(a.slice(7));
@@ -244,11 +343,13 @@ function nativeSync30(){
   const capturing=!!capture.state().active;
   const share=ready&&S.share&&capturing?S.share:null;
   const quiet=!ready||nativeQuiet30();
-  if(quiet){deskRing30?.note.close();deskNotice30?.note.close();}
-  nativeMissed30(quiet);
+  if(quiet||!nativePrefs30.cardCalls||deskSilenced30(voiceModel?.incoming?.id,'call'))deskRing30?.note.close();
+  const preview=ready&&deskCanPreview30();
+  deskPrepare30(quiet,preview);
+  nativeMissed30(quiet||!nativePrefs30.cardCalls);
+  if(ready&&S.dialog==='deskInbox')$('.dnInbox',dialog)?.refresh?.();
   const ring=!quiet&&deskRing30&&deskRing30.sid===voiceModel?.incoming?.sid?voiceModel.incoming:null;
-  const notice=!quiet?deskNotice30:null;
-  const preview=ready&&api.preferences()?.deskPreview===true&&!api.security.snapshot().pin&&!capturing;
+  const cards=deskNotes30.map(item=>deskPayload30(item,preview));
   const colors=getComputedStyle(frUI);
   // Both native surfaces accept six-digit hex only. The supplied light
   // palette uses #fff for text on the accent and for the dialog surface.
@@ -263,12 +364,15 @@ function nativeSync30(){
    mixer:!!share&&getSource(share.source).type!==3,
    shareDetail:share?(share.count?countName(share.count,['зритель','зрителя','зрителей']):'Зрителей нет')+' · '+(share.sound?'Со звуком':'Без звука'):'',
    presence:ready?ownPresence():'',badge:ready&&nativePrefs30.badge?Math.min(999,Object.values(S.unread).reduce((n,i)=>n+(+i||0),0)+missedCallCount()):0,
-   ring:!!ring,waiting:!!ring?.waiting,video:!!ring?.video,
+   ring:!!ring,waiting:!!ring?.waiting,video:!!ring?.video,busy:!!ring?.waiting&&!voiceSeats(),
+   review:!!ring&&!ring.waiting&&!!(ring.group||ring.channel||ring.redirected),
+   tight:nativePrefs30.density==='tight',tone:nativePrefs30.tone,corner:nativePrefs30.corner,
+   still:!nativePrefs30.animateCards||frUI.classList.contains('still'),light:frUI.classList.contains('light'),
    withMic:!!ring&&(typeof ringWithMic30==='function'?ringWithMic30(ring):joinWithMic()),
    ringAvatar:deskAvatar30('ring',ring&&preview?people[byUid.get(ring.id)]:null),
-   caller:ring&&preview?deskText30(deskRing30.name):'',notice:!!notice,
-   label:notice?deskText30(notice.label):'',name:notice&&preview?deskText30(notice.name):'',
-   body:notice&&preview?deskText30(notice.text,160):'',until:ring?deskRing30.until:notice?.until||0,
+   caller:ring&&preview?deskText30(deskRing30.name):'',ringUntil:ring?deskRing30.until:0,
+   ...(cards[0]||deskPayload30(null,false)),more:cards.slice(1),
+   radius:+nativePrefs30.radius,glass:+nativePrefs30.glass,effect:nativePrefs30.effect,monitor:+nativePrefs30.monitor||0,
    tray:nativePrefs30.tray,remember:nativePrefs30.remember,standard:nativePrefs30.standard,
    over:nativePrefs30.over,bounds:deskBounds30,savePosition:nativePrefs30.savePosition,
    theme:Object.fromEntries(['base','side','panel','surface','raised','fg','sub','accent','onAccent','negative','danger','alert','focus','line','seam','edge','soft'].map(k=>[k,swatch(k)]))
@@ -276,11 +380,19 @@ function nativeSync30(){
   if(frUI.classList.contains('light')){
    Object.assign(info.theme,{negative:'#ffe6e9',danger:'#a42334',alert:'#84470b'});
   }
-  if(notice){
-   if(notice.kind==='channel'){info.name='';info.body='';}
-   info.noticeLines=nativeNoticeLines30(info);
+  // Never exceed the existing host envelope. Prefer initials to dropping
+  // a message. The newest thumbnail has priority over older portraits.
+  let size=JSON.stringify(info).length;
+  if(size>8080){
+   const oldest=[...info.more].reverse();
+   for(const [obj,key] of [...oldest.map(c=>[c,'noticeAvatar']),[info,'avatar'],[info,'noticeAvatar'],
+     ...oldest.map(c=>[c,'thumb']),[info,'ringAvatar'],[info,'thumb']]){
+    if(size<=8080)break;
+    size-=(obj[key]||'').length;obj[key]='';
+   }
+   while(size>8080&&info.more.length){info.more.pop();size=JSON.stringify(info).length;}
   }
-  const next=JSON.stringify([call?.sid,share?.start,ring?.sid,notice?.mid,info]);
+  const next=JSON.stringify([call?.sid,share?.start,ring?.sid,info]);
   if(next===deskModel30)return;
   deskModel30=next;deskRevision30=crypto.randomUUID();
   desktop30.postMessage('frameroom:desk:state:'+JSON.stringify({...info,revision:deskRevision30}));
@@ -289,7 +401,21 @@ function nativeSync30(){
 function deskReceive30(event){
  const value=event.data;
  if(typeof value!=='string'||!value.startsWith('frameroom:desk:')||signal.aborted)return;
- const [, ,op,token,action]=value.split(':');
+ const [, ,op,token,action]=value.split(':',5);
+ if(op==='quiet'){deskDrop30();deskRing30?.note.close();return;}
+ if(op==='monitors'&&/^[1-9]\d?$/.test(token)){
+  deskScreenCount30=+token;
+  const el=$('[data-dn-monitor]',dialog);if(el)el.innerHTML=deskDisplayOptions30();
+  return;
+ }
+ if(op==='note'){
+  const item=deskNotes30.find(x=>x.nid===token);
+  if(!item)return;
+  const text=action==='reply'?value.slice(('frameroom:desk:note:'+token+':reply:').length):'';
+  deskAction30(item,action,text);
+  if(action==='open'||action==='redial')desktop30.postMessage('frameroom:desk:opened:'+token);
+  return;
+ }
  if(op==='action'&&token===deskRevision30&&action){
   nativeCommand30(action);
   // The host restores the foreground window after consuming the click.
@@ -301,6 +427,9 @@ function deskReceive30(event){
   if(['manual','window','tray','idle'].includes(token))window.frameRoomStartup=token;
   else toast('Проверить ярлык автозапуска не удалось. Настройки не изменены.');
   if(input)input.value=window.frameRoomStartup;
+ }else if(op==='visibility'&&(token==='hidden'||token==='shown')){
+  deskHidden30=token==='hidden';
+  if(!deskHidden30&&document.hasFocus())markRead();
  }else if(op==='zoom'){
   deskZoom30=token==='max';deskFull30=token==='full';
   refreshCaption30();
@@ -313,7 +442,13 @@ function deskReceive30(event){
 if(desktop30){
  try{
   const prefs=JSON.parse(localStorage.getItem('frameroom-window-3')||'{}');
-  for(const k of Object.keys(nativePrefs30))if(typeof prefs[k]==='boolean')nativePrefs30[k]=prefs[k];
+  for(const k of Object.keys(nativePrefs30)){
+   const v=prefs[k];
+   if(typeof nativePrefs30[k]==='boolean'?typeof v==='boolean':
+     k==='monitor'?typeof v==='string'&&/^[1-9]\d?$/.test(v):
+     k==='quietFrom'||k==='quietTo'?deskTime30(v):
+     typeof v==='string'&&Object.hasOwn(deskStyles30[k],v))nativePrefs30[k]=v;
+  }
   if(nativePrefs30.savePosition&&typeof prefs.bounds==='string'&&prefs.bounds.length<=32)deskBounds30=prefs.bounds;
  }catch{}
  desktop30.addEventListener('message',deskReceive30);
@@ -322,6 +457,11 @@ if(desktop30){
   e.preventDefault();e.stopImmediatePropagation();openAppearance3();
  },true);
  listen(root,'change',e=>{
+  if(e.target.matches('[data-notice-style]')){
+   const k=e.target.dataset.noticeStyle,v=e.target.value;
+   if(!Object.hasOwn(deskStyles30,k)||!Object.hasOwn(deskStyles30[k],v))return;
+   nativePrefs30[k]=v;saveNative30();deskRedraw30();return;
+  }
   if(e.target.matches('[data-native-boot]')){
    if(e.isTrusted&&['manual','window','tray','idle'].includes(e.target.value))desktop30.postMessage('frameroom:desk:boot:'+e.target.value);
    e.target.value=window.frameRoomStartup;return;
@@ -330,6 +470,15 @@ if(desktop30){
   nativePrefs30.tray=e.target.value==='tray';nativePrefs30.remember=false;saveNative30();
  });
  listen(root,'click',async e=>{
+  if(e.isTrusted&&e.target.closest('[data-do="nativeInbox30"]')){
+   e.preventDefault();e.stopImmediatePropagation();deskOpenInbox30();return;
+  }
+  const sample=e.target.closest('.deskSamples30 [data-sample]');
+  if(sample){
+   e.preventDefault();e.stopImmediatePropagation();
+   for(const button of $$('[data-sample]',sample.parentElement))button.setAttribute('aria-pressed',String(button===sample));
+   deskRedraw30();return;
+  }
   const el=e.target.closest('[data-native-pref],.frTitle [data-do^="desk"],[data-do="nativeCompact30"],[data-do="nativeCapture30"]');
   if(!el||el.disabled)return;
   e.preventDefault();e.stopImmediatePropagation();
@@ -349,17 +498,22 @@ if(desktop30){
    return;
   }
   const key=el.dataset.nativePref,on=el.getAttribute('aria-checked')!=='true';
-  if(key==='preview'){
+  if(key==='alerts'){
+   if(!api.desktopAlerts?.(on))return;
+   nativeSync30();
+  }else if(key==='preview'){
    if(api.security.snapshot().pin)return;
    if(await api.savePreferences({...api.preferences(),deskPreview:on})===false)return;
-   deskNotice30?.note.close();nativeSync30();
-  }else if(Object.hasOwn(nativePrefs30,key)){
+   deskDrop30();nativeSync30();
+  }else if(Object.hasOwn(nativePrefs30,key)&&typeof nativePrefs30[key]==='boolean'){
    nativePrefs30[key]=on;saveNative30();
    if(key==='standard')refreshCaption30();
+   if(key==='hours')deskSchedule30();
   }else return;
   el.setAttribute('aria-checked',String(on));$('.switch',el)?.classList.toggle('on',on);
+  if(key==='preview'||key==='animateCards')deskRedraw30();
  },true);
- listen(window,'focus',()=>deskNotice30?.note.close());
+ listen(window,'focus',()=>{if(!deskHidden30)deskDrop30();});
 }
 if(window.frameRoomAndroid)listen(window,'frameroomconversation',e=>{
  if(deskBar30&&e.detail?.token===deskBar30)nativeCommand30(e.detail.action);
@@ -405,7 +559,7 @@ if(window.frameRoomAndroid)listen(root,'click',e=>{
 },true);
 signal.addEventListener('abort',()=>{
  if(desktop30){
-  deskFaces30.clear();deskWaiting30.clear();deskRing30?.note.close();deskNotice30?.note.close();
+  deskFaces30.clear();deskWaiting30.clear();deskRing30?.note.close();deskDrop30();
   desktop30.removeEventListener('message',deskReceive30);
   desktop30.postMessage('frameroom:desk:reset');
  }

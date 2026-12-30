@@ -195,11 +195,17 @@ async function run(){
   const pc=await b.evaluateHandle(()=>fixture.pcs.find(pc=>pc.connectionState==='connected'&&
    pc.getReceivers().some(r=>r.track.kind==='audio')));
   await open(b,voice,'silent');await close(b,'all');
+  // The wide layout intentionally hides the duplicate header bell when
+  // the active channel already has one in the sidebar.
+  await b.setViewportSize({width:1140,height:900});
   await open(b,voice,'all','.call-heading');await close(b,'mentions');
-  await muteSheet(-1);
-  await show(b,'.call-heading [data-alert=silent]');
-  await muteSheet(0);
-  await show(b,'.call-heading [data-alert=mentions]');
+  for(const [mute,mode] of [[-1,'silent'],[0,'mentions']]){
+   await b.setViewportSize({width:1440,height:900});
+   await muteSheet(mute);
+   await b.setViewportSize({width:1140,height:900});
+   await show(b,'.call-heading [data-alert='+mode+']');
+  }
+  await b.setViewportSize({width:1440,height:900});
   await verify(b,voice,'mentions');await verify(b,general,'silent');await verify(a,general,'mentions');
   assert(await pc.evaluate(connection=>connection.connectionState==='connected'));
   await pc.dispose();

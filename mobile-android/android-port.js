@@ -564,7 +564,7 @@
   push,get pushCapabilities(){return pushCapabilities;},
   takePushOpen,pushStage,runCallback,
   get fullScreen(){return fullScreen;},get capabilities(){return capabilities;},
-  scanAccount,requestAlerts,privateNotice,callSettings,testNotice,micStatus,connectionStatus,beginScreen,gateScreen,save,channelDownload,keepCallAwake:active=>send({op:'callActive',active}),cancelScreen:()=>endScreen(display)})});
+  scanAccount,requestAlerts,privateNotice,callSettings,testNotice,micStatus,connectionStatus,beginScreen,gateScreen,save,channelDownload,keepCallAwake:(active,proximity=false)=>send({op:'callActive',active,proximity}),cancelScreen:()=>endScreen(display)})});
  // Keep a stricter privacy setting when upgrading the compact client.
  try{
   const key='frameroom-privacy-1';

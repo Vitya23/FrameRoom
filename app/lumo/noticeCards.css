@@ -1,0 +1,136 @@
+/* Desktop notification surfaces. Theme roles come from the active profile. */
+.ncCard{
+ --nc-accent:var(--accent);--nc-bg:var(--base,#19192b);--nc-light:color-mix(in srgb,var(--nc-accent) 12%,transparent);
+ --nc-accept:#52dfad;--nc-ink:#072e25;--nc-decline:#ffadb9;--nc-red:#f25068;
+ --nc-face:linear-gradient(135deg,color-mix(in srgb,var(--nc-accent) 48%,var(--nc-bg)),color-mix(in srgb,var(--nc-accent) 18%,var(--nc-bg)));
+ --nc-font:Manrope,"Segoe UI Variable Text","Segoe UI",sans-serif;
+ --nc-low:color-mix(in srgb,var(--sub) 80%,var(--fg));
+ box-sizing:border-box;position:relative;isolation:isolate;overflow:hidden;flex:none;width:100%;
+ border-radius:16px;font:550 14px/20px var(--nc-font);letter-spacing:-.012em;color:var(--fg);
+ background:var(--nc-bg);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--fg) 12%,transparent)
+}
+.light .ncCard{
+ --nc-bg:var(--panel,#fff);--nc-accept:#087c5d;--nc-ink:#fff;--nc-decline:#b41c3a;--nc-red:#d52746;
+ --nc-face:linear-gradient(135deg,color-mix(in srgb,var(--nc-accent) 12%,white),color-mix(in srgb,var(--nc-accent) 30%,white))
+}
+.ncCard[data-tone=iris]{--nc-accent:#b4a2ff}
+.ncCard[data-tone=sea]{--nc-accent:#53dfc4}
+.ncCard[data-tone=rose]{--nc-accent:#ff95af}
+.ncCard[data-tone=sky]{--nc-accent:#83c8ff}
+.light .ncCard[data-tone=iris]{--nc-accent:#6242c4}
+.light .ncCard[data-tone=sea]{--nc-accent:#007567}
+.light .ncCard[data-tone=rose]{--nc-accent:#bf2756}
+.light .ncCard[data-tone=sky]{--nc-accent:#1563b3}
+.ncCard::before{content:"";position:absolute;inset:0;z-index:-1;pointer-events:none;
+ background:radial-gradient(ellipse 76% 64% at 50% 23%,color-mix(in srgb,var(--nc-accent) 20%,transparent),transparent)}
+.ncCard .ncTop,.ncCard .ncBrand,.ncCard .ncActions,.ncCard .ncDetail,.ncCard .ncHeading,.ncCard .ncContent{display:flex;align-items:center;min-width:0}
+.ncCard .ncTop{justify-content:space-between;gap:6px;line-height:18px;font-size:12px;color:var(--sub)}
+.ncCard .ncBrand{gap:7px;font-size:13px;color:var(--fg);letter-spacing:-.018em;font-weight:760}
+.ncCard .ncBrand svg{height:18px;width:18px;flex:none}
+.light .ncCard .ncBrand svg{padding:2px;background:#201d38;border-radius:5px;box-sizing:border-box}
+.ncCard .ncType{padding-left:5px;display:flex;align-items:center;gap:7px;font-weight:640;color:var(--nc-low)}
+.ncCard .ncType:before{content:"";height:6px;width:6px;background:var(--nc-accent);border-radius:50%;box-shadow:0 0 0 4px var(--nc-light)}
+.ncCard .ncInfo{min-width:0}
+.ncCard .ncName,.ncCard .ncType{overflow:hidden;white-space:nowrap;text-overflow:ellipsis;unicode-bidi:isolate}
+.ncCard .ncCircle{display:grid;place-items:center;flex:none;position:relative;width:var(--nc-size);height:var(--nc-size);border-radius:50%;background:var(--nc-face);color:var(--fg);font-weight:760;letter-spacing:-.025em}
+.ncCard .ncCircle :is(.av,img,video),.ncCard .ncCircle>span:not(.av){width:100%;height:100%;display:grid;place-items:center;overflow:hidden;border-radius:inherit;object-fit:cover}
+.ncCard .ncCircle svg{width:50%;height:50%;color:var(--nc-accent)}
+.ncCard.ncCall{
+ --nc-size:84px;display:flex;flex-direction:column;padding:18px 20px 20px;min-height:320px;text-align:center
+}
+.ncCall .ncPerson{flex:1;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:22px;min-width:0}
+.ncCall .ncPortrait{display:flex;align-items:center;justify-content:center;gap:25px;width:100%}
+.ncCall .ncCircle{font-size:33px;line-height:1;box-shadow:0 0 0 4px var(--nc-bg),0 0 0 6px color-mix(in srgb,var(--nc-accent) 56%,transparent),0 0 0 13px var(--nc-light)}
+.ncCall .ncWave{flex:1;display:flex;justify-content:space-between;align-items:center;gap:2px;mask-image:linear-gradient(to right,transparent 0%,#000 95%);opacity:.7}
+.ncCall .ncWave:last-child{transform:scaleX(-1)}
+.ncCall .ncWave i{width:4px;min-width:1px;height:8px;border-radius:4px;background:var(--nc-accent)}
+.ncCall .ncWave i:nth-child(3n){height:23px;animation-delay:-.55s}
+.ncCall .ncWave i:nth-child(4n){height:34px;animation-delay:-.25s}
+.ncCall .ncWave i:nth-child(5n){height:15px;animation-delay:-.9s}
+.ncCall .ncWave i:nth-child(9){height:52px}
+.ncCall .ncWave i:nth-child(13){height:26px;animation-delay:-.2s}
+.ncCall .ncInfo{width:100%}
+.ncCall .ncName{font:780 25px/34px var(--nc-font);letter-spacing:-.036em}
+.ncCall .ncDetail{font:550 13px/18px var(--nc-font);color:var(--nc-low);min-height:22px;justify-content:center;gap:6px;flex-wrap:wrap;margin-top:5px;text-wrap:balance}
+.ncCard .ncDetail .ncStatus{display:inline-flex;align-items:center;gap:4px;white-space:nowrap}
+.ncCard .ncDetail .ncStatus+.ncStatus{margin-left:6px}
+.ncCall .ncActions{gap:12px;width:100%}
+.ncCard .ncActions>button{display:flex;align-items:center;justify-content:center;gap:8px;flex:1;min-width:0;min-height:48px;padding:6px;border-radius:14px;border:0;
+ color:var(--nc-ink);background:var(--nc-accept);font:750 15px/20px var(--nc-font);letter-spacing:-.015em;cursor:pointer}
+.ncCard .ncActions>button:first-child{color:var(--nc-decline);background:color-mix(in srgb,var(--nc-red) 15%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--nc-red) 24%,transparent)}
+.ncCard .ncActions>button:first-child:hover:not(:disabled){background:#c02947;color:white}
+.ncCard .ncActions>button:last-child:hover:not(:disabled){filter:brightness(.92)}
+.ncCard .ncActions>button:disabled{opacity:.52;cursor:default}
+.ncCard .ncActions>button svg{width:20px;height:20px;flex:none;stroke-width:2}
+.ncCall.ncTight{--nc-size:54px;min-height:196px;padding:14px 16px 16px}
+.ncCall.ncTight .ncPerson{flex-direction:row;justify-content:flex-start;text-align:left;gap:19px;padding:8px 0 8px 7px}
+.ncCall.ncTight .ncPortrait{width:auto}
+.ncCall.ncTight .ncWave{display:none}
+.ncCall.ncTight .ncCircle{font-size:23px;box-shadow:0 0 0 3px var(--nc-bg),0 0 0 5px var(--nc-light)}
+.ncCall.ncTight .ncName{font-size:20px;line-height:26px}
+.ncCall.ncTight .ncDetail{justify-content:flex-start;font-size:12px;margin-top:3px;gap:4px}
+.ncCall.ncTight .ncActions{gap:10px}
+.ncCall.ncTight .ncActions>button{min-height:42px;border-radius:12px;font-size:14px}
+.ncCard.ncMessage{--nc-size:46px;min-height:96px;display:flex}
+.ncMessage::before{background:radial-gradient(ellipse 65% 190% at 0 80%,var(--nc-light),transparent)}
+.ncCard .ncOpen{display:flex;flex-direction:column;justify-content:flex-start;align-items:stretch;flex:1;width:100%;text-align:left;height:auto;gap:8px;white-space:normal;
+ border:0;min-width:0;padding:12px 17px;font:inherit;letter-spacing:inherit;color:inherit;background:none;border-radius:inherit;cursor:pointer}
+.ncCard .ncOpen:hover{background:color-mix(in srgb,var(--nc-accent) 6%,transparent)}
+.ncCard .ncOpen:active{transform:none}
+.ncMessage .ncTop{padding-right:30px}
+.ncMessage .ncTime{font-variant-numeric:tabular-nums;letter-spacing:0}
+.ncMessage .ncContent{gap:13px}
+.ncMessage .ncCircle{font-size:19px;line-height:1}
+.ncMessage .ncInfo{flex:1}
+.ncMessage .ncHeading{gap:8px}
+.ncMessage .ncName{font:750 16px/22px var(--nc-font);letter-spacing:-.025em}
+.ncMessage .ncCount{flex:none;display:inline-grid;place-items:center;min-width:19px;height:18px;padding:0 5px;border-radius:99px;font:760 11px/14px var(--nc-font);background:var(--nc-accent);color:#141321}
+.light .ncMessage .ncCount{color:white}
+.ncMessage .ncText{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere;unicode-bidi:isolate;color:var(--nc-low);font:540 14px/20px var(--nc-font);letter-spacing:-.01em;margin-top:3px}
+.ncMessage .ncCount:empty,.ncMessage .ncText:empty{display:none}
+.ncCard .ncDismiss{position:absolute;top:5px;right:7px;display:grid;place-items:center;min-height:32px;height:32px;width:32px;padding:0;border:0;border-radius:10px;background:none;color:var(--sub);cursor:pointer}
+.ncCard .ncDismiss:hover{background:var(--surface);color:var(--fg)}
+.ncMessage.ncTight{--nc-size:40px;min-height:74px}
+.ncMessage.ncTight .ncTop{display:none}
+.ncMessage.ncTight .ncOpen{justify-content:center;padding:12px 38px 12px 14px}
+.ncMessage.ncTight .ncContent{gap:11px}
+.ncMessage.ncTight .ncName{font-size:15px}
+.ncMessage.ncTight .ncDismiss{top:8px;right:5px}
+@media(prefers-reduced-motion:no-preference){
+ @keyframes ncLevels{0%,100%{scale:1 .54}45%{scale:1 1}}
+ @keyframes ncPulse{0%{opacity:1;scale:1}100%{opacity:0;scale:1.56}}
+ .ncCall:not(.ncStill) .ncWave i{animation-name:ncLevels;animation-duration:1.5s;animation-timing-function:ease-in-out;animation-iteration-count:infinite}
+ .ncCall:not(.ncStill,.ncTight) .ncCircle::before{content:"";position:absolute;inset:-5px;border-radius:inherit;border:1px solid var(--nc-accent);pointer-events:none;animation:ncPulse 2.2s ease-out infinite}
+}
+
+.ncCard[data-radius="4"]{border-radius:4px}
+.ncCard[data-radius="12"]{border-radius:12px}
+.ncCard[data-radius="24"]{border-radius:24px}
+.ncCard .ncAura{position:absolute;inset:0;overflow:hidden;z-index:-1;pointer-events:none;mask-image:linear-gradient(#000 5%,#000c 42%,transparent 87%)}
+.ncCard .ncAura img{position:absolute;width:120%;height:105%;left:-10%;top:-14%;object-fit:cover;filter:blur(34px) saturate(1.8);opacity:.24}
+.light .ncCard .ncAura img{opacity:.14}
+.ncCard.ncMessage{flex-direction:column}
+.ncMessage .ncTools{padding:0 10px 9px;display:flex;align-items:center;gap:5px;height:40px;flex:none}
+.ncMessage .ncTools button,.ncCall .ncMuted{border:0;border-radius:9px;font:690 12px/16px var(--nc-font);min-height:31px;display:inline-flex;gap:5px;align-items:center;justify-content:center;flex:1;padding:4px;color:var(--nc-low);background:color-mix(in srgb,var(--fg) 6%,transparent);cursor:pointer}
+.ncMessage .ncTools button svg{width:15px;height:15px}
+.ncMessage .ncTools button:first-child,.ncCall .ncMuted{background:var(--nc-light);color:var(--nc-accent)}
+.ncMessage .ncTools button:hover,.ncCall .ncMuted:hover{background:var(--raised);color:var(--fg)}
+.ncMessage .ncTools button:last-child:not(:first-child):not(#redial){max-width:90px}
+.ncMessage .ncTools #redial{max-width:none;background:var(--nc-light);color:var(--nc-accent);font-size:13px}
+.ncMessage .ncTools #redial:hover{color:var(--fg);background:var(--raised)}
+.ncMessage.ncTight .ncTools button{font-size:11.5px;gap:3px}
+.ncMessage .ncText>svg{display:inline-block;width:15px;height:15px;vertical-align:-3px;margin-right:5px;color:var(--nc-accent)}
+.ncCard .ncThumb{flex:none;height:44px;width:44px;border-radius:10px;overflow:hidden;object-fit:cover}
+.ncMessage.ncTight .ncThumb{height:38px;width:38px}
+.ncCall .ncMuted{flex:none;font-size:13px;font-weight:620;min-height:26px;padding:3px 8px}
+.ncCall.ncTight .ncMuted{font-size:12px;padding:3px 5px}
+@media(prefers-reduced-motion:no-preference){
+ @keyframes ncGlow{from{transform:translate(-3%,-9%) scale(1.06) rotate(-12deg)}to{transform:translate(4%,7%) scale(1.2) rotate(18deg)}}
+ .ncCall:not(.ncStill) .ncAura img{animation:ncGlow 6s ease-in-out infinite alternate}
+ @keyframes ncFloat{from{opacity:0;translate:0 7px}}
+ @keyframes ncSlide{from{opacity:0;translate:28px 0}}
+ @keyframes ncZoom{from{opacity:0;scale:.9}}
+ .ncCard[data-effect]:not(.ncStill){animation:ncFloat .22s cubic-bezier(.2,.72,.25,1)}
+ .ncCard[data-effect=slide]:not(.ncStill){animation-name:ncSlide}
+ .ncCard[data-effect=zoom]:not(.ncStill){animation-name:ncZoom}
+}

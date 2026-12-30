@@ -84,7 +84,7 @@ function mediaTile(i,b,big=false){
  const view=retry?act('mediaRetry',S.call.sid,'Связь потеряна · Повторить'):preview?act(waiting?'cancelWatch':'watchShare',offer.id,verb+' · '+label)+` data-session="${esc(offer.session)}"`:act('mediaZoom',i,(primary?'Вернуться в сетку':'Показать крупно')+' · '+label);
  const visual=playing?mediaFrame(offer):`<button class="${phone?'phVideo':'peerBody'} ${preview?'screen-card':''}" data-id="${retry?'D06.retry':phone?'V05.focus':'V04.tile'}" ${view}>
   ${avatar}${poster}${preview?`<span class="${phone?'phPlay':'look'} offer-play">${frIcon(waiting?'x':'play',16)}<span>${verb}</span></span>`:''}</button>`;
- const badge=`<span class="frPeerMic" data-state="${tag}">${frIcon(tag,phone?14:16)}</span>`;
+ const badge=`<span class="frPeerMic" data-state="${tag}">${peerMicIcon(tag,phone)}</span>`;
  const isGuest=!own&&S.call.channel&&voiceModel?.call?.owner&&!rooms[S.call.key]?.people?.includes(i);
  const labelHtml=(own&&phone?'Вы':phone&&retry?esc(label.trim().split(/\s+/)[0]):displayName(i))+
   (!phone&&(own||isGuest)?'<span class="peerExtra"> · '+(own?'вы':'гость')+'</span>':'');
@@ -462,11 +462,11 @@ const ringWithMic30=ring=>voicePreview?.incoming?.sid===ring.sid?voicePreview.mi
 function mediaIncomingMarkup(ring){
  const wait=ring.waiting,masked=!!S.share||!!draft?.selected,phone=mediaPhone();
  const full=phone&&!wait;
- const who=masked?frIcon('phone',full?60:28):ava(personIndex(ring),full?104:phone?36:52);
+ const who=masked?frIcon('phone',full?60:28):ava(personIndex(ring),full?104:phone?36:84);
  const guest=!!(ring.group||ring.channel||ring.redirected);
  const type=wait?(phone?'Второй вызов':'Приглашение · текущий звонок сохранится'):guest?(ring.channel?'Канал':'Разговор')+' · гости и прямой IP':ring.mesh?'Mesh · только голос':ring.video?(full?'Входящий видеозвонок':'Видео · ответ без камеры'):'Входящий звонок';
  const title=mediaTitle(masked?'Входящий звонок':ring.name,masked?'FrameRoom':type);
- const caption=wait?(S.call?.channel?'Пригласить в канал':'Подключить к разговору'):'Принять';
+ const caption=wait?(phone?(S.call?.channel?'Пригласить в канал':'Подключить к разговору'):'Подключить'):'Принять';
  const take=`<button class="primary" data-id="${wait?'V03.add':'N02.accept'}" ${act(wait?'connectCaller':'accept',ring.sid,caption)} ${wait&&!voiceSeats()?'disabled':''}>${frIcon(wait?'add':'phone',20)}<span>${caption}</span></button>`;
  const reject=`<button class="red ${phone&&wait?'hangPh ico':''}" data-id="N02.decline" ${act(wait?'declineCaller':'decline',ring.sid,'Отклонить')}>${frIcon('end',20)}${phone&&wait?'':'<span>Отклонить</span>'}</button>`;
  const mic=!wait&&!guest?mediaKey('N02.mic','mediaRingMic',ringWithMic30(ring)?'mic':'mute',ringWithMic30(ring)?'Ответить без микрофона':'Ответить с микрофоном','tiny',ring.sid):'';
@@ -477,8 +477,18 @@ function mediaIncomingMarkup(ring){
   <strong>FrameRoom</strong><div class="ringWho30">${who}${title}</div>
   <div class="ringOptions30">${mic}${video}<small aria-live="polite">${guest?'Перед входом вы увидите условия подключения.':detail}</small></div>
   <div class="ringButtons30">${reject}${take}</div></div>`;
- return phone?`<div class="phBand ringPh" data-zone="N02">${who}${title}${mic}${reject}${video}${take}</div>`:
-  `<div class="floating stack" data-zone="N02"><div class="row">${who}${title}</div>${wait?'<div class="note">'+detail+'</div>':'<div class="row ringDetail30"><small>'+detail+'</small>'+mic+video+'</div>'}<div class="wrap">${take}${reject}</div></div>`;
+ if(phone)return `<div class="phBand ringPh" data-zone="N02">${who}${title}${mic}${reject}${video}${take}</div>`;
+ const withAudio=ringWithMic30(ring);
+ const options=wait?detail:
+  '<button class="ncStatus" data-id="N02.mic" '+act('mediaRingMic',ring.sid,withAudio?'Ответить без микрофона':'Ответить с микрофоном')+'>'+
+  frIcon(withAudio?'mic':'mute',15)+(withAudio?'С микрофоном':'Без микрофона')+'</button>'+
+  (video?'<button class="ncStatus" data-id="V10.input" '+act('mediaRingCamera',ring.sid,'Предпросмотр камеры')+'>'+frIcon('cam',15)+'Камера</button>':
+   '<span class="ncStatus">'+frIcon('nocam',15)+'Без камеры</span>');
+ return '<div data-zone="N02" '+deskCardAttrs30(true)+'>'+noticeCallFrame30({
+  type:wait?'Второй вызов':ring.mesh?'Mesh · только голос':ring.video?'Видеозвонок':'Голосовой вызов',
+  glow:masked?'':'<img src="'+esc(personAvatar(people[personIndex(ring)]))+'" alt="">',
+  face:who,title:masked?'Входящий звонок':esc(ring.name),detail:options,decline:reject,accept:take
+ })+'</div>';
 }
 function waitingCall(){
  const ring=voiceModel?.incoming;

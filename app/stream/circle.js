@@ -25,6 +25,16 @@ window.setupCircle=function(opts){
   let account=null,devices=null,voice=null,callTarget=null,previousTarget='',surface=null,shareDestination=null;
   let loginProbe=null,probeTimer,probeExpiry,activating=null;
   const screenAudience=new Set();
+  // WinForms renders its own cards. Web notifications remain permission-gated.
+  const desktopCards=window.frameRoomDesktop===true&&!!window.chrome?.webview&&!window.frameRoomAndroid;
+  const canNotify=()=>!!book?.alerts&&myPresence()!=='dnd'&&
+    (desktopCards?!!surface?.nativeNotice30:window.Notification?.permission==='granted');
+  function desktopAlerts(on){
+    if(!desktopCards||!me||!book||signingOut||typeof on!=='boolean')return false;
+    book.alerts=on;
+    if(!on)clearChannelNotice();
+    contacts();return true;
+  }
   let me=null,book=null,net=null,room=null,screen='cast',editID='',timer,loading=false,enabled=false,discovery='',grant=null,watching=null;
   let phase='idle',count=0,isPaused=false,lastAd='';
   const available=new Map(),viewingFriends=new Set(),invited=new Map(),declined=new Set(),received=new Set();
@@ -154,7 +164,7 @@ window.setupCircle=function(opts){
     const parent=document.activeElement?.closest('dialog[open]')||[...document.querySelectorAll('dialog[open]')].pop()||document.body;
     if($('flash').parentElement!==parent)parent.append($('flash'));
     show('flash',true);timer=setTimeout(()=>show('flash',false),head==='Теперь вы друзья'?2600:action?17500:5100);
-    if(notify&&!window.frameRoomAndroid&&book?.alerts&&myPresence()!=='dnd'&&'Notification' in window&&Notification.permission==='granted'&&
+    if(notify&&!window.frameRoomAndroid&&canNotify()&&
         (document.hidden||!document.hasFocus())){
       try{
         const current=surface;
@@ -170,7 +180,7 @@ window.setupCircle=function(opts){
             if(['Обновления','Зрители','История'].includes(action))fn();
             else navigate(action==='Заявки'?'people':'rooms');
           };
-        setTimeout(()=>n.close(),22000);
+        if(!desktopCards)setTimeout(()=>n.close(),22000);
       }catch{}
     }
   }
@@ -1314,9 +1324,10 @@ window.setupCircle=function(opts){
           return;
         }
         if(address&&surface?.mutedChannelInvite?.(id,address,true))return;
-        if(!book.alerts||myPresence()==='dnd'||window.Notification?.permission!=='granted'||(!document.hidden&&document.hasFocus()))return;
+        // Keep the live invitation available if the window is minimized mid-ring.
+        if(!canNotify()||!desktopCards&&!document.hidden&&document.hasFocus())return;
         try{
-          const n=surface?.nativeNotice30?.('call',{sid,name:nameOf(id)})||new Notification('Входящий звонок',{body:nameOf(id),icon:'stream/icon.svg',
+          const n=surface?.nativeNotice30?.('call',{sid,until,name:nameOf(id)})||new Notification('Входящий звонок',{body:nameOf(id),icon:'stream/icon.svg',
             silent:!!surface&&document.body.hasAttribute('data-lumo')});
           n.onclick=()=>{n.close();window.focus();};
           return n;
@@ -1362,8 +1373,7 @@ window.setupCircle=function(opts){
   }
   function notifyDirect(id,text,mid){
     if(window.frameRoomAndroid)return phoneAlert(id,'message',text,mid);
-    if(!book?.alerts||myPresence()==='dnd'||!anyone(id)||!surface||
-       window.Notification?.permission!=='granted'||!document.hidden&&document.hasFocus())return;
+    if(!canNotify()||!anyone(id)||!surface||!desktopCards&&!document.hidden&&document.hasFocus())return;
     try{
       const current=surface;
       const note=current.nativeNotice30?.('message',{from:id,mid,text,name:nameOf(id),
@@ -1374,20 +1384,20 @@ window.setupCircle=function(opts){
         if(current!==surface||!anyone(id))return;
         window.focus();current.openPhoneNotice(id);
       };
-      setTimeout(()=>note.close(),12000);
+      if(!desktopCards)setTimeout(()=>note.close(),12000);
     }catch{}
   }
-  function notifyChannel(key){
+  function notifyChannel(key,mid){
     if(window.frameRoomAndroid)return;
     const current=surface;
-    if(!current||!book?.alerts||myPresence()==='dnd'||channelNotices.has(key)||
-        !document.body.hasAttribute('data-lumo')||window.Notification?.permission!=='granted'||
-        !document.hidden&&document.hasFocus())return;
+    if(!current||!canNotify()||!desktopCards&&channelNotices.has(key)||
+        !document.body.hasAttribute('data-lumo')||!desktopCards&&!document.hidden&&document.hasFocus())return;
     try{
       // The app sound controller alone decides whether a cue should play.
-      const note=current.nativeNotice30?.('channel',{key,label:'Новое сообщение в канале'})||
+      const note=current.nativeNotice30?.('channel',{key,mid,label:'Новое сообщение в канале'})||
         new Notification('FrameRoom',{body:'Новое сообщение в канале',icon:'stream/icon.svg',silent:true});
-      const item={note,timer:setTimeout(()=>clearChannelNotice(key),12000)};
+      if(note.suppressed)return;
+      const item={note,timer:desktopCards?null:setTimeout(()=>clearChannelNotice(key),12000)};
       channelNotices.set(key,item);
       note.onclose=()=>{
         if(channelNotices.get(key)===item){channelNotices.delete(key);clearTimeout(item.timer);}
@@ -1612,7 +1622,7 @@ window.setupCircle=function(opts){
         clear:()=>{history().length=0;if(me)save();safety.refresh();}},
       openMesh:integrated?null:connectMesh,mesh:meshLink,meshSaved,
       transportSettings:integrated?transportSettings:null,transportMode,testLink:()=>{net?.wake(!enabled);routes?.test();},
-      notifyChannel,clearChannelNotice,notifyDirect,voice:()=>voice,
+      notifyChannel,clearChannelNotice,notifyDirect,desktopAlerts,voice:()=>voice,
       notifyLiveChannel:(id,key,name,text)=>phoneAlert(id,'channel',text,'',key,name),
       enablePhoneAlerts,
       phoneLock(mode){
@@ -1861,6 +1871,10 @@ window.setupCircle=function(opts){
         on?'Пока FrameRoom подключён, Android сообщит о личном сообщении или звонке.':'Для уведомлений нужно разрешение Android.');
       return;
     }
+    if(desktopCards){
+      if(desktopAlerts(!book.alerts))flash(book.alerts?'Уведомления на компьютере включены':'Уведомления на компьютере выключены');
+      return;
+    }
     if(!('Notification'in window)){flash('Доступны уведомления внутри приложения');return;}
     if(book.alerts&&Notification.permission==='granted'){book.alerts=false;clearChannelNotice();contacts();flash('Системные уведомления выключены');return;}
     const grant=await Notification.requestPermission().catch(()=>null);
@@ -1905,7 +1919,7 @@ window.setupCircle=function(opts){
       const div=el(list,'div','zeroInbox');glyph(div,'bellIcon');el(div,'b','','Пока всё прочитано');
       el(div,'p','','Здесь появятся заявки и приглашения.');
     }
-    put('notifyMe',me?(book.alerts&&window.Notification?.permission==='granted'?'Отключить уведомления Windows':'Включить уведомления Windows'):'Создать профиль');
+    put('notifyMe',me?(book.alerts&&(desktopCards||window.Notification?.permission==='granted')?'Отключить уведомления Windows':'Включить уведомления Windows'):'Создать профиль');
   }
   function showInbox(){
     if(!$('inbox').hidden){closeMenu();return;}

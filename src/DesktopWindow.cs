@@ -149,6 +149,8 @@ internal static partial class DesktopWindow {
         }
         protected override void OnHandleCreated(EventArgs e){
             base.OnHandleCreated(e);
+            // Windows can add a caption when creating an overlapped HWND.
+            if(customCaption&&!fullscreen)UpdateStyles();
             WindowsIntegration.IdentifyWindow(Handle,true);
             DarkCaption(this);
             SetProp(Handle,AppId,new IntPtr(1));
@@ -527,8 +529,8 @@ internal static partial class DesktopWindow {
                         }catch(Exception){}
                     }
                     if(!IsDisposed)Close();
-                }else{Hide();RefreshPanels();}
-            }finally{prompting=false;}
+                }else Hide();
+            }finally{prompting=false;RefreshPanels();}
         }
         internal void Restart(){
             exiting=true;

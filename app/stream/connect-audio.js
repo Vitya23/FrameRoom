@@ -6,6 +6,30 @@
  window.FrameConnectAudio=({permit,release,send,ended})=>{
   let ctx,stream,source,processor,output,level=1,deadline=0,closed=false,enabled=false,muted=false;
   let pending=new Int16Array(block),used=0,revision=0;
+  // Local meter only. Inspect blocks already being sent or played. A short
+  // tail covers syllable gaps and expires even when packets stop arriving.
+  let speech;
+  const local={own:true},remote={own:false};
+  function quiet(side){
+   if(!side.timer)return;
+   clearTimeout(side.timer);side.timer=0;
+   if(!closed)speech(side.own,false);
+  }
+  function measure(side,pcm){
+   if(!speech)return;
+   let sum=0;
+   for(let i=0;i<block;i++)sum+=pcm[i]*pcm[i];
+   if(sum<=block*32768*32768*.000064)return;
+   side.until=performance.now()+300;
+   if(side.timer)return;
+   function decay(){
+    const left=side.until-performance.now();
+    if(left>0)side.timer=setTimeout(decay,left);
+    else quiet(side);
+   }
+   side.timer=setTimeout(decay,300);
+   speech(side.own,true);
+  }
   function capture(event){
    event.outputBuffer.getChannelData(0).fill(0);
    if(!enabled||muted||closed)return;
@@ -20,6 +44,7 @@
     if(used===block){
      used=0;
      send(btoa(String.fromCharCode(...new Uint8Array(pending.buffer))));
+     measure(local,pending);
     }
    }
   }
@@ -71,6 +96,7 @@
    if(deadline<ctx.currentTime+.006)deadline=ctx.currentTime+.065;
    node.start(deadline);
    deadline+=buffer.duration;
+   if(level>0)measure(remote,input);
    return true;
   }
   function dropInput(){
@@ -80,20 +106,25 @@
    source?.disconnect();
    stream=processor=source=null;
    release();
+   quiet(local);
   }
   function stop(){
    if(closed)return;
-   closed=true;dropInput();
+   closed=true;dropInput();quiet(remote);speech=null;
    ctx?.close().catch(()=>{});
   }
   function mute(value){
    used=0;muted=value;
    stream?.getAudioTracks().forEach(t=>{t.enabled=!muted;});
+   if(muted)quiet(local);
   }
   function volume(value){
    level=value;
+   if(!level)quiet(remote);
    if(output&&!closed)output.gain.value=value;
   }
-  return {start,input,dropInput,stop,play,mute,volume,enable(){enabled=true;}};
+  return {start,input,dropInput,stop,play,mute,volume,enable(){enabled=true;},
+   onSpeech(fn){if(!closed)speech=fn;}
+  };
  };
 })();

@@ -149,6 +149,7 @@ try{
  updateContacts(api.snapshot());
  if(typeof initAppearance3==="function")initAppearance3(prefs);
  await Promise.all([styled,initMessages()]);
+ if(desktop30&&people[SELF]?.uid)await deskLoadPreferences30();
  if(people[SELF]?.uid)await loadSoundChoices();
  await backgroundDelivery.init();
  scheduleChannelAlerts();

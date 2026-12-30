@@ -496,9 +496,11 @@ public final class Main extends Activity {
             }
             if("callActive".equals(op)){
                 boolean active=message.optBoolean("active",false);
+                boolean changed=callRoutes.active()!=active;
+                callRoutes.call(active,Boolean.TRUE.equals(message.opt("proximity")));
+                if(!changed)return;
                 callControls.active(active);
                 web.setKeepScreenOn(active);
-                callRoutes.call(active);
                 if(active){
                     pauseUpdate();
                     installer.interruptForCall();

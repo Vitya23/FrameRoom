@@ -8,6 +8,7 @@ import android.media.AudioManager;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.PowerManager;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -22,6 +23,8 @@ import static app.frameroom.mesh.RoomTransport.event;
 final class CallAudioRoutes {
     private final AudioManager manager;
     private final SharedPreferences prefs;
+    private final PowerManager.WakeLock earLock;
+    private boolean audioOnly,legacyHearingAid;
     private final Consumer<JSONObject> reply;
     private final Handler ui=new Handler(Looper.getMainLooper());
     private final boolean modern=Build.VERSION.SDK_INT>=31;
@@ -38,8 +41,30 @@ final class CallAudioRoutes {
 
     CallAudioRoutes(Context context,Consumer<JSONObject> sink){
         manager=context.getSystemService(AudioManager.class);
+        earLock=proximityLock(context);
         prefs=context.getSharedPreferences("call-output",Context.MODE_PRIVATE);
         reply=sink;
+    }
+    private static PowerManager.WakeLock proximityLock(Context context){
+        try{
+            PowerManager pm=context.getSystemService(PowerManager.class);
+            int level=PowerManager.PROXIMITY_SCREEN_OFF_WAKE_LOCK;
+            if(pm!=null&&pm.isWakeLockLevelSupported(level)){
+                PowerManager.WakeLock lock=pm.newWakeLock(level,"FrameRoom:CallProximity");
+                lock.setReferenceCounted(false);
+                return lock;
+            }
+        }catch(RuntimeException unavailable){/* Optional hardware. */}
+        return null;
+    }
+    // The OS turns the display off and back on. Never force a screen wake,
+    // poll the sensor or retain the lock while another output is being selected.
+    private void proximity(boolean on){
+        if(earLock==null)return;
+        try{
+            if(on&&!earLock.isHeld())earLock.acquire();
+            else if(!on&&earLock.isHeld())earLock.release();
+        }catch(RuntimeException unavailable){/* Routing must still work. */}
     }
     // Isolate listener types absent from Android 10 and 11.
     private static class Modern {
@@ -74,9 +99,12 @@ final class CallAudioRoutes {
         Map<String,AudioDeviceInfo> out=new LinkedHashMap<>();
         List<AudioDeviceInfo> list=modern?manager.getAvailableCommunicationDevices():
             Arrays.asList(manager.getDevices(AudioManager.GET_DEVICES_OUTPUTS));
+        legacyHearingAid=false;
         for(AudioDeviceInfo d:list){
             if(!d.isSink())continue;
             String key=id(d);
+            // Older Android cannot identify the active hearing-aid route.
+            if(!modern&&"aid".equals(key))legacyHearingAid=true;
             if(!modern&&("other".equals(key)||"aid".equals(key)||
                 "bluetooth".equals(key)&&!manager.isBluetoothScoAvailableOffCall()))continue;
             out.put(key,d);
@@ -109,10 +137,17 @@ final class CallAudioRoutes {
         watching=on;
         try{observe();if(on)refresh(false);}catch(RuntimeException unavailable){error();}
     }
-    void call(boolean on){
-        if(active==on)return;
+    boolean active(){return active;}
+    void call(boolean on,boolean audioConversation){
         if(!on){release();return;}
-        active=true;
+        if(active){
+            if(audioOnly!=audioConversation){
+                audioOnly=audioConversation;
+                if(audioOnly)refresh(false);else proximity(false);
+            }
+            return;
+        }
+        active=true;audioOnly=audioConversation;
         try{
             oldSpeaker=manager.isSpeakerphoneOn();
             if(manager.getMode()==AudioManager.MODE_NORMAL){
@@ -160,6 +195,8 @@ final class CallAudioRoutes {
                 problem=expired?"failed":"removed";
                 clear();current=actual(out);
             }
+            proximity(active&&audioOnly&&pending.isEmpty()&&!legacyHearingAid&&
+                "phone".equals(current)&&out.containsKey("phone"));
             JSONArray rows=new JSONArray();
             for(Map.Entry<String,AudioDeviceInfo> e:out.entrySet()){
                 if(rows.length()>=32)break;
@@ -169,8 +206,12 @@ final class CallAudioRoutes {
                 "saved",prefs.getString("route",""),"selected",selected,"pending",pending,"error",problem));
         }catch(RuntimeException unavailable){error();}
     }
-    private void error(){reply.accept(event("callRoutes","error","failed"));}
+    private void error(){
+        proximity(false);
+        reply.accept(event("callRoutes","error","failed"));
+    }
     private void clear(){
+        proximity(false);
         ui.removeCallbacks(timeout);selected=pending="";
         if(sco){
             try{manager.setBluetoothScoOn(false);}catch(RuntimeException ignored){}
@@ -184,7 +225,7 @@ final class CallAudioRoutes {
         routeOwned=false;
     }
     private void release(){
-        active=false;
+        active=false;audioOnly=false;
         clear();
         if(modeOwned)try{manager.setMode(AudioManager.MODE_NORMAL);}catch(RuntimeException ignored){}
         modeOwned=false;

@@ -29,6 +29,7 @@ $opts += 'src\WindowsIntegration.cs','/resource:src\FrameRoom.ico,FrameRoom.ico'
 $opts += 'src\ChatPoster.cs','/resource:src\ChatPoster.rules,ChatPoster.rules'
 $opts += 'src\ChatVideo.cs','/resource:src\ChatVideo.html,ChatVideo.html','/resource:src\ChatVideo.rules,ChatVideo.rules','/resource:src\ChatVideoControls.html,ChatVideoControls.html'
 $opts += 'src\DesktopPanels.cs','/resource:src\DesktopPanel.html,DesktopPanel.html'
+$opts += '/resource:app\lumo\noticeCards.css,noticeCards.css','/resource:app\lumo\noticeCards.js,noticeCards.js'
 $opts += '/resource:src\Tray\actions.png,Tray/actions.png'
 foreach($state in 'normal','news','live'){
     foreach($pixels in 16,20,24,32,40,48,64,96,128,256){

@@ -26,8 +26,9 @@ function observe(){
  window.testCallDevice=(m,reply)=>{
   if(m.op==='callRoutes'||m.op==='callActive'){
    if(m.op==='callActive'){
-    routes.active=m.active;
-    routes.selected=m.active?routes.saved:'';
+    if(routes.active!==m.active)routes.selected=m.active?routes.saved:'';
+    routes.active=m.active;routes.proximity=m.proximity;
+    (window.callPower??=[]).push([m.active,m.proximity]);
    }else if(typeof m.id==='string'){
     if(m.save)routes.saved=m.id;
     if(routes.active)routes.selected=m.id;
@@ -340,6 +341,85 @@ async function checkOutage(pc,phone,friend){
   }
  }
 }
+async function checkSpeakers(phone,friend,mesh=false){
+ if(mesh){
+  // The same Android surface falls back to an authenticated personal path
+  // when the full-media route is unavailable.
+  await both(phone,friend,p=>p.waitForFunction(()=>window.routes?.current(Object.keys(book().contacts)[0])?.state().phase==='online'));
+  await phone.evaluate(()=>window.frameRoomFullMedia=false);
+ }
+ const tiles='#frameLumo .phTile[data-camera]',wave='.frPeerMic[data-state=wave] .speaking';
+ const peer=phone.locator(tiles).filter({hasText:'Друг'}),self=phone.locator(tiles).filter({hasText:'Вы'});
+ await act(phone,'join','.topbar ');await show(friend,'#dialog[open] [data-do=accept]');
+ await phone.waitForFunction(()=>routeTest.active);
+ assert.deepEqual(await phone.evaluate(()=>callPower),[[true,false]]);
+ await modal(friend,'accept');
+ if(mesh)await both(phone,friend,p=>p.waitForFunction(()=>routes.current(Object.keys(book().contacts)[0])?.state().call==='active'));
+ else await both(phone,friend,p=>audio(p));
+ await phone.waitForFunction(()=>routeTest.proximity);
+ // Read both live tiles in the same frame, after the first call layout has
+ // settled. Verify actual animation progress rather than just CSS names.
+ await phone.waitForFunction(()=>{
+  const root=document.getElementById('frameLumo').shadowRoot;
+  const active=[...root.querySelectorAll('.phTile.talk[data-camera]')];
+  const running=(el,name)=>el?.getAnimations().some(a=>
+   a.animationName===name&&a.playState==='running'&&a.currentTime>100);
+  return active.length===2&&active.every(el=>{
+   const bars=[...el.querySelectorAll('.frPeerMic[data-state=wave] .speaking i')];
+   return running(el.querySelector('.phVideo>.av'),'phoneVoiceHalo')&&
+    bars.length===5&&bars.every(b=>running(b,'phoneVoiceLevel'));
+  });
+ });
+ await phone.emulateMedia({reducedMotion:'reduce'});
+ await phone.waitForFunction(()=>{
+  const tile=document.getElementById('frameLumo').shadowRoot.querySelector('.phTile.talk');
+  const av=tile?.querySelector('.phVideo>.av'),bar=tile?.querySelector('.speaking i');
+  return av&&bar&&getComputedStyle(av).outlineStyle==='solid'&&
+   !av.getAnimations().length&&!bar.getAnimations().length;
+ });
+ await phone.emulateMedia({reducedMotion:'no-preference'});
+ // Stop only the synthetic samples. No mute or signalling change.
+ await phone.evaluate(()=>fixture.noise.at(-1).track.enabled=false);
+ await self.locator('.frPeerMic[data-state=mic]').waitFor();
+ assert(!(await self.evaluate(el=>el.classList.contains('talk'))));
+ await peer.locator(wave).waitFor();
+ if(!mesh&&process.env.FR_LUMO_OUT)await phone.screenshot({path:require('node:path').join(process.env.FR_LUMO_OUT,'Android-speaking.png')});
+ await phone.evaluate(()=>fixture.noise.at(-1).track.enabled=true);
+ await self.locator(wave).waitFor();
+ await dock(friend,'mic');await peer.locator('.frPeerMic[data-state=mute]').waitFor();
+ assert(!(await peer.evaluate(el=>el.classList.contains('talk'))));
+ await dock(friend,'mic');await peer.locator(wave).waitFor();
+ await dock(phone,'mic');await self.locator('.frPeerMic[data-state=mute]').waitFor();
+ assert.deepEqual(await phone.evaluate(()=>callPower),[[true,false],[true,true]]);
+ await dock(phone,'mic');await self.locator(wave).waitFor();
+ console.log('PASS phone DM',mesh?'Mesh':'WebRTC','local/remote animated speech, silence, mute, reduced motion, no per-speech native messages');
+ if(mesh){
+  await dock(phone,'leave');await gone(friend,dockSelector);
+  await phone.waitForFunction(()=>!routeTest.active&&!routeTest.proximity);
+  return;
+ }
+ await dock(phone,'cam');await show(phone,'[data-local-camera]');
+ await phone.waitForFunction(()=>!routeTest.proximity);
+ await modal(phone,'close');await phone.waitForFunction(()=>routeTest.proximity);
+ await dock(phone,'cam');await show(phone,'[data-local-camera]');await modal(phone,'startVideo');
+ await phone.waitForFunction(()=>!routeTest.proximity);await received(friend,1,1);
+ await self.locator(wave).waitFor();
+ await dock(phone,'cam');await phone.waitForFunction(()=>routeTest.proximity);
+ await dock(friend,'cam');await modal(friend,'startVideo');await received(phone,1,1);
+ await phone.waitForFunction(()=>!routeTest.proximity);await peer.locator(wave).waitFor();
+ await dock(friend,'cam');await phone.waitForFunction(()=>routeTest.proximity);
+ await dock(phone,'share');await modal(phone,'systemSource');await show(phone,'.fr-preview');await modal(phone,'start');
+ await show(friend,'.call-offer');await phone.waitForFunction(()=>!routeTest.proximity);
+ await phone.evaluate(()=>window.osStop());await show(phone,'#dialog[open] [data-do=pickAgain30]');
+ await modal(phone,'close');await phone.waitForFunction(()=>routeTest.proximity);
+ await dock(friend,'share');await modal(friend,'systemSource');await show(friend,'.fr-preview');await modal(friend,'start');
+ await act(phone,'watchShare','.call-body ');await phone.waitForFunction(()=>fixture.film()?.videoWidth>0);
+ await phone.waitForFunction(()=>!routeTest.proximity);
+ await act(friend,'stop','.capture ');await phone.waitForFunction(()=>routeTest.proximity);
+ await dock(friend,'leave');await gone(phone,dockSelector);
+ await phone.waitForFunction(()=>!routeTest.active&&!routeTest.proximity);
+ console.log('PASS phone proximity gated by answer, preview, camera, screen sharing in both directions, remote hangup');
+}
 async function checkOutput(phone,friend){
  await phone.evaluate(()=>FrameRoomBack());await click(phone,'.navlist [data-val=account]');await act(phone,'soundSettings');
  await show(phone,'#voiceOut:enabled');
@@ -387,6 +467,9 @@ async function run(mode){
   }
   await Promise.all([open(phone,'Телефон',true),open(friend,'Друг',false)]);
   await friends(phone,friend);
+  if(mode==='--speakers'||mode==='--mesh-speakers'){
+   await checkSpeakers(phone,friend,mode==='--mesh-speakers');assert.deepEqual(errors,[]);return;
+  }
   if(mode==='--output'){await checkOutput(phone,friend);assert.deepEqual(errors,[]);return;}
   const sid=await talk(phone,friend);
   if(mode==='--slow')await both(phone,friend,p=>p.evaluate(()=>{
@@ -445,6 +528,6 @@ async function run(mode){
  }finally{await browser.close();server.close();}
 }
 async function suite(){
- for(const mode of process.argv.length>2?[process.argv[2]]:['--network','--paired','--guest','--output'])await run(mode);
+ for(const mode of process.argv.length>2?[process.argv[2]]:['--network','--paired','--guest','--output','--speakers','--mesh-speakers'])await run(mode);
 }
 suite().catch(err=>{console.error(err);process.exitCode=1;});

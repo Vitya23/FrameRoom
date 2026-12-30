@@ -16,7 +16,6 @@ using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
 
 internal static partial class DesktopWindow {
-    [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h,IntPtr after,int x,int y,int cx,int cy,uint flags);
     [DllImport("user32.dll")] static extern bool DestroyIcon(IntPtr h);
     [DllImport("shell32.dll")] static extern int SHQueryUserNotificationState(out int state);
     [DllImport("user32.dll")] static extern bool SetWindowDisplayAffinity(IntPtr h,uint affinity);
@@ -43,10 +42,31 @@ internal static partial class DesktopWindow {
         void ThumbBarSetImageList(IntPtr h,IntPtr images);
         void SetOverlayIcon(IntPtr h,IntPtr icon,[MarshalAs(UnmanagedType.LPWStr)]string description);
     }
+    [StructLayout(LayoutKind.Sequential)]
+    struct ForegroundRect {internal int left,top,right,bottom;}
+    [DllImport("user32.dll")]static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")]static extern bool GetWindowRect(IntPtr h,out ForegroundRect rect);
+    [DllImport("user32.dll")]static extern bool IsZoomed(IntPtr h);
+    [DllImport("user32.dll",CharSet=CharSet.Unicode)]static extern int GetClassName(IntPtr h,StringBuilder text,int limit);
+    static bool FullscreenSurface(Rectangle bounds,Rectangle screen,bool maximized,string kind){
+        return !maximized&&bounds==screen&&kind!="WorkerW"&&kind!="Progman"&&kind!="Shell_TrayWnd";
+    }
     static bool NotificationsAllowed(){
         int state;
-        try{return SHQueryUserNotificationState(out state)==0&&state==5;}
-        catch(EntryPointNotFoundException){return false;}
+        try{
+            if(SHQueryUserNotificationState(out state)!=0||state!=5)return false;
+            // Borderless games can look like ordinary windows to the shell.
+            // Compare geometry locally. No process list, titles or capture.
+            IntPtr h=GetForegroundWindow();
+            ForegroundRect rect;
+            if(h==IntPtr.Zero||!GetWindowRect(h,out rect)||IsZoomed(h))return true;
+            var screen=Screen.FromHandle(h).Bounds;
+            var bounds=Rectangle.FromLTRB(rect.left,rect.top,rect.right,rect.bottom);
+            if(bounds!=screen)return true;
+            var kind=new StringBuilder(64);
+            GetClassName(h,kind,kind.Capacity);
+            return !FullscreenSurface(bounds,screen,false,kind.ToString());
+        }catch(EntryPointNotFoundException){return false;}
     }
     static Rectangle VisibleBounds(Rectangle target,Size minimum){
         var work=Screen.FromRectangle(target).WorkingArea;
@@ -89,16 +109,73 @@ internal static partial class DesktopWindow {
         internal int Badge{
             get{object value;return fields.TryGetValue("badge",out value)&&value is int?Math.Max(0,Math.Min(999,(int)value)):0;}
         }
+        internal int Number(string key,int fallback){
+            object value;return fields.TryGetValue(key,out value)&&value is int?(int)value:fallback;
+        }
+        internal int CardRadius{get{return Math.Max(4,Math.Min(24,Number("radius",16)));}}
+        internal int CardAlpha{get{return Math.Max(85,Math.Min(100,Number("glass",100)));}}
+        internal List<PanelState> Cards(){
+            var cards=new List<PanelState>();
+            if(!Flag("notice"))return cards;
+            var ids=new HashSet<Guid>();
+            Action<IDictionary<string,object>> add=source=>{
+                object raw;
+                Guid id;
+                if(cards.Count==3||source==null||!source.TryGetValue("nid",out raw)||
+                    !Guid.TryParseExact(raw as string,"D",out id)||!ids.Add(id))return;
+                var card=new PanelState();
+                foreach(var key in CardFields.Split(' ')){
+                    if(source.TryGetValue(key,out raw))card.fields[key]=raw;
+                }
+                foreach(var key in "theme tight tone still light corner radius glass effect".Split(' ')){
+                    if(fields.TryGetValue(key,out raw))card.fields[key]=raw;
+                }
+                card.fields["revision"]=id.ToString();
+                cards.Add(card);
+            };
+            add(fields);
+            object more;
+            if(fields.TryGetValue("more",out more)&&more is System.Collections.IList)
+                foreach(var child in (System.Collections.IList)more)add(child as IDictionary<string,object>);
+            return cards;
+        }
+        const string CardFields="label name body noticeAvatar noticeAt noticeCount noticeLines noticeUntil thumb media canRead canMute canReply canDial editing pending held failed";
         internal int NoticeHeight{
             get{
                 object lines;
-                return fields.TryGetValue("noticeLines",out lines)&&lines is int?
-                    92+20*Math.Max(0,Math.Min(2,(int)lines)):132;
+                int h=fields.TryGetValue("noticeLines",out lines)&&lines is int?
+                    (Flag("tight")?74:96)+20*Math.Max(0,Math.Min(2,(int)lines)-1):116;
+                if(Flag("editing"))return h+(Flag("failed")?82:60);
+                return h+(Flag("canRead")||Flag("canMute")||Flag("canDial")||Flag("canReply")?40:0);
             }
         }
-        internal string Render(bool compact,bool share,bool ring,bool notice){
-            return new JavaScriptSerializer().Serialize(new {state=fields,compact,share,ring,notice});
+        internal long Until(bool ring){
+            object value;
+            return fields.TryGetValue(ring?"ringUntil":"noticeUntil",out value)&&value is long?(long)value:0;
         }
+        internal string Render(bool compact,bool share,bool ring,bool notice){
+            // No conversation keys, navigation targets or sibling card contents.
+            var state=new Dictionary<string,object>();
+            var keys=ring?"caller ringAvatar waiting busy review video withMic":notice?CardFields:
+                "title avatar started micLabel over mic sending ears cam channel source shareDetail paused mixer";
+            if(ring||notice)keys+=" tight tone still light radius effect";
+            foreach(var key in ("revision theme "+keys).Split(' ')){
+                object value;
+                if(fields.TryGetValue(key,out value))state[key]=value;
+            }
+            if(ring||notice)state["until"]=Until(ring);
+            return new JavaScriptSerializer().Serialize(new {state,compact,share,ring,notice});
+        }
+    }
+
+    static Rectangle AlertBounds(Rectangle work,float scale,bool ring,int linesHeight,bool tight=false,string corner="br"){
+        int gap=(int)Math.Round(16*scale);
+        int width=Math.Min(work.Width,(int)Math.Ceiling((tight?(ring?354:332):(ring?396:384))*scale));
+        int height=Math.Min(work.Height,(int)Math.Ceiling((ring?(tight?196:320):linesHeight)*scale));
+        if(ring)return new Rectangle(work.Left+(work.Width-width)/2,work.Top+(work.Height-height)/2,width,height);
+        int dx=Math.Min(gap,work.Width-width),dy=Math.Min(gap,work.Height-height);
+        return new Rectangle(corner=="bl"||corner=="tl"?work.Left+dx:work.Right-width-dx,
+            corner=="tl"||corner=="tr"?work.Top+dy:work.Bottom-height-dy,width,height);
     }
 
     // Native secondary HWNDs use the same pinned runtime, but never the main
@@ -108,22 +185,48 @@ internal static partial class DesktopWindow {
         readonly Action<string,string> run;
         readonly bool alert;
         string pending,revision;
-        bool ready,positioned;
+        bool ready,positioned,incoming,editing;
+        int outlineRadius;
+        internal string Stamp{get{return revision;}}
+        internal static bool CardCommand(PanelState state,string command){
+            if(command=="open"||command=="hideNotice"||command=="hover"||command=="resume")return true;
+            if(state.Flag("pending"))return false;
+            if(command=="read")return state.Flag("canRead");
+            if(command=="snooze")return state.Flag("canMute");
+            if(command=="redial")return state.Flag("canDial");
+            if(command=="edit")return state.Flag("canReply");
+            if(command=="cancelReply")return state.Flag("editing");
+            return state.Flag("editing")&&state.Flag("canReply")&&ValidReply(command);
+        }
+        static bool ValidReply(string command){
+            if(!command.StartsWith("reply:",StringComparison.Ordinal)||command.Length<=6||command.Length>506)return false;
+            foreach(char c in command)if(Char.IsControl(c))return false;
+            return !String.IsNullOrWhiteSpace(command.Substring(6));
+        }
+        PanelState noticeState;
+        readonly Timer expiry=new Timer();
+        long until;
+        bool Expired{get{return alert&&until<=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();}}
         protected override bool ShowWithoutActivation{get{return true;}}
         protected override CreateParams CreateParams{
-            get{var p=base.CreateParams;p.ExStyle|=0x08000080;return p;} // NOACTIVATE | TOOLWINDOW
+            get{var p=base.CreateParams;p.ExStyle|=editing?0x80:0x08000080;return p;} // NOACTIVATE | TOOLWINDOW
         }
         internal SmallPanel(CoreWebView2Environment environment,bool isAlert,Action<string,string> command){
             run=command;alert=isAlert;
+            expiry.Tick+=delegate{Conceal();};
+            Disposed+=delegate{expiry.Dispose();};
             Text="FrameRoom";ShowInTaskbar=false;ShowIcon=false;StartPosition=FormStartPosition.Manual;
             FormBorderStyle=FormBorderStyle.None;BackColor=Surface;AutoScaleMode=AutoScaleMode.None;
             page=new WebView2{Dock=DockStyle.Fill,DefaultBackgroundColor=Surface};
             Controls.Add(page);
             CreateHandle();
+            Boot(environment);
+        }
+        protected override void OnHandleCreated(EventArgs e){
+            base.OnHandleCreated(e);
             int corner=2;
             DwmSetWindowAttribute(Handle,33,ref corner,4);
-            SetWindowDisplayAffinity(Handle,0x11); // exclude from captures when supported
-            Boot(environment);
+            SetWindowDisplayAffinity(Handle,0x11); // reapply on style/opacity changes
         }
         async void Boot(CoreWebView2Environment environment){
             try{
@@ -140,22 +243,30 @@ internal static partial class DesktopWindow {
                 browser.PermissionRequested+=(s,a)=>a.State=CoreWebView2PermissionState.Deny;
                 browser.DownloadStarting+=(s,a)=>a.Cancel=true;
                 browser.FrameNavigationStarting+=(s,a)=>a.Cancel=true;
-                bool loading=true;
+                var source=Encoding.UTF8.GetString(Updates.Resource("DesktopPanel.html"));
+                var font=Convert.ToBase64String(Updates.Resource("stream/assets/Manrope.ttf"));
+                var html=source.Replace("__MANROPE__",font).Replace("__PANEL_NONCE__",Guid.NewGuid().ToString("N"))
+                    .Replace("__CARD_STYLE__",Encoding.UTF8.GetString(Updates.Resource("noticeCards.css")))
+                    .Replace("__CARD_MARKUP__",Encoding.UTF8.GetString(Updates.Resource("noticeCards.js")));
+                // NavigateToString can report the encoded document before it
+                // commits as about:blank. Accept just this one local payload.
+                string initial="data:text/html;charset=utf-8;base64,"+Convert.ToBase64String(Encoding.UTF8.GetBytes(html));
                 browser.NavigationStarting+=(s,a)=>{
-                    a.Cancel=!loading||a.Uri!="about:blank";
-                    if(!a.Cancel)loading=false;
+                    a.Cancel=initial==null||(a.Uri!="about:blank"&&a.Uri!=initial);
+                    initial=null;
                 };
                 browser.ProcessFailed+=(s,a)=>{if(!IsDisposed)Dispose();};
                 browser.WebMessageReceived+=(s,a)=>{
                     if(IsDisposed||browser.Source!="about:blank"||a.Source!="about:blank"||
-                       !a.WebMessageAsJson.StartsWith("\"",StringComparison.Ordinal)||a.WebMessageAsJson.Length>140)return;
+                       !a.WebMessageAsJson.StartsWith("\"",StringComparison.Ordinal)||a.WebMessageAsJson.Length>(editing?3300:140))return;
                     string value=a.TryGetWebMessageAsString();
                     if(value=="ready"){ready=true;Flush();return;}
                     if(!Visible||String.IsNullOrEmpty(revision)||!value.StartsWith(revision+":",StringComparison.Ordinal))return;
                     string command=value.Substring(revision.Length+1);
                     if(alert){
-                        if(command=="expired"){Conceal();return;}
-                        if(command!="answer"&&command!="decline"&&command!="open"&&command!="hideNotice")return;
+                        if(Expired||command=="expired"){Conceal();return;}
+                        if(incoming?command!="answer"&&command!="answerMuted"&&command!="decline":
+                           noticeState==null||!CardCommand(noticeState,command))return;
                     }else switch(command){
                         case "pin":case "hide":case "return":case "mic":case "ears":case "cam":
                         case "leave":case "share":case "mixer":case "pause":case "stop":break;
@@ -163,40 +274,71 @@ internal static partial class DesktopWindow {
                     }
                     run(revision,command);
                 };
-                string source=Encoding.UTF8.GetString(Updates.Resource("DesktopPanel.html"));
-                string font=Convert.ToBase64String(Updates.Resource("stream/assets/Manrope.ttf"));
-                browser.NavigateToString(source.Replace("__MANROPE__",font).Replace("__PANEL_NONCE__",Guid.NewGuid().ToString("N")));
+                browser.NavigateToString(html);
             }catch(Exception){if(!IsDisposed)Dispose();}
         }
         void Flush(){
             if(!ready||pending==null||IsDisposed)return;
+            if(Expired){Conceal();return;}
             try{
                 page.CoreWebView2.PostWebMessageAsJson(pending);
                 if(!Visible)Show();
             }catch(Exception){Dispose();}
         }
-        internal void PaintState(PanelState model,Rectangle work,bool compact,bool sharing,bool ring,bool notice){
+        internal void PaintState(PanelState model,Rectangle work,bool compact,bool sharing,bool ring,bool notice,int offset=0,Rectangle? reserved=null){
             if(IsDisposed)return;
             float scale;
             using(var g=CreateGraphics())scale=g.DpiX/96f;
-            int w=(int)Math.Ceiling((alert?380:428)*scale);
-            int h=(int)Math.Ceiling((alert?(ring?166:model.NoticeHeight):(compact?110:0)+(sharing?106:0))*scale);
-            var origin=alert||!positioned?new Point(work.Right-w-(int)Math.Round(16*scale),
-                alert?work.Bottom-h-(int)Math.Round(14*scale):work.Top+(int)Math.Round(14*scale)):Location;
-            if(Region==null||Width!=w||Height!=h){
-                using(var outline=PromptShape(0,0,w,h,15*scale))Region=new Region(outline);
+            Rectangle target;
+            if(alert){
+                // Background WebView timers may be throttled, including during cold start.
+                until=model.Until(ring);
+                long left=until-DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+                if(left<=0||left>(!ring&&model.Flag("held")?300000:32000)){Conceal();return;}
+                expiry.Stop();expiry.Interval=(int)left;expiry.Start();
+                incoming=ring;
+                string corner=model.Text("corner");
+                target=AlertBounds(work,scale,ring,model.NoticeHeight,model.Flag("tight"),corner);
+                if(notice&&offset>0){
+                    target.Offset(0,corner=="tl"||corner=="tr"?offset:-offset);
+                    if(!work.Contains(target)){Conceal();return;}
+                }
+                if(notice&&reserved.HasValue&&target.IntersectsWith(reserved.Value)){Conceal();return;}
+                if(Opacity>0&&Math.Abs(Opacity-model.CardAlpha/100d)>.001)Opacity=model.CardAlpha/100d;
+            }else{
+                int width=(int)Math.Ceiling(428*scale);
+                int height=(int)Math.Ceiling(((compact?110:0)+(sharing?106:0))*scale);
+                var origin=positioned?Location:new Point(work.Right-width-(int)Math.Round(16*scale),work.Top+(int)Math.Round(14*scale));
+                target=VisibleBounds(new Rectangle(origin.X,origin.Y,width,height),Size.Empty);
             }
-            Bounds=VisibleBounds(new Rectangle(origin.X,origin.Y,w,h),Size.Empty);
+            int w=target.Width,h=target.Height;
+            int radius=(int)Math.Round((alert?model.CardRadius:15)*scale);
+            if(Region==null||Width!=w||Height!=h||outlineRadius!=radius){
+                using(var outline=PromptShape(0,0,w,h,radius))Region=new Region(outline);
+                outlineRadius=radius;
+            }
+            Bounds=target;
             positioned=true;
             TopMost=alert||model.Flag("over");
             revision=model.Text("revision");
-            pending=model.Render(compact,sharing,ring,notice);
-            Flush();
+            noticeState=notice?model:null;
+            bool edit=notice&&model.Flag("editing")&&model.Flag("canReply");
+            bool focus=edit&&!editing;
+            if(edit!=editing){editing=edit;UpdateStyles();}
+            string next=model.Render(compact,sharing,ring,notice);
+            if(next!=pending||!Visible){pending=next;Flush();}
+            if(focus&&Visible&&Opacity>0){
+                // Only a validated click on Reply may take keyboard focus.
+                Activate();page.Focus();
+            }
         }
         internal void Conceal(){
             if(IsDisposed)return;
-            revision=pending=null;
+            expiry.Stop();
+            if(pending==null&&!Visible)return;
+            revision=pending=null;noticeState=null;
             if(Visible)Hide();
+            if(editing){editing=false;UpdateStyles();}
             if(ready)try{page.CoreWebView2.PostWebMessageAsJson("null");}catch(Exception){}
         }
     }
@@ -434,7 +576,50 @@ internal static partial class DesktopWindow {
     sealed partial class Shell {
         readonly TrayPaint trayPaint=new TrayPaint();
         PanelState desk=new PanelState();
-        SmallPanel compactPanel,alertPanel;
+        SmallPanel compactPanel,ringPanel;
+        readonly SmallPanel[] messagePanels=new SmallPanel[3];
+        readonly Timer quietCheck=new Timer{Interval=600};
+        int displayCount;
+        void HideMessages(){
+            foreach(var panel in messagePanels)if(panel!=null)panel.Conceal();
+        }
+        void ReleaseMessages(){
+            for(int i=0;i<messagePanels.Length;i++){
+                if(messagePanels[i]!=null)messagePanels[i].Dispose();
+                messagePanels[i]=null;
+            }
+        }
+        void CardAction(string stamp,string command){
+            if(exiting||prompting||!desk.Flag("ready")||!NotificationsAllowed())return;
+            var item=desk.Cards().Find(c=>c.Text("revision")==stamp);
+            if(item==null||item.Until(false)<=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()||
+                !SmallPanel.CardCommand(item,command))return;
+            if(command=="open"||command=="redial")openingNotice=stamp;
+            SendDesk("note:"+stamp+":"+command);
+        }
+        void PaintMessages(Rectangle work){
+            var cards=desk.Cards();
+            for(int i=0;i<messagePanels.Length;i++){
+                var p=messagePanels[i];
+                if(p==null)continue;
+                if(p.IsDisposed)messagePanels[i]=null;
+                else if(!cards.Exists(c=>c.Text("revision")==p.Stamp))p.Conceal();
+            }
+            int offset=0;
+            if(desk.Text("corner")=="tr"&&compactPanel!=null&&compactPanel.Visible&&work.IntersectsWith(compactPanel.Bounds))
+                offset=Math.Max(0,compactPanel.Bottom-work.Top+8);
+            Rectangle? reserved=ringPanel!=null&&ringPanel.Stamp!=null?(Rectangle?)ringPanel.Bounds:null;
+            foreach(var card in cards){
+                int index=Array.FindIndex(messagePanels,p=>p!=null&&p.Stamp==card.Text("revision"));
+                if(index<0)index=Array.FindIndex(messagePanels,p=>p==null||p.Stamp==null);
+                if(index<0)break;
+                var panel=messagePanels[index];
+                if(panel==null)panel=messagePanels[index]=new SmallPanel(runtime,true,CardAction);
+                panel.PaintState(card,work,false,false,false,true,offset,reserved);
+                if(panel.Stamp!=null)offset+=panel.Height+Math.Max(8,panel.Width/38);
+            }
+        }
+        bool? deskHidden;
         bool captionAvailable,customCaption,positionRestored,suppressPanel,priorCall,manualPanel;
         string trayMode="",windowMode="",openingNotice="";
         Icon originalSmall,currentSmall;
@@ -456,15 +641,37 @@ internal static partial class DesktopWindow {
             Move+=delegate{SaveBoundsSoon();};
             Resize+=delegate{SaveBoundsSoon();ReportWindowMode();RefreshPanels();};
             VisibleChanged+=delegate{RefreshPanels();};
+            // Only poll while a popup is present, never on the network.
+            // Entering a game or presentation also hides already visible cards.
+            quietCheck.Tick+=delegate{
+                bool any=ringPanel!=null&&ringPanel.Visible||Array.Exists(messagePanels,p=>p!=null&&p.Visible);
+                if(!any){quietCheck.Stop();return;}
+                if(!NotificationsAllowed()){
+                    quietCheck.Stop();HideMessages();if(ringPanel!=null)ringPanel.Conceal();
+                    SendDesk("quiet");
+                }
+            };
             Activated+=delegate{
-                if(alertPanel!=null)alertPanel.Conceal();
+                if(ringPanel!=null)ringPanel.Conceal();
+                HideMessages();
                 if(manualPanel){manualPanel=false;RefreshPanels();}
+            };
+            Deactivate+=delegate{
+                if(!exiting&&IsHandleCreated&&desk.Flag("ring"))
+                    BeginInvoke(new Action(RefreshPanels));
             };
         }
         void SaveBoundsSoon(){
             if(!exiting&&positionRestored&&Visible&&!fullscreen&&desk.Flag("savePosition")&&WindowState==FormWindowState.Normal){
                 boundsDelay.Stop();boundsDelay.Start();
             }
+        }
+        [StructLayout(LayoutKind.Sequential)]
+        struct MinMaxInfo {
+            public Point reserved;
+            public Size maxSize;
+            public Point maxPosition;
+            public Size minTrack,maxTrack;
         }
         bool PanelMessage(ref Message m){
             if(TaskButtonReady!=0&&m.Msg==TaskButtonReady&&!exiting&&tray!=null){
@@ -475,28 +682,47 @@ internal static partial class DesktopWindow {
                     DesktopAction(desk.Text("revision"),"stop");
                 return true;
             }
+            if(m.Msg==0x0024&&customCaption&&!fullscreen&&m.LParam!=IntPtr.Zero){ // WM_GETMINMAXINFO
+                // Without WS_CAPTION Windows can maximize over the taskbar.
+                // Preserve WinForms' tracking limits and fit the client to the
+                // monitor's work area, including taskbars on the left or top.
+                base.WndProc(ref m);
+                var info=Marshal.PtrToStructure<MinMaxInfo>(m.LParam);
+                var screen=Screen.FromHandle(m.HWnd);
+                var work=screen.WorkingArea;
+                info.maxSize=SizeFromClientSize(work.Size);
+                info.maxPosition=new Point(work.Left-screen.Bounds.Left-(info.maxSize.Width-work.Width)/2,
+                    work.Top-screen.Bounds.Top-(info.maxSize.Height-work.Height)/2);
+                Marshal.StructureToPtr(info,m.LParam,false);
+                m.Result=IntPtr.Zero;
+                return true;
+            }
             if(m.Msg==0x007E&&!exiting&&IsHandleCreated){ // WM_DISPLAYCHANGE
+                displayCount=0;
                 BeginInvoke(new Action(delegate{
                     if(IsDisposed||exiting)return;
                     if(!fullscreen&&WindowState==FormWindowState.Normal)Bounds=VisibleBounds(Bounds,MinimumSize);
                     RefreshPanels();
                 }));
             }
-            if(m.Msg!=0x0083||!customCaption||fullscreen||m.WParam==IntPtr.Zero||m.LParam==IntPtr.Zero)return false;
-            // WM_NCCALCSIZE keeps the system resize borders. Only remove the
-            // caption height. Native snap, taskbar and Alt+Space are retained.
-            int left=Marshal.ReadInt32(m.LParam,0),top=Marshal.ReadInt32(m.LParam,4);
-            base.WndProc(ref m);
-            int border=Math.Max(0,Math.Min(64,Marshal.ReadInt32(m.LParam,0)-left));
-            Marshal.WriteInt32(m.LParam,4,top+border);
-            m.Result=IntPtr.Zero;
-            return true;
+            return false;
+        }
+        // WS_CAPTION combines WS_BORDER and WS_DLGFRAME. Keep WS_BORDER so
+        // switching titles while maximized does not shift the resize edges.
+        // Shrinking WM_NCCALCSIZE alone left DWM painting a second button row.
+        protected override CreateParams CreateParams {
+            get{
+                var p=base.CreateParams;
+                const int WS_DLGFRAME=0x00400000;
+                if(customCaption&&!fullscreen)p.Style&=~WS_DLGFRAME;
+                return p;
+            }
         }
         void Caption(bool custom){
             custom=custom&&captionAvailable;
             if(customCaption==custom)return;
             customCaption=custom;
-            if(IsHandleCreated&&!fullscreen&&!IsDisposed)SetWindowPos(Handle,IntPtr.Zero,0,0,0,0,0x0037);
+            if(IsHandleCreated&&!fullscreen&&!IsDisposed)UpdateStyles();
         }
         void SendDesk(string value){
             try{if(!exiting&&core!=null&&core.Source==home)core.PostWebMessageAsString("frameroom:desk:"+value);}
@@ -566,21 +792,23 @@ internal static partial class DesktopWindow {
                 bool apply=MessageBox.Show(this,question,Text,MessageBoxButtons.YesNo,MessageBoxIcon.Question,
                     MessageBoxDefaultButton.Button2)==DialogResult.Yes;
                 SendDesk("boot:"+WindowsIntegration.StartupMode(apply?mode:null));
-            }finally{prompting=false;}
+            }finally{prompting=false;RefreshPanels();}
         }
         void ResetPanels(){
-            desk=new PanelState();windowMode=openingNotice="";
+            desk=new PanelState();windowMode=openingNotice="";deskHidden=null;
             suppressPanel=manualPanel=priorCall=false;Caption(false);
             if(menu.Visible)menu.Close();
             if(compactPanel!=null){compactPanel.Dispose();compactPanel=null;}
-            if(alertPanel!=null){alertPanel.Dispose();alertPanel=null;}
+            ReleaseMessages();displayCount=0;quietCheck.Stop();
+            if(ringPanel!=null){ringPanel.Dispose();ringPanel=null;}
             RefreshPanels();
         }
         void DisposePanels(){
             boundsDelay.Stop();boundsDelay.Dispose();
             trayPaint.Dispose();
             if(compactPanel!=null)compactPanel.Dispose();
-            if(alertPanel!=null)alertPanel.Dispose();
+            ReleaseMessages();quietCheck.Stop();quietCheck.Dispose();
+            if(ringPanel!=null)ringPanel.Dispose();
             if(currentSmall!=null){tray.Icon=originalSmall;currentSmall.Dispose();currentSmall=null;}
         }
         void TaskBadge(){
@@ -709,12 +937,12 @@ internal static partial class DesktopWindow {
             if(command=="hide"||command=="show"){
                 suppressPanel=command=="hide";manualPanel=!suppressPanel;RefreshPanels();return;
             }
-            if(command=="answer"||command=="decline"||command=="open"||command=="hideNotice"){
-                if(alertPanel!=null)alertPanel.Conceal();
+            if(command=="answer"||command=="answerMuted"||command=="decline"){
+                if(!desk.Flag("ring")||desk.Until(true)<=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()||!NotificationsAllowed())return;
+                if(ringPanel!=null)ringPanel.Conceal();
             }
-            if(command=="open")openingNotice=stamp;
             SendDesk("action:"+stamp+":"+command);
-            if(command=="return"||command=="settings"||command=="answer"||command=="leave"||
+            if(command=="return"||command=="settings"||command=="answer"||command=="answerMuted"||command=="leave"||
                command=="mixer"||command=="share"||command=="cam"&&!desk.Flag("cam")||command=="mic"&&!desk.Flag("mic"))
                 BeginInvoke(new Action(Restore));
         }
@@ -727,17 +955,39 @@ internal static partial class DesktopWindow {
             bool compact=call&&!suppressPanel&&(hidden||manualPanel);
             bool showCapture=sharing&&(hidden||manualPanel);
             bool ring=active&&desk.Flag("ring"),notice=active&&desk.Flag("notice");
-            bool alert=(ring||notice)&&!ContainsFocus&&NotificationsAllowed();
             if(runtime==null||core==null)return;
-            var work=Screen.FromControl(this).WorkingArea;
+            if(!active){deskHidden=null;displayCount=0;}
+            else if(hidden!=deskHidden){
+                deskHidden=hidden;
+                SendDesk(hidden?"visibility:hidden":"visibility:shown");
+            }
+            var work=WindowState==FormWindowState.Minimized&&!RestoreBounds.IsEmpty?
+                Screen.FromRectangle(RestoreBounds).WorkingArea:Screen.FromControl(this).WorkingArea;
             if(compact||showCapture){
                 if(compactPanel==null||compactPanel.IsDisposed)compactPanel=new SmallPanel(runtime,false,DesktopAction);
                 compactPanel.PaintState(desk,work,compact,showCapture,false,false);
             }else if(compactPanel!=null)compactPanel.Conceal();
-            if(alert){
-                if(alertPanel==null||alertPanel.IsDisposed)alertPanel=new SmallPanel(runtime,true,DesktopAction);
-                alertPanel.PaintState(desk,work,false,false,ring,!ring&&notice);
-            }else if(alertPanel!=null)alertPanel.Conceal();
+            if(displayCount==0||ring||notice){
+                var screens=Screen.AllScreens;
+                if(active&&displayCount!=screens.Length){
+                    displayCount=screens.Length;SendDesk("monitors:"+displayCount);
+                }
+                int monitor=desk.Number("monitor",0);
+                if(monitor>0&&monitor<=screens.Length)work=screens[monitor-1].WorkingArea;
+            }
+            bool allowed=(ring||notice)&&!prompting&&NotificationsAllowed();
+            if(allowed)quietCheck.Start();
+            else{
+                quietCheck.Stop();
+                if(!prompting&&(ring||notice))SendDesk("quiet");
+            }
+            // The active window already shows the in-app answer controls.
+            if(allowed&&ring&&(hidden||!ContainsFocus)){
+                if(ringPanel==null||ringPanel.IsDisposed)ringPanel=new SmallPanel(runtime,true,DesktopAction);
+                ringPanel.PaintState(desk,work,false,false,true,false);
+            }else if(ringPanel!=null)ringPanel.Conceal();
+            if(allowed&&notice)PaintMessages(work);
+            else HideMessages();
         }
     }
 }

@@ -23,6 +23,30 @@
 .deskCheck>.switch{display:block;flex:none}
 .deskCheck:hover:not(:disabled){background:var(--raised)}
 .deskCheck:disabled{opacity:.62}
+.lm #dialog .deskNotices30{gap:6px;margin:0 0 12px}
+.lm #dialog .deskNotices30>.deskCheck:first-child{font-size:16px;font-weight:730}
+.lm #dialog .deskNotices30>.deskCheck:first-child+small{margin-top:-4px}
+.lm #dialog .deskNotices30 .deskLook30{margin:6px 0;padding:0 14px;border-radius:14px;background:var(--surface)}
+.lm #dialog .deskLook30>summary{cursor:pointer;font:680 14px/22px var(--font);color:var(--fg);padding:12px 0}
+.lm #dialog .deskLook30>summary::marker{color:var(--accent)}
+.lm #dialog .deskLook30[open]{padding-bottom:14px}
+.lm #dialog .deskLook30 .deskSamples30{display:flex;gap:4px;border-radius:11px;background:var(--side);padding:4px}
+.lm #dialog .deskSamples30 button{display:flex;gap:6px;align-items:center;justify-content:center;color:var(--sub);flex:1;padding:6px;border:none;border-radius:8px;font:680 13px/20px var(--font);background:none;min-width:0}
+.lm #dialog .deskSamples30 button[aria-pressed=true]{background:var(--soft);color:var(--accent)}
+.lm #dialog .deskSample30{display:flex;justify-content:center;min-width:0;padding:18px 0;pointer-events:none}
+.lm #dialog .deskSample30 .ncCard{box-shadow:inset 0 0 0 1px var(--line),0 5px 15px #07072020}
+.lm #dialog .deskSample30 .ncMessage{max-width:384px}
+.lm #dialog .deskSample30 .ncMessage.ncTight{max-width:332px}
+.lm #dialog .deskSample30 .ncCall{max-width:396px}
+.lm #dialog .deskSample30 .ncCall.ncTight{max-width:354px}
+.lm #dialog .deskNotices30 .deskChoice{font:600 13px/18px var(--font);min-width:0;gap:5px}
+.lm #dialog .deskLook30 select{font:600 14px/20px var(--font);height:38px;min-height:38px;padding:6px 10px;border-radius:9px;border:1px solid var(--line);background:var(--side);color:var(--fg)}
+.lm #dialog .deskFields30,.lm #dialog .deskKinds30{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(172px,100%),1fr));gap:12px}
+.lm #dialog .deskFields30{margin-bottom:10px}
+.lm #dialog .deskNotices30:has([data-native-pref=alerts][aria-checked=false]) .deskKinds30{opacity:.72}
+.lm #dialog .deskLook30>.deskCheck:hover{background:transparent}
+.lm #dialog .deskNotices30 .deskKinds30 button{font-size:14px}
+.lm #dialog .deskNotices30 .deskKinds30{column-gap:24px;row-gap:2px}
 #dialog.frSettings30.android.updatePage30 #mobileVersion{font-size:16px;line-height:22px}
 #dialog.frSettings30.android.updatePage30 .phScroll.doc{gap:12px}
 #dialog.frSettings30.android.updatePage30 .phLive [data-id="S05.stop"]{gap:8px;font-weight:650;letter-spacing:-.018em;min-width:116px}
@@ -35,3 +59,26 @@
 #dialog.frSettings30.android.updatePage30 .mobile-progress{display:flex;align-items:center;gap:10px}
 #dialog.frSettings30.android.updatePage30 .mobile-progress progress{min-width:0;flex:1}
 #dialog.frSettings30.android.updatePage30 .phBar.sheet-heading{border:0;padding:6px 8px 6px 4px;border-radius:0}
+
+.deskSample30 [data-glass="85"]{opacity:.85}
+.deskSample30 [data-glass="90"]{opacity:.90}
+.deskSample30 [data-glass="95"]{opacity:.95}
+.lm #dialog .dnRules h4{font:730 14px/20px var(--font);margin:14px 0 6px}
+.lm #dialog .dnList{max-height:230px;overflow:auto;scrollbar-width:thin}
+.lm #dialog .dnRule,.lm #dialog .dnTimes,.lm #dialog .dnTimes label,.lm #dialog .dnRule>span{display:flex;align-items:center;gap:9px;min-width:0}
+.lm #dialog .dnRule{justify-content:space-between;margin:5px 0}
+.lm #dialog .dnRule>span>b,.lm #dialog .dnItem b{white-space:nowrap;text-overflow:ellipsis;overflow:hidden;font-size:14px}
+.lm #dialog .dnRule select{flex:none;width:min(48%,218px)}
+.lm #dialog .dnTimes{margin:8px 0 7px;flex-wrap:wrap;gap:14px}
+.lm #dialog .dnTimes input{width:117px;background:var(--side);color:var(--fg);padding:6px 8px}
+.lm #dialog .dnInbox{display:grid;gap:5px;width:100%;min-width:0}
+.lm #dialog.dnSheet{width:min(535px,95vw)}
+.lm #dialog .dnItem,.lm #dialog .dnItem button{display:flex;align-items:center;gap:8px;min-width:0}
+.lm #dialog .dnItem{background:var(--surface);border-radius:12px;padding:6px}
+.lm #dialog .dnItem button{padding:7px;text-align:left;min-height:36px;color:var(--fg);font-size:13px;background:none;border:0;border-radius:9px}
+.lm #dialog .dnItem button:hover{background:var(--raised)}
+.lm #dialog .dnItem button:first-child{flex:1}
+.lm #dialog .dnItem button:last-child:not(:first-child){color:var(--accent);gap:5px}
+.lm #dialog .dnItem button>span:not(.av){display:grid;gap:3px;min-width:0}
+.lm #dialog .dnItem small{color:var(--sub);font-size:12px}
+.lm #dialog .dnEmpty{display:grid;justify-items:center;gap:12px;text-align:center;padding:24px;color:var(--sub)}

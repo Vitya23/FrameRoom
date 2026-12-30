@@ -49,19 +49,22 @@ const {soundVoice,soundLeaveSelf,soundMention,soundChannelMessage,soundDirectMes
  }
  const level=()=>Math.pow(preferences().volume/100,1.5);
  const mutedChannel=k=>!!k&&chatStore.alertsMuted(k);
+ const scheduledQuiet=()=>!!window.frameRoomDesktop&&typeof deskScheduled30==='function'&&deskScheduled30();
  function allowed(kind,preview=false,k){
   const p=preferences();
   return !closed&&!host.hidden&&!deaf&&p.enabled&&p.volume>0&&
-   (preview||foregroundCues()&&p[kind]&&people[SELF]?.presence!=='dnd'&&!mutedChannel(k));
+   (preview||!scheduledQuiet()&&foregroundCues()&&p[kind]&&people[SELF]?.presence!=='dnd'&&!mutedChannel(k));
  }
  function soundPresence(){
-  const quiet=people[SELF]?.presence==='dnd';
+  const quiet=people[SELF]?.presence==='dnd'||scheduledQuiet();
   if(pendingMessage){
    const {batch}=pendingMessage;
    for(const [id,k] of batch)if(quiet||mutedChannel(k))batch.delete(id);
    if(!batch.size)cancelMessage();
   }
-  for(const [slot,r] of playing)if(slot!=='preview'&&(quiet||mutedChannel(r.channel)))stop(slot);
+  const quietCall=!!window.frameRoomDesktop&&typeof deskSilenced30==='function'&&deskSilenced30(voiceModel?.incoming?.id,'call');
+  for(const [slot,r] of playing)
+   if(slot!=='preview'&&(quiet||mutedChannel(r.channel)||r.kind==='incoming'&&quietCall))stop(slot);
  }
  function wake(){
   if(context?.state==='suspended'&&playing.size)context.resume().catch(()=>{});
@@ -143,7 +146,8 @@ const {soundVoice,soundLeaveSelf,soundMention,soundChannelMessage,soundDirectMes
   const key=ringing?ringing+'-'+(incoming?.sid||next):'';
   if(key!==ring){
    stop('ring');ring=key;
-   if(ready&&key)play(ringing,'ring',channelForCall(incoming));
+   if(ready&&key&&!(incoming&&window.frameRoomDesktop&&typeof deskSilenced30==='function'&&deskSilenced30(incoming.id,'call')))
+    play(ringing,'ring',channelForCall(incoming));
   }
   const changed=next!==sid;
   const previousChannel=S.call?.sid===sid&&S.call.channel?S.call.key:voiceChannel;
@@ -234,7 +238,7 @@ const {soundVoice,soundLeaveSelf,soundMention,soundChannelMessage,soundDirectMes
   $('#uiSoundHint',dialog).textContent=deaf?'Звук разговора выключен. Сигналы на паузе.':
    !p.enabled||!p.volume?'Для прослушивания включите сигналы и поднимите громкость.':
    window.frameRoomAndroid?'Пока FrameRoom открыт, работают эти звуки. Звук в фоне выбирается в настройках Android.':
-   'Эти звуки работают и в трее. Системные уведомления Windows настраиваются отдельно.';
+   window.frameRoomDesktop?'Эти звуки работают и в трее. Карточки и звук можно включать отдельно.':'Эти звуки работают, пока FrameRoom открыт.';
  }
  // A050 uses the same guarded Android commands as the account panel. Keep
  // the original nodes so enrollment progress and native permissions stay live.

@@ -845,6 +845,7 @@ function paint(){
  for(const history of $$('.history,.miniHistory',root))history.classList.toggle('pattern',!!S.paper);
  app.classList.toggle('reduced',!!still);
  styleScene();
+ if(window.frameRoomDesktop&&typeof nativeSync30==='function')nativeSync30();
 }
 function flakes(scope){
  const o=s.appearance,fx=o.fx==='auto'?sceneEffects[o.skin]:o.fx;

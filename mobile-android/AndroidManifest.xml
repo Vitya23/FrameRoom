@@ -1,5 +1,5 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="app.frameroom.companion" android:versionCode="44" android:versionName="0.4.27">
+    package="app.frameroom.companion" android:versionCode="45" android:versionName="0.4.28">
     <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="35"/>
     <uses-permission android:name="android.permission.INTERNET"/>
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
@@ -10,6 +10,8 @@
     <uses-permission android:name="android.permission.RECORD_AUDIO"/>
     <!-- Chromium also checks this normal permission when selecting the communication device. -->
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS"/>
+    <!-- Only the system proximity screen-off lock is used during earpiece calls. -->
+    <uses-permission android:name="android.permission.WAKE_LOCK"/>
     <uses-feature android:name="android.hardware.microphone" android:required="false"/>
     <uses-feature android:name="android.hardware.camera" android:required="false"/>
     <uses-feature android:name="android.hardware.camera.autofocus" android:required="false"/>

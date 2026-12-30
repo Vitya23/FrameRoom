@@ -51,7 +51,7 @@ async function run(){
   assert(!(await sounds(a)).some(r=>r.ms===300));
   assert.equal((await sounds(b)).filter(r=>r.ms===300).length,1);
   if(await b.locator('#frameLumo').getAttribute('data-theme')!=='night')await act(b,'theme');
-  const open=async()=>{await act(b,'settings');await act(b,'uiSounds');await click(b,'#signalMore30 summary');await sel(b,'#uiSoundVolume').waitFor();};
+  const open=async()=>{await act(b,'settings');await act(b,'uiSounds');await click(b,'#dialog .signalTools30[aria-controls=signalMore30]');await sel(b,'#uiSoundVolume').waitFor();};
   await open();
   const custom=async(kind,sec)=>{
    await act(b,'uiSoundEdit',kind);

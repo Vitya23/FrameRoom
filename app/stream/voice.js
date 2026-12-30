@@ -213,6 +213,7 @@ window.createFrameVoice=function(api){
       title:'',roomKey:'',video:false,camera:null,free:0,canInvite:false,peers:[p],
       phase:d.phase,startedAt:d.startedAt,privacy:{secure:d.secure}};
     model.mic=!d.muted;model.deaf=d.deaf;model.muted=d.muted||d.deaf;
+    model.speaking=!!d.speaking;
     model.needsResume=false;model.busy=d.micBusy;
     if(d.micError)model.error=d.micError;
   }
@@ -243,7 +244,7 @@ window.createFrameVoice=function(api){
       direct={id,sid:s.callId,owner:!ringing,ringing};
       if(ringing)direct.notice=api.notify?.(id,'',true,direct.sid);
     }
-    const d=direct,started=!ringing&&(first||d.ringing);
+    const d=direct,started=!ringing&&(first||d.ringing),wasActive=d.phase==='active';
     d.ringing=ringing;
     d.phase=s.call==='active'?'active':d.owner?'outgoing':'connecting';
     d.startedAt=s.callSince||0;
@@ -253,7 +254,13 @@ window.createFrameVoice=function(api){
     const mix=playback(id);
     d.peer={id,name:title(s.peer.name)||'Собеседник',face:s.peer.face,video:false,
       phase:d.phase==='outgoing'?'invited':d.phase,muted:!!s.remoteMuted,deaf:false,
-      volume:s.volume??mix.volume,restoreVolume:mix.restoreVolume};
+      speaking:!!d.peer?.speaking,volume:s.volume??mix.volume,restoreVolume:mix.restoreVolume};
+    if(!wasActive&&d.phase==='active')link.onSpeech?.(d.sid,(own,on)=>queueMicrotask(()=>{
+      if(closed||direct!==d||d.phase!=='active')return;
+      if(own)d.speaking=on;
+      else d.peer={...d.peer,speaking:on};
+      refresh();
+    }));
     if(started){
       d.notice?.close();d.notice=null;
       api.clearAlert?.();post('call:on');api.active?.(true);

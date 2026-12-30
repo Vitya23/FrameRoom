@@ -1578,6 +1578,9 @@
     approve(link);
    },
    send,checkUpdate,call:mic=>pickup(false,mic),accept:mic=>pickup(true,mic),hangup:()=>hangup(),
+   onSpeech(id,fn){
+    if(id===callId&&state.call==='active'&&typeof fn==='function')voice?.onSpeech(fn);
+   },
    mute(value=!state.muted){
     if(!callId||!state.micBusy&&state.muted===!!value)return;
     if(voice?.optionalInput)return value?silenceInput():openInput();

@@ -159,6 +159,7 @@ function dialPreview(key,direction='out',incoming=null,ids=null,withMic=joinWith
  const inProgress=direction==='current';
  const p=voicePreview={key,direction,ids,incoming,invite,mic:!inProgress&&withMic,loading:false,message:'',epoch:0,stream:null,
   cameras:[],device:'',ready:false,sid:incoming?.sid||voiceModel?.call?.sid};
+ if(inProgress)syncCallPower(voiceModel);
  if(incoming)previewContent();
  else openPreviewCamera(p);
 }
@@ -214,7 +215,7 @@ function previewContent(){
  }
 }
 // Only the native alert associated with this exact pending call may respond.
-function phoneCallAction(sid,action){
+function phoneCallAction(sid,action,muted=false){
  if(!window.frameRoomAndroid&&!window.chrome?.webview)return;
  const ring=voiceModel?.incoming;
  // An authenticated native action belongs to the live invitation, even
@@ -225,9 +226,13 @@ function phoneCallAction(sid,action){
    voiceDeclined=sid;handledIncomingCall(ring);voiceActions.decline();return true;
   }
   if(action!=='answer')return;
-  const mic=ringWithMic30(ring);
+  const mic=!muted&&ringWithMic30(ring);
   if(voicePreview?.incoming?.sid===sid)discardCamera(voicePreview);
   return beginVoice(voiceIncomingKey||voiceKey(ring),false,ring,null,mic);
+ }
+ if(muted&&action==='answer'&&ring?.sid===sid){
+  ringAudio30={sid,mic:false};
+  if(voicePreview?.incoming?.sid===sid)voicePreview.mic=false;
  }
  if(typeof mediaAnswer30==='function'&&mediaAnswer30(sid,action))return true;
  if(signal.aborted||!sid||voiceModel?.incoming?.sid!==sid||
@@ -264,6 +269,7 @@ function voiceConfirm(){
   stream.getTracks().forEach(t=>t.stop());
   if(ok)toast('Не удалось включить камеру');
  }
+ if(p.direction==='current')syncCallPower(voiceModel);
  if(ok&&call&&p.direction!=='current'&&p.micChanged)S.initialMute=!p.mic;
 }
 function voiceDismiss(){
@@ -276,6 +282,7 @@ function voiceDismiss(){
  const preview=voicePreview;
  voicePreview=null;
  discardCamera(preview);
+ if(preview?.direction==='current')syncCallPower(voiceModel);
  voiceSwitch=null;voiceDialList=null;voiceOptions=null;
  try{
   if(preview?.incoming&&preview.sid===voiceModel?.incoming?.sid){
@@ -408,6 +415,7 @@ function toggleEars(){if(S.call)voiceActions.deafen(!voiceModel.deaf);}
 
 // Reuse each video element while pinning tiles or updating the chat DOM.
 // Speaking changes touch only the corresponding status and waveform.
+const peerMicIcon=(state,phone)=>phone&&state==='wave'?levels():frIcon(state,phone?14:16);
 function paintSpeakers(){
  for(const el of $$('.channel-person[data-seated]')){
   const i=+el.dataset.seated;
@@ -418,14 +426,15 @@ function paintSpeakers(){
  }
  for(const tile of $$('.tile[data-camera]')){
   const i=+tile.dataset.camera;
-  const p=voicePeer(i),active=!!p?.speaking&&!voiceMuted(i);
+  const p=voicePeer(i),waiting=p?.phase&&p.phase!=='active';
+  const active=!waiting&&!!p?.speaking&&!voiceMuted(i);
   tile.classList.toggle('says',active);
   tile.classList.toggle('talk',active);
   const badge=$('.frPeerMic',tile);
-  const state=p?.phase&&p.phase!=='active'?'retry':voiceMuted(i)?'mute':active?'wave':'mic';
+  const state=waiting?'retry':voiceMuted(i)?'mute':active?'wave':'mic';
   if(badge&&badge.dataset.state!==state){
    badge.dataset.state=state;
-   badge.innerHTML=frIcon(state,mediaPhone()?14:16);
+   badge.innerHTML=peerMicIcon(state,mediaPhone());
   }
  }
  for(const el of $$('[data-voice-person]',dialog)){
@@ -554,6 +563,19 @@ function voiceKey(profile){
  }
  return k&&voiceRoom(rooms[k])&&rooms[k].people.includes(i)?k:dm(i);
 }
+// Android verifies the hardware route. Only an established audio conversation
+// may blank the display, including while our own microphone is muted.
+let phoneCallActive=false,phoneProximity=false;
+function syncCallPower(model){
+ if(!globalThis.FrameAndroid)return;
+ const c=model?.call,active=!!c;
+ const proximity=active&&!model.deaf&&!model.inCallScreen&&!model.sharing&&
+  voicePreview?.direction!=='current'&&!c.camera&&
+  c.peers.some(p=>p.phase==='active')&&!c.peers.some(p=>p.camera);
+ if(active===phoneCallActive&&proximity===phoneProximity)return;
+ globalThis.FrameAndroid.keepCallAwake(active,proximity);
+ phoneCallActive=active;phoneProximity=proximity;
+}
 function voiceUpdate(model,control,command=''){
  if(command==='destroy'){voiceDispose();return;}
  if(signal.aborted||!model)return;
@@ -574,7 +596,7 @@ function voiceUpdate(model,control,command=''){
   stopMicCheck();
  }
  if(typeof mediaRelease==='function'&&mediaHold&&(!model.mic||model.deaf||!model.settings?.ptt||mediaHold.sid!==call?.sid))mediaRelease();
- if(!!call!==!!previous?.call)globalThis.FrameAndroid?.keepCallAwake(!!call);
+ syncCallPower(model);
  if(model.error&&model.error!==previous?.error){
   if(S.dialog==='voiceSettings')voiceSettingsError(model.error);
   else if(command!=='inputLost'||dialog.open)toast(model.error);
@@ -691,7 +713,7 @@ function voiceDispose(){
  if(typeof mediaRelease==='function'){mediaRelease();clearIncoming30();}
  if(voiceMeter){clearTimeout(voiceMeter.timer);voiceMeter=null;}
  stopMicCheck();
- if(voiceModel?.call)globalThis.FrameAndroid?.keepCallAwake(false);
+ syncCallPower(null);
  soundVoice(null);
  voiceDestroyed=true;retryDial30=null;checkedRoster30=false;reportMismatch30=false;
  discardCamera(voicePreview);voicePreview=null;voiceIntent=null;voiceSwitch=null;voiceOptions=null;
