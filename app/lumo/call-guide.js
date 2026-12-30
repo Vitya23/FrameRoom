@@ -28,6 +28,7 @@ function rememberFullScreen(value){
  try{localStorage.setItem(fullScreenKey,value);}catch{}
 }
 function refreshCallGuide(){
+ if(S.dialog==='uiSounds')$('.noticeHealth30',dialog)?.refresh?.();
  const c=window.FrameAndroid?.capabilities;
  if(signal.aborted||host.hidden||!people[SELF]?.uid||!c)return;
  try{fullScreenState=localStorage.getItem(fullScreenKey)||'';}catch{}
@@ -37,15 +38,21 @@ function refreshCallGuide(){
  // 0.4.3/0.4.4 recorded the manual Xiaomi step but not the Android grant.
  const previous=fullScreenState==='on'||!fullScreenState&&c.xiaomi&&guideFlag('xiaomi');
  const review=done&&previous&&state.alerts&&c.notifications&&!c.fullScreen;
- if(!review&&(guideSeen||done))return;
+ const needsPermission=state.newPhoneAlerts&&!c.notifications&&!guideFlag('notifications.2');
+ if(!review&&(guideSeen||done&&!needsPermission))return;
  if(dialog.open||S.call||voiceModel?.incoming||S.writing||document.hidden)return;
  if(review&&(recording||state.watching||state.phase!=='idle'||window.FrameAndroid.foreground===false))return;
  showCallGuide(false,review);
 }
-async function enableGuidedAlerts(){
+async function enableGuidedAlerts(all=false){
  if(guidePending)return;
  guidePending=true;
- try{guideDenied=!await api.enablePhoneAlerts();}
+ try{
+  if(all){
+   await backgroundDelivery.toggle(true);
+   guideDenied=!window.FrameAndroid.capabilities?.notifications;
+  }else guideDenied=!await api.enablePhoneAlerts();
+ }
  finally{
   guidePending=false;
   if(!signal.aborted&&S.dialog==='callGuide')showCallGuide();
@@ -69,18 +76,21 @@ function showCallGuide(manual=false,review=false){
    '</b><p>'+info+'</p>'+(controls?'<div class="call-buttons">'+controls+'</div>':'')+'</div></section>';
  }
  const openOS=!c.notifications&&(guideDenied||api.state().alerts);
- const request=on?'':openOS?jump('notifications','Открыть уведомления'):
+ const setup=!guidePending&&!openOS&&api.state().newPhoneAlerts&&backgroundDelivery.offerSetup?.();
+ const request=setup?'<button class="btn primary" '+act('guideAll')+'>Включить с Firebase</button>'+
+  (on?'':'<button class="btn quiet" '+act('guideEnable')+'>Только при прямой связи</button>'):
+  on?'':openOS?jump('notifications','Открыть уведомления'):
   '<button class="btn primary" '+act('guideEnable')+'>'+(c.notifications?'Включить в FrameRoom':'Разрешить уведомления')+'</button>';
  const intro=fullScreenHint?'Полноэкранные звонки в Android отключены. Чтобы вернуть вызов на весь экран блокировки, нажмите «Открыть доступ».':
   'В открытом FrameRoom звонок занимает весь экран. Для звонков в фоне проверьте настройки Android.';
  const delivery=backgroundDelivery.callStatus();
  const content='<p class="call-intro">'+intro+'</p>'+
-  step('Уведомления',on,on?'Включены в Android и в профиле.':openOS?'Включите уведомления для FrameRoom в Android.':'Получайте личные сообщения и звонки.',request)+
+  step('Уведомления',on,setup?'Личные сообщения и звонки при закрытом приложении доставляет Firebase. Группы работают напрямую.':on?'Включены в Android и в профиле.':openOS?'Включите уведомления для FrameRoom в Android.':'Получайте личные сообщения и звонки.',request)+
   (c.calls?'':step('Личные звонки',false,'Выберите высокую важность и разрешите всплывающие уведомления.',jump('calls','Открыть канал звонков')))+
   (c.xiaomi?step('Экран блокировки Xiaomi',vendor,vendor?'Вы подтвердили настройку вручную.':'В «Других разрешениях» включите «Показывать на экране блокировки». FrameRoom не может проверить этот пункт автоматически.',
     (vendor&&!manual&&!guideManual?'':jump('device','О приложении'))+(vendor?'':'<button class="btn quiet" '+act('guideXiaomi')+'>Я проверил</button>')):'')+
   step('На весь экран',c.fullScreen,c.fullScreen?'Android разрешает полноэкранный вызов.':'Без доступа Android может показать только баннер с кнопками.',c.fullScreen?'':jump('full','Открыть доступ'))+
-  (delivery?'<p class="call-intro" data-delivery-status role="status">'+esc(delivery)+'</p>':'')+
+  (delivery&&!setup?'<p class="call-intro" data-delivery-status role="status">'+esc(delivery)+'</p>':'')+
   (api.backup.pin()?'<p class="call-intro">PIN профиля скрывает имя звонящего.</p>':'<div class="options">'+callerSwitch()+'</div>');
  const top=S.dialog==='callGuide'?$('.sheet-content',dialog).scrollTop:0;
  present('callGuide','Входящие звонки',content,

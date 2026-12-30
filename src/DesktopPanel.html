@@ -161,7 +161,7 @@ function tick(){
   by('elapsed').textContent=(s.started?String(Math.floor(t/60)).padStart(2,'0')+':'+String(t%60).padStart(2,'0')+' · ':'')+s.micLabel;
  }
  if((current.ring||current.notice)&&Date.now()>=s.until){
-  by('incoming').hidden=by('notice').hidden=true;
+  // The HWND owns the exit. Keep its last frame painted and revoke input.
   window.chrome.webview.postMessage(s.revision+':expired');
   current=null;clearInterval(clock);
  }
@@ -185,6 +185,7 @@ window.chrome.webview.addEventListener('message',event=>{
   by(key).hidden=!model?.[part];
  if(!model?.state.editing||old?.revision!==model.state.revision)by('quickText').value='';
  if(!model){
+  for(const card of [by('incoming'),by('notice')])for(const motion of card.getAnimations())motion.cancel();
   document.querySelector('.ncAura').replaceChildren();
   document.querySelector('.ncThumb')?.remove();
   for(const id of ['person','caller','title','elapsed','sourceTitle','detail','who','kind','hint','from','heading','body','badge','count'])by(id).replaceChildren();
@@ -198,7 +199,7 @@ window.chrome.webview.addEventListener('message',event=>{
   card.classList.toggle('ncTight',!!s.tight||model.ring&&innerHeight<310);
   card.classList.toggle('ncStill',!!s.still);
   card.dataset.tone=s.tone||'auto';
-  card.dataset.effect=s.effect||'float';
+  // Entrance opacity belongs to the native window, not the inner card.
   card.dataset.radius=String(s.radius||16);
  }
  const style=document.documentElement.style;
@@ -266,8 +267,8 @@ window.chrome.webview.addEventListener('message',event=>{
   }
   const mention=s.label==='Упоминание в канале';
   const label=s.label==='Новое личное сообщение'&&!s.name?'Новое сообщение':s.label;
-  by('heading').textContent=mention?label:s.name||label;
-  by('body').textContent=mention?'Открыть упоминание':s.body||(s.name?label:'');
+  by('heading').textContent=s.name||label;
+  by('body').textContent=mention&&!s.editing?'Открыть упоминание':s.body||(s.name?label:'');
   const media={photo:'photo',voice:'mic',video:'cam',audio:'play',file:'file'}[s.media];
   if(media)icon(by('body'),media);
   const thumb=document.querySelector('.ncThumb');
@@ -288,6 +289,22 @@ window.chrome.webview.addEventListener('message',event=>{
   by('quickText').disabled=by('sendQuick').disabled=!!s.pending;
   if(s.editing&&(!old?.editing||old?.pending&&!s.pending))by('quickText').focus();
 
+ }
+ if(model.reveal&&(model.ring||model.notice)){
+  // The host is transparent while fonts, layout and the first frame settle.
+  // WebView2 can throttle rAF on an occluded window, so retain a bounded fallback.
+  let sent=false;
+  const begin=()=>{
+   if(sent||current!==model)return;
+   sent=true;
+   const still=s.still||matchMedia('(prefers-reduced-motion: reduce)').matches;
+   window.chrome.webview.postMessage(s.revision+':'+(still?'paintedStill':'painted'));
+   if(still)return;
+   const from=s.effect==='zoom'?'scale(.951)':s.effect==='slide'?'translateX(19px)':'translateY(7px)';
+   card.animate([{transform:from},{transform:'none'}],{duration:260,easing:'cubic-bezier(.2,.74,.27,1)'});
+  };
+  const fallback=setTimeout(begin,260);
+  document.fonts.ready.then(()=>requestAnimationFrame(()=>requestAnimationFrame(()=>{clearTimeout(fallback);begin();})));
  }
  if(model.compact)clock=setInterval(tick,1000);
  tick();

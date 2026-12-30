@@ -244,6 +244,7 @@ function channelAlertKeys(e,target){
  return true;
 }
 function openChannelAlert(k){
+ if(!signal.aborted&&!host.hidden&&!dialog.open&&!S.writing&&rooms[k]?.kind==='group'&&noticeScope30(k)){room(k,false,true);return;}
  if(signal.aborted||host.hidden||dialog.open||S.writing||!canSetChannelAlerts(k))return;
  room(k,false,true);
  if(rooms[k].kind==='stream'&&!S.chat){S.chat=true;render({bottom:true});}

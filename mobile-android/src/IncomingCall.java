@@ -116,7 +116,12 @@ public final class IncomingCall extends Activity {
         column.addView(logo,dp(64),dp(64));
         column.addView(label("FrameRoom",17,0xfff4f4ff,true));
         column.addView(new View(this),new LinearLayout.LayoutParams(1,dp(28),1));
-        TextView avatar=label(name.substring(0,name.offsetByCodePoints(0,1)).toUpperCase(java.util.Locale.ROOT),38,0xffffffff,true);
+        android.graphics.Bitmap photo=NoticeStyle.bitmap(call.portrait());
+        View avatar;
+        if(photo!=null){
+            ImageView image=new ImageView(this);image.setImageBitmap(photo);
+            image.setScaleType(ImageView.ScaleType.CENTER_CROP);image.setClipToOutline(true);avatar=image;
+        }else avatar=label(name.substring(0,name.offsetByCodePoints(0,1)).toUpperCase(java.util.Locale.ROOT),38,0xffffffff,true);
         avatar.setBackground(shape(0xff39335b,60));avatar.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         column.addView(avatar,dp(104),dp(104));
         TextView heading=label(name,29,0xffffffff,true);heading.setPadding(0,dp(22),0,dp(8));column.addView(heading);

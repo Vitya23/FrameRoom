@@ -501,6 +501,21 @@ const backgroundDelivery=(()=>{
   chatOnline();render();
   return saved;
  }
+ const appliedStyles=new Map();
+ function localStyle(uid){
+  const grantHash=inbound[uid]?.grantHash,i=byUid.get(uid);
+  if(!target||!bound||!friend(uid)||!long(grantHash)||!android?.noticeStyle||signal.aborted)return;
+  const rule=deskFriends30.get(uid),pause=rule?.until>Date.now()?rule.until:0,tone=rule?.tone||0;
+  const s=api.state(),source=!api.backup.pin()&&(s.phonePreview||s.phoneCaller)?personAvatar(people[i]):'';
+  const previous=appliedStyles.get(uid);
+  if(previous?.source===source&&previous.grantHash===grantHash&&previous.pause===pause&&previous.tone===tone)return;
+  const item={source,grantHash,pause,tone};appliedStyles.set(uid,item);
+  const send=avatar=>{
+   if(!signal.aborted&&appliedStyles.get(uid)===item&&inbound[uid]?.grantHash===grantHash&&friend(uid))
+    android.noticeStyle({profile:own(),grantHash,pause,tone,avatar});
+  };
+  if(source)phoneFace30(i).then(send,()=>send(''));else send('');
+ }
  function refresh(){
   if(!ready||signal.aborted)return;
   for(const id of announced)if(!api.pushPeer(id))announced.delete(id);
@@ -535,7 +550,7 @@ const backgroundDelivery=(()=>{
     registrationError=deliveryIssue(caps.registrationError);
    updateSwitch();
   }
-  if(target&&!s.alerts){await disable();return;}
+  if(target&&!s.alerts&&!s.newPhoneAlerts){await disable();return;}
   if(!target||!android){
    if(dirty)await save();
    if(caps)for(const i of friends)hello(people[i].uid);
@@ -557,6 +572,7 @@ const backgroundDelivery=(()=>{
   }
   if(await history.enroll(peers))dirty=true;
   const payload={peers,mode:pin?'hidden':s.phoneLock,preview:!pin&&s.phonePreview,caller:!pin&&s.phoneCaller,
+    ...s.phoneQuick===false&&{reply:false},
    silent:['dnd','invisible'].includes(s.me?.presence)};
   const route=history.access();
   if(validCard(route?.card)&&peers.some(p=>p.history&&p.grantHash===route.grantHash))payload.cardHash=route.card.hash;
@@ -593,6 +609,8 @@ const backgroundDelivery=(()=>{
    cards.changed();
   }
   registrationError='';updateSwitch();
+  for(const uid of appliedStyles.keys())if(!friend(uid))appliedStyles.delete(uid);
+  for(const i of friends.slice(0,256))localStyle(people[i].uid);
   for(const i of friends)hello(people[i].uid);
   history.schedule();
   if(!reload){reload=true;pull();}
@@ -689,15 +707,20 @@ const backgroundDelivery=(()=>{
   status.textContent=view.text;
   if(status.textContent)status.scrollIntoView({block:'nearest'});
  }
- async function toggle(){
+ function offerSetup(){
+  const c=android?.pushCapabilities;
+  return !!c&&ready&&!target&&!c.target&&!c.registering&&!pending&&!signal.aborted&&!meshOnly;
+ }
+ async function toggle(setup=false){
   if(enrollmentView().busy||!ready||!android?.pushCapabilities)return;
-  if(!target&&!api.state().alerts){registrationError=deliveryIssue('alerts');updateSwitch();return;}
+  if(setup&&!offerSetup())return;
+  if(!setup&&!target&&!api.state().alerts){registrationError=deliveryIssue('alerts');updateSwitch();return;}
   pending=true;registrationError='';
   pendingText=target?'Отключаем доставку…':'Регистрируем телефон в Firebase…';
   updateSwitch();
   try{
    if(target){if(!await disable())registrationError=deliveryIssue('internal');return;}
-   const res=await native('pushEnable');
+   const res=await native('pushEnable',setup?{requestAlerts:true}:{});
    if(!res.ok||!long(res.target)){registrationError=deliveryIssue(res.error);return;}
    target=res.target;bound='';refresh();
   }catch{registrationError=deliveryIssue('internal');}
@@ -763,6 +786,33 @@ const backgroundDelivery=(()=>{
  function personal(b,from,to){
   return b?.kind==='message'&&b.a===''&&!b.file&&short(b.id)&&b.author===from&&
    Array.isArray(b.targets)&&b.targets.length===1&&b.targets[0]===to&&typeof b.text==='string'&&b.text.length<=3000;
+ }
+ const pendingReads=new Map();
+ function noticeStored(uid,id){pendingReads.get(uid+id)?.();}
+ function retire(uid,id){
+  const grantHash=inbound[uid]?.grantHash;
+  if(android&&target&&ready&&long(grantHash)&&short(id)&&friend(uid))
+   android.retirePush?.({profile:own(),grantHash,id,history:history.access()?.grantHash});
+ }
+ async function reply(action){
+  const caps=android?.pushCapabilities;
+  if(!ready||signal.aborted||!target||caps?.target!==target||caps.profile!==own()||action.profile!==own()||
+     !short(action.id)||!long(action.grantHash)||history.owns(action.grantHash)||action.until<=Date.now())return false;
+  const from=peer(action.grantHash);
+  if(!from)return false;
+  // A read command may beat an already running mailbox delivery. Do not
+  // initiate another pull or acknowledge a message we have not stored.
+  if(action.action==='read'&&!chatStore.accountHistory.source(from,action.id)){
+   const ref=from+action.id;
+   if(pendingReads.has(ref))return false;
+   await new Promise(resolve=>{
+    const settle=()=>{pendingReads.delete(ref);clearTimeout(timer);resolve();};
+    const timer=setTimeout(settle,Math.max(0,action.until-Date.now()-250));
+    pendingReads.set(ref,settle);
+   });
+  }
+  if(signal.aborted||Date.now()>=action.until||peer(action.grantHash)!==from||android.pushCapabilities?.target!==target)return false;
+  return phoneReply30(from,action.id,action.text,true,action.action);
  }
  function peer(hash){
   return Object.keys(inbound).find(id=>inbound[id].grantHash===hash&&friend(id));
@@ -1284,10 +1334,11 @@ const backgroundDelivery=(()=>{
  function destroy(){
   resetMissed();
   cancel();voiceState(null);clearAnswer();claim=null;ready=false;clearTimeout(retry);clearTimeout(slowTimer);
+  for(const finish of pendingReads.values())finish();
   clearTimeout(pullRetry);history.clear();media.clear();
   for(const tag of jobs.keys())forget(tag);
  }
- return {init,history,media,cards,can,hello,received,refresh,settingsRow,toggle,offer,forget,seen,missedRead,handledCall,dial,dialing,cancel,onRing,approved,voiceState,destroy,callStatus,
+ return {init,history,media,cards,reply,localStyle,retire,noticeStored,can,hello,received,refresh,settingsRow,offerSetup,toggle,offer,forget,seen,missedRead,handledCall,dial,dialing,cancel,onRing,approved,voiceState,destroy,callStatus,
   missingRoute:i=>!!endpoint()&&friend(people[i]?.uid)&&!can(i),
   canCheck:i=>!!route(people[i]?.uid)?.checkVoice&&api.pushPeer(people[i].uid)};
 })();

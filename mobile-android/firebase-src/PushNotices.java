@@ -27,7 +27,43 @@ final class PushNotices {
     private final PushMissed journal;
     private final SharedPreferences seen;
     private WeakReference<IncomingCall> page=new WeakReference<>(null);
-    private JSONObject ring,message,ringConfig;
+    private JSONObject ring,ringConfig;
+    // Only encrypted references survive a cold start. Compact previews and
+    // thumbnail pixels never enter this journal.
+    private static final int LIMIT=16;
+    private final java.util.LinkedHashMap<String,JSONObject> cards=new java.util.LinkedHashMap<>();
+    private final java.util.Map<String,NoticeStyle> styles=new java.util.HashMap<>();
+    // Local-only display data. It cannot invalidate an in-flight delivery,
+    // change the subscription fingerprint or initiate a relay request.
+    private JSONObject options;
+    private final Runnable flushStyles=this::saveStyles;
+    private void saveStyles(){bridge.vault.write("noticeStyles",options);}
+    private JSONObject style(String hash){
+        JSONObject value=options.optJSONObject(hash);
+        return value==null?new JSONObject():value;
+    }
+    void setStyle(JSONObject c,JSONObject m){
+        String hash=m.optString("grantHash");
+        JSONObject peer=c.optJSONObject("peers")==null?null:c.optJSONObject("peers").optJSONObject(hash);
+        if(!PushCodec.identity(hash)||peer==null||peer.optBoolean("history"))return;
+        try{
+            JSONObject pref=new JSONObject();
+            long pause=m.optLong("pause"),tone=m.optLong("tone"),now=System.currentTimeMillis();
+            if(pause>now&&pause<=now+3600000)pref.put("pause",pause);
+            if(tone>=1&&tone<=3)pref.put("tone",tone);
+            String icon=m.optString("avatar","");
+            if((c.optBoolean("preview")||c.optBoolean("caller"))&&!peer.optString("name").isEmpty()&&
+                icon.startsWith("data:image/webp;base64,")&&icon.length()<=4200)pref.put("avatar",icon);
+            JSONObject prev=style(hash);
+            if(prev.optLong("pause")==pref.optLong("pause")&&prev.optLong("tone")==pref.optLong("tone")&&
+                prev.optString("avatar").equals(pref.optString("avatar")))return;
+            options.put(hash,pref);
+            if(pause>now){remove(hash);persist();}
+            bridge.ui.removeCallbacks(flushStyles);
+            if(pause>now||prev.optLong("pause")>now)saveStyles();
+            else bridge.ui.postDelayed(flushStyles,450);
+        }catch(Exception invalid){/* Keep the ordinary system style. */}
+    }
     // Only the exact invitation authenticated by verifyWake in this process.
     // Never serialize this reference or trust a restored notification as fresh.
     private JSONObject verifiedRing;
@@ -41,14 +77,21 @@ final class PushNotices {
         this.app=app;this.bridge=bridge;
         manager=app.getSystemService(NotificationManager.class);
         seen=app.getSharedPreferences("frameroom_push_seen_1",Context.MODE_PRIVATE);
+        options=bridge.vault.read("noticeStyles");if(options==null)options=new JSONObject();
         ring=bridge.vault.read("ring");
-        message=bridge.vault.read("message");
+        JSONObject saved=bridge.vault.read("message");
+        if(saved!=null){
+            JSONArray list=saved.optJSONArray("cards");
+            if(list==null)restore(saved);
+            else for(int i=0;i<Math.min(LIMIT,list.length());i++)restore(list.optJSONObject(i));
+        }
         journal=new PushMissed(bridge,()->{if(manager!=null)manager.cancel(MISSED);});
     }
     void close(){
         end();clearMessage();journal.hide();
     }
     void reset(){
+        bridge.ui.removeCallbacks(flushStyles);options=new JSONObject();bridge.vault.write("noticeStyles",null);
         end();clearMessage();journal.reset();seen.edit().clear().apply();
     }
     private void end(){
@@ -60,14 +103,69 @@ final class PushNotices {
         IncomingCall shown=page.get();page.clear();
         if(shown!=null&&!shown.isDestroyed())shown.finish();
     }
+    private int notification(JSONObject m){
+        long n=m.optLong("notice");
+        return n>=9500&&n<9500+LIMIT?(int)n:MESSAGE;
+    }
+    private void restore(JSONObject m){
+        if(m==null||!PushCodec.identity(m.optString("grantHash")))return;
+        if(request(m,m.optString("handle")))cards.put(m.optString("grantHash"),m);
+        else if(manager!=null)manager.cancel(notification(m));
+    }
+    private JSONObject find(String handle){
+        for(JSONObject m:cards.values())if(request(m,handle))return m;
+        return null;
+    }
+    private boolean persist(){
+        if(cards.isEmpty())return bridge.vault.write("message",null);
+        if(cards.size()==1)return bridge.vault.write("message",cards.values().iterator().next());
+        JSONArray list=new JSONArray();
+        for(JSONObject m:cards.values())list.put(m);
+        return bridge.vault.write("message",obj("cards",list));
+    }
+    private void remove(String hash){
+        JSONObject old=cards.remove(hash);
+        if(old!=null&&manager!=null)manager.cancel(notification(old));
+        styles.remove(hash);
+    }
     private void clearMessage(){
+        for(String hash:new java.util.ArrayList<>(cards.keySet()))remove(hash);
         if(manager!=null)manager.cancel(MESSAGE);
-        message=null;bridge.vault.write("message",null);
+        persist();
+    }
+    private int nextId(String hash){
+        JSONObject old=cards.remove(hash);
+        if(old!=null)return notification(old);
+        if(cards.size()>=LIMIT)remove(cards.keySet().iterator().next());
+        java.util.HashSet<Integer> used=new java.util.HashSet<>();
+        for(JSONObject m:cards.values())used.add(notification(m));
+        if(!used.contains(MESSAGE))return MESSAGE;
+        int n=9500;while(used.contains(n))n++;return n;
+    }
+    void retire(String hash,String id){
+        if(matches(cards.get(hash),hash,id)){remove(hash);persist();}
     }
     void review(JSONObject config){
         recover(config);
-        // Do not leave a preview visible after a privacy or friend change.
-        if(message!=null)clearMessage();
+        if(options.length()>0){
+            JSONObject next=new JSONObject(),peers=config.optJSONObject("peers");
+            if(peers!=null)for(java.util.Iterator<String> it=peers.keys();it.hasNext();){
+                String hash=it.next();
+                if(!options.has(hash))continue;
+                JSONObject style=style(hash);
+                if(!config.optBoolean("preview")&&!config.optBoolean("caller")||peers.optJSONObject(hash).optString("name").isEmpty())
+                    style.remove("avatar");
+                try{next.put(hash,style);}catch(Exception ignored){}
+            }
+            options=next;saveStyles();
+        }
+        for(String hash:new java.util.ArrayList<>(cards.keySet())){
+            JSONObject m=cards.get(hash);
+            if(!owner(m,config)||!bridge.eligible(config,hash)||!config.optBoolean("preview")||
+               config.optBoolean("noReply")||!m.optString("mode","hidden").equals(config.optString("mode","hidden"))||
+               style(hash).optLong("pause")>System.currentTimeMillis())remove(hash);
+        }
+        persist();
     }
     private static boolean owner(JSONObject meta,JSONObject c){
         return c!=null&&(!meta.has("profile")||meta.optString("profile").equals(c.optString("profile")));
@@ -187,6 +285,8 @@ final class PushNotices {
         if(!PushCodec.valid(kind,id,hash,until,now)||seen.contains(id)||manager==null||!manager.areNotificationsEnabled()||
            !bridge.eligible(c,hash))return;
         boolean call="call".equals(kind);
+        JSONObject contact=c.getJSONObject("peers").getJSONObject(hash);
+        if(!call&&style(hash).optLong("pause")>now){remember(id,true);return;}
         String channel=call?CALLS:MESSAGES;
         NotificationChannel route=new NotificationChannel(channel,call?"Личные звонки":"Личные сообщения",
             call?NotificationManager.IMPORTANCE_HIGH:NotificationManager.IMPORTANCE_DEFAULT);
@@ -196,8 +296,10 @@ final class PushNotices {
         KeyguardManager guard=app.getSystemService(KeyguardManager.class);
         boolean locked=guard==null||guard.isKeyguardLocked();
         String mode=c.optString("mode","hidden");
-        boolean allowName=call?c.optBoolean("caller"):c.optBoolean("preview")&&(!locked||!"hidden".equals(mode));
+        if(!call)channel=NoticeStyle.channel(app,manager,channel,(int)style(hash).optLong("tone"));
+        boolean allowName=bridge.canPreview()&&(call?c.optBoolean("caller"):c.optBoolean("preview")&&(!locked||!"hidden".equals(mode)));
         String name=allowName?c.getJSONObject("peers").getJSONObject(hash).optString("name",""):"";
+        String avatar=name.isEmpty()||locked?"":style(hash).optString("avatar","");
         String title=name.isEmpty()?"FrameRoom":name;
         String preview=call||name.isEmpty()||locked&&!"text".equals(mode)?"":PrivateAlerts.clean(decoded.optString("preview",""),160);
         String generic=call?"Входящий звонок":"Новое личное сообщение";
@@ -215,22 +317,28 @@ final class PushNotices {
             gate=new AnswerGate();unlockDelay=-1;answerPath="none";
             ring=meta;ringConfig=c;verifiedRing=meta;
         }else{
-            if(!bridge.vault.write("message",meta))return;
-            message=meta;
+            if(!name.isEmpty()&&!contact.optBoolean("history"))
+                meta.put("actions",true).put("reply",!c.optBoolean("noReply"));
+            int slot=nextId(hash);
+            meta.put("notice",(long)slot).put("mode",mode).put("profile",c.optString("profile")).put("target",c.optString("target"));
+            cards.put(hash,meta);
+            if(!persist()){remove(hash);return;}
         }
         try{
             if(call)IncomingNotice.post(app,manager,CALL,channel,title,remaining,
-                intent(handle,"ring"),intent(handle,"decline"),intent(handle,"answer"));
+                intent(handle,"ring"),intent(handle,"decline"),intent(handle,"answer"),avatar);
             else{
                 Notification.Builder note=base(channel,title,preview.isEmpty()?generic:preview)
                     .setCategory(Notification.CATEGORY_MESSAGE).setVisibility(Notification.VISIBILITY_PRIVATE)
                     .setTimeoutAfter(remaining).setPublicVersion(base(channel,"FrameRoom",generic).build())
                     .setContentIntent(intent(handle,"message")).setAutoCancel(true);
                 if(!preview.isEmpty())note.setStyle(new Notification.BigTextStyle().bigText(preview));
-                manager.notify(MESSAGE,note.build());
+                styles.computeIfAbsent(hash,h->new NoticeStyle()).render(note,title,preview.isEmpty()?generic:preview,avatar,"",!locked&&!name.isEmpty());
+                if(meta.optBoolean("actions"))QuickReply.add(app,note,handle,true,meta.optBoolean("reply"));
+                manager.notify(notification(meta),note.build());
             }
         }
-        catch(RuntimeException denied){if(call)end();else clearMessage();return;}
+        catch(RuntimeException denied){if(call)end();else{remove(hash);persist();}return;}
         seen(hash,id,true);
         if(call){
             // A vault entry prepared before notify() cannot on its own prove
@@ -240,6 +348,23 @@ final class PushNotices {
             expire();
         }
     }
+    // A notification can outlive the Android process. Consume its original
+    // encrypted reference once, before giving it to the unlocked profile.
+    JSONObject claimReply(JSONObject c,String handle){return claimAction(c,handle,"reply");}
+    JSONObject claimAction(JSONObject c,String handle,String verb){
+        JSONObject message=find(handle);
+        if(!bridge.canPreview()||message==null||!owner(message,c)||!message.optBoolean("actions")||
+            !c.optBoolean("preview")||"reply".equals(verb)&&(!message.optBoolean("reply")||c.optBoolean("noReply"))||
+            !message.optString("target").equals(c.optString("target")))return null;
+        String hash=message.optString("grantHash");
+        if(!bridge.eligible(c,hash)||c.optJSONObject("peers").optJSONObject(hash).optBoolean("history"))return null;
+        try{
+            message.put("reply",false).put("actions",false);
+            styles.remove(hash);
+            if(!persist())return null;
+            return obj("profile",c.optString("profile"),"grantHash",hash,"id",message.optString("id"));
+        }catch(Exception unavailable){return null;}
+    }
     void tapped(Activity activity,JSONObject c,String handle,String action){
         if(!"message".equals(action)){
             if(!callsEnabled()){journal.hide();return;}
@@ -247,8 +372,9 @@ final class PushNotices {
             if(meta!=null)bridge.open(activity,meta,-1);
             return;
         }
-        if(!request(message,handle)||!bridge.eligible(c,message.optString("grantHash")))return;
-        bridge.open(activity,message,-1);clearMessage();
+        JSONObject message=find(handle);
+        if(message==null||!owner(message,c)||!bridge.eligible(c,message.optString("grantHash")))return;
+        bridge.open(activity,message,-1);remove(message.optString("grantHash"));persist();
     }
     void rejected(JSONObject c,String handle,Runnable done){
         if(!request(ring,handle)||!owner(ring,c)||!bridge.eligible(c,ring.optString("grantHash"))){done.run();return;}
@@ -280,8 +406,13 @@ final class PushNotices {
                 bridge.ui.removeCallbacks(expiry);
                 long left=Math.min(meta.optLong("deadline")-SystemClock.elapsedRealtime(),meta.optLong("until")-System.currentTimeMillis());
                 bridge.ui.postDelayed(expiry,Math.max(1,left));
-                String name=c.optBoolean("caller")?c.optJSONObject("peers").optJSONObject(hash).optString("name",""):"";
+                String name=bridge.canPreview()&&meta.optBoolean("caller")&&c.optBoolean("caller")?c.optJSONObject("peers").optJSONObject(hash).optString("name",""):"";
                 return name.isEmpty()?"FrameRoom":name;
+            }
+            @Override public String portrait(){
+                KeyguardManager guard=app.getSystemService(KeyguardManager.class);
+                if(guard==null||guard.isKeyguardLocked()||!bridge.canPreview()||!meta.optBoolean("caller")||!c.optBoolean("caller"))return "";
+                return style(hash).optString("avatar","");
             }
             @Override public void decline(){rejected(c,handle,()->{});}
             private void rememberTap(boolean pending){

@@ -64,11 +64,36 @@ async function run(){
   for(const p of [a,b]){
    await click(p,'[data-val=all]');await q(p,'.friend-row .status.online').waitFor();await click(p,'.friend-row [data-do=dm]');
   }
+  if(process.argv.includes('--share')){
+   step='screen sharing notification';
+   await visible(false);
+   await click(a,'.topbar [data-do=join]');await b.waitForFunction(()=>desk.ring);
+   await command('answerMuted');await a.waitForFunction(()=>desk.call&&desk.started>0);
+   await click(a,'.dock [data-do=share]');await click(a,'#dialog [data-do=systemSource]');
+   await q(a,'.fr-preview').waitFor();await click(a,'#dialog [data-do=start]');
+   await b.waitForFunction(()=>desk.notice&&desk.label==='Показ экрана');
+   assert(await b.evaluate(()=>desk.name==='Марина'&&!desk.canReply&&!desk.canRead&&!desk.canMute));
+   const notice=await b.evaluate(()=>desk.nid);
+   await b.evaluate(id=>hostEvent('note:'+id+':open'),notice);
+   await b.waitForFunction(()=>!desk.notice);
+   await q(b,'[data-do=watchShare]:visible').waitFor();
+   await click(a,'.capture [data-do=stop]');await click(a,'.dock [data-do=leave]');
+   await click(a,'#dialog [data-do=mediaHang]');await b.waitForFunction(()=>!desk.call);
+   console.log('PASS named live share in a minimized desktop window, open does not join');
+   assert.deepEqual(errors,[]);return;
+  }
   step='reading';
   await send('Открытый чат');await q(b,'.entry:has-text("Открытый чат")').waitFor();
   assert.equal(await b.evaluate(()=>cards.some(s=>s.notice)),false);
   step='minimized with stale document focus';
   await visible(false);
+  await send('Проверка по умолчанию');
+  await b.waitForFunction(()=>desk.notice&&desk.name==='Марина'&&desk.body==='Проверка по умолчанию'&&desk.canReply);
+  await command('hideNotice');await visible(true);await settings();
+  assert.equal(await pref('preview').getAttribute('aria-checked'),'true');
+  assert.equal(await pref('cardShares').getAttribute('aria-checked'),'true');
+  await pref('preview').click();await pref('preview').locator('.switch:not(.on)').waitFor();
+  await act(b,'close');await visible(false);
   await send('Приватное сообщение');
   await b.waitForFunction(()=>desk.notice&&desk.label==='Новое личное сообщение');
   const stamp=await b.evaluate(()=>desk.revision);
@@ -105,7 +130,9 @@ async function run(){
   await click(b,'.navlist [data-val=friends]');
   step='foreground, different chat';
   await send('Первая строка');await b.waitForFunction(()=>desk.body==='Первая строка');
+  const firstSlot=await b.evaluate(()=>desk.nid);
   await send('Увидимся завтра?');await b.waitForFunction(()=>desk.body==='Увидимся завтра?'&&desk.noticeCount===2);
+  assert(await b.evaluate(slot=>desk.slot===slot&&desk.nid!==slot,firstSlot),'reuse window only, never action token');
   assert.equal(await b.evaluate(()=>desk.name),'Марина');
   assert.equal(await b.evaluate(()=>desk.noticeUntil-desk.noticeAt),8000);
   step='private thumbnail';
@@ -159,13 +186,30 @@ async function run(){
    const general='.channels-tree .channel-row[data-channel-key]:has-text("Общий") .jump';
    await q(b,general).waitFor();
    await settings();await click(b,'.dnRules summary');
-   const group=q(b,'[data-dn-group]');await group.press('Home');await group.press('Tab');
+   const group=q(b,'[data-dn-group]');
    assert.equal(await group.inputValue(),'all');
+   await click(b,'.noticeTools30:not(.noticeHealth30)>summary');
+   const tone=q(b,'.noticeTone30:has-text("Тихий чат") select');
+   await tone.press('End');await tone.press('Tab');
+   await act(b,'close');await settings();await click(b,'.noticeTools30:not(.noticeHealth30)>summary');
+   assert.equal(await tone.inputValue(),'3');
+   await shot(q(b,'.noticeTools30:not(.noticeHealth30)'),'windows-tones');
+   await click(b,'.noticeHealth30>summary');
+   await q(b,'.noticeHealth30 .noticeCheck30:has-text("Сообщения")').waitFor();
+   await shot(q(b,'.noticeHealth30'),'windows-health');
    await act(b,'close');await click(a,general);await visible(false);
    await a.fill('#compose','Детали встречи');await a.press('#compose','Enter');
    await b.waitForFunction(()=>desk.notice&&desk.label==='Новое сообщение в канале');
-   assert(await b.evaluate(()=>!desk.name&&!desk.body&&!desk.thumb&&!desk.canReply&&desk.canRead&&desk.canMute&&
+   assert(await b.evaluate(()=>desk.name==='Марина'&&!desk.body&&!desk.thumb&&desk.canReply&&desk.canRead&&desk.canMute&&
     !JSON.stringify(desk).includes('Тихий чат')&&!JSON.stringify(desk).includes('Детали встречи')));
+   const groupID=await b.evaluate(()=>desk.nid);
+   await b.evaluate(id=>hostEvent('note:'+id+':edit'),groupID);
+   await b.waitForFunction(()=>desk.editing&&desk.body.includes('Тихий чат'));
+   await b.evaluate(id=>{for(let i=0;i<2;i++)hostEvent('note:'+id+':reply:Ответ из карточки группы');},groupID);
+   await q(a,'.entry:has-text("Ответ из карточки группы")').waitFor();
+   assert.equal(await a.locator('#frameLumo .entry:has-text("Ответ из карточки группы")').count(),1);
+   await a.fill('#compose','Новая тема');await a.press('#compose','Enter');
+   await b.waitForFunction(id=>desk.notice&&desk.nid!==id&&desk.canMute,groupID);
    await b.evaluate(()=>hostEvent('note:'+desk.nid+':snooze'));await b.waitForFunction(()=>!desk.notice);
    await a.fill('#compose','Скрыто на час');await a.press('#compose','Enter');await b.waitForTimeout(700);
    assert.equal(await b.evaluate(()=>desk.notice),false);

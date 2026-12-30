@@ -3,6 +3,7 @@ package app.frameroom.companion;
 import android.app.AlarmManager;
 import android.app.KeyguardManager;
 import android.app.PendingIntent;
+import app.frameroom.mobile.LocalMirror;
 import android.content.Context;
 import android.content.Intent;
 import android.os.Handler;
@@ -507,6 +508,7 @@ public final class PushBridge extends PushPort {
         JSONObject next=capabilitiesFor(c.getString("profile"),c.getString("owner"),c.getString("token"));
         next.put("peers",peers).put("silent",request.optBoolean("silent",true))
             .put("mode",mode).put("caller",request.optBoolean("caller",false)).put("preview",request.optBoolean("preview",false));
+        if(!request.optBoolean("reply",true))next.put("noReply",true);
         if(request.has("cardHash")){
             String permit=request.getString("cardHash");
             if(!hasHistory||!PushCodec.identity(permit)||peers.has(permit))throw new IllegalArgumentException();
@@ -707,6 +709,26 @@ public final class PushBridge extends PushPort {
     @Override boolean duplicate(JSONObject notice){return notices.duplicate(notice);}
     @Override void directCallShown(String id){
         if(config!=null&&PushCodec.id(id))notices.directCallShown(id);
+    }
+    boolean canPreview(){
+        Main current=host.get();
+        return !LocalMirror.running()&&(current==null||current.allowQuickReply());
+    }
+    @Override JSONObject claimAction(String handle,String verb){return notices.claimAction(config,handle,verb);}
+    @Override void noticeStyle(Main source,JSONObject m){
+        JSONObject c=config;
+        if(source==host.get()&&c!=null&&c.optString("profile").equals(m.optString("profile"))&&!linked(app))
+            notices.setStyle(c,m);
+    }
+    @Override void retire(Main source,JSONObject m){
+        JSONObject c=config;
+        String hash=m.optString("grantHash"),id=m.optString("id");
+        if(source!=host.get()||c==null||!c.optString("profile").equals(m.optString("profile"))||
+           !PushCodec.identity(hash)||!PushCodec.id(id)||!eligible(c,hash))return;
+        notices.retire(hash,id);
+        String history=m.optString("history","");
+        if(PushCodec.identity(history)&&eligible(c,history)&&c.optJSONObject("peers").optJSONObject(history).optBoolean("history"))
+            notices.retire(history,id);
     }
     void tapped(android.app.Activity page,String handle,String action){notices.tapped(page,config,handle,action);}
     // A callback is an explicit action in a private notification, outside

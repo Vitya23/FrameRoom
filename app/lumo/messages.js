@@ -35,13 +35,13 @@ const chatStore=(()=>{
   const r=rooms[k],g=groups[r?.g];
   return r?.g!=null&&!r.retired&&g&&!g.retired&&g.channels.includes(k)?r:null;
  };
- const groupAlertMode=id=>modes.includes(groups[id]?.defaultAlerts)?groups[id].defaultAlerts:'mentions';
+ const groupAlertMode=id=>modes.includes(groups[id]?.defaultAlerts)?groups[id].defaultAlerts:'all';
  const alertMode=k=>modes.includes(channel(k)?.alertMode)?rooms[k].alertMode:groupAlertMode(channel(k)?.g);
  function setGroupAlertMode(id,value){
   const g=groups[id];
   if(!ready||dead||damaged||!Number.isInteger(id)||!g?.gid||g.retired||!modes.includes(value))return false;
   // Local default for channels without an explicit preference, including future ones.
-  g.defaultAlerts=value==='mentions'?undefined:value;
+  g.defaultAlerts=value;
   for(const k of g.channels)if(!rooms[k]?.alertMode)api.clearChannelNotice?.(k);
   commit();return true;
  }
@@ -216,7 +216,8 @@ const chatStore=(()=>{
      for(const [id] of parts)unsaved.delete(id);
      for(const tag of tags)if(pending.has(tag))saved.add(tag);
     }
-    damaged=false;wake();api.devices?.changed();api.account?.changed();return true;
+    damaged=false;wake();api.devices?.changed();api.account?.changed();
+    flushPhoneReads();return true;
    }catch{
     if(!dead&&!damaged)toast('История не сохранена. Проверьте свободное место и повторите попытку.');
     damaged=true;return false;
@@ -560,7 +561,26 @@ const chatStore=(()=>{
   if(r.g==null)promote(k);
   return m;
  }
+ // Consume the existing encrypted history delta only after it is durable.
+ // Clearing a local card never creates a receipt, upload or mailbox poll.
+ const phoneReads=new Map();
+ function retirePhone(k,m){
+  if(!window.frameRoomAndroid||!m||m.user===SELF||m.unread)return;
+  const peer=rooms[k]?.kind==='direct'?uid(m.user):'';
+  phoneReads.set(k+':'+m.id,{k,peer,id:m.id});
+ }
+ function flushPhoneReads(){
+  if(!phoneReads.size||dead)return;
+  for(const {k,peer,id} of phoneReads.values()){
+   try{
+    window.FrameAndroid?.retireNotice?.(peer?'friend:'+peer:'room:'+k,id);
+    if(peer)backgroundDelivery.retire?.(peer,id);
+   }catch{}
+  }
+  phoneReads.clear();
+ }
  function receipt(r,m,level){
+  if(level==='read')retirePhone(keyOf(r),m);
   const target=uid(m.user);
   if(target===self()||!writable(r)||!members(r).includes(target))return;
   route(r,{kind:'receipt',a:address(keyOf(r)),id:m.id,author:self(),targets:[target],level});
@@ -811,40 +831,43 @@ const chatStore=(()=>{
   if(m.user===SELF||people[SELF]?.presence==='dnd')return;
   const mention=mentions.mine(m),id=uid(m.user)+m.id;
   const room=rooms[k];
-  if(window.frameRoomDesktop&&typeof deskSilenced30==='function'&&deskSilenced30(room?.kind==='direct'?from:'','message'))return;
+  if(typeof deskSilenced30==='function'&&deskSilenced30(room?.kind==='direct'?from:'g:'+own(room)?.gid,'message'))return;
   if(room?.kind==='direct'){
    if(room.dm===m.user&&uid(m.user)===from&&m.unread&&friend(from)&&
       m.targets?.length===1&&m.targets[0]===self()){
     api.notifyDirect?.(from,messagePreview(m),m.id);
    }
    if(wasForeground&&foregroundCues()){
-    if(mention)soundMention(id);
-    else if(m.unread&&friend(from)&&uid(m.user)===from&&room.dm===m.user)soundDirectMessage(id);
+    if(mention)soundMention(id,k);
+    else if(m.unread&&friend(from)&&uid(m.user)===from&&room.dm===m.user)soundDirectMessage(id,k);
    }
    return;
   }
   if(!liveChannel(from))return;
-  if(room?.g==null){
+  const smallGroup=room?.kind==='group'&&room.g==null;
+  if(room?.g==null&&!(smallGroup&&(window.frameRoomAndroid||window.frameRoomDesktop))){
    if(mention&&wasForeground&&foregroundCues())soundMention(id);
    return;
   }
-  const mode=alertMode(k);
-  if(!channel(k)||alertsMuted(k)||!mention&&mode!=='all')return;
+  if(!smallGroup&&(!channel(k)||alertsMuted(k)||!mention&&alertMode(k)!=='all'))return;
+  if(smallGroup&&(!writable(room)||!peerLive||uid(m.user)!==from||!friend(from)))return;
   // mark() may already have read this message during a foreground render.
   if(!m.unread)return;
   if(window.frameRoomAndroid&&wasForeground&&foregroundCues()&&peerLive&&uid(m.user)===from&&
      friend(from)&&m.targets?.includes(self())&&typeof mobileEvent30==='function'){
-   mobileEvent30('channel',{key:k,uid:from,private:true});
+   const settings=api.state?.();
+   if(settings?.phoneChannels!==false&&settings?.alerts!==false)
+    mobileEvent30('channel',{key:k,uid:from,private:settings?.phonePreview!==true});
   }
   if(window.frameRoomAndroid&&(!wasForeground||!foregroundCues())){
    // Only a message arriving directly from its author can notify Android.
    // A forwarded copy, even from the room owner, still updates the chat.
    if(!wasForeground&&!foregroundCues()&&peerLive&&uid(m.user)===from&&friend(from)&&
-      m.targets?.includes(self()))api.notifyLiveChannel?.(from,k,room.name,messagePreview(m));
+      m.targets?.includes(self()))api.notifyLiveChannel?.(from,k,room.name,messagePreview(m),m.id);
    return;
   }
   if(!window.frameRoomAndroid){
-   if(window.frameRoomDesktop)api.notifyChannel?.(k,m.id);
+   if(window.frameRoomDesktop)api.notifyChannel?.(k,m.id,peerLive&&uid(m.user)===from&&friend(from)?from:null);
    else if(document.hidden||!document.hasFocus())api.notifyChannel?.(k);
   }
   if(mention)soundMention(id,k);else soundChannelMessage(id,k);
@@ -893,6 +916,7 @@ const chatStore=(()=>{
     if(!await commit()||dead||!friend(from))return false;
     if(body?.kind==='message'&&body.a===''&&body.author===from){
      if(flight.live)backgroundDelivery.seen(from,body.id);
+     if(typeof result==='string')backgroundDelivery.noticeStored?.(from,body.id);
      if(!flight.mirror&&typeof result==='string')await accountHistory.sent(result,rooms[result].messages.find(m=>m.id===body.id));
     }
     if(incoming&&!dead&&!signal.aborted){
@@ -1189,7 +1213,7 @@ const chatStore=(()=>{
      if(m.unread){S.unread[k]=(S.unread[k]||0)+1;mentions.count(k,m,1);}
      promote(k);
     }else if(!v.mine&&m.unread&&!v.unread){
-     m.unread=false;mentions.count(k,m,-1);
+     m.unread=false;mentions.count(k,m,-1);retirePhone(k,m);
      S.unread[k]=r.messages.filter(m=>m.unread).length;
     }
     if(v.mine){
@@ -1332,7 +1356,7 @@ const chatStore=(()=>{
       if(old.user!==author)continue;
       const quote=known.get(replies?.[entry.k+'/'+m.id]);
       if(quote!==undefined&&quote<known.get(m.id)&&!(old.reply>=0))old.reply=quote;
-      if(old.unread&&!m.unread){old.unread=false;mentions.count(k,old,-1);}
+      if(old.unread&&!m.unread){old.unread=false;mentions.count(k,old,-1);retirePhone(k,old);}
       if(old.user===SELF){
        for(const id of m.delivered)if(old.targets.includes(id))delivered(old,id);
        if(r.kind==='direct')settlePersonal(old,uid(r.dm));

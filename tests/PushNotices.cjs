@@ -75,6 +75,7 @@ try{
    'public JSONObject optJSONObject(int i){return i<0||i>=rows.size()?null:rows.get(i);}}'),
   stub('JSONObject','package org.json; public class JSONObject {'+
    'private final java.util.Map<String,Object> data=new java.util.HashMap<>();'+
+   'public java.util.Iterator<String> keys(){return data.keySet().iterator();} public Object remove(String k){return data.remove(k);}'+
    'public JSONObject copy(){JSONObject o=new JSONObject();o.data.putAll(data);return o;}'+
    'public JSONObject put(String k,Object v){data.put(k,v);return this;}'+
    'public String optString(String k){return optString(k,"");} public String optString(String k,String d){return (String)data.getOrDefault(k,d);}'+
@@ -83,15 +84,24 @@ try{
    'public JSONArray optJSONArray(String k){return (JSONArray)data.get(k);}public long optLong(String k){return ((Number)data.getOrDefault(k,0L)).longValue();}public long getLong(String k){return optLong(k);}'+
    'public JSONObject optJSONObject(String k){return (JSONObject)data.get(k);} public JSONObject getJSONObject(String k){return optJSONObject(k);}}')
  ];
+ types.push(stub('QuickReply','package app.frameroom.companion; final class QuickReply {'+
+  'static void add(android.content.Context app,android.app.Notification.Builder note,String token,boolean push,boolean reply){assert push&&token.length()==64;}}'));
+ types.push(stub('NoticeStyle',`package app.frameroom.companion;
+  import android.app.*;final class NoticeStyle{
+   static void caller(Notification.Builder n,Person.Builder p,String avatar){}
+   static String channel(android.content.Context c,NotificationManager m,String base,int tone){return base;}
+   void render(Notification.Builder n,String title,String line,String avatar,String thumb,boolean show){}
+  }`));
  const sources=['src/AnswerGate.java','src/PushPort.java','src/IncomingNotice.java','firebase-src/PushCodec.java','firebase-src/PushNotices.java'];
  if(fs.existsSync(path.join(mobile,'firebase-src/PushMissed.java')))sources.push('firebase-src/PushMissed.java');
  // Keep the existing local regression suite intact and enrich only its
  // synthetic bridge in this disposable copy.
  const harness=stub('PushNoticesTest',fs.readFileSync(path.join(__dirname,'PushNoticesTest.java'),'utf8')
-  .replace('class PushBridge {','class PushBridge {long alarm;int changes;void missedReady(){changes++;}void ringAlarm(long at){alarm=at;}')
+  .replace('class PushBridge {','class PushBridge {boolean projecting;boolean canPreview(){return !projecting;}long alarm;int changes;void missedReady(){changes++;}void ringAlarm(long at){alarm=at;}')
   .replace('throw new AssertionError("notification UI unavailable");','JSONObject o=new JSONObject();for(int i=0;i<fields.length;i+=2)o.put((String)fields[i],fields[i+1]);return o;'));
  run('javac',['--release','11','-encoding','UTF-8','-proc:none','-cp',jar,'-d',temp,...types,
-  ...sources.map(file=>path.join(mobile,file)),harness,path.join(__dirname,'PushMissedTest.java')]);
+  ...sources.map(file=>path.join(mobile,file)),harness,path.join(__dirname,'PushMissedTest.java'),path.join(__dirname,'PushReplyTest.java')]);
  run('java',['-ea','-cp',temp+path.delimiter+jar,'app.frameroom.companion.PushNoticesTest']);
  run('java',['-ea','-cp',temp+path.delimiter+jar,'app.frameroom.companion.PushMissedTest']);
+ run('java',['-ea','-cp',temp+path.delimiter+jar,'app.frameroom.companion.PushReplyTest']);
 }finally{fs.rmSync(temp,{recursive:true,force:true});}

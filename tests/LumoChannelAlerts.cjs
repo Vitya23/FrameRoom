@@ -66,19 +66,23 @@ async function run(){
   }
   phase='text header and voice context menu';
   for(const p of [a,b])await click(p,jump(general));
-  await verify(b,general,'mentions');
+  await verify(b,general,'all');
+  const groupButton='.groupCover [data-do=groupMenu30]';
+  await click(b,groupButton);await click(b,'#dialog [data-do=groupAlerts30]');
+  const groupMode=el(b,'#dialog [data-id="G06.mode"]');
+  assert.equal(await groupMode.inputValue(),'all');
+  await close(b,'mentions');await verify(b,general,'mentions');
   await open(b,general,'mentions','.topbar');await close(b,'all');
   await open(b,voice,'mentions');await close(b,'silent');
   await show(b,jump(general)+'[aria-current=page]');
   assert.equal(await b.locator('#frameLumo .dock, #frameLumo .session-strip').count(),0);
   await verify(b,general,'all');await verify(b,plans,'mentions');
-  await verify(a,general,'mentions');await verify(a,voice,'mentions');
+  await verify(a,general,'all');await verify(a,voice,'all');
   await el(b,jump(plans)).press('Shift+F10');
   await show(b,choice('mentions'));
   await click(b,menu+' [data-do=snoozeChannel][data-val="60"]');await hide(b,menu);
   await show(b,row(plans)+' [data-alert=snoozed]');
   phase='group override and pinned shortcut';
-  const groupButton='.groupCover [data-do=groupMenu30]';
   const mute=n=>menu+' [data-do=muteGroup][data-val="'+n+'"]';
   const pause=n=>'#dialog[open] [data-zone=G06] [data-pause="'+n+'"]';
   async function muteSheet(n){
@@ -206,7 +210,7 @@ async function run(){
    await show(b,'.call-heading [data-alert='+mode+']');
   }
   await b.setViewportSize({width:1440,height:900});
-  await verify(b,voice,'mentions');await verify(b,general,'silent');await verify(a,general,'mentions');
+  await verify(b,voice,'mentions');await verify(b,general,'silent');await verify(a,general,'all');
   assert(await pc.evaluate(connection=>connection.connectionState==='connected'));
   await pc.dispose();
   for(const p of [a,b]){
@@ -222,7 +226,7 @@ async function run(){
   }
   if(!await el(b,'#roomRail').isVisible())await nav(b,'channels');
   await click(b,'#roomRail [data-do=server30][aria-label="Вечер кино"]');
-  await open(b,'Кинозал','mentions');await click(b,pin);
+  await open(b,'Кинозал','all');await click(b,pin);
   await click(b,'#roomRail [data-do=server30][aria-label="Команда"]');
   await muteSheet(-1);
   await show(b,'.groupCover:has-text("Команда") [data-alert=silent]');

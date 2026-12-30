@@ -1,5 +1,5 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="app.frameroom.companion" android:versionCode="45" android:versionName="0.4.28">
+    package="app.frameroom.companion" android:versionCode="46" android:versionName="0.4.29">
     <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="35"/>
     <uses-permission android:name="android.permission.INTERNET"/>
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
@@ -30,6 +30,10 @@
             android:configChanges="orientation|screenSize|smallestScreenSize|keyboardHidden"/>
         <activity android:name=".IncomingCall" android:exported="false" android:launchMode="singleTop"
             android:excludeFromRecents="true" android:taskAffinity="app.frameroom.companion.ringing"/>
+        <receiver android:name=".QuickReply" android:exported="false"/>
+        <activity android:name=".QuickReply$Open" android:exported="false" android:noHistory="true"
+            android:excludeFromRecents="true" android:taskAffinity="app.frameroom.companion.reply"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar"/>
         <receiver android:name=".IncomingCall$Dismiss" android:exported="false"/>
         <receiver android:name=".CallControls$Action" android:exported="false"/>
         <activity android:name=".Main" android:exported="true" android:launchMode="singleTop"

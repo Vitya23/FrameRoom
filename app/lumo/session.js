@@ -126,7 +126,7 @@ function androidBack(){
 }
 function destroy(){
  if(signal.aborted)return;
- if(window.FrameRoomBack===androidBack)delete window.FrameRoomBack;
+ if(window.FrameRoomBack===androidBack){window.FrameAndroid?.replyReady?.(null);delete window.FrameRoomBack;}
  if(window.FrameLumoCanRestart===canRestartLumo)delete window.FrameLumoCanRestart;
  if(window.FrameLumoPrepareExit===backgroundDelivery.history.prepareExit)delete window.FrameLumoPrepareExit;
  meshSession?.close();meshSession=null;
@@ -149,7 +149,7 @@ try{
  updateContacts(api.snapshot());
  if(typeof initAppearance3==="function")initAppearance3(prefs);
  await Promise.all([styled,initMessages()]);
- if(desktop30&&people[SELF]?.uid)await deskLoadPreferences30();
+ if((desktop30||window.frameRoomAndroid)&&people[SELF]?.uid)await deskLoadPreferences30();
  if(people[SELF]?.uid)await loadSoundChoices();
  await backgroundDelivery.init();
  scheduleChannelAlerts();
@@ -166,20 +166,22 @@ try{
  if(!window.frameRoomAndroid)window.FrameLumoPrepareExit=backgroundDelivery.history.prepareExit;
  if(window.frameRoomAndroid){
   window.FrameRoomBack=androidBack;
+  if(people[SELF]?.uid)window.FrameAndroid?.replyReady?.(backgroundDelivery.reply);
   listen(window,'frameroompermissions',refreshCallGuide);
   // On Android the onResume event may precede focus on the WebView.
   listen(window,'focus',()=>{if(!dialog.open)refreshCallGuide();});
  }
  wakeMesh();
  if(window.frameRoomAndroid)refreshCallGuide();
- return {update,openAccess,phoneCallAction,mobileEvent30,nativeNotice30,nativeQuiet30,canUseMic:meshMic,companion,accountHistory:chatStore.accountHistory,showOffer,openChannelAlert,mutedChannelInvite,
+ return {update,openAccess,phoneCallAction,phoneReply30,phoneOptions30,mobileEvent30,nativeNotice30,nativeQuiet30,canUseMic:meshMic,companion,accountHistory:chatStore.accountHistory,showOffer,openChannelAlert,mutedChannelInvite,
   profileSaved:backgroundDelivery.cards.changed,pushHello:uid=>backgroundDelivery.hello(uid,true),pushRoute:backgroundDelivery.received,pushChanged:backgroundDelivery.refresh,
   screenPosterSource,screenPosterChanged,
   openPhoneNotice(uid,channelKey){
    if(signal.aborted||host.hidden||dialog.open||S.writing||S.call||voiceModel?.incoming)return;
    const i=byUid.get(uid);
    if(!friends.includes(i))return;
-   if(channelKey)openChannelAlert(channelKey);
+   if(channelKey&&rooms[channelKey]?.kind==='group'&&noticeScope30(channelKey))room(channelKey);
+   else if(channelKey)openChannelAlert(channelKey);
    else room(dm(i));
   },
   chatReady:chatStore.resume,chatLost:chatStore.lost,

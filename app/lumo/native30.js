@@ -2,7 +2,7 @@
 // match. The host receives random UI handles, never peer IDs, routes or keys.
 const desktop30=!window.frameRoomAndroid&&window.frameRoomDesktop===true?window.chrome?.webview:null;
 const nativePrefs30={tray:false,remember:false,standard:false,savePosition:true,badge:true,over:true,protect:true,
- cardMessages:true,cardCalls:true,animateCards:true,density:'normal',tone:'auto',corner:'br',seconds:'12',
+ cardMessages:true,cardCalls:true,cardShares:true,animateCards:true,density:'normal',tone:'auto',corner:'br',seconds:'12',
  glass:'100',radius:'16',effect:'float',monitor:'auto',hours:false,quietFrom:'22:00',quietTo:'08:00'};
 let deskBounds30='',deskZoom30=false,deskFull30=false,deskModel30='',deskRevision30='',deskCall30='',deskBar30='';
 let deskRing30=null,deskQueued30=false,deskHidden30=false;
@@ -60,7 +60,7 @@ function refreshCaption30(){
 }
 if(!window.frameRoomAndroid)listen(window,'frameupdatedeferred',refreshCaption30);
 function nativeCheck30(key,id,label,disabled=false){
- const on=key==='alerts'?api.state().alerts:key==='preview'?api.preferences()?.deskPreview===true&&!disabled:nativePrefs30[key];
+ const on=key==='alerts'?api.state().alerts:key==='preview'?api.preferences()?.deskPreview!==false&&!disabled:nativePrefs30[key];
  return '<button type="button" data-id="'+id+'" class="deskCheck" role="switch" aria-checked="'+!!on+'" data-native-pref="'+key+'"'+
   (disabled?' disabled':'')+'><span>'+label+'</span><span aria-hidden="true" class="switch'+(on?' on':'')+'"></span></button>';
 }
@@ -126,7 +126,7 @@ function deskRedraw30(){
 function nativeNotifications30(){
  if(!desktop30||!people[SELF]?.uid)return '';
  const pin=!!api.security?.snapshot().pin;
- const preview=api.preferences()?.deskPreview===true&&!pin;
+ const preview=api.preferences()?.deskPreview!==false&&!pin;
  return `<div class="deskOptions deskNotices30">
   ${nativeCheck30('alerts','N01.desktop','Уведомления на компьютере')}
   <small>Работает и в трее. На экране до трёх карточек. В полноэкранных играх они скрываются.</small>
@@ -148,8 +148,9 @@ function nativeNotifications30(){
   </details>
   <div class="deskKinds30">${nativeCheck30('cardMessages','N01.messages','Сообщения и заявки')}
    ${nativeCheck30('cardCalls','N01.calls','Звонки и пропущенные')}</div>
+  ${nativeCheck30('cardShares','N01.shares','Кто начал показ экрана')}
   ${nativeCheck30('preview','N01.preview','Показывать имя, аватар и текст',pin)}
-  <small>${pin?'Пока профиль защищён PIN, личные данные скрыты.':'Быстрый ответ доступен при включённом предпросмотре в личной переписке. Групповые сообщения остаются скрытыми.'}</small>
+  <small>${pin?'Пока профиль защищён PIN, личные данные скрыты.':'Быстрый ответ доступен при включённом предпросмотре. Перед ответом в группу проверьте её название. Текст группового сообщения остаётся в чате.'}</small>
   ${nativeCheck30('protect','N01.screen','Скрывать карточки при показе монитора')}
   ${deskRules30()}
  </div>`;
@@ -188,10 +189,12 @@ function nativeNoticeLines30(info){
  return context.measureText(text).width<=(info.tight?222:286)-(info.thumb?54:0)?1:2;
 }
 function deskAllows30(kind){
+ if(kind==='share')return nativePrefs30.cardShares;
  return kind==='call'||kind==='missed'?nativePrefs30.cardCalls:nativePrefs30.cardMessages;
 }
 function deskReading30(kind,options){
  if(deskHidden30||document.hidden||!document.hasFocus()||!roomOpen()||dialog.open)return false;
+ if(kind==='share')return showOffer(options.from);
  const open=rooms[S.room];
  return kind==='message'&&open?.kind==='direct'&&open.dm===byUid.get(options.from)||kind==='channel'&&S.room===options.key;
 }
@@ -205,13 +208,16 @@ function nativeNotice30(kind,options={}){
  if(kind==='message'||kind==='channel'){
   const prev=deskNotes30.find(x=>x.kind===kind&&(kind==='message'?x.from===record.from:x.key===record.key)&&!x.editing);
   if(prev){
-   if(prev.until>at)record.count=Math.min(100,prev.count+1);
+   // Reuse only the visual slot. Each new action still needs its own nonce.
+   if(prev.until>at){record.count=Math.min(100,prev.count+1);record.slot=prev.slot||prev.nid;}
    prev.note.close();
   }
  }
  if(kind==='channel'){
-  // Keep the jump target entirely inside the unlocked message store. A channel
-  // notification must not carry an author, channel title or message preview.
+  record.scope=noticeScope30(options.key);
+  if(!record.scope)return {suppressed:true,close(){}};
+  // A verified sender may be shown. Reveal the destination label only
+  // in the editor so the user can verify where a group reply will go.
   const messages=rooms[options.key]?.messages||[];
   const last=messages.findLast(m=>m.id===record.mid);
   if(last?.unread&&mentions.mine(last)){
@@ -255,7 +261,7 @@ function nativeOpenMessage30(item){
   return;
  }
  if(item.kind==='channel'){
-  if(item.mention&&S.room===item.key&&roomOpen()&&canSetChannelAlerts(item.key)){
+  if(item.mention&&S.room===item.key&&roomOpen()&&noticeScope30(item.key)){
    const index=rooms[item.key].messages.indexOf(item.mention);
    if(index>=0)conversationAction('jumpMessage',String(index));
   }
@@ -355,7 +361,8 @@ function nativeSync30(){
   // palette uses #fff for text on the accent and for the dialog surface.
   const swatch=k=>colors.getPropertyValue('--'+k).trim().replace(/^#([a-f0-9])([a-f0-9])([a-f0-9])$/i,'#$1$1$2$2$3$3');
   const info={
-   ready,call:!!call,channel:!!call?.channel,sharing:!!share,paused:!!share?.paused,
+   ready,softExit:!quiet&&preview&&nativePrefs30.animateCards&&!frUI.classList.contains('still'),
+   call:!!call,channel:!!call?.channel,sharing:!!share,paused:!!share?.paused,
    mic:!!call&&!!S.mic,sending:!!call&&mediaSending(),ears:!!call&&!!S.ears,cam:!!call&&!!S.cam,
    title:call?(capturing?'Разговор':deskText30(mediaCallTitle())):'',
    avatar:deskAvatar30('call',call&&!capturing&&rooms[call.key]?.kind==='direct'&&call.others.length===1?people[call.others[0]]:null),
@@ -580,12 +587,12 @@ function mobileEvent30(kind,options={}){
  if((kind==='channel'||kind==='message')&&(!rooms[target]||rooms[target].retired||roomOpen()&&S.room===target&&!S.drawer))return false;
  if(kind==='missed'&&S.view==='calls')return false;
  const hide=options.private===true;
- const label=kind==='request'?'Новая заявка':kind==='missed'?'Пропущенный звонок':kind==='channel'?'Сообщение в канале':'Личное сообщение';
- const sender=hide?'':deskText30(name||people[id]?.display||rooms[target]?.name||'',48);
+ const label=kind==='share'?'Показ экрана':kind==='request'?'Новая заявка':kind==='missed'?'Пропущенный звонок':kind==='channel'?'Сообщение в канале':'Личное сообщение';
+ const sender=hide?'':deskText30(name||people[id]?.display||people[id]?.name||rooms[target]?.name||'',48);
  const sub=new Date().toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit'})+
   (sender?' · '+sender:'')+(kind==='request'&&sender?' хочет в друзья':'');
  hideBand30();
- bandEvent30={kind,label,sub,target,uid,sid};
+ bandEvent30={kind,label,sub,target,uid,sid,open:options.open};
  bandTimer30=setTimeout(hideBand30,11000);paintBand30();return true;
 }
 function paintBand30(){
@@ -597,13 +604,14 @@ function paintBand30(){
  if(!top||$('.noticeBand30',top))return;
  const band=document.createElement('div');
  band.className='phBand noticeBand30';band.dataset.notice=data.kind;band.setAttribute('role','status');
- const glyph=({request:'add',missed:'end',message:'chat',channel:'bell'})[data.kind];
+ const glyph=({share:'screen',request:'add',missed:'end',message:'chat',channel:'bell'})[data.kind];
  band.innerHTML='<button type="button" class="phWho grow" data-id="N01.open">'+frIcon(glyph,18)+mediaTitle(data.label,esc(data.sub))+'</button><button type="button" data-id="N01.dismiss" class="ico" aria-label="Закрыть">'+frIcon('x',18)+'</button>';
  band.lastElementChild.onclick=hideBand30;
  band.firstElementChild.onclick=()=>{
   if(bandEvent30!==data||signal.aborted||dialog.open||host.hidden||S.writing||recording)return;
   hideBand30();
-  if(data.kind==='request')requests();
+  if(data.kind==='share')data.open?.();
+  else if(data.kind==='request')requests();
   else if(data.kind==='missed')navigate('calls');
   else if(data.kind==='channel')openChannelAlert(data.target);
   else if(rooms[data.target]?.kind==='direct'&&friends.includes(rooms[data.target].dm))room(data.target);

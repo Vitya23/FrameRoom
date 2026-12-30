@@ -60,6 +60,58 @@ internal static partial class DesktopWindow {
         using(var output=File.Create(Path.Combine(folder,file+".png")))
             await browser.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png,output);
     }
+    static async Task CheckEntrance(SmallPanel panel){
+        panel.Conceal();
+        var state=Sample(true,8000);
+        var area=Screen.PrimaryScreen.WorkingArea;
+        panel.PaintState(state,area,false,false,false,true);
+        Check(panel.RevealProgress==0,"visible before first paint");
+        var browser=((WebView2)panel.Controls[0]).CoreWebView2;
+        bool reduce=await browser.ExecuteScriptAsync("matchMedia('(prefers-reduced-motion: reduce)').matches")=="true";
+        double previous=0;
+        int steps=0;
+        for(int n=0;n<180&&previous<1;n++){
+            await Task.Delay(12);
+            double next=panel.RevealProgress;
+            Check(next>=previous&&next<=1,"entrance jumped backwards");
+            if(next>previous&&next<1)steps++;
+            if(steps==2)panel.PaintState(state,area,false,false,false,true);
+            previous=next;
+        }
+        Check(previous==1&&(reduce||steps>=3),"abrupt entrance");
+        panel.PaintState(state,area,false,false,false,true);
+        Check(panel.RevealProgress==1,"second entrance on unchanged notification");
+        string updatedId=Guid.NewGuid().ToString();
+        var update=new PanelState(new JavaScriptSerializer().Serialize(new {
+            revision=updatedId,slot=state.Text("revision"),notice=true,noticeUntil=state.Until(false),name="Другое сообщение"
+        }));
+        panel.PaintState(update,area,false,false,false,true);
+        Check(panel.RevealProgress==1&&panel.Stamp==updatedId,"burst replays animation or keeps old action");
+        int y=panel.Top,positions=0;
+        panel.PaintState(update,area,false,false,false,true,96);
+        for(int i=0;i<80&&panel.Moving;i++){
+            await Task.Delay(12);
+            Check(panel.Top<=y,"moving backwards");
+            if(panel.Top<y)positions++;
+            y=panel.Top;
+        }
+        Check(!panel.Moving&&(reduce||positions>=3),"stack jumped");
+        panel.Dismiss();int exitSteps=0;previous=panel.RevealProgress;
+        Check(panel.Stamp==null,"departing controls still active");
+        for(int i=0;i<80&&panel.Visible;i++){
+            await Task.Delay(12);
+            Check(previous>=panel.RevealProgress,"reversed exit");
+            if(previous>panel.RevealProgress)exitSteps++;
+            previous=panel.RevealProgress;
+        }
+        Check(!panel.Visible&&(reduce||exitSteps>=3),"abrupt exit");
+        Console.WriteLine("PASS stack shift "+positions+" steps, exit "+exitSteps+" steps, actions revoked immediately");
+        panel.PaintState(Sample(false,2000),area,false,false,false,true);
+        Check(panel.RevealProgress==0,"old image on reshow");
+        panel.Conceal();
+        await Task.Delay(350);Check(!panel.Visible,"delayed paint reopened window");
+        Console.WriteLine("PASS first-frame gate, "+steps+" intermediate opacity steps, no replay on update or stale frame");
+    }
     static async Task Replay(SmallPanel panel,bool ring){
         var path=Environment.GetEnvironmentVariable("FR_CARD_SHOTS");
         if(String.IsNullOrEmpty(path))return;
@@ -154,6 +206,7 @@ internal static partial class DesktopWindow {
             await Task.Delay(80);Check(action=="","stale action accepted");
             await browser.ExecuteScriptAsync("chrome.webview.postMessage(current.state.revision+':decline')");
             await Task.Delay(130);Check(action==first.Text("revision")+":decline","decline did not reach native host");
+            await CheckEntrance(message);
             await Replay(message,false);await Replay(ring,true);
             await ReplayStack(env,message,ring);
             await Draw(message,Sample(false,1200),false,"private-message");

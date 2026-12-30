@@ -191,12 +191,12 @@ const {soundVoice,soundLeaveSelf,soundMention,soundChannelMessage,soundDirectMes
   const now=performance.now();
   if(kind==='direct'){
    if(now-previousDirect<900||now-previousMention<950)return;
-   previousDirect=now;cancelMessage();play(kind,'chat');return;
+   previousDirect=now;cancelMessage();play(kind,'chat',k,chatTone(k));return;
   }
   if(priority){
    cancelMessage();
    if(now-previousMention<450)return;
-   previousMention=now;play(kind,'chat',k);return;
+   previousMention=now;play(kind,'chat',k,chatTone(k));return;
   }
   // Give a mention in the same delivery batch priority. One playback
   // slot also covers late arrivals and suspended AudioContext resumes.
@@ -212,12 +212,17 @@ const {soundVoice,soundLeaveSelf,soundMention,soundChannelMessage,soundDirectMes
    if(!ready||at-now>1200)return;
    for(const channel of batch.values()){
     if(!allowed(kind,false,channel))continue;
-    previousMessage=at;play(kind,'chat',channel);break;
+    previousMessage=at;play(kind,'chat',channel,chatTone(channel));break;
    }
   },90)};
  }
  const soundMention=(id,k)=>notifyChat(id,'mention',k);
- const soundDirectMessage=id=>notifyChat(id,'direct');
+ function chatTone(k){
+  if(!k||typeof noticeTone30!=='function')return;
+  const r=rooms[k],n=noticeTone30(k,r?.kind==='direct'?people[r.dm]?.uid:'');
+  if(n)return {style:n-1};
+ }
+ const soundDirectMessage=(id,k)=>notifyChat(id,'direct',k);
  const soundChannelMessage=(id,k)=>notifyChat(id,'message',k);
  function switchRow(kind,label,symbol){
   const checked=preferences()[kind];
@@ -251,6 +256,7 @@ const {soundVoice,soundLeaveSelf,soundMention,soundChannelMessage,soundDirectMes
   function control(id,action,label,on,reason=''){
    const button=$('[data-do="'+action+'"]',group)||document.createElement('button');
    button.type='button';button.className='toggle';button.dataset.id='N01.'+id;
+   if(!reason)button.dataset.do=action;
    button.setAttribute('role','switch');button.setAttribute('aria-checked',String(!!on));
    button.innerHTML='<span class="row"><span class="grow">'+label+'</span><span class="switch toggle '+(on?'on':'')+'"></span></span>';
    if(reason){
@@ -260,6 +266,8 @@ const {soundVoice,soundLeaveSelf,soundMention,soundChannelMessage,soundDirectMes
    }
    stack.append(button);
   }
+  const model=api.state(),pin=api.backup.pin();
+  control('system','alerts','Системные уведомления',model.alerts);
   if(!meshOnly){
    const push=$('[data-do=pushToggle]',group),status=$('#pushStatus',group);
    const detail=push&&$('small',push);
@@ -271,17 +279,96 @@ const {soundVoice,soundLeaveSelf,soundMention,soundChannelMessage,soundDirectMes
    stack.append(info);
    if(status)stack.append(status);
   }
-  const model=api.state(),pin=api.backup.pin();
   control('preview','phonePreview','Показывать текст и имя в уведомлениях',!pin&&model.phonePreview,
    pin?'Предпросмотр скрыт, пока профиль защищён PIN.':!model.alerts?'Сначала включите системные уведомления.':'');
+  if(!pin&&model.alerts){
+   control('quick','phoneQuick','Быстрый ответ в чатах',model.phoneQuick);
+   $('[data-do=phoneQuick]',stack).hidden=!model.phonePreview;
+  }
+  if(model.alerts)control('shares','phoneShares','Кто начал показ экрана',model.phoneShares);
   control('screen','screenGuard','Скрывать карточки при показе экрана',true,
    'Во время показа FrameRoom скрывает имена и текст в карточках. Эта защита действует постоянно.');
-  control('disabled','alerts','Не показывать системные уведомления',!model.alerts);
   if(group.childElementCount){
    const more=document.createElement('details');
    more.innerHTML='<summary>Звонки, каналы и экран блокировки</summary>';
    more.append(group);$('#signalMore30',dialog).after(more);
   }else group.remove();
+ }
+ function noticeTools(){
+  if(!dialog.querySelector||typeof noticeGroups30!=='function'||!people[SELF]?.uid||!desktop30&&!window.frameRoomAndroid)return;
+  const target=$('#signalMore30',dialog);
+  if(!target)return;
+  const details=document.createElement('details');
+  details.className='noticeTools30';
+  details.innerHTML='<summary>Звуки друзей и групп</summary>';
+  const peers=friends.map(i=>({id:people[i].uid,name:people[i].display||people[i].name}));
+  for(const [title,list] of [['Друзья',peers],['Группы',noticeGroups30()]]){
+   if(!list.length)continue;
+   const header=document.createElement('h4');header.textContent=title;details.append(header);
+   for(const {id,name} of list){
+    const line=document.createElement('label'),rule=deskFriends30.get(id)||{};
+    line.className='noticeTone30';
+    line.innerHTML='<span>'+esc(name)+'</span><select aria-label="Сигнал сообщений · '+esc(name)+'">'+
+     ['Общий',...cueNames].map((s,n)=>'<option value="'+n+'">'+s+'</option>').join('')+'</select>';
+    const select=line.querySelector('select');
+    select.value=String(rule.tone||0);
+    select.onchange=e=>{
+     if(!e.isTrusted||signal.aborted||S.dialog!=='uiSounds'||!['0','1','2','3'].includes(select.value))return;
+     const tone=Number(select.value);
+     deskSetFriend30(id,{tone});
+     play('direct','preview',null,tone?{style:tone-1}:undefined);
+    };
+    details.append(line);
+    if(rule.until>Date.now()){
+     const resume=document.createElement('button');resume.className='btn quiet';
+     resume.textContent='Снять паузу · '+name;
+     resume.onclick=()=>{deskSetFriend30(id,{until:0});resume.remove();};
+     details.append(resume);
+    }
+   }
+  }
+  const hint=document.createElement('small');
+  hint.textContent=peers.length||details.children.length>1?'Сигнал для сообщений на этом устройстве. «Общий» возвращает звук события.':'Здесь появятся ваши друзья и группы.';
+  details.append(hint);target.before(details);
+  const check=document.createElement('details');
+  check.className='noticeTools30 noticeHealth30';
+  check.innerHTML='<summary>Проверить уведомления</summary><div role="status"></div>';
+  const status=check.lastElementChild;
+  const refresh=()=>{
+   if(signal.aborted||!check.open)return;
+   const s=api.state(),mobile=!!window.frameRoomAndroid,c=window.FrameAndroid?.capabilities;
+   const rows=[];
+   const add=(ok,title,note)=>rows.push('<div class="noticeCheck30 '+(ok?'ok':'warn')+'">'+icon(ok?'Check':'Info',16)+'<span><b>'+title+'</b><small>'+esc(note)+'</small></span></div>');
+   add(s.alerts,'В профиле',s.alerts?'Уведомления включены':'Включите уведомления вверху этой страницы.');
+   const quiet=ownPresence()==='dnd'||deskScheduled30();
+   add(!quiet,'Режим тишины',quiet?'Смените статус или проверьте тихие часы.':'Оповещения не приостановлены.');
+   const pin=api.backup.pin(),busy=!!S.share||capture.state().active;
+   const preview=!pin&&!busy&&(mobile?s.phonePreview:deskCanPreview30());
+   add(preview,'Предпросмотр',pin?'PIN скрывает личные данные.':busy?'Идёт показ экрана. Подробности скрыты.':
+    preview?'Личные данные видны.':'Имя и текст отключены в настройках.');
+   if(mobile){
+    add(!!c?.notifications,'Разрешение Android',c?.notifications?'Системные уведомления разрешены.':'Откройте уведомления FrameRoom в Android.');
+    for(const [page,title] of [['messages','Личные сообщения'],['channels','Группы'],['calls','Звонки']]){
+     const on=c?.[page]!==false&&(page!=='channels'||s.phoneChannels);
+     add(on,title,on?'Категория разрешена.':page==='channels'&&!s.phoneChannels?'Включите каналы в настройках FrameRoom.':'Проверьте категорию в настройках Android.');
+    }
+    add(!!c?.fullScreen,'Вызов на весь экран',c?.fullScreen?'Доступ разрешён.':'При звонке Android может показать только баннер.');
+    const delivery=backgroundDelivery.callStatus();
+    if(!meshOnly)add(!!window.FrameAndroid?.pushCapabilities?.target,'При закрытом приложении',delivery||'Без фоновой доставки нужна прямая связь.');
+   }else{
+    for(const [k,title] of [['cardMessages','Сообщения'],['cardCalls','Звонки'],['cardShares','Показы экрана']])
+     add(nativePrefs30[k],title,nativePrefs30[k]?'Категория включена.':'Включите категорию в настройках карточек.');
+    add(!deskFull30,'Полноэкранный режим',deskFull30?'Карточки скрыты.':'Игры и режим тишины Windows могут скрывать карточки.');
+   }
+   const muted=[...deskFriends30.values()].filter(v=>v.until>Date.now()||v.messages||v.calls).length+
+    groups.filter(g=>g&&!g.retired&&chatStore.groupMuteUntil(g.id)).length;
+   if(muted)add(false,'Исключения','Ограничений для друзей и групп — '+muted+'. Проверьте паузы у нужной беседы.');
+   status.innerHTML=rows.join('')+(mobile?
+    '<div class="noticeButtons30"><button class="btn quiet" '+act('callSettings','notifications')+'>Настройки Android</button>'+
+    (s.alerts?'<button class="btn primary" '+act('testNotice')+'>Тест</button>':'')+'</div><small role="status" id="noticeResult"></small>':'');
+  };
+  check.ontoggle=refresh;check.refresh=refresh;
+  target.before(check);
  }
  function openSounds(){
   const p=preferences();
@@ -295,6 +382,7 @@ const {soundVoice,soundLeaveSelf,soundMention,soundChannelMessage,soundDirectMes
     `<div class="ui-sound">${switchRow(kind,label,symbol)}${ib('uiSoundEdit','Pencil','Изменить звук · '+label,kind,'',16)}${ib('uiSoundPreview','Play','Прослушать · '+label,kind,'',16)}</div>`).join('')}</div>
    <p id="uiSoundHint"></p></div></details></div>`,'','ui-sounds-sheet','settings');
   if(window.frameRoomAndroid)phoneNotices();
+  noticeTools();
   // Preserve the native controls, including permission state and progress, in the same dialog.
   const extra=$('#signalMore30',dialog),head=$('.phBar,.doc>.row',dialog);
   if(head&&extra){

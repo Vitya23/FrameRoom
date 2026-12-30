@@ -114,10 +114,12 @@ internal static partial class DesktopWindow {
         }
         internal int CardRadius{get{return Math.Max(4,Math.Min(24,Number("radius",16)));}}
         internal int CardAlpha{get{return Math.Max(85,Math.Min(100,Number("glass",100)));}}
+        internal string Slot{get{return Text("slot")==""?Text("revision"):Text("slot");}}
         internal List<PanelState> Cards(){
             var cards=new List<PanelState>();
             if(!Flag("notice"))return cards;
             var ids=new HashSet<Guid>();
+            var slots=new HashSet<Guid>();
             Action<IDictionary<string,object>> add=source=>{
                 object raw;
                 Guid id;
@@ -130,6 +132,10 @@ internal static partial class DesktopWindow {
                 foreach(var key in "theme tight tone still light corner radius glass effect".Split(' ')){
                     if(fields.TryGetValue(key,out raw))card.fields[key]=raw;
                 }
+                Guid slot;
+                if(!source.TryGetValue("slot",out raw)||!Guid.TryParseExact(raw as string,"D",out slot))slot=id;
+                if(!slots.Add(slot))return;
+                card.fields["slot"]=slot.ToString();
                 card.fields["revision"]=id.ToString();
                 cards.Add(card);
             };
@@ -153,7 +159,7 @@ internal static partial class DesktopWindow {
             object value;
             return fields.TryGetValue(ring?"ringUntil":"noticeUntil",out value)&&value is long?(long)value:0;
         }
-        internal string Render(bool compact,bool share,bool ring,bool notice){
+        internal string Render(bool compact,bool share,bool ring,bool notice,bool reveal=false){
             // No conversation keys, navigation targets or sibling card contents.
             var state=new Dictionary<string,object>();
             var keys=ring?"caller ringAvatar waiting busy review video withMic":notice?CardFields:
@@ -164,7 +170,7 @@ internal static partial class DesktopWindow {
                 if(fields.TryGetValue(key,out value))state[key]=value;
             }
             if(ring||notice)state["until"]=Until(ring);
-            return new JavaScriptSerializer().Serialize(new {state,compact,share,ring,notice});
+            return new JavaScriptSerializer().Serialize(new {state,compact,share,ring,notice,reveal});
         }
     }
 
@@ -188,6 +194,7 @@ internal static partial class DesktopWindow {
         bool ready,positioned,incoming,editing;
         int outlineRadius;
         internal string Stamp{get{return revision;}}
+        internal string Slot{get{return noticeState==null?null:noticeState.Slot;}}
         internal static bool CardCommand(PanelState state,string command){
             if(command=="open"||command=="hideNotice"||command=="hover"||command=="resume")return true;
             if(state.Flag("pending"))return false;
@@ -204,6 +211,75 @@ internal static partial class DesktopWindow {
             return !String.IsNullOrWhiteSpace(command.Substring(6));
         }
         PanelState noticeState;
+        // Showing a WebView before it has painted exposes the blank host
+        // (or its previous occupant). Animate the whole HWND from the first
+        // confirmed frame, once per appearance, never on hover/avatar updates.
+        readonly Timer fade=new Timer{Interval=15};
+        readonly System.Diagnostics.Stopwatch entrance=new System.Diagnostics.Stopwatch();
+        bool waitingFrame,reduceMotion,leaving;
+        readonly Timer motion=new Timer{Interval=15};
+        readonly System.Diagnostics.Stopwatch travel=new System.Diagnostics.Stopwatch();
+        Point origin,destination;
+        double exitAlpha;
+        internal bool Moving{get{return motion.Enabled;}}
+        internal bool Leaving{get{return leaving;}}
+        // The same window follows its conversation even when the stack is reordered.
+        void PositionCard(Rectangle target,Rectangle work,bool move){
+            if(move&&Visible&&!waitingFrame&&!reduceMotion&&!editing&&work.Contains(Bounds)&&
+               Width==target.Width&&Left==target.Left&&Math.Abs(Top-target.Top)<Math.Max(Height*4,550)){
+                if(motion.Enabled&&destination==target.Location&&Height==target.Height)return;
+                if(Top!=target.Top&&work.Contains(new Rectangle(Location,target.Size))){
+                    Size=target.Size;
+                    origin=Location;destination=target.Location;
+                    travel.Restart();motion.Start();return;
+                }
+            }
+            motion.Stop();Bounds=target;
+        }
+        void MoveStep(){
+            if(IsDisposed||!Visible){motion.Stop();return;}
+            if(leaving){
+                double progress=Math.Min(1,travel.Elapsed.TotalMilliseconds/165);
+                Blend(exitAlpha*(1-progress*progress*(3-2*progress)));
+                if(progress>=1)Conceal();
+                return;
+            }
+            if(Expired){Dismiss();return;}
+            double t=Math.Min(1,travel.Elapsed.TotalMilliseconds/215);
+            int y=origin.Y+(int)Math.Round((destination.Y-origin.Y)*(1-Math.Pow(1-t,3)));
+            Location=new Point(destination.X,y);
+            if(t>=1)motion.Stop();
+        }
+        internal void Dismiss(){
+            if(IsDisposed||leaving)return;
+            if(!alert||!Visible||waitingFrame||editing||reduceMotion||RevealProgress<=0){Conceal();return;}
+            // Invalidate all commands before the first departing frame.
+            expiry.Stop();fade.Stop();revision=null;noticeState=null;pending=null;
+            leaving=true;exitAlpha=RevealProgress;
+            travel.Restart();motion.Start();
+        }
+        double limit=-1,alpha=1;
+        internal double RevealProgress{get;private set;}
+        void Blend(double fraction){
+            RevealProgress=fraction;
+            double next=alpha*fraction;
+            if(Math.Abs(Opacity-next)>.0001)Opacity=next;
+        }
+        void FirstFrame(bool still){
+            if(!waitingFrame)return;
+            waitingFrame=false;
+            reduceMotion=still;
+            if(still){Blend(1);return;}
+            entrance.Restart();
+            fade.Start();
+        }
+        void FadeStep(){
+            if(IsDisposed||!Visible){fade.Stop();return;}
+            if(Expired){Dismiss();return;}
+            double t=Math.Min(1,entrance.Elapsed.TotalMilliseconds/240);
+            Blend(t*t*(3-2*t));
+            if(t>=1){fade.Stop();entrance.Stop();}
+        }
         readonly Timer expiry=new Timer();
         long until;
         bool Expired{get{return alert&&until<=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();}}
@@ -213,8 +289,10 @@ internal static partial class DesktopWindow {
         }
         internal SmallPanel(CoreWebView2Environment environment,bool isAlert,Action<string,string> command){
             run=command;alert=isAlert;
-            expiry.Tick+=delegate{Conceal();};
-            Disposed+=delegate{expiry.Dispose();};
+            expiry.Tick+=delegate{Dismiss();};
+            motion.Tick+=delegate{MoveStep();};
+            fade.Tick+=delegate{FadeStep();};
+            Disposed+=delegate{expiry.Dispose();fade.Dispose();motion.Dispose();};
             Text="FrameRoom";ShowInTaskbar=false;ShowIcon=false;StartPosition=FormStartPosition.Manual;
             FormBorderStyle=FormBorderStyle.None;BackColor=Surface;AutoScaleMode=AutoScaleMode.None;
             page=new WebView2{Dock=DockStyle.Fill,DefaultBackgroundColor=Surface};
@@ -264,7 +342,9 @@ internal static partial class DesktopWindow {
                     if(!Visible||String.IsNullOrEmpty(revision)||!value.StartsWith(revision+":",StringComparison.Ordinal))return;
                     string command=value.Substring(revision.Length+1);
                     if(alert){
-                        if(Expired||command=="expired"){Conceal();return;}
+                        if(Expired||command=="expired"){Dismiss();return;}
+                        if(command=="painted"||command=="paintedStill"){FirstFrame(command=="paintedStill");return;}
+                        if(waitingFrame)return;
                         if(incoming?command!="answer"&&command!="answerMuted"&&command!="decline":
                            noticeState==null||!CardCommand(noticeState,command))return;
                     }else switch(command){
@@ -287,6 +367,8 @@ internal static partial class DesktopWindow {
         }
         internal void PaintState(PanelState model,Rectangle work,bool compact,bool sharing,bool ring,bool notice,int offset=0,Rectangle? reserved=null){
             if(IsDisposed)return;
+            bool continuing=alert&&!leaving&&revision!=null&&!ring&&Slot==model.Slot;
+            if(leaving)Conceal();
             float scale;
             using(var g=CreateGraphics())scale=g.DpiX/96f;
             Rectangle target;
@@ -304,7 +386,14 @@ internal static partial class DesktopWindow {
                     if(!work.Contains(target)){Conceal();return;}
                 }
                 if(notice&&reserved.HasValue&&target.IntersectsWith(reserved.Value)){Conceal();return;}
-                if(Opacity>0&&Math.Abs(Opacity-model.CardAlpha/100d)>.001)Opacity=model.CardAlpha/100d;
+                if(limit<0)limit=Opacity;
+                alpha=Math.Min(limit,model.CardAlpha/100d);
+                if(revision==null||!ring&&Slot!=model.Slot){
+                    fade.Stop();waitingFrame=true;reduceMotion=model.Flag("still");Blend(0);
+                }else if(!waitingFrame){
+                    if(model.Flag("still")){fade.Stop();reduceMotion=true;}
+                    Blend(fade.Enabled?RevealProgress:1);
+                }
             }else{
                 int width=(int)Math.Ceiling(428*scale);
                 int height=(int)Math.Ceiling(((compact?110:0)+(sharing?106:0))*scale);
@@ -317,7 +406,7 @@ internal static partial class DesktopWindow {
                 using(var outline=PromptShape(0,0,w,h,radius))Region=new Region(outline);
                 outlineRadius=radius;
             }
-            Bounds=target;
+            PositionCard(target,work,continuing&&!model.Flag("still")&&!model.Flag("editing")&&!reserved.HasValue);
             positioned=true;
             TopMost=alert||model.Flag("over");
             revision=model.Text("revision");
@@ -325,7 +414,7 @@ internal static partial class DesktopWindow {
             bool edit=notice&&model.Flag("editing")&&model.Flag("canReply");
             bool focus=edit&&!editing;
             if(edit!=editing){editing=edit;UpdateStyles();}
-            string next=model.Render(compact,sharing,ring,notice);
+            string next=model.Render(compact,sharing,ring,notice,waitingFrame);
             if(next!=pending||!Visible){pending=next;Flush();}
             if(focus&&Visible&&Opacity>0){
                 // Only a validated click on Reply may take keyboard focus.
@@ -334,7 +423,7 @@ internal static partial class DesktopWindow {
         }
         internal void Conceal(){
             if(IsDisposed)return;
-            expiry.Stop();
+            expiry.Stop();fade.Stop();motion.Stop();travel.Reset();leaving=false;waitingFrame=false;entrance.Reset();
             if(pending==null&&!Visible)return;
             revision=pending=null;noticeState=null;
             if(Visible)Hide();
@@ -603,15 +692,18 @@ internal static partial class DesktopWindow {
                 var p=messagePanels[i];
                 if(p==null)continue;
                 if(p.IsDisposed)messagePanels[i]=null;
-                else if(!cards.Exists(c=>c.Text("revision")==p.Stamp))p.Conceal();
+                else if(!cards.Exists(c=>c.Slot==p.Slot)){
+                    if(desk.Flag("softExit"))p.Dismiss();else p.Conceal();
+                }
             }
             int offset=0;
             if(desk.Text("corner")=="tr"&&compactPanel!=null&&compactPanel.Visible&&work.IntersectsWith(compactPanel.Bounds))
                 offset=Math.Max(0,compactPanel.Bottom-work.Top+8);
             Rectangle? reserved=ringPanel!=null&&ringPanel.Stamp!=null?(Rectangle?)ringPanel.Bounds:null;
             foreach(var card in cards){
-                int index=Array.FindIndex(messagePanels,p=>p!=null&&p.Stamp==card.Text("revision"));
-                if(index<0)index=Array.FindIndex(messagePanels,p=>p==null||p.Stamp==null);
+                int index=Array.FindIndex(messagePanels,p=>p!=null&&p.Slot==card.Slot);
+                if(index<0)index=Array.FindIndex(messagePanels,p=>p==null||p.Stamp==null&&!p.Leaving);
+                if(index<0)index=Array.FindIndex(messagePanels,p=>p!=null&&p.Leaving);
                 if(index<0)break;
                 var panel=messagePanels[index];
                 if(panel==null)panel=messagePanels[index]=new SmallPanel(runtime,true,CardAction);
@@ -985,9 +1077,14 @@ internal static partial class DesktopWindow {
             if(allowed&&ring&&(hidden||!ContainsFocus)){
                 if(ringPanel==null||ringPanel.IsDisposed)ringPanel=new SmallPanel(runtime,true,DesktopAction);
                 ringPanel.PaintState(desk,work,false,false,true,false);
-            }else if(ringPanel!=null)ringPanel.Conceal();
+            }else if(ringPanel!=null){
+                if(!ring&&active&&desk.Flag("softExit")&&!prompting&&ringPanel.Visible&&NotificationsAllowed())ringPanel.Dismiss();
+                else ringPanel.Conceal();
+            }
             if(allowed&&notice)PaintMessages(work);
-            else HideMessages();
+            else if(!notice&&active&&!prompting&&desk.Flag("softExit")&&Array.Exists(messagePanels,p=>p!=null&&p.Visible)&&NotificationsAllowed()){
+                foreach(var panel in messagePanels)if(panel!=null)panel.Dismiss();
+            }else HideMessages();
         }
     }
 }

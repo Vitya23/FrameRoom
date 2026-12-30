@@ -12,7 +12,7 @@ import static app.frameroom.companion.PushRelay.obj;
 
 /** Synthetic process death preserves only the OS notifications, preferences
  * and vault. No activity, gate, handler or Java reference to the ring survives. */
-public final class PushMissedTest extends PushBridge {
+public class PushMissedTest extends PushBridge {
     static final String UID="a".repeat(32),HASH=PushNoticesTest.HASH,ID=PushNoticesTest.ID,OTHER="d".repeat(32);
     final HashMap<String,JSONObject> data=new HashMap<>();
     final NotificationManager manager=new NotificationManager();

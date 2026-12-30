@@ -1,4 +1,4 @@
-// Windows-only choices. Contact IDs never go to the panel or localStorage.
+// Device-local choices. Contact IDs never go to the panel or localStorage.
 // Use the existing per-profile, authenticated local store for the exceptions.
 const deskFriends30=new Map();
 let deskWrite30=Promise.resolve(),deskClock30=0,deskScreenCount30=1;
@@ -24,7 +24,7 @@ function deskSchedule30(){
  soundPresence();nativeSync30();
 }
 function deskSilenced30(uid,kind){
- if(!desktop30)return false;
+ if(!desktop30&&!window.frameRoomAndroid)return false;
  if(deskScheduled30())return true;
  const rule=deskFriends30.get(uid);
  return !!rule&&(rule.until>Date.now()||(kind==='call'||kind==='missed'?rule.calls:rule.messages));
@@ -35,21 +35,27 @@ async function deskLoadPreferences30(){
   if(raw&&!signal.aborted){
    const rules=JSON.parse(new TextDecoder().decode(raw));
    for(const [uid,rule] of rules)if(typeof uid==='string'&&uid.length<=128&&rule&&typeof rule==='object'){
-    deskFriends30.set(uid,{calls:rule.calls===true,messages:rule.messages===true,until:Number.isSafeInteger(rule.until)?rule.until:0});
+    deskFriends30.set(uid,{calls:rule.calls===true,messages:rule.messages===true,until:Number.isSafeInteger(rule.until)?rule.until:0,
+     tone:[1,2,3].includes(rule.tone)?rule.tone:0});
    }
   }
  }catch{if(!signal.aborted)toast('Не удалось загрузить исключения для уведомлений.');}
  deskSchedule30();
 }
 function deskSetFriend30(uid,change){
- if(!friends.includes(byUid.get(uid)))return;
+ if(!friends.includes(byUid.get(uid))&&!noticeGroups30().some(g=>g.id===uid))return;
  const rule={...deskFriends30.get(uid),...change};
- if(!rule.calls&&!rule.messages&&!(rule.until>Date.now()))deskFriends30.delete(uid);
+ if(!rule.tone&&!rule.calls&&!rule.messages&&!(rule.until>Date.now()))deskFriends30.delete(uid);
  else deskFriends30.set(uid,rule);
  const bytes=new TextEncoder().encode(JSON.stringify([...deskFriends30]));
  deskWrite30=deskWrite30.then(()=>chatStore.deskPreferences(bytes))
-  .catch(()=>{if(!signal.aborted)toast('Исключение действует до выхода.');});
+  .catch(()=>{if(!signal.aborted)toast('Исключение действует до выхода.');return false;});
+ if(window.frameRoomAndroid&&!uid.startsWith('g:'))backgroundDelivery.localStyle?.(uid);
  soundPresence();nativeSync30();
+}
+function noticeGroups30(){
+ return [...groups,...Object.values(rooms).filter(r=>r.kind==='group'&&r.g==null)]
+  .filter(g=>g.gid&&!g.retired).map(g=>({id:'g:'+g.gid,name:g.name}));
 }
 function deskRules30(){
  const peopleRows=friends.map(i=>{

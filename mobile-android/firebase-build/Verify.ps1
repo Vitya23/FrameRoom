@@ -16,6 +16,14 @@ if(($DirectMedia -and ($WithoutFirebase -or $values -cnotmatch 'string/push_medi
    ($WithoutFirebase -and $values -cmatch 'string/push_media_project\b')){
     throw 'Check direct Firestore attachment build configuration.'
 }
+foreach($name in 'QuickReply','QuickReply$Open'){
+    $component='="(?:app\.frameroom\.companion)?\.'+[regex]::Escape($name)+'"[^\n]*\n[^\n]*:exported\(\w+\)=false'
+    if($xml -cnotmatch $component){throw "Missing or exported Android component $name"}
+}
+foreach($id in 1..3){
+    if($values -cnotmatch ("raw/fr_cue"+$id+'\b')){throw "Missing local notification cue $id"}
+}
+Write-Host 'PASS private reply components and three packaged notification sounds'
 if($WithoutFirebase){
     if($xml -match 'com\.google\.firebase|firebase_messaging|\.Push(Service|WakeJob|BindingJob)' -or $values -match 'string/(google_app_id|push_endpoint)'){
         throw 'Unexpected Firebase dependency in the standalone app.'

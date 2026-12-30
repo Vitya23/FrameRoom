@@ -299,7 +299,7 @@ function preferenceButton(id,label,ic='Settings'){
  return `<button class="choice" ${act('legacy',id)}>${icon(ic,19)}<b class="grow">${label}</b>${icon('ChevronRight',16)}</button>`;
 }
 listen(window,'frameroomnotice',e=>{
- if(S.dialog!=='developer')return;
+ if(!['developer','uiSounds'].includes(S.dialog))return;
  const label=$('#noticeResult',dialog);
  if(label)label.textContent=e.detail?'Проверьте шторку Android. Тестовое уведомление исчезнет через 20 секунд.':'Проверьте, разрешены ли уведомления FrameRoom и включены ли «Личные сообщения» в Android.';
 });

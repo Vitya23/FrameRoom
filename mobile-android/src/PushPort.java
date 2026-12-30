@@ -9,6 +9,7 @@ abstract class PushPort {
     interface Ring {
         AnswerGate gate();
         String display(IncomingCall page);
+        default String portrait(){return "";}
         default void accepting(){}
         default void retryAnswer(){}
         void decline();
@@ -36,6 +37,9 @@ abstract class PushPort {
     abstract void request(Main host,JSONObject request,Consumer<JSONObject> reply);
     abstract Ring active(String handle);
     boolean callbackMic(Main source,String delivery){return false;}
+    JSONObject claimAction(String handle,String verb){return null;}
+    void retire(Main host,JSONObject message){}
+    void noticeStyle(Main host,JSONObject message){}
     void directCallShown(String id){}
     abstract boolean duplicate(JSONObject notice);
 }

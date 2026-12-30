@@ -31,7 +31,7 @@ window.setupCircle=function(opts){
     (desktopCards?!!surface?.nativeNotice30:window.Notification?.permission==='granted');
   function desktopAlerts(on){
     if(!desktopCards||!me||!book||signingOut||typeof on!=='boolean')return false;
-    book.alerts=on;
+    book.alerts=on;book.desktopAlertsChosen=true;
     if(!on)clearChannelNotice();
     contacts();return true;
   }
@@ -953,16 +953,18 @@ window.setupCircle=function(opts){
     available.set(id,info);
     if(watching?.id===id)watching.receiver.emit('remoteVideoMuteState',{muted:info.paused});
     const returning=restoring?.saved.host===id;
+    if(!returning&&prev?.session!==info.session&&!info.paused&&(!invitedNow||!received.has(a.invite)))
+      notifyScreen(id,info,invitedNow);
     if(invitedNow){
       send(id,{op:'delivered',token:a.invite});
       if(!received.has(a.invite)){
         received.add(a.invite);
-        if(!returning&&(!window.frameRoomAndroid||window.FrameAndroid?.foreground)&&!surface?.mutedChannelInvite?.(id,info.roomKey,false)&&(!document.hasFocus()||!surface?.showOffer?.(id)))
+        if(!returning&&!window.frameRoomAndroid&&(!desktopCards||document.hasFocus())&&!surface?.mutedChannelInvite?.(id,info.roomKey,false)&&(!document.hasFocus()||!surface?.showOffer?.(id)))
           flash(book.contacts[id].name+' приглашает вас','Комната «'+info.name+'»','Войти',()=>{
             if(available.get(id)?.session!==info.session)return;
             if(!watching&&!grant&&phase==='idle')surface?.showOffer?.(id,true);
             join(id);
-          },true);
+          },!desktopCards);
       }
     }
     if(returning)tryReturn();
@@ -1358,18 +1360,48 @@ window.setupCircle=function(opts){
     item.note.onclick=null;item.note.onclose=null;
     try{item.note.close();}catch{}
   }
+  function phoneAlertsOn(){
+    return !!book&&(book.phoneAlerts===true||book.phoneAlerts!==false&&window.FrameAndroid?.capabilities?.notifications===true);
+  }
+  function notifyScreen(id,info,invite){
+    if(!anyone(id)||myPresence()==='dnd'||myPresence()==='invisible'||!surface||
+       surface.mutedChannelInvite?.(id,info.roomKey,false))return;
+    const current=surface,session=info.session;
+    const open=()=>{
+      if(current===surface&&anyone(id)&&available.get(id)?.session===session&&!watching&&!grant&&phase==='idle')
+        current.showOffer?.(id,true);
+    };
+    const label=invite?'Приглашение к показу':'Показ экрана';
+    const text=invite?'Приглашает посмотреть экран':'Начал показ экрана';
+    if(window.frameRoomAndroid){
+      if(book.phoneShares===false||book.phoneAlerts===false)return;
+      const visible=!me?.pinSalt&&book.phonePreview!==false&&!busy();
+      if(window.FrameAndroid?.foreground){
+        if(!current.showOffer?.(id))current.mobileEvent30?.('share',{uid:id,private:!visible,name:nameOf(id),open});
+      }else if(phoneAlertsOn())window.FrameAndroid?.privateNotice?.('share',visible?nameOf(id):'',visible?text:'',a=>{
+        if(a==='open'&&phoneAlertsOn()&&book.phoneShares!==false)open();
+      });
+    }else if(desktopCards&&canNotify()){
+      const n=current.nativeNotice30?.('share',{from:id,name:nameOf(id),text,label});
+      if(n)n.onclick=open;
+    }
+  }
   function phoneAlert(id,kind,preview='',sid='',channelKey='',channelName='',until){
     if(!window.frameRoomAndroid||!window.FrameAndroid?.privateNotice||
-       book?.phoneAlerts!==true||!anyone(id)||myPresence()==='dnd')return;
+       !book||book.phoneAlerts===false||!anyone(id)||myPresence()==='dnd')return;
     if(kind==='channel'&&(!channelKey||book.phoneChannels===false||!online(id)||myPresence()==='invisible'))return;
     const profile=book,current=surface,show=!me?.pinSalt&&!busy()&&(kind==='call'?showCaller():profile.phonePreview!==false);
     if(kind==='message'||kind==='channel')current?.mobileEvent30?.(kind,{uid:id,name:nameOf(id),key:channelKey,private:!show});
-    const sender=nameOf(id)+(channelName?' · '+channelName:'');
-    return window.FrameAndroid.privateNotice(kind,show?sender:'',show?preview:'',action=>{
-      if(profile!==book||current!==surface||!profile.phoneAlerts||!anyone(id)||myPresence()==='dnd')return;
+    if(!phoneAlertsOn())return;
+    const options=current?.phoneOptions30?.(id,kind,channelKey,sid,show);
+    const sender=nameOf(id)+(channelName?' · '+(options?.destination||channelName):'');
+    return window.FrameAndroid.privateNotice(kind,show?sender:'',show?preview:'',(action,value)=>{
+      if(profile!==book||current!==surface||!phoneAlertsOn()||!anyone(id)||myPresence()==='dnd')return;
+      if(['reply','read','snooze'].includes(action)&&options?.actions&&show&&!busy()&&!me?.pinSalt)
+        return current?.phoneReply30?.(id,sid,value,false,action,channelKey,options.scope);
       if(kind==='call')current?.phoneCallAction?.(sid,action);
       else if(action==='open')current?.openPhoneNotice?.(id,channelKey);
-    },show&&kind==='message'?profile.phoneLock:undefined,kind==='channel'?undefined:sid,until);
+    },show&&kind==='message'?profile.phoneLock:undefined,kind==='channel'?undefined:sid,until,profile.phoneQuick!==false,options);
   }
   function notifyDirect(id,text,mid){
     if(window.frameRoomAndroid)return phoneAlert(id,'message',text,mid);
@@ -1387,14 +1419,14 @@ window.setupCircle=function(opts){
       if(!desktopCards)setTimeout(()=>note.close(),12000);
     }catch{}
   }
-  function notifyChannel(key,mid){
+  function notifyChannel(key,mid,author){
     if(window.frameRoomAndroid)return;
     const current=surface;
     if(!current||!canNotify()||!desktopCards&&channelNotices.has(key)||
         !document.body.hasAttribute('data-lumo')||!desktopCards&&!document.hidden&&document.hasFocus())return;
     try{
       // The app sound controller alone decides whether a cue should play.
-      const note=current.nativeNotice30?.('channel',{key,mid,label:'Новое сообщение в канале'})||
+      const note=current.nativeNotice30?.('channel',{key,mid,author,label:'Новое сообщение в канале'})||
         new Notification('FrameRoom',{body:'Новое сообщение в канале',icon:'stream/icon.svg',silent:true});
       if(note.suppressed)return;
       const item={note,timer:desktopCards?null:setTimeout(()=>clearChannelNotice(key),12000)};
@@ -1623,7 +1655,7 @@ window.setupCircle=function(opts){
       openMesh:integrated?null:connectMesh,mesh:meshLink,meshSaved,
       transportSettings:integrated?transportSettings:null,transportMode,testLink:()=>{net?.wake(!enabled);routes?.test();},
       notifyChannel,clearChannelNotice,notifyDirect,desktopAlerts,voice:()=>voice,
-      notifyLiveChannel:(id,key,name,text)=>phoneAlert(id,'channel',text,'',key,name),
+      notifyLiveChannel:(id,key,name,text,mid)=>phoneAlert(id,'channel',text,mid,key,name),
       enablePhoneAlerts,
       phoneLock(mode){
         if(!window.frameRoomAndroid||!book||me?.pinSalt||book.phonePreview===false||
@@ -1636,6 +1668,18 @@ window.setupCircle=function(opts){
         if(!window.frameRoomAndroid||!book||me?.pinSalt)return;
         book.phoneCaller=on===true;
         if(!book.phoneCaller)window.FrameAndroid?.privateNotice?.('clear');
+        contacts();
+      },
+      phoneQuick(on){
+        if(!window.frameRoomAndroid||!book||me?.pinSalt)return;
+        book.phoneQuick=on===true;
+        if(!book.phoneQuick)window.FrameAndroid?.privateNotice?.('clear');
+        contacts();
+      },
+      phoneShares(on){
+        if(!window.frameRoomAndroid||!book)return;
+        book.phoneShares=on===true;
+        if(!book.phoneShares)window.FrameAndroid?.privateNotice?.('clearShare');
         contacts();
       },
       phoneChannels(on){
@@ -1800,6 +1844,7 @@ window.setupCircle=function(opts){
         validAvatar(avatar)?avatar:undefined);
       if(!p){await mountSurface();return;}
       me=p.identity;book=p.book;
+      if(desktopCards&&book.alerts===undefined)book.alerts=true;
       try{sessionStorage.removeItem('fr-session-replaced');}catch{}
       if(book.restorePrivacy){
         prefs={privateOnly:true,relayOnly:prefs.relayOnly||book.restorePrivacy.relayOnly!==false};
@@ -1825,6 +1870,15 @@ window.setupCircle=function(opts){
       destinations(busy()?'link':book.rooms.find(r=>!r.voice)?.id||'link');
       navigate(screen);opts.render();
       if(name)desk.notifyCreated();
+      // Older Windows profiles stored false for both the old default and a
+      // deliberate opt-out. Don't turn on a disabled profile without a click.
+      if(desktopCards&&!book.alerts&&!book.desktopAlertsChosen&&myPresence()!=='dnd'&&!name){
+        const previous=book;
+        book.desktopAlertsChosen=true;save();
+        flash('Уведомления на этом ПК выключены','Показывать звонки и сообщения при сворачивании FrameRoom?','Включить',()=>{
+          if(previous===book)desktopAlerts(true);
+        });
+      }
     }catch{
       put('signupError','Не удалось открыть локальный профиль. Проверьте доступ к папке данных FrameRoom и перезапустите приложение.');
       show('signupError',true);
@@ -1861,7 +1915,7 @@ window.setupCircle=function(opts){
     closeMenu();if(!me){$('meBtn').click();return;}
     if(window.frameRoomAndroid){
       const current=book;
-      if(current.phoneAlerts){
+      if(phoneAlertsOn()){
         current.phoneAlerts=false;window.FrameAndroid?.privateNotice?.('clear');contacts();
         flash('Личные уведомления выключены');return;
       }
@@ -1940,7 +1994,8 @@ window.setupCircle=function(opts){
     return {voice:voice?.state()||{active:false,channels:[]},me:me?{id:me.id,name:book.name,face:book.face??3,presence:myPresence()}:null,people,rooms:book?.rooms||[],
       discovery,phoneCaller:showCaller(),phoneLock:!me?.pinSalt&&book?.phonePreview!==false&&
         ['sender','text'].includes(book?.phoneLock)?book.phoneLock:'hidden',phoneChannels:book?.phoneChannels!==false,phonePreview:!me?.pinSalt&&book?.phonePreview!==false,
-      roomKey:room?.roomKey,alerts:window.frameRoomAndroid?book?.phoneAlerts===true:!!book?.alerts,voiceSid:room?.voiceSid,
+      newPhoneAlerts:book?.phoneAlerts===undefined,phoneQuick:book?.phoneQuick!==false,phoneShares:book?.phoneShares!==false,
+      roomKey:room?.roomKey,alerts:window.frameRoomAndroid?phoneAlertsOn():!!book?.alerts,voiceSid:room?.voiceSid,
       callOffers:[...available].filter(([id,a])=>a.voiceSid&&voice?.member(a.voiceSid,id)).map(([id,a])=>({...a,id})),
       callViewers:room?.voiceSid?[...admissions.keys()].filter(id=>voice?.member(room.voiceSid,id))
         .map(id=>({...voice.profile(id),id,watching:viewingFriends.has(id),admitted:true})):[],

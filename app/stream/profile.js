@@ -142,9 +142,9 @@ async function profile(newName,face,avatar,createOnly=false){
       const raw=await crypto.subtle.exportKey('raw',keys.publicKey);
       identity={id:await digest(raw),pub:to64(raw),key:keys.privateKey};
       identity.storageKey=await crypto.subtle.generateKey({name:'AES-GCM',length:256},false,['encrypt','decrypt']);
-      // Local desktop cards start private. Never change a saved opt-out.
+      // Native Windows cards do not use the browser notification permission.
       const cards=window.frameRoomDesktop===true&&!!window.chrome?.webview&&!window.frameRoomAndroid;
-      book={name:newName,face,contacts:{},alerts:cards&&window.Notification?.permission!=='denied',rooms:[{name:'Кинозал',id:random(10),open:false}]};
+      book={name:newName,face,contacts:{},alerts:cards,rooms:[{name:'Кинозал',id:random(10),open:false}]};
       if(avatar)book.avatar=avatar;
       const json=JSON.stringify(book);
       await storeProfile(db,await seal(identity,json),true);

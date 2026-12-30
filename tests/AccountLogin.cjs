@@ -63,7 +63,11 @@ function init(phone){
    return;
   }
   if(m.op==='switchAccount')window.linkedRequest=m.linked;
-  if(m.op==='privateNotice')window.notes.push(m.kind);
+  if(m.op==='privateNotice'){
+   window.notes.push(m.kind);
+   if(m.kind==='message')window.latestCard=m.token;
+  }
+  if(m.op==='retireNotice'&&m.latest&&m.token===window.latestCard)window.closedCard=m.token;
   if(m.op==='requestAlerts'){
    window.asked=true;c.port1.postMessage(JSON.stringify({type:'alertsPermission',ok:true}));
   }
@@ -382,6 +386,22 @@ async function run(){
   assert.equal(await alerts(android),2,'One delayed alert when PC has not read or replied');
   assert.equal(posted,0,'Direct history acknowledgement must prevent any relay POST');
   console.log('PASS delayed unread alert and zero mailbox sends with both devices connected');
+  if(process.argv.includes('--read-notice')){
+   // When Windows was closed the phone was allowed to store a history copy.
+   // Isolate the read itself from that earlier offline interval.
+   const beforeRead=[historyPuts,desktopReads,desktopAcks,posted];
+   const token=await android.evaluate(()=>window.latestCard);
+   assert(token);assert.notEqual(await android.evaluate(()=>window.closedCard),token);
+   await desktop.evaluate(()=>{delete document.hidden;window.dispatchEvent(new Event('focus'));});
+   await desktop.focus('#compose');
+   await ui(desktop,'.history').evaluate(el=>{el.scrollTop=el.scrollHeight;el.dispatchEvent(new Event('scroll'));});
+   await android.waitForFunction(id=>window.closedCard===id,token);
+   await android.waitForTimeout(600);
+   assert.equal(posted,0);assert.deepEqual([historyPuts,desktopReads,desktopAcks,posted],beforeRead);
+   assert.deepEqual(errors,[]);
+   console.log('PASS read on Windows retires only the current Android notification over the existing account link, no relay');
+   return;
+  }
   await shut(android);
   await desktop.evaluate(()=>{delete document.hidden;});
   await send(friend,'Телефон закрыт 1');await send(friend,'Телефон закрыт 2');

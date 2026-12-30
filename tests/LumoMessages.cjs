@@ -445,6 +445,22 @@ async function checkRaces(){
  dbs.delete(a);clients.clear();packets.length=0;dropped=false;
  console.log('PASS simultaneous direct and mailbox replay wait for one encrypted commit and preserve unread state');
 }
+async function checkQuickReconnect(){
+ const sender=await make(a),dest=await make(b),k=sender.dm(sender.uid.get(b)),other=dest.dm(dest.uid.get(a));
+ online.delete(b);refresh(a);sender.chatOnline();
+ assert(await sender.chatStore.post(k,'Быстрый ответ после разрыва',null,{companion:true}));
+ const id=last(sender,k).id;assert.equal(sender.chatStore.queued(b),1);
+ await sender.destroyMessages();
+ const reopened=await make(a);
+ assert.equal(reopened.chatStore.queued(b),1);
+ online.add(b);refresh(a);reopened.chatOnline();
+ await wait(()=>last(dest,other)?.id===id&&reopened.chatStore.queued(b)===0);
+ reopened.chatOnline();await sleep(80);
+ assert.equal(dest.rooms[other].messages.filter(row=>row.id===id).length,1);
+ await reopened.destroyMessages();await dest.destroyMessages();
+ dbs.clear();paths.clear();clients.clear();packets.length=0;dropped=false;
+ console.log('PASS quick reply queued offline, encrypted restart and reconnect deliver the same message ID once');
+}
 async function checkColdRetry(){
  const sent=[],endpoint='https://frameroom.invalid';
  const cap={endpoint,target:'c'.repeat(64),key:'d'.repeat(64),grant:'e'.repeat(64)};
@@ -632,7 +648,9 @@ async function checkGroupRecovery(){
 }
 async function main(){
  await checkGroupRecovery();
- await checkRaces();await checkColdRetry();await checkPushStatus();
+ assert.equal(channelSounds.length,1,'One live channel cue by default, no cue for history or retries');
+ channelSounds.length=0;
+ await checkRaces();await checkQuickReconnect();await checkColdRetry();await checkPushStatus();
  const A=await make(a),B=await make(b),C=await make(c),D=await make(d);
  const ab=A.dm(A.uid.get(b)),ba=B.dm(B.uid.get(a));
  assert.notEqual(ab,ba);
@@ -697,6 +715,8 @@ async function main(){
  A.rooms.test={name:'Общий',g:0,people:[],voice:[],messages:[],kind:'text'};
  assert(A.syncGroup(0));const addr=A.chatAddress('test');
  await wait(()=>B.chatLookup(addr));
+ assert.equal(A.chatStore.alertMode('test'),'all');assert.equal(B.chatStore.alertMode(B.chatLookup(addr)),'all');
+ for(const store of [A.chatStore,B.chatStore])assert(store.setGroupAlertMode(0,'mentions'));
  assert(!B.canManageGroup(0));assert(await post(B,B.chatLookup(addr),'Из канала'));
  await wait(()=>last(A,'test')?.text==='Из канала');
  const savedCategory=await checkCategories(A,B,addr);
@@ -721,6 +741,7 @@ async function main(){
  assert(restored.chatLookup(address)&&restored.chatLookup(addr));
  assert.deepEqual(restored.groups[0].collapsed,[savedCategory]);
  assert.equal(restored.rooms.stage.category,savedCategory);
+ assert.equal(restored.chatStore.groupAlertMode(0),'mentions');
  assert.equal(restored.chatStore.alertMode('test'),'all');
  assert.equal(restored.chatStore.alertMode('stage'),'silent');
  assert.equal(restored.groups[0].name,'Снова вместе');assert(restored.rooms.extra.pinnedChannel);

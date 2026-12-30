@@ -69,13 +69,18 @@ function dispatch(button){
  case 'friendInbox':requests();break;
  case 'callSettings':window.FrameAndroid?.callSettings?.(v||'full');break;
  case 'callGuide':showCallGuide(true);break;
- case 'guideEnable':enableGuidedAlerts();break;
+ case 'guideAll':guideFlag('notifications.2',true);enableGuidedAlerts(true);break;
+ case 'guideEnable':guideFlag('notifications.2',true);enableGuidedAlerts();break;
  case 'pushToggle':backgroundDelivery.toggle();break;
  case 'guideXiaomi':guideFlag('xiaomi',true);showCallGuide();break;
- case 'guideDone':guideFlag('done',true);dismiss();break;
- case 'phoneCaller':case 'phoneChannels':case 'phonePreview':{
+ case 'guideDone':guideFlag('notifications.2',true);guideFlag('done',true);dismiss();break;
+ case 'phoneQuick':case 'phoneShares':case 'phoneCaller':case 'phoneChannels':case 'phonePreview':{
   const on=!api.state()[a];
   api[a](on);button.setAttribute('aria-checked',on);$('.toggle',button)?.classList.toggle('on',on);
+  if(a==='phonePreview'){
+   const quick=$('[data-do=phoneQuick]',dialog);
+   if(quick)quick.hidden=!on;
+  }
   if(a==='phonePreview'&&$('.lock-preview',dialog)){
    $('.lock-preview',dialog).hidden=!on;$('#lockPreview',dialog).value=api.state().phoneLock;
   }

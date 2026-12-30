@@ -306,6 +306,11 @@ public final class Main extends Activity {
         }
         return web.hasFocus();
     }
+    boolean allowQuickReply(){
+        return full&&!linkedView&&port!=null&&trusted()&&!LocalMirror.running()&&
+            (media==null||!media.projecting())&&privateAlerts!=null&&privateAlerts.notifications();
+    }
+    boolean claimAction(String token,String verb){return allowQuickReply()&&privateAlerts.claimAction(token,verb);}
     boolean pushEvent(JSONObject value){
         if(!full||linkedView||port==null||!trusted())return false;
         signal(value);return true;
@@ -313,7 +318,8 @@ public final class Main extends Activity {
     private void reportCallSettings(){
         if(push!=null&&!linkedView&&port!=null&&trusted())push.attach(this);
         if(privateAlerts!=null&&!linkedView)signal(event("callCapabilities","allowed",privateAlerts.fullScreen(),
-            "displayApi",Build.VERSION.SDK_INT,"notifications",privateAlerts.notifications(),"calls",privateAlerts.callPriority(),"xiaomi",privateAlerts.xiaomi()));
+            "displayApi",Build.VERSION.SDK_INT,"notifications",privateAlerts.notifications(),"calls",privateAlerts.callPriority(),"messages",privateAlerts.directEnabled(),
+            "channels",privateAlerts.channelsEnabled(),"xiaomi",privateAlerts.xiaomi()));
     }
     private void attach(){
         if(!trusted()||port!=null)return;
@@ -330,6 +336,7 @@ public final class Main extends Activity {
     private void reset(){
         if(clips!=null)clips.close(null);
         discovery=micCheck="idle";
+        QuickReply.detach(this);
         if(push!=null)push.detach(this);
         if(privateAlerts!=null)privateAlerts.reset();
         if(callRoutes!=null)callRoutes.reset();
@@ -436,9 +443,20 @@ public final class Main extends Activity {
                 });
                 if("pushEnable".equals(op)){
                     gesture(ok->{
-                        pushGate=!ok||source!=page||linkedView?"gesture":!privateAlerts.notifications()?"permission":"ok";
-                        if("ok".equals(pushGate))push.request(this,message,reply);
-                        else reply.accept(event("pushResult","rid",rid,"ok",false,"error",pushGate));
+                        boolean allowed=ok&&source==page&&!linkedView;
+                        java.util.function.Consumer<Boolean> enroll=granted->{
+                            if(source!=page||linkedView||!trusted())return;
+                            pushGate=!allowed?"gesture":!granted||!privateAlerts.notifications()?"permission":"ok";
+                            if("ok".equals(pushGate))push.request(this,message,reply);
+                            else reply.accept(event("pushResult","rid",rid,"ok",false,"error",pushGate));
+                        };
+                        if(allowed&&message.optBoolean("requestAlerts")&&!privateAlerts.notifications()&&
+                            prompt<0&&!media.prompting()){
+                            privateAlerts.request(granted->{
+                                if(source!=page||linkedView||!trusted())return;
+                                reportCallSettings();enroll.accept(granted);
+                            });
+                        }else enroll.accept(privateAlerts.notifications());
                     });
                 }else push.request(this,message,reply);
                 return;
@@ -476,8 +494,14 @@ public final class Main extends Activity {
                 gesture(ok->{if(ok&&!linkedView)privateAlerts.settings(message.optString("page","full"));});
                 return;
             }
+            if("retireNotice".equals(op)){privateAlerts.retire(message.optString("token"),message.optBoolean("latest"));return;}
+            if("noticeStyle".equals(op)){if(push!=null)push.noticeStyle(this,message);return;}
+            if("retirePush".equals(op)){if(push!=null)push.retire(this,message);return;}
+            if("quickReady".equals(op)){QuickReply.ready(this);return;}
+            if("quickEnd".equals(op)){QuickReply.detach(this);return;}
+            if("quickResult".equals(op)){QuickReply.result(this,message);return;}
             if("privateNotice".equals(op)){
-                if(LocalMirror.running()){message.remove("name");message.remove("text");message.remove("lock");}
+                if(LocalMirror.running()||media!=null&&media.projecting()){message.remove("name");message.remove("text");message.remove("lock");message.remove("avatar");message.remove("thumb");}
                 if(push==null||!push.duplicate(message))privateAlerts.show(message,background&&!resumed);
                 return;
             }

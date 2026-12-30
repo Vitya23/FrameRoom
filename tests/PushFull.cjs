@@ -41,7 +41,7 @@ const wait=async(reason,fn,ms=11000)=>{
  assert(fn(),reason);
 };
 
-function guest({phone,endpoint}){
+function guest({phone,endpoint,guided}){
  if(location.protocol==='about:')return;
  window.frameRoomFriends=window.frameRoomFullMedia=true;
  localStorage.setItem('frameroom.calls.setup.1.done','1');
@@ -58,7 +58,9 @@ function guest({phone,endpoint}){
    case 'roomMic':return reply({type:'mic',ok:true});
    case 'requestAlerts':return reply({type:'alertsPermission',ok:true});
   }
+  if(phone&&m.op==='quickResult'){window.quickResults?.push(m);return;}
   if(phone&&m.op?.startsWith('push')){
+   if(guided&&m.op==='pushEnable'&&m.requestAlerts)send({type:'callCapabilities',allowed:true,calls:true,notifications:true,xiaomi:false});
    const result=await nativePhone(m);
    send({type:'pushResult',rid:m.rid,...result});
    if(m.op==='pushEnable'||m.op==='pushDisable')send(await nativePhone({op:'capabilities'}));
@@ -93,7 +95,7 @@ function guest({phone,endpoint}){
   channel.port1.onmessage=e=>recv(e.data);
   addEventListener('load',async()=>{
    postMessage('FrameRoomCompanion/1',location.origin,[channel.port2]);
-   send({type:'callCapabilities',allowed:false,calls:true,notifications:true,xiaomi:false});
+   send({type:'callCapabilities',allowed:false,calls:true,notifications:!guided,xiaomi:false});
    send(await nativePhone({op:'capabilities'}));
    const open=await nativePhone({op:'action'});
    if(open)send(open);
@@ -166,7 +168,8 @@ async function run(){
   assert.match(m.rid,/^[a-f0-9]{32}$/);events.push(m.op);
   if(m.op==='pushOut')return send(m.request);
   if(m.op==='pushEnable'){
-   if(events.filter(e=>e==='pushEnable').length===1)return {ok:false,error:'http429'};
+   if(process.argv.includes('--guide'))assert.equal(m.requestAlerts,true);
+   else if(events.filter(e=>e==='pushEnable').length===1)return {ok:false,error:'http429'};
    assert.match(m.profile,/^[a-f0-9]{32}$/);profile=m.profile;
    await relay({op:'bind',owner,token,grants:[]});return {ok:true,target};
   }
@@ -221,9 +224,20 @@ async function run(){
    assert.equal(m.op,'pushOut');return send(m.request);
   };
   await p.exposeFunction(androidClient?'nativePhone':'desktopRelay',safe(mobile?android:firstPhone?second:send));
-  await p.addInitScript(guest,{phone:androidClient,endpoint});await p.reload();
+  const guided=mobile&&process.argv.includes('--guide');
+  await p.addInitScript(guest,{phone:androidClient,endpoint,guided});await p.reload();
   await act(p,'setup');await p.fill('#nickname',name);await modal(p,'saveIdentity');
-  await q(p,'.my-face .online').waitFor();await click(p,'.navlist [data-val=friends]');
+  await q(p,'.my-face .online').waitFor();
+  if(guided){
+   await q(p,'#dialog.call-guide [data-do=guideAll]').waitFor();
+   assert.equal(box,null);assert.equal(events.filter(v=>v==='pushEnable').length,0);
+   await modal(p,'guideAll');
+   await wait('combined permission and registration',()=>box!==null);
+   await p.waitForFunction(()=>FrameAndroid.pushCapabilities.target&&FrameAndroid.capabilities.notifications);
+   assert.equal(events.filter(v=>v==='pushEnable').length,1);
+   await modal(p,'guideDone');
+  }
+  await click(p,'.navlist [data-val=friends]');
   return p;
  };
  // A document-initiated blank navigation inherits its local secure origin.
@@ -238,7 +252,12 @@ async function run(){
  };
  const text=async(p,m)=>{await p.fill('#compose',m);await p.press('#compose','Enter');};
  try{
-  phone=await start(true,'Мобильный');pc=await start(false,'Компьютер');
+  phone=await start(true,'Мобильный');
+  if(process.argv.includes('--guide')){
+   assert.deepEqual(errors,[]);assert.deepEqual(failures,[]);
+   console.log('PASS first-run setup, native permission and single explicit opt-in without silent registration');return;
+  }
+  pc=await start(false,'Компьютер');
   const url=pc.url();
   stage='friend handshake';
   await act(phone,'addfriend');await phone.fill('#newName',await pc.textContent('#codeText'));await modal(phone,'saveName');
@@ -249,8 +268,8 @@ async function run(){
   }
   assert.equal(box,null);assert.equal(notices.length,0);
   stage='enable';
-  await settings(phone);await modal(phone,'alerts');
-  await q(phone,'#dialog[open]').waitFor({state:'hidden'});await settings(phone);
+  await settings(phone);
+  assert.equal(await q(phone,'#dialog [data-do=alerts]').getAttribute('aria-checked'),'true');
   await modal(phone,'pushToggle');
   await q(phone,'#pushStatus:has-text("Подождите минуту")').waitFor();
   const toggle=q(phone,'[data-do=pushToggle]');
@@ -293,6 +312,24 @@ async function run(){
   assert(!outgoing.length&&!notices.length);
   console.log('PASS opt-in, verified friend capability, direct message bypasses relay');
   assert.equal(current.attempts,0);
+  if(process.argv.includes('--quick-reply')){
+   const msg={type:'quickReply',token:'1'.repeat(64),profile,grantHash:peers[0].grantHash,
+    id:'5'.repeat(32),text:'Из уведомления',until:Date.now()+24000};
+   await phone.evaluate(msg=>{
+    window.quickResults=[];
+    deliverTestAction({type:'background'});
+    deliverTestAction({...msg,token:'2'.repeat(64),profile:'a'.repeat(32)});
+    deliverTestAction({...msg,token:'3'.repeat(64),grantHash:'1'.repeat(64)});
+    deliverTestAction(msg);deliverTestAction(msg);
+   },msg);
+   await phone.waitForFunction(()=>quickResults.length===3);
+   assert.deepEqual(await phone.evaluate(()=>quickResults.map(r=>r.ok).sort()),[false,false,true]);
+   await q(pc,'.entry:has-text("Из уведомления")').waitFor();
+   assert.equal(await pc.locator('#frameLumo .history .entry:has-text("Из уведомления")').count(),1);
+   assert.equal(current.attempts,0);assert.deepEqual(errors,[]);
+   console.log('PASS Android reply by exact profile and grant, replay blocked, no relay traffic on a direct route');
+   return;
+  }
   scenario('coldDM');stage='offline private message';
   await shut(phone);
   const sample='Синтетическая проверка 🔔';

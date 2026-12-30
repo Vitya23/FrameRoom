@@ -30,6 +30,17 @@
 #dialog.frSettings30 .doc>.row:first-child{flex:none}
 #dialog.frSettings30 .doc #lookPanel3,#dialog.frSettings30 .doc #avatarStudio3{min-width:0;width:100%}
 #dialog.frSettings30 .signalForm30 .noticeOptions30{margin-bottom:0}
+#dialog.frSettings30 .noticeTools30{border-top:1px solid var(--line);min-width:0}
+#dialog.frSettings30 .noticeTools30>summary{cursor:pointer;font-weight:650}
+#dialog.frSettings30 .noticeTools30 h4{margin:12px 0 6px;font-size:14px}
+#dialog.frSettings30 .noticeTone30{display:grid;grid-template-columns:minmax(0,1fr) minmax(110px,38%);align-items:center;gap:12px;min-height:44px}
+#dialog.frSettings30 .noticeTone30 span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#dialog.frSettings30 .noticeTone30 select{width:100%;min-width:0;height:36px;border-radius:10px;background:var(--surface);color:var(--fg);padding:0 8px;border:1px solid var(--line)}
+#dialog.frSettings30 .noticeTools30 small{display:block;line-height:1.45;color:var(--sub);margin:4px 0 8px}
+#dialog.frSettings30 .noticeCheck30{display:flex;align-items:start;gap:10px;margin:8px 0}
+#dialog.frSettings30 .noticeCheck30 svg{flex:none;margin-top:2px;color:var(--accent)}
+#dialog.frSettings30 .noticeCheck30.warn svg{color:var(--alert)}
+#dialog.frSettings30 .noticeButtons30{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}
 #dialog.frSettings30 .signalForm30 #signalRange30 .wave{height:32px;flex:none}
 #dialog.frSettings30 .signalForm30 #pushStatus:empty{display:none}
 #dialog.frSettings30 .signalForm30 .switch.toggle{width:38px;height:22px;min-height:22px;flex:none;padding:3px 4px}

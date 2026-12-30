@@ -16,12 +16,14 @@ import android.os.SystemClock;
 import android.provider.Settings;
 import java.lang.ref.WeakReference;
 import java.util.function.Consumer;
+import java.util.LinkedHashMap;
+import java.util.Iterator;
 import org.json.JSONObject;
 
 /** Local notifications for the current connected profile. All entry points run on the main looper. */
 final class PrivateAlerts implements PushPort.Ring {
     static final int REQUEST=89;
-    private static final int MESSAGE=9101, CALL=9102, CHANNEL=9103, TEST=9104;
+    private static final int MESSAGE=9101, CALL=9102, CHANNEL=9103, TEST=9104, SHARE=9105;
     private static final String MESSAGES="private-messages", CALLS="personal-calls", CHANNELS="live-channels";
     private static final String OPEN="app.frameroom.companion.OPEN_NOTICE";
     private static WeakReference<PrivateAlerts> owner=new WeakReference<>(null);
@@ -30,8 +32,55 @@ final class PrivateAlerts implements PushPort.Ring {
     private final Handler handler=new Handler(Looper.getMainLooper());
     private final Runnable expire=this::end;
     private Consumer<Boolean> permission;
-    private String token="",caller="",messageToken="",channelToken="",selection="",selectedKind="";
+    private String token="",caller="",portrait="",selection="",selectedKind="",shareToken="";
     private long deadline;
+    private static final class Conversation {
+        final int id;
+        final boolean channel;
+        final NoticeStyle style=new NoticeStyle();
+        String handle="";
+        boolean active,reply;
+        long until;
+        Conversation(int id,boolean channel){this.id=id;this.channel=channel;}
+    }
+    private final LinkedHashMap<String,Conversation> cards=new LinkedHashMap<>(16,.75f,true);
+    private static final int FIRST=9400,COUNT=16;
+    private Conversation slot(String key,boolean channel){
+        Conversation c=cards.get(key);
+        if(c!=null)return c.channel==channel?c:null;
+        if(cards.size()>=COUNT)manager.cancel(cards.remove(cards.keySet().iterator().next()).id);
+        boolean[] used=new boolean[COUNT];
+        for(Conversation current:cards.values())used[current.id-FIRST]=true;
+        int i=0;while(used[i])i++;
+        c=new Conversation(FIRST+i,channel);cards.put(key,c);return c;
+    }
+    private void clearCards(boolean channelsOnly){
+        Iterator<Conversation> it=cards.values().iterator();
+        while(it.hasNext()){
+            Conversation c=it.next();
+            if(channelsOnly&&!c.channel)continue;
+            if(manager!=null)manager.cancel(c.id);
+            it.remove();
+        }
+    }
+    void retire(String handle,boolean latest){
+        Iterator<Conversation> it=cards.values().iterator();
+        while(it.hasNext()){
+            Conversation c=it.next();
+            if(!c.handle.equals(handle))continue;
+            if(latest){it.remove();if(manager!=null)manager.cancel(c.id);}
+            else c.style.keepLatest(host,manager,c.id);
+            return;
+        }
+    }
+    boolean claimAction(String handle,String verb){
+        for(Conversation c:cards.values())if(c.handle.equals(handle)){
+            if(!c.active||"reply".equals(verb)&&!c.reply||locked()||SystemClock.elapsedRealtime()>=c.until||
+                !channelAvailable(c.channel?CHANNELS:MESSAGES))return false;
+            c.active=false;c.style.clear();return true;
+        }
+        return false;
+    }
     private boolean answering;
     private AnswerGate gate=new AnswerGate();
     @Override public AnswerGate gate(){return gate;}
@@ -52,6 +101,8 @@ final class PrivateAlerts implements PushPort.Ring {
         catch(RuntimeException denied){return false;}
     }
     boolean notifications(){return available();}
+    boolean directEnabled(){return channelAvailable(MESSAGES);}
+    boolean channelsEnabled(){return channelAvailable(CHANNELS);}
     boolean callPriority(){
         NotificationChannel c=manager==null?null:manager.getNotificationChannel(CALLS);
         return c==null||c.getImportance()>=NotificationManager.IMPORTANCE_HIGH;
@@ -132,36 +183,40 @@ final class PrivateAlerts implements PushPort.Ring {
         }catch(RuntimeException unavailable){return false;}
     }
     private void clearChannel(){
-        channelToken="";
+        clearCards(true);
         if("channel".equals(selectedKind))selection=selectedKind="";
         if(manager!=null)manager.cancel(CHANNEL);
     }
     private void clear(){
-        selection=selectedKind=messageToken="";
+        selection=selectedKind=shareToken="";clearCards(false);
         clearChannel();
-        if(manager!=null){manager.cancel(MESSAGE);manager.cancel(TEST);}
+        if(manager!=null){manager.cancel(MESSAGE);manager.cancel(TEST);manager.cancel(SHARE);}
         end();
     }
     void tapped(Intent intent){
         if(!OPEN.equals(intent.getAction()))return;
         String id=intent.getIdentifier();
         if(id==null||id.isEmpty())return;
-        if(id.equals(messageToken))selectedKind="message";
-        else if(id.equals(channelToken))selectedKind="channel";
-        else return;
+        if(id.equals(shareToken))selectedKind="share";
+        else{
+            Conversation found=null;
+            for(Conversation c:cards.values())if(id.equals(c.handle)){found=c;break;}
+            if(found==null)return;
+            selectedKind=found.channel?"channel":"message";
+        }
         selection=id;
     }
     private void end(){
         handler.removeCallbacks(expire);
-        token=caller="";deadline=0;answering=false;gate=new AnswerGate();
+        token=caller=portrait="";deadline=0;answering=false;gate=new AnswerGate();
         if(owner.get()==this)owner.clear();
         if(manager!=null)manager.cancel(CALL);
         IncomingCall page=screen.get();screen.clear();
         if(page!=null)page.finish();
     }
     void foreground(){
-        messageToken=channelToken="";
-        if(manager!=null){manager.cancel(MESSAGE);manager.cancel(CHANNEL);}
+        shareToken="";clearCards(false);
+        if(manager!=null){manager.cancel(MESSAGE);manager.cancel(CHANNEL);manager.cancel(SHARE);}
         if(!answering)end();
         focused();
     }
@@ -181,6 +236,7 @@ final class PrivateAlerts implements PushPort.Ring {
         if(SystemClock.elapsedRealtime()>=live.deadline){live.end();return null;}
         return live;
     }
+    @Override public String portrait(){return locked()?"":portrait;}
     @Override public String display(IncomingCall page){
         screen=new WeakReference<>(page);
         return caller.isEmpty()?"FrameRoom":caller;
@@ -224,9 +280,10 @@ final class PrivateAlerts implements PushPort.Ring {
         String kind=data.optString("kind",""),key=data.optString("token","");
         if("endCall".equals(kind)){if(key.equals(token))end();return;}
         if("clear".equals(kind)){clear();return;}
+        if("clearShare".equals(kind)){shareToken="";if(manager!=null)manager.cancel(SHARE);return;}
         if("clearChannel".equals(kind)){clearChannel();return;}
-        boolean call="call".equals(kind),channelPost="channel".equals(kind);
-        if(!background||(!call&&!channelPost&&!"message".equals(kind))||!available())return;
+        boolean call="call".equals(kind),channelPost="channel".equals(kind),share="share".equals(kind);
+        if(!background||(!call&&!channelPost&&!share&&!"message".equals(kind))||!available())return;
         if(!key.matches("[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}"))return;
         int remaining=Math.min(32000,data.optInt("remaining",0));
         if(call&&(remaining<=0||key.equals(token)))return;
@@ -234,31 +291,47 @@ final class PrivateAlerts implements PushPort.Ring {
             String id=call?CALLS:channelPost?CHANNELS:MESSAGES;
             ensureChannel(id);
             if(manager.getNotificationChannel(id).getImportance()==NotificationManager.IMPORTANCE_NONE)return;
-            String generic=call?"Входящий звонок":channelPost?"Новое сообщение в канале":"Новое личное сообщение";
+            if(!call&&!share)id=NoticeStyle.channel(host,manager,id,data.optInt("tone",0));
+            String generic=call?"Входящий звонок":channelPost?"Новое сообщение в канале":share?"Показ экрана":"Новое личное сообщение";
             boolean secured=!call&&locked();
-            String mode=channelPost?"hidden":data.optString("lock","hidden");
+            String mode=channelPost||share?"hidden":data.optString("lock","hidden");
             boolean allowText="text".equals(mode);
             boolean allowSender=allowText||"sender".equals(mode);
-            String name=secured&&!allowSender?"":clean(data.optString("name",""),48);
+            String name=secured&&!allowSender?"":clean(data.optString("name",""),64);
             String text=call||name.isEmpty()||(secured&&!allowText)?"":clean(data.optString("text",""),160);
             String title=name.isEmpty()?"FrameRoom":name;
+            String avatar=name.isEmpty()||locked()?"":data.optString("avatar","");
             if(call){
-                end();
+                end();portrait=avatar;
                 token=key;caller=name;deadline=SystemClock.elapsedRealtime()+remaining;
                 owner=new WeakReference<>(this);handler.postDelayed(expire,remaining);
-                IncomingNotice.post(host,manager,CALL,id,title,remaining,action("ring"),action("decline"),action("answer"));
+                IncomingNotice.post(host,manager,CALL,id,title,remaining,action("ring"),action("decline"),action("answer"),portrait);
                 host.directCallShown(data.optString("pushId",""));
             }else{
                 Notification.Builder note=base(id,title,text.isEmpty()?generic:text)
                     .setVisibility(Notification.VISIBILITY_PRIVATE)
                     .setPublicVersion(base(id,"FrameRoom",generic).build()).setCategory(Notification.CATEGORY_MESSAGE);
                 if(!text.isEmpty())note.setStyle(new Notification.BigTextStyle().bigText(text));
-                if(channelPost)channelToken=key;else messageToken=key;
+                int noticeId=SHARE;
+                if(share)shareToken=key;
+                else{
+                    String slot=data.optString("slot",key);
+                    if(!slot.matches("[0-9a-f-]{36}"))return;
+                    Conversation c=slot(slot,channelPost);
+                    if(c==null)return;
+                    c.handle=key;c.until=SystemClock.elapsedRealtime()+900000;
+                    c.active=!name.isEmpty()&&data.optBoolean("actions",false);
+                    c.reply=c.active&&data.optBoolean("reply",false);
+                    c.style.render(note,title,channelPost?name+" · "+text:text,avatar,data.optString("thumb",""),!name.isEmpty()&&!secured);
+                    if(c.active)QuickReply.add(host,note,key,false,c.reply);
+                    note.setLocalOnly(true).setTimeoutAfter(900000);
+                    noticeId=c.id;
+                }
                 // The opaque handle is checked in memory and only valid for the current page.
                 Intent open=appIntent().setAction(OPEN).setIdentifier(key);
                 note.setContentIntent(PendingIntent.getActivity(host,0,open,PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_ONE_SHOT))
                     .setAutoCancel(true);
-                manager.notify(channelPost?CHANNEL:MESSAGE,note.build());
+                manager.notify(noticeId,note.build());
             }
         }catch(RuntimeException unavailable){
             if(call)end();
