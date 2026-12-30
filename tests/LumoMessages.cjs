@@ -3,7 +3,7 @@
 const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
 const crypto=require('node:crypto').webcrypto;
 const read=file=>fs.readFileSync(path.join(__dirname,'../app/lumo',file+'.js'),'utf8');
-const source=['data','fr-icons','app','conversations','messages','channel-files','archive','attachments','profile-cloud','push','mentions','messenger','channels','channel-alerts'].map(read).join('\n');
+const source=['data','fr-icons','app','conversations','group-protocol','roles-ui','messages','channel-files','archive','attachments','profile-cloud','push','mentions','messenger','channels','channel-alerts'].map(read).join('\n');
 // Only the simulated clients see this clock. The runner, queue and
 // IndexedDB mock retain their real timers.
 class ClientDate extends Date {static now(){return this.instant??Date.now();}}
@@ -15,7 +15,7 @@ const create=new Function('api','indexedDB','crypto','document','window','innerW
  'const frMobile=false,surfaceCall=()=>false,meshOnly=false,meshRoom=()=>false,meshPerson=()=>false,foregroundCues=()=>true;',
  'function promote(k){const i=recent.indexOf(k);if(i>=0)recent.splice(i,1);recent.unshift(k);}',
 ].join('\n')+'\n'+source+'\n'+
- 'return {backgroundDelivery,messageStatus,updateContacts,S,rooms,groups,uid:byUid,dm,addGroupChat,markRead,initMessages,chatOnline,destroyMessages,receiveChat,chatStore,chatAddress,chatLookup,syncGroup,updateMembersForChat,canManageGroup,recent,chatPanel,beginRecording,resetRecording,finishRecording,mentions,mentionBadge,people,saveDraft,extraAction,updateCategory,moveChannel,toggleCategory,channelSections};');
+ 'function groupVoiceChanged30(){} return {backgroundDelivery,messageStatus,updateContacts,S,rooms,groups,uid:byUid,dm,addGroupChat,markRead,initMessages,chatOnline,destroyMessages,receiveChat,chatStore,chatAddress,chatLookup,syncGroup,updateMembersForChat,canManageGroup,recent,chatPanel,beginRecording,resetRecording,finishRecording,mentions,mentionBadge,people,saveDraft,extraAction,updateCategory,moveChannel,toggleCategory,channelSections,validateHistoryCatalog};');
 const dbs=new Map(),clients=new Map(),ids=['a','b','c','d'].map(x=>x.repeat(32));
 const [a,b,c,d]=ids;
 const secrets=new Map(ids.map(id=>[id,crypto.getRandomValues(new Uint8Array(32))]));
@@ -80,9 +80,9 @@ function refresh(id){
 }
 let dropped=false,filterPacket;
 const paths=new Map();
-async function make(id,secret=secrets.get(id),relay){
+async function make(id,secret=secrets.get(id),relay,extra={}){
  const win=relay?Object.assign(Object.create(doc),{FramePush:relay}):doc;
- const x=create({chatPath:peer=>paths.get(id+peer),chatWatch:(_,path)=>path?.watch,chatParallel:peer=>!!paths.get(id+peer)?.parallel,voice:()=>null,state:()=>({}),secret:async()=>secret,toast:m=>problems.push(m),mention:key=>pings.push([id,key]),
+ const x=create({...extra,chatPath:peer=>paths.get(id+peer),chatWatch:(_,path)=>path?.watch,chatParallel:peer=>!!paths.get(id+peer)?.parallel,voice:()=>null,state:()=>({}),secret:async()=>secret,toast:m=>problems.push(m),mention:key=>pings.push([id,key]),
   message:key=>channelSounds.push([id,key]),notifyChannel:(...args)=>notices.push([id,...args]),send:(peer,data)=>{
   assert(contacts.get(id).includes(peer),'unapproved transport');
   const copy=JSON.parse(JSON.stringify(data));
@@ -954,4 +954,5 @@ async function main(){
  assert.equal(problems.length,1);assert(!wrong.recent.length);assert(old===dbs.get(a).get(a+'/catalog'));
  console.log('Lumo messaging OK: 4 isolated clients, queued delivery, read, deduplication, files, synthetic voice, groups, channel categories, role checks, local collapse, ID mentions, channel alerts, group mute, timed pauses, local pins, revocation and encrypted restart.');
 }
-main().catch(e=>{console.error(e);process.exitCode=1;}).finally(()=>{for(const x of clients.values())x.destroyMessages();});
+module.exports={make,clients,ids,contacts,online,refresh,wait,last,post,packets,problems,sleep,dbs};
+if(require.main===module)main().catch(e=>{console.error(e);process.exitCode=1;}).finally(()=>{for(const x of clients.values())x.destroyMessages();});

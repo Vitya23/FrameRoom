@@ -2,7 +2,10 @@
 // a sequence of self-contained opaque VP8 frames, never an uploaded GIF,
 // animation container, markup, file name, URL or private layer.
 function portraitCodec30(){
- const limit=3*1024*1024,packet=10240,signature=0x46524831;
+ const limit=3*1024*1024,signature=0x46524831;
+ // 2688 bytes fit with base64 and both envelopes in four UDP fragments.
+ // The authenticated local session alone determines the size.
+ const packetSize=session=>session?.mesh===true?2688:10240;
  function pack({side,frames}){
   const size=frames.reduce((sum,f)=>sum+6+f.bytes.length,8);
   if(size>limit)throw Error('size');
@@ -46,7 +49,7 @@ function portraitCodec30(){
   if(!Number.isInteger(m.n)||m.n!==job.next||typeof m.data!=='string'||
      !Number.isSafeInteger(m.total)||m.total<80||m.total>limit||
      typeof m.hash!=='string'||!/^[a-f0-9]{64}$/.test(m.hash))throw Error('packet');
-  const pos=m.n*packet,size=Math.min(packet,m.total-pos);
+  const packet=packetSize(job.session),pos=m.n*packet,size=Math.min(packet,m.total-pos);
   if(size<=0||m.data.length!==Math.ceil(size/3)*4||!/^[a-zA-Z0-9+/]+={0,2}$/.test(m.data))throw Error('length');
   const raw=atob(m.data);
   if(raw.length!==size)throw Error('length');
@@ -56,7 +59,7 @@ function portraitCodec30(){
   job.next++;
   return pos+size===m.total;
  }
- return {limit,packet,pack,unpack,hash,hex,version,append};
+ return {limit,packetSize,pack,unpack,hash,hex,version,append};
 }
 
 // Optional, encrypted local cache. The index and each individual entry are
@@ -133,7 +136,14 @@ function playPortrait30(clip,targets,guide,valid,failed,budget){
  };
  const update=nodes=>{
   targets=nodes;
-  for(const [strip,c] of views)if(!nodes.includes(strip)){c.remove();views.delete(strip);}
+  // A call redraw replaces the tile. Move the last verified frame with it
+  // instead of waiting for the next (possibly long) GIF frame to arrive.
+  const missing=nodes.filter(node=>!views.has(node));
+  for(const [strip,c] of views)if(!nodes.includes(strip)){
+   views.delete(strip);
+   const next=missing.shift();
+   if(next){next.append(c);views.set(next,c);}else c.remove();
+  }
  };
  // Share a decoded frame among repeated rows. Keep a full loop only when
  // it fits the small bitmap budget, otherwise decode on demand.
@@ -210,7 +220,7 @@ function directPortraits30({direct,storage,source,compose,observed,guides,reduce
   if(art?.motion&&photo)return {photo,motion:art.motion,ms:art.ms};
  }
  const pending=new Map(),active=new Map(),sending=new Map(),recent=new Map();
- const retry=new Map(),memory=new Map(),asked=new Map();
+ const retry=new Map(),memory=new Map(),asked=new Map(),deferred=new Map();
  // A shared 8 megapixel budget covers decoded loops across all visible rows.
  const budget={free:8000000};
  let memo,scheduled,started=false;
@@ -220,7 +230,7 @@ function directPortraits30({direct,storage,source,compose,observed,guides,reduce
  }
  function abort(job){
   if(pending.get(job.id)!==job)return;
-  clearTimeout(job.timeout);pending.delete(job.id);
+  clearTimeout(job.timeout);clearTimeout(job.deadline);pending.delete(job.id);
   if(job.request&&!job.complete)direct.send(job.id,{op:'cancel',request:job.request},job.session);
   sync();
  }
@@ -230,6 +240,12 @@ function directPortraits30({direct,storage,source,compose,observed,guides,reduce
   active.get(id)?.player.close();active.delete(id);memory.delete(id);
   clearTimeout(retry.get(id)?.timer);retry.delete(id);
   cache.drop(r=>r.id!==id).catch(()=>{});
+ }
+ // Keep only the last request ID, never the contents of an incoming packet.
+ // When a hidden editor becomes available again the viewer can ask afresh.
+ function defer(id,tx){
+  if(deferred.size>=16)deferred.delete(deferred.keys().next().value);
+  deferred.set(id,{session:tx.session,request:tx.request,at:Date.now()});
  }
  function remember(id,entry){
   memory.delete(id);memory.set(id,entry);
@@ -243,24 +259,32 @@ function directPortraits30({direct,storage,source,compose,observed,guides,reduce
  // Reuse the exact same prepared animation for simultaneous requests.
  // A change in consent, local composition or public card invalidates it.
  async function deliver(id,m,session){
-  if(document.hidden||!storage.current()||!token(m.request)||typeof m.version!=='string'||
+  if(!storage.current()||!token(m.request)||typeof m.version!=='string'||
      !/^[0-9a-f]{64}$/.test(m.version)||sending.has(id)||sending.size>=3)return;
-  const original=source(),snapshot=direct.current();
+  const original=source(),snapshot=direct.current(true);
   if(!original||!snapshot?.motion)return;
   const now=Date.now(),last=(recent.get(id)||[]).filter(t=>now-t<60000);
   if(last.length>=4)return;
-  recent.set(id,[...last,now]);
   const tx={request:m.request,session};
+  if(document.hidden)return defer(id,tx);
+  deferred.delete(id);
+  recent.set(id,[...last,now]);
   sending.set(id,tx);
   const current=()=>sending.get(id)===tx&&storage.current()&&!document.hidden&&
-   source()===original&&equal(snapshot,direct.current())&&direct.session(id)===session&&Date.now()-now<45000;
+   source()===original&&equal(snapshot,direct.current(true))&&direct.valid(id,session)&&Date.now()-now<(session.mesh?600000:45000);
   try{
-   if(await codec.version(snapshot)!==m.version||!current())return;
+   // The first greeting may precede the local upgrade of a legacy strip.
+   // Both cards must still refer to this exact approved composition.
+   const published=direct.current();
+   if(await codec.version(snapshot)!==m.version&&
+      (equal(snapshot,published)||await codec.version(published)!==m.version))return;
+   if(!current())return;
    if(!memo||memo.original!==original||!equal(snapshot,memo.snapshot)){
+    direct.send(id,{op:'preparing',request:m.request},session);
     const prepared=memo={original,snapshot};
     prepared.task=(async()=>{
      const clip=await compose(()=>memo===prepared&&storage.current()&&!document.hidden&&
-      equal(snapshot,direct.current())&&source()===original&&sending.size>0);
+      equal(snapshot,direct.current(true))&&source()===original&&sending.size>0);
      if(!clip)return null;
      const bytes=codec.pack(clip);
      return {bytes,hash:await codec.hash(bytes)};
@@ -268,17 +292,17 @@ function directPortraits30({direct,storage,source,compose,observed,guides,reduce
    }
    const target=memo,payload=await target.task;
    if(!payload){if(memo===target)memo=null;return;}
-   const {bytes,hash}=payload;
-   for(let pos=0,n=0;pos<bytes.length;pos+=codec.packet,n++){
+   const {bytes,hash}=payload,packet=codec.packetSize(session);
+   for(let pos=0,n=0;pos<bytes.length;pos+=packet,n++){
     if(!current())return;
-    const data=btoa(String.fromCharCode(...bytes.subarray(pos,pos+codec.packet)));
+    const data=btoa(String.fromCharCode(...bytes.subarray(pos,pos+packet)));
     const message={op:'frame',request:m.request,n,total:bytes.length,hash,data};
     // Never queue behind control, chat or voice traffic. Back off locally.
     while(!direct.send(id,message,session)){
      await wait(120);
      if(!current())return;
     }
-    if(pos+codec.packet<bytes.length)await wait(S.call?55:28);
+    if(pos+packet<bytes.length)await wait(session.mesh?(S.call?340:180):(S.call?55:28));
    }
   }finally{
    if(sending.get(id)===tx)sending.delete(id);
@@ -292,7 +316,8 @@ function directPortraits30({direct,storage,source,compose,observed,guides,reduce
   if(pending.get(job.id)!==job)return;
   const last=retry.get(job.id);
   clearTimeout(last?.timer);
-  const r={card:job.card,session:job.session,attempt:(last?.attempt||0)+1,blocked:true};
+  const r={card:job.card,session:job.session,request:job.request,large:job.large,
+   attempt:(last?.attempt||0)+1,blocked:true,temporary:again};
   retry.set(job.id,r);
   if(again&&r.attempt<3)r.timer=setTimeout(()=>{r.blocked=false;sync();},r.attempt*2000);
   abort(job);
@@ -306,7 +331,14 @@ function directPortraits30({direct,storage,source,compose,observed,guides,reduce
  async function receive(job,m){
   if(job.complete||!valid(job))return;
   try{
-   if(!codec.append(job,m))return;
+   const complete=codec.append(job,m);
+   if(job.session.mesh){
+    // Native UDP is paced below voice. Renew the idle timeout only after
+    // validated progress, with a separate absolute deadline for the clip.
+    clearTimeout(job.timeout);
+    job.timeout=setTimeout(()=>miss(job,true),complete?45000:20000);
+   }
+   if(!complete)return;
    job.complete=true;
    if(await codec.hash(job.bytes)!==job.hash||!valid(job))throw Error('digest');
    const clip=codec.unpack(job.bytes);
@@ -347,17 +379,19 @@ function directPortraits30({direct,storage,source,compose,observed,guides,reduce
    job.request=codec.hex(crypto.getRandomValues(new Uint8Array(16)));
    if(!direct.send(id,{op:'get',request:job.request,version:job.version},job.session))return miss(job,true);
    asked.set(id,[...requests,now]);
+   if(job.session.mesh)job.deadline=setTimeout(()=>miss(job,false),600000);
    job.timeout=setTimeout(()=>miss(job,true),10000);
   }catch{miss(job,false);}
  }
  function onMessage(id,type,m,session){
   if(!storage.current())return;
   if(type==='withdraw'){
-   if(!direct.friend(id)){sending.delete(id);recent.delete(id);asked.delete(id);}
+   if(!direct.friend(id)){sending.delete(id);recent.delete(id);asked.delete(id);deferred.delete(id);}
    forget(id);return;
   }
   if(type==='close'||type==='open'){
    if(type==='close'){
+    if(deferred.get(id)?.session===session)deferred.delete(id);
     if(sending.get(id)?.session===session)sending.delete(id);
     const job=pending.get(id);
     if(job?.session===session)abort(job);
@@ -365,7 +399,7 @@ function directPortraits30({direct,storage,source,compose,observed,guides,reduce
    clearTimeout(retry.get(id)?.timer);retry.delete(id);
    sync();return;
   }
-  if(type!=='message'||!session||direct.session(id)!==session||!token(m?.request))return;
+  if(type!=='message'||!direct.valid(id,session)||!token(m?.request))return;
   if(m.op==='get')return deliver(id,m,session);
   if(m.op==='cancel'){
    const tx=sending.get(id);
@@ -373,7 +407,23 @@ function directPortraits30({direct,storage,source,compose,observed,guides,reduce
    return;
   }
   const job=pending.get(id);
-  if(m.op!=='frame'||!job||session!==job.session||job.request!==m.request||job.complete)return;
+  if(m.op==='ready'){
+   const r=retry.get(id);
+   if(!job&&r?.temporary&&r.request===m.request&&r.session===session){
+    clearTimeout(r.timer);r.blocked=false;sync();
+   }else if(job?.request===m.request&&job.session===session&&!job.complete){
+    abort(job);
+   }
+   return;
+  }
+  if(!job||session!==job.session||job.request!==m.request||job.complete)return;
+  if(m.op==='preparing'&&!job.preparing&&!job.next){
+   job.preparing=true;
+   clearTimeout(job.timeout);
+   job.timeout=setTimeout(()=>miss(job,true),45000);
+   return;
+  }
+  if(m.op!=='frame')return;
   if(!job.next){
    clearTimeout(job.timeout);
    job.timeout=setTimeout(()=>miss(job,true),45000);
@@ -388,8 +438,18 @@ function directPortraits30({direct,storage,source,compose,observed,guides,reduce
    started=true;
    cache.drop(r=>direct.friend(r.id)&&!direct.withdrawn(r.id)).catch(()=>{});
   }
-  if(memo&&(source()!==memo.original||!equal(memo.snapshot,direct.current())))memo=null;
-  for(const [id,tx] of sending)if(document.hidden||direct.session(id)!==tx.session)sending.delete(id);
+  if(memo&&(source()!==memo.original||!equal(memo.snapshot,direct.current(true))))memo=null;
+  for(const [id,tx] of sending)if(document.hidden||!direct.valid(id,tx.session)){
+   if(document.hidden)defer(id,tx);
+   sending.delete(id);
+  }
+  for(const [id,tx] of deferred){
+   if(!direct.valid(id,tx.session)||Date.now()-tx.at>600000||!source())deferred.delete(id);
+   else if(!document.hidden){
+    deferred.delete(id);
+    direct.send(id,{op:'ready',request:tx.request},tx.session);
+   }
+  }
   for(const [id,job] of pending)if(!valid(job))abort(job);
   for(const [id,state] of retry)if(!equal(state.card,card(id))||state.session!==direct.session(id)){
    clearTimeout(state.timer);retry.delete(id);
@@ -405,41 +465,46 @@ function directPortraits30({direct,storage,source,compose,observed,guides,reduce
    if(!wanted.has(id))wanted.set(id,{id,card:current,nodes:[],large:false});
    const item=wanted.get(id);
    item.large||=!!strip.closest('.peerBody,.phVideo,dialog')||strip.clientWidth>92;
+   if(strip.dataset.guide&&(!item.guide||strip.querySelector('.portraitStill30')))item.guide=strip.dataset.guide;
    item.nodes.push(strip);
   }
   const order=[...wanted.values()].sort((a,b)=>Number(b.large)-Number(a.large)).slice(0,8);
   for(const [id,state] of active){
    const target=wanted.get(id);
    if(!target||state.player.ended||!order.includes(target)||target.large!==state.large||
-      target.nodes[0].dataset.guide!==state.guide||!equal(target.card,state.card)){
+      target.guide!==state.guide||!equal(target.card,state.card)){
     state.player.close();active.delete(id);
    }else state.player.update(target.nodes);
   }
-  for(const {id,card:current,nodes,large} of order){
+  for(const {id,card:current,nodes,large,guide:extent} of order){
    if(active.has(id))continue;
    const entry=memory.get(id);
    if(!entry){
-    if(!pending.has(id)&&!retry.get(id)?.blocked&&pending.size<3){
-     const job={id,card:current,next:0,session:direct.session(id)};
+    const r=retry.get(id);
+    // An exhausted thumbnail request gets one more chance on enlargement.
+    // Never reopen a rejected packet, bad digest or failed decode this way.
+    if(large&&r?.temporary&&!r.large&&r.attempt>=3)r.blocked=false;
+    if(!pending.has(id)&&!r?.blocked&&pending.size<3){
+     const job={id,card:current,large,next:0,session:direct.session(id)};
      pending.set(id,job);obtain(job);
     }
     continue;
    }
-   const guide=guides.find(g=>String(g.extent)===nodes[0].dataset.guide);
+   const guide=guides.find(g=>String(g.extent)===extent);
    const player=playPortrait30(entry.clip,nodes,guide,()=>visible()&&equal(current,card(id)),()=>{
     forget(id);
     retry.set(id,{card:current,session:direct.session(id),blocked:true});
    },budget);
-   active.set(id,{player,card:current,large,guide:nodes[0].dataset.guide});
+   active.set(id,{player,card:current,large,guide:extent});
   }
  }
  const unsubscribe=direct.subscribe(onMessage);
  listen(signal,'abort',()=>{
   unsubscribe();clearTimeout(scheduled);
   for(const {player} of active.values())player.close();
-  for(const job of pending.values())clearTimeout(job.timeout);
+  for(const job of pending.values()){clearTimeout(job.timeout);clearTimeout(job.deadline);}
   for(const item of retry.values())clearTimeout(item.timer);
-  for(const items of [pending,active,memory,sending,retry,recent,asked])items.clear();
+  for(const items of [pending,active,memory,sending,retry,recent,asked,deferred])items.clear();
   memo=null;
  });
  return sync;

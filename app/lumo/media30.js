@@ -46,10 +46,11 @@ function mediaBoard(){
  const large=mode==='grid'?[]:mode==='pair'?[primary,mediaLayout.partner]:[primary];
  return {ids,offers,watched,large,mode,primary};
 }
+const mediaProgress30=()=>'<span data-call-stage>'+esc(healthProgress30())+'</span>';
 function callHeading(){
  const {ids,mode}=mediaBoard(),title=mediaCallTitle(),r=here();
  const recovering=mediaRecovering();
- const linked=S.call.connected&&!recovering,elapsed=recovering?(relayRequired30()?'Нет связи через TURN':'Восстановление…'):linked?mediaTime(S.call.start):'Подключение…';
+ const linked=S.call.connected&&!recovering,elapsed=recovering?(relayRequired30()?'Нет связи через TURN':mediaProgress30()):linked?mediaTime(S.call.start):mediaProgress30();
  const members=S.call.channel?rosterFor(S.call.key).length:1+S.call.others.filter(i=>voicePeer(i)?.phase==='active').length;
  const back=mediaKey('V04.back','minCall','back',S.call.channel?'Свернуть канал':'К переписке','tiny');
  const count=`<span class="party">${members}</span>${meshCall()?' · Mesh':' из 6'}`;
@@ -57,16 +58,16 @@ function callHeading(){
  const network=({wifi:'Wi-Fi',cellular:'Мобильная сеть',ethernet:'Ethernet'})[globalThis.navigator?.connection?.type];
  // A single reconnecting participant changes the header, never the other audio paths.
  const partial=mediaPhone()&&!recovering&&voiceModel?.call?.peers?.some(p=>p.recovering);
- const status=partial?'Восстановление…':mediaPhone()?elapsed+(linked?' · '+mediaMicLabel():''):
+ const status=partial?mediaProgress30():mediaPhone()?elapsed+(linked?' · '+mediaMicLabel():''):
   r?.kind==='direct'&&S.callChat&&innerWidth>=740&&innerWidth<=980?elapsed:count+(recovering||innerWidth<1181||S.focus?' · '+elapsed:network&&!meshCall()?' · '+network:'');
  const who=`<button ${act('callList','','Участники разговора')} class="mediaWho grow">${mediaTitle(title,status)}</button>`;
  const open=r.g!=null||S.call.channel?mediaKey('G03.room','collapse','group','Открыть список каналов','open-side'):'';
- if(mediaPhone())return `<header class="call-heading phBar phTop">${back}${who}
+ if(mediaPhone())return `<header class="call-heading phBar phTop">${back}${who}${healthKey30()}
   ${window.FrameAndroid?.watchRoutes?mediaKey('V08.route','routeCall','head','Вывод звука'):''}
   ${ids.length>1?mediaKey('V05.grid','mediaLayout',mode==='focus'?'group':'screen',mode==='focus'?'Сетка':'Крупно','',mode==='focus'?'grid':'focus'):''}</header>`;
  const modes=ids.length>1?'<div class="modes row">'+[['grid','Сетка'],['focus','Крупно'],['pair','Рядом']].map(([k,t])=>
   `<button data-id="V04.${k}" class="${mode===k?'sel':''}" aria-pressed="${mode===k}" ${act('mediaLayout',k,t)}>${frIcon(k,20)}<span>${t}</span></button>`).join('')+'</div>':'';
- return `<header class="stageHead call-heading">${open}${back}${who}
+ return `<header class="stageHead call-heading">${open}${back}${who}${healthKey30()}
   ${mediaKey('P02.open','voicePrivacy','shield',meshCall()?'Защита звонка Mesh · Проверить соединение':'Защита звонка','optional')}
   ${channelAlertButton(S.room)}${modes}${mediaKey('V07.options','mediaOptions','more','Действия разговора','tiny mediaMore')}
   ${mediaKey('V04.expand','focus',S.focus?'restore':'full',S.focus?'Вернуть панели':'Во весь экран (F)')}</header>`;
@@ -88,7 +89,8 @@ function mediaTile(i,b,big=false){
  const isGuest=!own&&S.call.channel&&voiceModel?.call?.owner&&!rooms[S.call.key]?.people?.includes(i);
  const labelHtml=(own&&phone?'Вы':phone&&retry?esc(label.trim().split(/\s+/)[0]):displayName(i))+
   (!phone&&(own||isGuest)?'<span class="peerExtra"> · '+(own?'вы':'гость')+'</span>':'');
- const text=`${badge}<span class="cut">${phone&&retry?'Нет связи · ':phone&&playing&&lostView30(offer)&&!offer.paused&&!watcher.info()?.stopped&&!watcher.info()?.paused?'Сбой · ':''}${labelHtml}</span>${phase&&!(phone&&retry)?`<span class="reconnecting">${voiceMemberStatus(i)}</span>`:''}${participantMutedIcon(i)}`;
+ const bars=lastHealth30?healthBars30(own?lastHealth30.quality:peerHealth30(i)?.quality):'';
+ const text=`${badge}${bars}<span class="cut">${phone&&retry?'Нет связи · ':phone&&playing&&lostView30(offer)&&!offer.paused&&!watcher.info()?.stopped&&!watcher.info()?.paused?'Сбой · ':''}${labelHtml}</span>${phase&&!(phone&&retry)?`<span class="reconnecting">${esc(voiceMemberStatus(i))}</span>`:''}${participantMutedIcon(i)}`;
  const name=phone?`<span class="phLabel tile-id">${text}</span><button class="ico phMore" data-id="V05.actions" ${participantTrigger(i,'tile')}>${frIcon('more',20)}</button>`:
   `<button class="tagName tile-id" data-id="V05.name" ${participantTrigger(i,'tile')}>${text}${frIcon('fold',16)}</button>`;
  const second=b.mode==='pair'&&!big?mediaKey('V04.second','mediaSecond','pair','Во вторую область','tiny',i):'';
@@ -103,7 +105,7 @@ function videoGrid(){
  const b=mediaBoard(),{ids,mode,large}=b,preview=joiningPeople(),phone=mediaPhone();
  const pending=(preview||[]).filter(p=>p.i==null||!ids.includes(p.i)).slice(0,Math.max(0,6-ids.length));
  const n=ids.length+pending.length;
- const placeholders=pending.map(p=>`<div class="${phone?'phTile':'peerTile'} frConnecting">${channelFace(p,70)}<span>${esc(p.name)} · Подключение…</span></div>`).join('');
+ const placeholders=pending.map(p=>`<div class="${phone?'phTile':'peerTile'} frConnecting">${channelFace(p,70)}<span>${esc(p.name)} · Сверяем состав…</span></div>`).join('');
  const big=large.map(i=>mediaTile(i,b,true)).join('');
  const others=ids.filter(i=>!large.includes(i)).map(i=>mediaTile(i,b)).join('')+placeholders;
  if(phone)return `<div class="phStage ${big?'zoomPh':''}" data-count="${n}">${big}${big&&others?`<div class="phStrip">${others}</div>`:others}</div>`;
@@ -123,7 +125,7 @@ function mediaPhoneBand(){
  const live=S.share,call=S.call;
  let html=!call&&voiceModel?.elsewhere?mediaElsewhere30(voiceModel.elsewhere):'';
  if(call&&!surfaceCall()){
-  const state=mediaRecovering()||call.connected?mediaMicLabel():'Подключение…';
+  const state=mediaRecovering()||call.connected?mediaMicLabel():mediaProgress30();
   html+=`<div class="phBand phoneVoice30" data-zone="V07">
    <button class="grow phWho back-call" data-id="V07.back" ${act('room',call.key,'Вернуться в разговор')}>${frIcon(mediaRecovering()?'retry':'wave',20)}${mediaTitle(mediaCallTitle(),state)}</button>
    ${S.cam?mediaKey('V10.quickOff','cam','cam','Камера включена · Выключить'):''}
@@ -158,7 +160,7 @@ function mediaSideDock(){
   ${mediaKey('V07.options','mediaOptions','more','Действия разговора')}</div>`;
  return `<div class="voiceDeck" data-zone="V07"><div class="voiceLine">
   <button class="voiceStatus ${ready?'ready':'muted'}" data-id="${micMissing30()||relayDown?'D06.fix':stage?'V07.options':'V07.return'}" ${micMissing30()?act('mediaInput','','Исправить · Нет доступа к микрофону'):relayDown?act('mediaRelay30','','Обрыв TURN · повтор'):act(stage?'mediaOptions':'room',stage?'':S.call.key,stage?'Действия разговора':'Вернуться в разговор')}>
-   ${frIcon(relayDown||micMissing30()?'warn':mediaRecovering()?'retry':ready?'wave':'mute',18)}<div class="sessionText"><small class="cut">${S.call.connected||mediaRecovering()?mediaMicLabel(true):'Подключение…'}</small>
+   ${frIcon(relayDown||micMissing30()?'warn':mediaRecovering()?'retry':ready?'wave':'mute',18)}<div class="sessionText"><small class="cut">${S.call.connected||mediaRecovering()?mediaMicLabel(true):mediaProgress30()}</small>
    <div class="voiceInfo"><b class="cut">${esc(title)}</b>${S.call.connected?mediaTime(S.call.start):''}</div></div>
   </button>${mediaKey('V06.sideExit','leave','end',mediaEnd(),'slimLeave')}</div>${extras}</div>`;
 }
@@ -190,8 +192,9 @@ function mediaOptions(button){
  const privacy=row('P02.open','voicePrivacy','shield','Защита разговора');
  const compact=typeof desktop30!=='undefined'&&desktop30?row('W04.compact','nativeCompact30','compact','Компактная панель'):'';
  const members=row('V05.member','callList','friends','Участники разговора');
- const actions=wide?devices+privacy+compact+(S.call.channel||S.call.others.length>1?members:''):
-  devices+(!phone&&!stage?row('V07.return','room','screen','Экран разговора',false,S.call.key):'')+
+ const health=lastHealth30?row('V07.health','voiceHealth','wave','Качество связи',false,S.call.sid):'';
+ const actions=wide?devices+health+privacy+compact+(S.call.channel||S.call.others.length>1?members:''):
+  devices+health+(!phone&&!stage?row('V07.return','room','screen','Экран разговора',false,S.call.key):'')+
   compact+members+(meshCall()?'':row('V07.invite','voiceInvite','add','Пригласить',!inviteAvailable30()))+
   (window.FrameAndroid?.watchRoutes?row('V08.route','routeCall','head','Вывод звука'):'')+
   row('V08.ear','ears',S.ears?'quiet':'head',mediaHeadTip())+privacy+

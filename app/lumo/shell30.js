@@ -117,7 +117,7 @@ function account30(){
 }
 
 function conversationDial30(r,compact=false){
- if(!privateCallRoom(r)||meshOnly&&!meshRoom(S.room))return '';
+ if(!privateCallRoom(r)||meshOnly&&!meshRoom(S.room)||!roleVoice30(r))return '';
  const dial=(cmd,symbol,label,value,blocked=false)=>{
   const html=chatKey30(cmd,symbol,label,value,'phone-link').replace('data-id="'+(designCommand30[cmd]||cmd)+'"','data-id="V02.dial"');
   return blocked?html.replace('<button ','<button disabled '):html;
@@ -153,7 +153,7 @@ function heading30(){
  ${group?'<span class="av frChannelAvatar">'+icon(roomIcon(r),22)+'</span>':threadImage(S.room,frMobile?36:40)}<div class="grow"><b class="cut">${esc(r.name)}</b><small class="cut">${sub}</small></div></button>${desktopChannel?more+'</div>':''}
  ${dm?meshButton(r.dm):''}
  ${utility&&r.kind==='text'&&canManageGroup(r.g)?key('moveChannel','gear','Настроить канал',S.room):''}
- ${voice?`<button data-id="${back?'V07.toChannel':'G03.join'}" class="secondary join30" ${act(back?'room':'join',S.room,back?'К голосу':full?'Канал заполнен':joinWithMic()?'Войти с микрофоном':'Войти без микрофона')} ${full?'disabled':''}>${frIcon(back?'head':'mic',16)}<span>${back?'К голосу':full?'Канал заполнен':'Войти голосом'}</span></button>`:''}
+ ${voice&&(back||roleVoice30(r))?`<button data-id="${back?'V07.toChannel':'G03.join'}" class="secondary join30" ${act(back?'room':'join',S.room,back?'К голосу':full?'Канал заполнен':joinWithMic()?'Войти с микрофоном':'Войти без микрофона')} ${full?'disabled':''}>${frIcon(back?'head':'mic',16)}<span>${back?'К голосу':full?'Канал заполнен':'Войти голосом'}</span></button>`:''}
  ${conversationDial30(r)}
  ${!utility&&!frMobile&&!split&&canPresentTo(S.room)?key('share','share',S.share?'Мой показ':'Показать экран','',emptyStream?'':'optional'):''}
  ${split?key('toggleChat','chat',S.chat?'Скрыть чат':'Открыть чат','','show-chat '+(S.chat?'sel':'')):''}
@@ -168,8 +168,8 @@ function memberRail30(){
  if(frMobile||frUI.dataset.layout!=='discord'||!roomOpen()||here()?.g==null||here().guest||hasSideChat())return '';
  const ids=conversationMembers(here()).filter(id=>people[id]);
  return '<aside class="dcRoster scroll">'+[true,false].map(on=>{
-  const rows=ids.filter(id=>online(id)===on);
-  return rows.length?`<div class="eyebrow">${on?'В сети':'Не в сети'} · ${rows.length}</div>`+rows.map(id=>`<button class="dcPerson ${on?'':'offlineMember'}" ${act('profile',id)}>${ava(id,32,true)}<span class="cut">${displayName(id)}</span></button>`).join(''):'';
+  const rows=ids.filter(id=>(online(id)||id!==SELF&&!friends.includes(id)&&groupRoles30.connected(groups[here().g],id))===on);
+  return rows.length?`<div class="eyebrow">${on?'В сети':'Не в сети'} · ${rows.length}</div>`+rows.map(id=>`<button class="dcPerson ${on?'':'offlineMember'}" ${act('profile',id)}>${ava(id,32,true)}<span class="cut">${displayName(id)}</span>${roleBadge30(groups[here().g],id,true)}</button>`).join(''):'';
  }).join('')+'</aside>';
 }
 // A joined one-to-one stream has its own stage heading. Chat actions
@@ -304,10 +304,10 @@ function navAction30(a,v,b){
  case 'groupAlerts30':if(groups[+v])alertSheet30(S.room,+v,true);break;
  case 'groupMenu30':membership30(+v);break;
  case 'threadMembers30':if(roomOpen()&&here()?.kind==='group')membership30(S.room,true);break;
- case 'groupPeople30':if(groups[+v])present('groupPeople','Участники',groupMembers(+v).map(id=>personLine(id,'profile')).join(''));break;
+ case 'groupPeople30':if(groups[+v])present('groupPeople','Участники',groupMembers(+v).map(id=>personLine(id,'profile','',roleBadge30(groups[+v],id))).join(''));break;
  case 'messageMenu30':{
   const m=here()?.messages[+v];if(!m)break;
-  menu(frMobile?b.closest('.msg'):b,menuHeading30('Сообщение')+(!meshRoom(S.room)?option('reply','Ответить','Reply',v)+option('smile','Добавить реакцию','Smile',v):'')+(m.text?option('copyMessage30','Копировать текст','Copy',v):'')+(m.file?option('download','Сохранить','Download',v):'')+option('profile','Профиль','UserRound',m.user));break;
+  menu(frMobile?b.closest('.msg'):b,menuHeading30('Сообщение')+(!meshRoom(S.room)&&!roleReadOnly30(here())?option('reply','Ответить','Reply',v)+option('smile','Добавить реакцию','Smile',v):'')+(m.text?option('copyMessage30','Копировать текст','Copy',v):'')+(m.file?option('download','Сохранить','Download',v):'')+option('profile','Профиль','UserRound',m.user));break;
  }
  case 'copyMessage30':{
   const text=here()?.messages[+v]?.text;
@@ -581,13 +581,13 @@ function networkHint30(){
  const node=$('[data-network-hint]',app);
  if(!node||!roomOpen())return;
  const r=here();
- const owner=byUid.get(r.g==null?r.owner:groups[r.g]?.owner);
- const away=owner!=null&&owner!==SELF&&!online(owner)&&!reachable(owner);
+ const group=roleGroup30(r);
+ const away=group&&r.people.length>0&&!groupRoles30.online(group)&&groupRoles30.can(group,'write');
  const damaged=chatStore.needsRepair();
  const message=r.retired?'Нет доступа. Обратитесь к владельцу.':
   damaged?'Переписку не удалось сохранить. Повторите сохранение.':
   navigator.onLine===false?'Нет сети. Сообщения сохранятся на устройстве и отправятся при подключении.':
-  away?'Владелец вне сети. Сообщения отправятся автоматически, когда связь восстановится.':
+  away?'Участники не в сети. Доставим сообщения при подключении.':
   r.kind==='direct'&&!reachable(r.dm)&&chatStore.queued(people[r.dm]?.uid)?'Сообщения в очереди. Продолжим доставку автоматически.':'';
  node.classList.toggle('warn',!!(r.retired||damaged||away&&navigator.onLine!==false));
  node.hidden=!message;node.textContent=message;

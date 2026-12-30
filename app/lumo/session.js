@@ -153,7 +153,7 @@ function destroy(){
  host.remove();
  return destroyMessages();
 }
-const clockTimer=setInterval(()=>{if(!host.hidden&&!document.hidden){times();refreshPaths();mobileUpdates?.refresh();}},1000);
+const clockTimer=setInterval(()=>{if(!host.hidden&&!document.hidden){times();if(S.call)refreshVoiceHealth30();refreshPaths();mobileUpdates?.refresh();}},1000);
 try{
  const prefs=api.preferences();
  for(const k of appearance)if(typeof prefs[k]===typeof S[k])S[k]=prefs[k];
@@ -197,6 +197,8 @@ try{
    else room(dm(i));
   },
   chatReady:chatStore.resume,chatLost:chatStore.lost,
+  groupStart:groupRoles30.dial,groupPeer:groupRoles30.peer,groupReady:groupRoles30.ready,groupReceive:groupRoles30.receive,
+  groupMember:groupRoles30.member,groupCan:groupRoles30.authorized,
   receive:(id,b,peerLive=false,reply)=>b?.op==='channelPresence'?receivePresence(id,b):receiveChat(id,b,peerLive===true,reply),
   destroy,requests,friends:()=>navigate('friends')};
 }catch(error){destroy();throw error;}

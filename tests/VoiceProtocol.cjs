@@ -2,7 +2,7 @@
 'use strict';
 const assert=require('node:assert/strict');
 const vm=require('node:vm');
-const source=['call-security','voice'].map(name=>require('node:fs').readFileSync(require.resolve('../app/stream/'+name+'.js'),'utf8')).join('\n');
+const source=['call-security','voice-health','voice'].map(name=>require('node:fs').readFileSync(require.resolve('../app/stream/'+name+'.js'),'utf8')).join('\n');
 const {createHash}=require('node:crypto');
 const hash=data=>createHash('sha256').update(data).digest();
 const leaf=Buffer.from('test certificate'),fingerprint=hash(leaf).toString('hex').match(/../g).join(':');
@@ -110,7 +110,7 @@ async function flush(){
           m.sdp+'a=fingerprint:sha-256 '+Array(32).fill('11').join(':')+'\r\n'])
           dest.voice.receive(from,{...m,sdp:body});
       }
-      dest.voice.receive(from,m);
+      dest.voice.receive(from,m,clients.get(from)?.deliverySlot);
     }
   }
   throw Error('Voice signaling did not settle');
@@ -403,6 +403,9 @@ async function run(){
   await checkWaiting();
   await checkChannelKick();
   await checkChannelArrival();
+  await checkLongInterruption();
+  await checkChannelSlotGap();
+  await checkPrivateReturn();
   await checkCamera();
   await checkSecurityGate();
   for(const p of clients.values()){
@@ -624,6 +627,171 @@ async function checkChannelArrival(){
   second.ui.hangup();await flush();host.ui.hangup();await flush();
   console.log('PASS re-entry after missed departure, fresh pair verification and no rollback to an old grant');
 }
+async function checkLongInterruption(){
+  const all=['f1','f2','f3'].map(id=>participant(id.repeat(16)));
+  const [host,second,third]=all;
+  for(const p of all){
+    p.contacts=new Set(all.filter(q=>p!==q).map(q=>q.id));p.video=true;
+    p.voice.surface((view,actions)=>{p.view=view;p.actions=actions;});
+  }
+  const address=host.id+':'+token()+':'+token();
+  assert(host.voice.channel(address,'Канал',[second.id,third.id]));await flush();
+  const sid=host.view.call.sid;
+  for(const p of [second,third]){assert(p.voice.join(host.id,sid));await flush();}
+  for(const p of all){active(p,2);p.ui.mic(true);}
+  const microphones=all.map(p=>p.mic),protectedPeers=second.pcs.slice();
+  const old=last(host.id,third.id,'ready'),existing=new Set(timers.keys());
+  host.api.online=id=>id!==third.id;third.api.online=id=>id!==host.id;
+  host.voice.gone(third.id,true);third.voice.gone(host.id,true);
+  await flush();
+  for(const delay of [32000,32000]){
+    const due=[...timers].filter(([fn,ms])=>!existing.has(fn)&&ms===delay);
+    assert.equal(due.length,2);
+    now+=delay;
+    for(const [fn] of due){timers.delete(fn);fn();}
+    await flush();
+    for(const p of all){
+      assert.equal(p.view.call.sid,sid);assert.equal(p.view.call.host,host.id);
+      assert.equal(p.voice.health(sid).members,3);
+    }
+    for(const pc of protectedPeers){assert(!pc.closed);assert.equal(pc.tx.sender.track,microphones[1]);}
+    assert(host.voice.recovering(third.id)&&third.voice.recovering(host.id));
+  }
+  const stale=[...timers].filter(([fn,ms])=>!existing.has(fn)&&ms===26000);
+  assert.equal(stale.length,2);
+  host.api.online=third.api.online=()=>true;
+  third.voice.receive(host.id,old);assert(!third.voice.mediaActive(host.id));
+  host.voice.linkReady(third.id);third.voice.linkReady(host.id);await flush();
+  for(const [fn] of stale){assert(!timers.has(fn));fn();}
+  await flush();
+  for(const [i,p] of all.entries()){active(p,2);sending(p,microphones[i],2);}
+  for(const pc of protectedPeers)assert(!pc.closed);
+  for(const p of all){p.ui.hangup();await flush();}
+  console.log('PASS 64s isolated host link loss keeps all seats, other media and input tracks, stale callbacks ignored');
+}
+async function checkChannelSlotGap(){
+  const all=['e1','e2','e3'].map(id=>participant(id.repeat(16)));
+  const [host,second,third]=all;
+  const links=new Map(all.map(p=>[p.id,{readyState:'open'}]));
+  for(const p of all){
+    p.contacts=new Set(all.filter(q=>p!==q).map(q=>q.id));p.video=true;
+    p.api.slot=p.api.ownSlot=()=>false;
+    p.api.control=(id,slot)=>slot!==true?links.get(id):undefined;
+    p.voice.surface((view,actions)=>{p.view=view;p.actions=actions;});
+  }
+  const address=host.id+':'+token()+':'+token();
+  assert(host.voice.channel(address,'Канал',[second.id,third.id]));await flush();
+  const sid=host.view.call.sid;
+  assert(second.voice.join(host.id,sid));await flush();
+  const original=host.pcs[0];
+  third.pendingTransport=true;
+  const offline=new Set(),dials=[];
+  third.api.control=(id,slot)=>!offline.has(id)&&slot!==true?links.get(id):undefined;
+  third.api.dial=(id,slot)=>dials.push([id,slot]);
+  assert(third.voice.join(host.id,sid));third.ui.mic(true);await flush();
+  assert.equal(third.pcs.length,2);
+  for(const peer of [second,host]){
+    offline.add(peer.id);third.voice.gone(peer.id,true);
+  }
+  for(const pc of third.pcs){
+    pc.transport.state='connected';
+    pc.transport.dispatchEvent(new Event('statechange'));
+  }
+  await flush();
+  assert.equal(third.view.call?.sid,sid);assert.equal(dials.length,2);
+  assert(dials.every(([,slot])=>slot===false));
+  assert(third.pcs.every(pc=>!pc.closed&&!pc.tx.sender.attached&&!pc.camera.sender.attached));
+  assert(!third.view.call.privacy.secure);
+  assert(!original.closed);active(host,2);active(second,2);
+  for(const peer of [host,second]){offline.delete(peer.id);third.voice.linkReady(peer.id);await flush();}
+  for(const p of all)active(p,2);
+  assert(!original.closed);sending(third,third.mic,2);
+  for(const p of all){p.ui.hangup();await flush();}
+  console.log('PASS control slots disappear during initial DTLS, no media before recheck, original call retained');
+}
+async function checkPrivateReturn(){
+  const all=['91','92','93'].map(id=>participant(id.repeat(16)));
+  const [host,guest,other]=all;
+  for(const p of all){
+    p.contacts=new Set(all.filter(q=>p!==q).map(q=>q.id));p.video=true;
+    p.api.slot=p.api.ownSlot=()=>false;p.deliverySlot=false;
+    p.voice.surface((view,actions)=>{p.view=view;p.actions=actions;});
+  }
+  const room=host.id+':'+token()+':'+token(),wrong=host.id+':'+token()+':'+token();
+  assert(host.voice.channel(room,'Same name',[other.id]));await flush();
+  const sid=host.view.call.sid;
+  assert(host.actions.invite([guest.id]));await flush();
+  assert(!guest.view.incoming.roomKey);
+  guest.actions.accept();guest.ui.mic(true);host.ui.mic(true);await flush();
+  const input=guest.mic,first=last(host.id,guest.id,'ready');
+  active(guest,1);active(host,1);
+  const index=sent.length;
+  host.ui.hangup();await flush();active(guest,0);
+  const notice=last(guest.id,host.id,'seatNotice');
+  assert.equal(notice.count,1);
+  assert.equal(host.voice.state().channels[0].privateReturn,true);
+  assert(!JSON.stringify(host.voice.state()).includes(notice.secret));
+  assert(!other.voice.state().channels.length);
+  const request={sid,type:'joinGroup',key:token(),resumeSeat:notice.secret};
+  const n=sent.length;
+  guest.voice.receive(other.id,request,false);
+  guest.voice.receive(host.id,request,true);
+  guest.voice.receive(host.id,{...request,resumeSeat:token()},false);
+  guest.voice.receive(host.id,{...request,sid:token()},false);
+  guest.blocked.add(host.id);guest.voice.receive(host.id,request,false);guest.blocked.clear();
+  assert.equal(sent.length,n);assert(!guest.voice.pending(host.id));
+  assert(!host.voice.joinGroup(guest.id,sid,wrong,'Same name',true));
+  assert(host.voice.joinGroup(guest.id,sid,room,'Same name',true));await flush();
+  active(guest,1);active(host,1);assert.equal(host.view.call.sid,sid);
+  assert.notEqual(last(host.id,guest.id,'ready').key,first.key);
+  sending(guest,input,1);assert.equal(guest.enabled,1);
+  assert(!sent.slice(index).some(q=>q.to===guest.id&&JSON.stringify(q.m).includes(room)));
+  assert(!sent.slice(index).some(q=>q.to===other.id&&JSON.stringify(q.m).includes(notice.secret)));
+  host.ui.hangup();
+  const leave=queue.shift();
+  assert.equal(leave.m.type,'leave');guest.voice.receive(host.id,leave.m,false);
+  const dropped=queue.findIndex(q=>q.m.type==='seatNotice');
+  assert(dropped>=0);queue.splice(dropped,1);await flush();
+  assert(!host.voice.state().channels.length);
+  const retry=[...timers].findLast(([,ms])=>ms===1300)?.[0];
+  assert(retry);timers.delete(retry);retry();await flush();active(guest,0);
+  const next=last(guest.id,host.id,'seatNotice');assert.notEqual(next.secret,notice.secret);
+  assert.equal(host.voice.state().channels[0].count,1);
+  host.voice.gone(guest.id,true);guest.voice.gone(host.id,true);
+  assert(!host.voice.state().channels.length);
+  host.voice.linkReady(guest.id);guest.voice.linkReady(host.id);await flush();
+  assert.equal(host.voice.state().channels[0].count,1);
+  guest.voice.receive(host.id,request,false);assert(!guest.voice.pending(host.id));
+  host.voice.receive(guest.id,{...notice,count:0},false);
+  assert.equal(host.voice.state().channels[0].count,1);
+  assert(host.voice.channel(room,'Same name',[other.id]));await flush();active(guest,1);
+  assert.equal(host.view.call.sid,sid);sending(guest,input,1);
+  host.ui.hangup();
+  // Click before the guest even receives leave. The authenticated, ordered
+  // link must still lead both clients back to the same session.
+  assert(host.voice.channel(room,'Same name',[other.id]));await flush();
+  active(host,1);active(guest,1);assert.equal(host.view.call.sid,sid);sending(guest,input,1);
+  host.ui.hangup();await flush();guest.ui.hangup();await flush();
+  host.voice.receive(guest.id,next,false);
+  assert(!host.voice.state().channels.length);
+  console.log('PASS private same-session return, no group credentials, wrong slot, block, stale grant, repeated leave and cleanup');
+  now+=4000;
+  assert(host.voice.channel(room,'Same name',[other.id]));await flush();
+  const otherSid=host.view.call.sid;
+  assert.notEqual(sid,otherSid);
+  assert(host.actions.invite([guest.id]));await flush();guest.actions.accept();await flush();
+  assert(other.voice.join(host.id,otherSid));await flush();
+  const stable=guest.pcs.at(-1);
+  host.ui.hangup();await flush();
+  assert(other.view.call.owner&&!guest.view.call.owner,'prefer an existing member over the lower guest ID');
+  assert.equal(guest.view.call.host,other.id);assert(!stable.closed);
+  other.voice.audience(room,[host.id]);
+  assert(host.voice.channel(room,'Same name',[other.id]));await flush();
+  for(const q of all){active(q,2);assert.equal(q.view.call.sid,otherSid);}
+  assert(!stable.closed);
+  for(const q of [guest,host,other]){q.ui.hangup();await flush();}
+  console.log('PASS missed presence, signal reconnect and immediate return, group member succeeds ahead of external guest');
+}
 async function checkSecurityGate(){
   const x=participant('8'.repeat(32)),y=participant('9'.repeat(32));
   for(const [p,q] of [[x,y],[y,x]]){
@@ -717,4 +885,5 @@ async function checkCamera(){
   x.actions.hangup();await flush();assert.equal(track.readyState,'ended');active(y,1);active(z,1);
   y.actions.hangup();await flush();
 }
-run().catch(e=>{console.error(e);process.exitCode=1;});
+if(require.main===module)run().catch(e=>{console.error(e);process.exitCode=1;});
+else module.exports={participant,flush,last,active,sending,token,queue,sent,timers,clients};

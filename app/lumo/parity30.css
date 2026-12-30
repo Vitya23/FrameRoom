@@ -314,7 +314,12 @@
 .lm.still .av .loop30>.portraitDetail30{animation:none}
 .lm.hiddenMotion30 .av .loop30>.portraitDetail30,.lm .av .loop30.outOfView30>.portraitDetail30{animation-play-state:paused}
 @media(prefers-reduced-motion:reduce){.lm .av .loop30>.portraitDetail30{animation:none}}
-/* Keep the compact public card as an immediate fallback. */
+/* Call tiles start with the full public still. The strip stays available
+   for matching the card, but must never flash through on a tile redraw. */
+.lm .av .loop30:has(>.portraitStill30)>img:not(.portraitStill30){visibility:hidden;animation:none}
+.lm .av .loop30>img.portraitStill30{
+ position:absolute;inset:0;width:100%!important;height:100%!important;animation:none
+}
 .lm .av .loop30>.portraitHD30{
  position:absolute;inset:0;max-width:none!important;width:100%!important;height:100%!important;
  border-radius:0!important;pointer-events:none

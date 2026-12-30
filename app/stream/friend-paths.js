@@ -30,8 +30,20 @@
   // public status on the authenticated personal path as well, never infer
   // availability from a live socket (invisible must still appear offline).
   const presence=id=>online(id)?links.get(id)?.presence:undefined;
+  const nativePortrait=id=>!!(o.portraits&&!rtcOnly&&friend(id)&&!remotePhone(id)&&!o.paused?.()&&current(id)?.portraitReady?.());
+  function portrait(id){
+   const item=links.get(id);
+   if(item?.hd&&item.live&&nativePortrait(id))return item.token;
+  }
+  function sendPortrait(id,data,token){
+   return !!token&&portrait(id)===token&&current(id).sendPortrait(data);
+  }
   function announce(id){
-   if(friend(id)&&online(id))current(id).send({op:'presence',presence:o.presence?.()||'online'});
+   if(!friend(id)||!online(id))return;
+   const item=links.get(id);
+   if(!nativePortrait(id))delete item.token;
+   else item.token??=Object.freeze({mesh:true});
+   current(id).send({op:'presence',presence:o.presence?.()||'online',hd:item.token?1:undefined});
   }
   // Mesh can reconnect before discovery restores a WebRTC data channel.
   // The thumbnail and banner fit one 24 KiB record. The optional strip
@@ -85,8 +97,14 @@
      packet:(from,m)=>{
       if(!allowed(from))return;
       if(m?.op==='presence'){
-       if(!['online','away','dnd','offline'].includes(m.presence)||m.presence===item.presence)return;
-       item.presence=m.presence;o.change(id);
+       if(!['online','away','dnd','offline'].includes(m.presence))return;
+       const hd=m.hd===1&&m.presence!=='offline';
+       if(m.presence===item.presence&&item.hd===hd)return;
+       if(!hd&&item.hd&&item.token)item.token=Object.freeze({mesh:true});
+       item.hd=hd;item.presence=m.presence;o.change(id);
+      }else if(m?.op==='portraitHD'){
+       const token=portrait(id);
+       if(token)o.portraits.receive(id,token,m.data);
       }else if(m?.op==='friendFrames'&&o.card){
        if(valid(m.token)&&typeof m.motion==='string'&&m.motion.length<=23552&&Number.isInteger(m.ms))
         item.frames={token:m.token,motion:m.motion,ms:m.ms};
@@ -110,7 +128,7 @@
     if(!item.api)return release();
     item.api.observe(()=>{
      if(!allowed(id)||state()?.phase==='online')return;
-     item.live=false;delete item.presence;delete item.frames;o.change(id);
+     item.live=false;delete item.presence;delete item.frames;delete item.token;delete item.hd;o.change(id);
     });
    }catch{release();}
   }
@@ -174,7 +192,7 @@
    for(const id of [...links.keys()])clean(id);
    partners.clear();pending.clear();
   }
-  return {start,close,receive,hello,forget:clean,restore,ensure,online,current,inCall,remotePhone,presence,announce,sendProfile,
+  return {start,close,receive,hello,forget:clean,restore,ensure,online,current,inCall,remotePhone,presence,announce,sendProfile,portrait,sendPortrait,
    known:id=>!!saved(id),mode:policy,
    test(){
     restore();

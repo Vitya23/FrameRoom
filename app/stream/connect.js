@@ -419,6 +419,7 @@
     active=true;
     c.last=Date.now();
     c.pingId=null;
+    if(c.audioStart)c.audioStart.pong=null;
     if(download)stopDownload('cancelled',false);
     const route='Обратный TLS · '+c.hello.family;
     stats.paths.push(route);
@@ -1187,6 +1188,15 @@
    if(!link?.online||!trusted||!options.allowed(trusted.id)||link.saved&&!permits(link.saved))return false;
    return write({t:'friend',packet});
   }
+  function portraitReady(){
+   return !!(friend&&!closed&&!relayOnly&&link?.online&&trusted&&link.saved&&permits(link.saved)&&
+    options.allowed(trusted.id)&&state.phase==='online'&&!state.webRTC&&state.udp==='active'&&meeting?.portraitReady?.());
+  }
+  function sendPortrait(data){
+   if(!portraitReady())return false;
+   const packet={op:'portraitHD',data};
+   return meeting.writePortrait(utf8.encode(JSON.stringify({t:'friend',packet})));
+  }
   let micRequest=0;
   // Lumo supports listening without input. Its mute button cancels a
   // permission request or releases input without touching remote playback.
@@ -1219,6 +1229,7 @@
    if(notify&&link?.online)write({t:'hangup',id:callId});
    clearTimeout(callTimer);
    callId='';
+   if(link)link.audioStart=null;
    prompt?.(false);prompt=null;
    voice?.stop();voice=null;
    update({call:'idle',callId:'',callSince:0,muted:false,micBusy:false,micError:'',remoteMuted:false,deaf:false,notice});
@@ -1235,6 +1246,7 @@
    voice.volume(state.deaf?0:state.volume);
    voice.enable();
    write({t:'micState',id:callId,muted:state.muted||state.deaf});
+   link.audioStart={sent:stats.sent,received:stats.received,pong:null};
    update({call:'active',callSince:Date.now(),notice:''});
   }
   const free=()=>!nowHidden&&(!options.canCall||options.canCall(!!callId));
@@ -1296,6 +1308,7 @@
     }
     if(c.pingId&&c.pingId===m.id){
      stats.rtt=Math.max(1,Math.round(performance.now()-c.pingStart));c.pingId=null;
+     if(c.audioStart?.ping===m.id)c.audioStart.pong=c.ping;
     }
     return;
    }
@@ -1502,6 +1515,7 @@
     else again('timeout');
    }else if(now-link.ping>3500){
     link.ping=now;link.pingStart=performance.now();link.pingId=random(6);
+    if(link.audioStart)link.audioStart.ping=link.pingId;
     write({t:'ping',id:link.pingId});
    }
   },1000);
@@ -1577,7 +1591,18 @@
     if(state.phase!=='confirm'||!link?.verified||Date.now()>=deadline)return;
     approve(link);
    },
-   send,checkUpdate,call:mic=>pickup(false,mic),accept:mic=>pickup(true,mic),hangup:()=>hangup(),
+   send,portraitReady,sendPortrait,checkUpdate,call:mic=>pickup(false,mic),accept:mic=>pickup(true,mic),hangup:()=>hangup(),
+   // Local PCM frames submitted for transmission / accepted for playout.
+   // Control RTT is sampled by the existing heartbeat, never packet loss
+   // or one-way audio latency (voice may take a different UDP path).
+   audioStats(id){
+    const start=link?.audioStart;
+    if(closed||!start||!link.online||id!==callId||state.call!=='active'||
+       !trusted||!options.allowed(trusted.id)||link.saved&&!permits(link.saved))return null;
+    const age=start.pong==null?Infinity:Date.now()-start.pong;
+    return {rttMs:age>=0&&age<10000?stats.rtt:null,
+     sent:stats.sent-start.sent,received:stats.received-start.received};
+   },
    onSpeech(id,fn){
     if(id===callId&&state.call==='active'&&typeof fn==='function')voice?.onSpeech(fn);
    },

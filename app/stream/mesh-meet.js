@@ -517,6 +517,14 @@
     if(e.type==='meetData'&&!e.rtc)serialize(()=>receive(e));
    },
    write,
+   // One optional record at most, only in a vacant native UDP window.
+   // Never feed the queue limit (which would reset an otherwise good call).
+   portraitReady:()=>confirmed&&started&&!stopped&&!nativeClosed&&!io.relayOnly&&bound>0,
+   writePortrait(raw){
+    if(!confirmed||!started||stopped||nativeClosed||io.relayOnly||bound<=0||
+       tx.length||queued||raw.length>4*sliceSize||nextRecord>=0xffffffff)return false;
+    return write(raw);
+   },
    audio(id,pcm){
     if(stopped||!confirmed||encodingAudio>=4||pcm.length!==1368)return;
     const samples=decode(pcm);

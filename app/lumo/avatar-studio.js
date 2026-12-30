@@ -305,7 +305,7 @@ let detailQueue=Promise.resolve();
 async function enhancePortrait(img,strip,count,art){
  const id=Number(strip.dataset.portrait);
  const avatar=strip.closest('.av');
- if(!Number.isInteger(id)||!people[id]?.uid||!avatar||!img.isConnected||img.classList.contains('blend30')||
+ if(!Number.isInteger(id)||!people[id]?.uid||!avatar||!img.isConnected||img.classList.contains('blend30')||strip.querySelector('.portraitStill30')||
     ![16,32,64].includes(count)||S.reduce||reduce.matches||document.hidden)return;
  const side=img.naturalHeight,src=img.getAttribute('src');
  if(side>=96||!src?.startsWith('data:image/webp;base64,')||api.avatars.motionFrames?.(src.slice(23),img)!==count)return;
@@ -347,7 +347,9 @@ listen(root,'load',event=>{
  const img=event.target;
  if(!img.matches?.('.av:not([data-fr-self])>img,.av>.loop30>img'))return;
  const strip=img.closest('.loop30'),box=strip||img,src=img.getAttribute('src')||'';
- const count=strip?Number(strip.dataset.frames):1;
+ const poster=img.classList.contains('portraitStill30');
+ if(strip?.querySelector('.portraitStill30')&&!poster)return;
+ const count=strip&&!poster?Number(strip.dataset.frames):1;
  let art=null;
  if(src.startsWith('data:image/webp;base64,')&&src.length<=23552+23){
   if(!portraitMasks.has(src)){
@@ -359,7 +361,10 @@ listen(root,'load',event=>{
  box.classList.toggle('portraitArt30',!!art);
  if(art)box.dataset.guide=art.extent;else delete box.dataset.guide;
  img.style.maskImage=art?'url("'+art.mask+'")':'';
- if(strip?.dataset.portrait){refreshHD();enhancePortrait(img,strip,count,art).catch(()=>{});}
+ if(strip?.dataset.portrait){
+  refreshHD();
+  if(!poster)enhancePortrait(img,strip,count,art).catch(()=>{});
+ }
 },true);
 function portraitExtent(x){
  if(!layerKeys.some(k=>x[k]!=='none'))return 250;
@@ -762,6 +767,19 @@ const visibility=typeof IntersectionObserver==='function'?new IntersectionObserv
 }):null;
 function observePortrait(node){
  if(!node||observed.has(node)||signal.aborted)return;
+ // A whole decorated face may occupy just 21 px of a 32 px thumbnail.
+ // Use the independently validated 128 px poster in call tiles until
+ // the first decoded HD frame. Its mask also has full poster resolution.
+ if(node.matches('.loop30[data-portrait]')&&node.closest('.peerBody,.phVideo')){
+  const id=Number(node.dataset.portrait),uid=people[id]?.uid;
+  const photo=uid&&api.avatars.get(uid);
+  if(photo&&id!==SELF&&cardArt30(id).motion&&Number(node.dataset.frames)>8){
+   const poster=new Image();
+   poster.className='portraitStill30';poster.alt='';poster.draggable=false;
+   poster.src=avatarUrl(photo);
+   node.append(poster);
+  }
+ }
  observed.add(node);visibility?.observe(node);refreshHD();
 }
 function releasePortraits(){
@@ -848,7 +866,9 @@ function friendSample(x,small=false){
 const canAnimate=a=>!!api.avatars.validArt&&(isAnimated(a)||canReuseClip(a));
 function shareControl(){
  const label='Показывать анимацию друзьям';
- const hint=s.publish?'При прямой связи друзья получат аватар в высоком качестве. Исходный файл остаётся у вас.':'Друзья увидят только стоп-кадр.';
+ const hint=!s.publish?'Друзья увидят только стоп-кадр.':!isAnimated(s.avatarDraft)?
+  'На этом устройстве есть только миниатюра. Для HD выберите исходный GIF.':
+  'HD передаётся напрямую друзьям. Пока оно загружается, в звонке виден стоп-кадр. Исходный файл остаётся у вас.';
  return custom('A01.broadcast',label,row('<span class="grow"><b>'+label+'</b><small aria-live="polite">'+hint+'</small></span>',
   '<span aria-hidden="true" class="switch '+(s.publish?'on':'')+'"></span>'),()=>{s.publish=!s.publish;},
   'frEnable toggle shareMotion30','aria-pressed="'+!!s.publish+'"');
@@ -1082,7 +1102,7 @@ async function commitAvatar(){
   if(api.preferences?.()?.studioInitials===true)api.savePreferences({...api.preferences(),studioInitials:false});
   library=s.myLayers;s.identity=face;publicPhoto=photo;publicFace=face.photo;approvedMotion=approval;s.previousPause=s.pausePortrait;
   discard();dismiss();render();
-  toast(animated?'Аватар сохранён. Друзья увидят анимацию.':isAnimated(face)?'Аватар сохранён. Друзья увидят стоп-кадр.':'Аватар сохранён');
+  toast(animated?'Аватар сохранён. Анимация для друзей включена.':isAnimated(face)?'Аватар сохранён. Друзья увидят стоп-кадр.':'Аватар сохранён');
  }catch(err){
   if(inEditor())status(err.message==='changed'?'Профиль изменился. Откройте редактор заново.':'Аватар не сохранён. Проверьте изображение и свободное место на устройстве.');
  }finally{saving=false;container.inert=false;}
@@ -1200,7 +1220,7 @@ if(typeof MutationObserver==='function'){
  listen(signal,'abort',()=>changes.disconnect());
 }
 function sharingHint(){
- if(api.avatars.art?.(uid())?.motion)return 'Друзья видят анимацию';
+ if(api.avatars.art?.(uid())?.motion)return !ready||portraitHDSource()?'Анимация включена · HD при прямой связи':'Для HD выберите исходный GIF на этом устройстве';
  if(selfCurrent()&&publicPhoto===picture()&&publicFace===people[SELF].face&&isAnimated(s.identity))
   return 'Друзья видят стоп-кадр. Нажмите, чтобы включить анимацию.';
  return '';

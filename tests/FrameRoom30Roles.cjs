@@ -66,12 +66,22 @@ async function run(){
   for(const [k,p] of profiles)if(p===owner)profiles.delete(k);
   await owner.close();
   for(const p of [pc,phone]){
-   await find(p,'[data-network-hint]:has-text("Владелец вне сети")').waitFor({timeout:30000});
    assert.equal(await p.inputValue('#compose'),'Черновик');
-   await snap(p,p===pc?'W116':'A029');
+   assert(!await find(p,'[data-network-hint]:has-text("Владелец вне сети")').isVisible());
   }
+  await pc.fill('#compose','Без создателя группы');await act(pc,'send','.composer');
+  await find(phone,'.history article:has-text("Без создателя группы")').waitFor({timeout:30000});
+  await find(phone,'[data-network-hint]').waitFor({state:'hidden'});
+  assert.equal(await phone.inputValue('#compose'),'Черновик');
+  await snap(phone,'A029');
+  await pc.fill('#compose','Новый черновик');
+  for(const [k,p] of profiles)if(p===phone)profiles.delete(k);
+  await phone.close();
+  await find(pc,'[data-network-hint]:has-text("Участники не в сети")').waitFor({timeout:30000});
+  assert.equal(await pc.inputValue('#compose'),'Новый черновик');
+  await snap(pc,'W116');
   assert.deepEqual(errors,[]);
-  console.log('PASS W037 W116 A029. Read-only member permissions, owner disconnect, PC and Android drafts intact');
+  console.log('PASS W037 W116 A029. Owner offline, peer delivery, last member disconnect and drafts intact');
  }finally{await browser.close();server.close();}
 }
 run().catch(e=>{console.error(e.stack?.slice(0,680));process.exitCode=1;});

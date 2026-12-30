@@ -16,9 +16,9 @@ function validateHistoryCatalog(data,uid){
   return row=>object(row)&&Object.keys(row).every(k=>allowed.has(k));
  };
  const person=schema('id name face');
- const group=schema('id name members channels owner gid version retired audience categories collapsed defaultAlerts muteUntil');
- const room=schema('k name kind dm g owner gid cid version retired audience people friendsOpen category alertMode snoozeUntil pinnedChannel draft draftMentions reply pin messages');
- const message=schema('id user text time at reactions unread targets delivered read reply mentions file fileId offer voice levels transcript sent delayed failed');
+ const group=schema('id name members channels owner gid version retired audience categories collapsed defaultAlerts muteUntil policy certificate');
+ const room=schema('k name kind dm g owner gid cid version retired audience people friendsOpen category alertMode snoozeUntil pinnedChannel draft draftMentions reply pin messages policy certificate');
+ const message=schema('id user text time at reactions unread targets delivered read reply mentions file fileId offer voice levels transcript sent delayed failed evidence arrived');
  const reaction=schema('people count mine'),mention=schema('id at n'),attachment=schema('name type size');
  const category=schema('id name');
  check(schema('version importedMobile people histories groups recent active seen pending')(data)&&data.version===1&&flag(data.importedMobile)&&
@@ -35,6 +35,7 @@ function validateHistoryCatalog(data,uid){
  const checkGroup=g=>{
   check(users.has(g.owner)&&typeof g.gid==='string'&&g.gid.startsWith(g.owner+':')&&id(g.gid.slice(33))&&
    !gids.has(g.gid)&&integer(g.version,1,Number.MAX_SAFE_INTEGER)&&optional(g.audience,uids));
+  if(g.policy!==undefined||g.certificate!==undefined)check(chatStore.roles?.validCatalog(g,[uid,...(g.members||g.people).map(i=>data.people[i]?.id)].filter(id=>id!==g.owner)));
   gids.add(g.gid);
  };
  for(const [i,g] of data.groups.entries()){
@@ -75,7 +76,7 @@ function validateHistoryCatalog(data,uid){
    optional(r.reply,i=>integer(i,0,r.messages.length-1))&&optional(r.draft,t=>string(t,65536)));
   checkMentions(r.draftMentions,r.draft);
   histories.set(r.k,r);
-  if(r.kind!=='group')check(r.owner===undefined&&r.audience===undefined&&r.version===undefined);
+  if(r.kind!=='group')check(r.policy===undefined&&r.certificate===undefined&&r.owner===undefined&&r.audience===undefined&&r.version===undefined);
   if(r.g===undefined)check(r.category===undefined&&r.cid===undefined);
   else check(optional(r.category,id));
   if(r.kind==='direct'){
@@ -98,6 +99,8 @@ function validateHistoryCatalog(data,uid){
     string(m.text,3000)&&string(m.time,64)&&integer(m.at,1,8640000000000000)&&
     uids(m.targets)&&uids(m.delivered)&&uids(m.read)&&object(m.reactions)&&
     flag(m.unread)&&flag(m.failed)&&flag(m.delayed)&&flag(m.sent)&&optional(m.reply,j=>integer(j,-1,i-1)));
+   if(m.arrived!==undefined)check(r.kind!=='direct'&&integer(m.arrived,1,8640000000000000));
+   if(m.evidence!==undefined)check(r.kind!=='direct'&&object(m.evidence)&&JSON.stringify(m.evidence).length<=8192);
    messages++;ids.add(m.id);
    checkMentions(m.mentions,m.text);
    for(const [emoji,item] of Object.entries(m.reactions)){

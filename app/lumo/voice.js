@@ -18,7 +18,11 @@ function groupMeshBlocked30(allowSwitch=false){
  toast('В прямом Mesh можно говорить только вдвоём.');
  return true;
 }
-const voiceUids=k=>[...new Set((rooms[k]?.people||[]).filter(i=>!meshPerson(i)).map(i=>people[i]?.uid).filter(uid=>uid&&uid!==people[SELF]?.uid))];
+function voiceUids(k){
+ const r=rooms[k],g=roleGroup30(r);
+ return [...new Set((r?.people||[]).filter(i=>!meshPerson(i)&&(!g||groupRoles30.can(g,'voice',i)))
+  .map(i=>people[i]?.uid).filter(uid=>uid&&uid!==people[SELF]?.uid))];
+}
 const voiceOpenChannel=k=>findChannel(k);
 const voiceSeats=()=>voiceModel?.call?.canInvite&&voiceModel.call.phase==='active'&&!meshCall()&&!directMesh30()?voiceModel.call.free:0;
 const voicePeer=i=>i===SELF?voiceModel:voicePeers.get(i);
@@ -33,11 +37,184 @@ function dialTools(k){
  if(meshRoom(k))return `<div class="dial-tools">${ib('join','Phone',window.frameRoomFriends?'Аудиозвонок':'Аудиозвонок Mesh',k,'phone-link',20)}</div>`;
  return `<div class="dial-tools">${ib('join','Phone','Аудиозвонок',k,'phone-link',20)}<button class="btn video-link" ${act('video',k)} aria-label="Видеозвонок">${icon('Video',20)}<span>Видеозвонок</span></button></div>`;
 }
+// All indicators use the same read-only snapshot. Network checks and repair
+// are explicit actions on the current session, never a side effect of painting.
+let lastHealth30=null,healthDialogSid30='';
+const healthLabels30={good:'Связь в порядке',poor:'Нестабильная связь',recovering:'Восстанавливаем связь',lost:'Связь потеряна',unknown:'Проверяем связь'};
+function readHealth30(sid){
+ if(!sid||voiceModel?.call?.sid!==sid||S.call?.sid!==sid)return null;
+ const h=voiceActions?.health?.(sid);
+ return h?.sid===sid?h:null;
+}
+function peerHealth30(i,h=lastHealth30){
+ if(!h||h.sid!==S.call?.sid)return;
+ return h.peers.find(p=>p.id===people[i]?.uid);
+}
+function healthBars30(q='unknown'){
+ return `<span class="healthBars30" data-signal="${esc(q)}" role="img" aria-label="${healthLabels30[q]}"><i></i><i></i><i></i><i></i></span>`;
+}
+function updateBars30(el,q='unknown'){
+ if(!el||el.dataset.signal===q)return;
+ el.dataset.signal=q;el.setAttribute('aria-label',healthLabels30[q]);
+ const key=el.closest('[data-do=voiceHealth]');
+ if(key)key.dataset.tip='Качество связи · '+healthLabels30[q];
+}
+function healthKey30(){
+ if(!lastHealth30)return '';
+ return `<button class="ico healthKey30" ${act('voiceHealth',S.call.sid,'Качество связи')} aria-haspopup="dialog" data-id="V07.health">${healthBars30(lastHealth30.quality)}</button>`;
+}
+function healthStage30(i){
+ const p=voicePeer(i);
+ if(p?.phase==='invited')return p.ringing?'Идут гудки…':'Вызываем…';
+ return peerHealth30(i)?.stage||(p?.recovering?'Восстановление…':'Устанавливаем связь…');
+}
+function healthProgress30(){
+ if(voiceModel?.call?.awaitingRoster)return 'Сверяем состав…';
+ const peers=lastHealth30?.peers;
+ return peers?.find(p=>p.quality==='recovering'||p.quality==='lost')?.stage||peers?.[0]?.stage||'Устанавливаем связь…';
+}
+function refreshVoiceHealth30(){
+ if(!S.call)return;
+ const h=lastHealth30=readHealth30(S.call.sid);
+ if(S.dialog==='voiceHealth'&&(!h||healthDialogSid30!==h.sid))voiceCloseDialog();
+ if(!h)return;
+ updateBars30($('.healthKey30 [data-signal]',app),h.quality);
+ for(const tile of $$('.tile[data-peer]',app)){
+  const i=+tile.dataset.peer;
+  updateBars30($('[data-signal]',tile),i===SELF?h.quality:peerHealth30(i,h)?.quality);
+  const stage=$('.reconnecting',tile);
+  if(stage&&stage.textContent!==healthStage30(i))stage.textContent=healthStage30(i);
+ }
+ for(const el of $$('[data-call-stage]',app))if(el.textContent!==healthProgress30())el.textContent=healthProgress30();
+ for(const el of $$('[data-health-wait]',app)){
+  const stage=healthStage30(+el.dataset.healthWait);
+  if(el.title!==stage){el.title=stage;$('[aria-label]',el)?.setAttribute('aria-label',stage);}
+ }
+ if(S.dialog==='voiceHealth')paintHealth30(h);
+ if(participantMenu?.sid===h.sid)syncParticipantMenu();
+}
+function openHealth30(sid){
+ const h=readHealth30(sid);if(!h)return;
+ lastHealth30=h;healthDialogSid30=sid;
+ const body=`<div class="healthSummary30">${healthBars30(h.quality)}<div class="grow"><b></b><small></small></div></div>
+  <div class="healthNumbers30"></div><div class="healthPeers30"></div>
+  <section id="healthDetails30" hidden>
+   <div class="healthPairs30"></div><div class="healthEvents30"></div>
+   <button class="btn" ${act('voiceCopy')}>${frIcon('copy',16)}Скопировать диагностику</button>
+   <small>Без имён, адресов и кодов. Только в буфер обмена.</small>
+   <textarea readonly hidden aria-label="Обезличенная диагностика"></textarea>
+  </section>`;
+ const foot=`<small role="status" class="healthNotice30"></small><button class="btn quiet" aria-expanded="false" aria-controls="healthDetails30" ${act('voiceDetails')}>Подробнее ${frIcon('fold',16)}</button>
+  <button class="btn primary" ${act('voiceCheck')}>${frIcon('retry',16)}Проверить связь</button>`;
+ present('voiceHealth','Качество связи',body,foot,'detail30 voiceHealth30');
+ paintHealth30(h);
+}
+function healthStats30(p,mesh){
+ const values=mesh?[]:[p.route];
+ if(Number.isFinite(p.rtt))values.push((mesh?'Задержка управления':'Задержка')+'\u00a0'+Math.round(p.rtt)+'\u00a0мс');
+ if(Number.isFinite(p.loss))values.push('Потери\u00a0'+Number(p.loss.toFixed(1)).toLocaleString('ru')+'\u00a0%');
+ if(Number.isFinite(p.jitter))values.push('Джиттер\u00a0'+Math.round(p.jitter)+'\u00a0мс');
+ return values.filter(Boolean).join(' · ');
+}
+function healthRow30(i,mesh){
+ const repair=mesh?'':`<button class="ico" ${act('voiceRepair',i,'Восстановить соединение · '+people[i].display)}>${frIcon('retry',18)}</button>`;
+ return `<div class="healthPeer30" data-health-peer="${i}">
+  <div class="healthPerson30">${ava(i,34)}<div class="grow"><b class="cut"></b><small></small></div>${healthBars30()}${repair}</div>
+  <div class="healthMedia30"></div><small class="healthStats30"></small>
+ </div>`;
+}
+function paintHealth30(h){
+ if(h.sid!==healthDialogSid30||S.dialog!=='voiceHealth')return;
+ const set=(el,value)=>{if(el.textContent!==value)el.textContent=value;};
+ const summary=$('.healthSummary30',dialog);
+ const roster={ok:'Состав совпадает',checking:'Сверяем состав…',different:'Состав различается',unknown:'Ждём сверки состава'};
+ const checked=h.age==null?'':h.age<1?'сейчас':h.age<60?h.age+'\u00a0с\u00a0назад':Math.floor(h.age/60)+'\u00a0мин\u00a0назад';
+ updateBars30($('[data-signal]',summary),h.quality);
+ set($('b',summary),h.peers.length?healthLabels30[h.quality]:'Ожидаем участников');
+ set($('small',summary),h.group||h.channel?roster[h.sync]+(checked?' · Сверка '+checked:''):h.mesh?'Звонок Mesh':'Личный звонок');
+ const numbers=[['Участники',h.members],['Пары',h.connected+' из '+h.pairs],['Восстановлено',h.restored]];
+ const html=numbers.map(([label,n])=>`<div><b>${esc(n)}</b><small>${label}</small></div>`).join('');
+ const counters=$('.healthNumbers30',dialog);
+ if(counters.innerHTML!==html)counters.innerHTML=html;
+ counters.hidden=h.mesh;
+ const rows=$('.healthPeers30',dialog);
+ const peers=h.peers.map(p=>[byUid.get(p.id),p]).filter(([i,p])=>i!=null&&i!==SELF&&voicePeer(i)?.id===p.id);
+ // Preserve focus, scroll, avatar playback and pointer targets on each tick.
+ const key=peers.map(([i])=>i).join(',');
+ if(rows.dataset.members!==key){
+  rows.dataset.members=key;
+  rows.innerHTML=peers.map(([i])=>healthRow30(i,h.mesh)).join('')||'<small>Пока вы одни в разговоре</small>';
+  applyStyles(rows);
+ }
+ const traffic={ok:'есть',idle:'пауза',lost:'нет',unknown:'нет данных'};
+ for(const [i,p] of peers){
+  const row=$('[data-health-peer="'+i+'"]',rows);
+  set($('b',row),people[i].display);
+  set($('small',row),p.stage);
+  updateBars30($('[data-signal]',row),p.quality);
+  const repair=$('[data-do=voiceRepair]',row);
+  if(repair)repair.disabled=!p.canRepair;
+  const flow=$('.healthMedia30',row);
+  const directions=[['↓ Приём',p.rx],[h.mesh?'↑ На отправку':'↑ Передача',p.tx]].filter(([,state])=>state&&(!h.mesh||state!=='unknown'));
+  const chips=directions.map(([label,state])=>`<span data-flow="${esc(state)}">${label} · ${traffic[state]}</span>`).join('');
+  if(flow.innerHTML!==chips)flow.innerHTML=chips;
+  set($('.healthStats30',row),healthStats30(p,h.mesh));
+ }
+ const check=$('[data-do=voiceCheck]',dialog);
+ check.disabled=!h.canCheck;
+ const notice=$('.healthNotice30',dialog);
+ if(notice.textContent&&performance.now()>+notice.dataset.until)notice.textContent='';
+ if($('#healthDetails30',dialog).hidden)return;
+ const name=uid=>{const i=byUid.get(uid);return i===SELF?'Вы':people[i]?displayName(i):'Участник';};
+ const pairs=$('.healthPairs30',dialog);
+ const links=h.links.map(l=>`<div class="healthPair30">${healthBars30(l.quality)}<bdi class="cut">${name(l.a)}</bdi>↔<bdi class="cut">${name(l.b)}</bdi><small>${l.quality==='unknown'?'Нет данных':healthLabels30[l.quality]}</small></div>`).join('');
+ const heading=`<b>Связи между участниками${h.unknown?' · без данных '+h.unknown:''}</b>`;
+ const list=links?heading+links:'';
+ if(pairs.innerHTML!==list)pairs.innerHTML=list;
+ set($('.healthEvents30',dialog),h.events.join('\n'));
+}
+function healthNotice30(sid,message){
+ if(S.dialog!=='voiceHealth'||healthDialogSid30!==sid)return;
+ const notice=$('.healthNotice30',dialog);
+ notice.dataset.until=performance.now()+5000;
+ notice.textContent=message;
+}
+async function healthAction30(a,sid,i){
+ const h=readHealth30(sid);if(!h||S.dialog!=='voiceHealth'||healthDialogSid30!==sid)return;
+ if(a==='voiceDetails'){
+  const d=$('#healthDetails30',dialog);
+  d.hidden=!d.hidden;
+  $('[data-do=voiceDetails]',dialog).setAttribute('aria-expanded',String(!d.hidden));
+  if(!d.hidden){paintHealth30(h);d.scrollIntoView({block:'start'});}
+  else $('.sheet-content',dialog).scrollTop=0;
+ }else if(a==='voiceCopy'){
+  // The service formats an anonymised report. Never copy DOM text or raw stats.
+  const report=voiceActions.healthText(sid);
+  if(!report)return;
+  const field=$('#healthDetails30 textarea',dialog);
+  try{
+   await navigator.clipboard.writeText(report);
+   if(field.isConnected)healthNotice30(sid,'Диагностика скопирована');
+  }catch{
+   if(!field.isConnected||S.dialog!=='voiceHealth'||sid!==healthDialogSid30)return;
+   field.value=report;field.hidden=false;field.focus();field.select();
+   healthNotice30(sid,'Скопируйте выделенный текст');
+  }
+ }else{
+  if(a==='voiceCheck'){
+   if(!h.canCheck)return;
+   healthNotice30(sid,voiceActions.checkHealth(sid)?'Проверка запущена':'Проверка пока недоступна');
+  }else if(a==='voiceRepair'){
+   const p=peerHealth30(i,h);
+   if(h.mesh||!p?.canRepair||p.id!==voicePeer(i)?.id)return;
+   healthNotice30(sid,voiceActions.repairHealth(sid,p.id)?'Восстанавливаем соединение':'Восстановление пока недоступно');
+  }
+  refreshVoiceHealth30();
+ }
+}
 function voiceMemberStatus(id){
  const p=voicePeer(id);
- if(p?.recovering)return 'Восстановление…';
- if(p?.phase==='invited')return p.ringing?'Идут гудки…':'Вызываем…';
- if(p?.phase==='connecting')return 'Подключение…';
+ if(p?.recovering||p?.phase==='invited'||p?.phase==='connecting')return healthStage30(id);
  if(p?.deaf)return 'Звук выключен';
  if(voiceMuted(id))return 'Микрофон выключен';
  if(p?.speaking)return 'Говорит';
@@ -54,13 +231,13 @@ function callMembers(){
  const members=preview?[...preview,SELF]:listeners(),active=inCall();
  const rows=members.map(i=>{
   if(typeof i==='object')return '<div class="listline voice-person">'+channelFace(i,40)+
-   '<span class="friend-info"><b class="truncate">'+esc(i.name)+'</b><small>Подключение…</small></span></div>';
+   '<span class="friend-info"><b class="truncate">'+esc(i.name)+'</b><small>Сверяем состав…</small></span></div>';
   const p=voicePeer(i),level=Math.round(100*(p?.volume??1));
   const gain=active&&i!==SELF&&p?.phase==='active'
    ?`<label class="member-volume">${icon('Volume2',17)}<input type="range" data-gain="${i}" min="0" max="200" value="${level}" aria-label="Громкость · ${nameOf(i)}" style="--fraction:${level/2}%"><output>${level}%</output></label>`:'';
   return `<div class="listline voice-person" data-voice-person="${i}">
     <button class="participant-identity" ${participantTrigger(i,active?'members':'roster')}>${ava(i,40)}
-    <span class="friend-info"><b class="truncate">${i===SELF?'Вы':displayName(i)}</b><small>${active?voiceMemberStatus(i):'В разговоре'}</small></span></button>${gain}</div>`;
+    <span class="friend-info"><b class="truncate">${i===SELF?'Вы':displayName(i)}</b><small>${active?esc(voiceMemberStatus(i)):'В разговоре'}</small></span></button>${gain}</div>`;
  }).join('');
  present('callList','В разговоре · '+members.length,`<div class="picker-list scroll">${rows}</div>`,
   active&&!meshCall()?`<button class="btn primary" ${act('voiceInvite')} ${voiceSeats()?'':'disabled'}>${icon('UserRoundPlus',17)}Пригласить</button>`:'','picker');
@@ -256,7 +433,7 @@ function voiceConfirm(){
  p.stream=null;voicePreview=null;
  dismiss();
  let key=p.key;
- const guest=p.incoming?.channel&&rooms[key]?.kind!=='voice';
+ const guest=p.incoming?.channel&&rooms[key]?.kind!=='voice'&&!roleGroup30(rooms[key]);
  if(guest){
   key='guest'+p.sid;
   rooms[key]={name:p.incoming.title||'Голосовой канал',kind:'voice',people:[personIndex(p.incoming)],
@@ -273,6 +450,7 @@ function voiceConfirm(){
  if(ok&&call&&p.direction!=='current'&&p.micChanged)S.initialMute=!p.mic;
 }
 function voiceDismiss(){
+ if(S.dialog==='voiceHealth')healthDialogSid30='';
  if(S.dialog==='voiceSettings'||S.dialog==='routeCall')window.FrameAndroid?.watchRoutes?.(false);
  if(voiceMeter){clearTimeout(voiceMeter.timer);voiceMeter=null;}
  stopMicCheck();
@@ -340,7 +518,8 @@ function requestCall(key,video=false,selected=null,callback=null){
  if(inCall(key)){room(key);return;}
  if(r.kind!=='direct'&&groupMeshBlocked30(true))return;
  if(video&&meshRoom(key))return toast('В Mesh доступен только голосовой звонок.');
- if(r.kind==='voice'&&voiceOpenChannel(key)?.count>=6){toast('Канал заполнен. В разговоре уже 6 человек.');return;}
+ if(!roleVoice30(r))return toast('Ваша роль не разрешает вход в голосовой канал.');
+ if(voiceOpenChannel(key)?.count>=6){toast('Канал заполнен. В разговоре уже 6 человек.');return;}
  if(voiceModel.incoming||backgroundDelivery.dialing?.())return;
  if(S.call){
   voiceSwitch={key,video};
@@ -348,7 +527,7 @@ function requestCall(key,video=false,selected=null,callback=null){
   return;
  }
  const ids=selected||voiceCandidates(key);
- if(r.kind!=='voice'){
+ if(r.kind!=='voice'&&!(r.kind==='group'&&roleGroup30(r))){
   if(!ids.length){
    if(r.kind==='direct'&&backgroundDelivery.can(r.dm)){backgroundDelivery.dial(key,video,false,callback);return;}
    outgoing(key,video,true);return;
@@ -357,13 +536,16 @@ function requestCall(key,video=false,selected=null,callback=null){
   if(r.kind==='direct'&&ids.length===1&&ids[0]===r.dm&&!meshRoom(key)&&backgroundDelivery.canCheck(r.dm)){
    backgroundDelivery.dial(key,video,true,callback);return;
   }
+ }else if(r.kind==='group'&&!voiceOpenChannel(key)&&ids.length>5&&groupRoles30.can(r,'inviteVoice')){
+  selectVoiceGroup(key,video);return;
  }
  if(video){dialPreview(key,'out',null,ids);return;}
  dismiss();beginVoice(key,false,null,ids);
 }
 function voiceCandidates(key){
- const members=new Set(rooms[key]?.people||[]);
- return friends.filter(i=>members.has(i)&&online(i)&&(rooms[key].kind==='direct'||!meshPerson(i)));
+ const members=new Set(rooms[key]?.people||[]),g=roleGroup30(rooms[key]);
+ return friends.filter(i=>members.has(i)&&online(i)&&(rooms[key].kind==='direct'||!meshPerson(i))&&
+  (!g||groupRoles30.can(g,'voice',i)));
 }
 function beginVoice(key,video,incoming,ids,mic=joinWithMic(),wakeId,until,slot,deadline){
  // Only local call/answer/join gestures reach this point. Repaints, an
@@ -374,22 +556,29 @@ function beginVoice(key,video,incoming,ids,mic=joinWithMic(),wakeId,until,slot,d
 }
 function openVoice(key,video,incoming,ids,mic,wakeId,until,slot,deadline){
  const r=rooms[key],control=api.voice();
- if(!voiceRoom(r)||r.retired||!control||S.call||meshOnly&&!meshRoom(key))return false;
+ if(!voiceRoom(r)||r.retired||!roleVoice30(r)||!control||S.call||meshOnly&&!meshRoom(key))return false;
  if((r.kind!=='direct'||incoming?.group||incoming?.channel)&&groupMeshBlocked30())return false;
  voiceIntent={key,adhoc:!!(incoming?.group&&!incoming.channel&&!incoming.roomKey),direction:incoming&&!incoming.redirected?'in':'out',video:video||!!incoming?.video};
  try{
   if(incoming){
    // accept() can synchronously replace voiceModel and clear incoming.
-   const accepted=voiceActions.accept(mic);
+   // A sponsored invitation has no address on the wire. Recover it only
+   // from a current, matching directory entry in our own group.
+   const address=incoming.channel&&!incoming.roomKey&&roleGroup30(r)&&
+    findChannel(key)?.sid===incoming.sid?chatAddress(key):'';
+   const accepted=voiceActions.accept(mic,address);
    if(accepted)handledIncomingCall(incoming);
    return accepted;
   }
-  if(r.kind==='voice'){
+  if(r.kind==='voice'||r.kind==='group'&&roleGroup30(r)){
    const open=voiceOpenChannel(key);
+   if(open?.privateReturn)return control.joinGroup(open.id,open.sid,open.roomKey,r.name,true);
    if(open?.via)return control.joinGroup(open.id,open.sid,open.roomKey,r.name);
    if(open)return control.join(open.id,open.sid);
    if(r.guest||r.retired)return false;
-   return control.channel(chatAddress(key),r.name,voiceUids(key),r.friendsOpen===true);
+   const invitees=r.kind==='group'&&groupRoles30.can(r,'inviteVoice')?
+    (ids||[]).filter(i=>voiceCandidates(key).includes(i)).map(i=>people[i].uid):undefined;
+   return control.channel(chatAddress(key),r.name,voiceUids(key),r.friendsOpen===true,invitees);
   }
   const valid=voiceCandidates(key);
   if(!ids?.length||ids.some(i=>!valid.includes(i))){toast('Кто-то из друзей вышел из сети. Выберите участников заново.');return false;}
@@ -559,7 +748,7 @@ function voiceKey(profile){
  if(profile.channel&&!k){
   // A non-owner invites by ticket. Reuse a known channel only when its
   // live session and local membership match, never by its display name.
-  const local=Object.keys(rooms).find(key=>rooms[key].kind==='voice'&&!rooms[key].guest&&
+  const local=Object.keys(rooms).find(key=>roleGroup30(rooms[key])&&
    rooms[key].people.includes(i)&&findChannel(key)?.sid===profile.sid);
   if(local)return local;
  }
@@ -585,6 +774,8 @@ function voiceUpdate(model,control,command=''){
  const previous=voiceModel;
  voiceModel=model;voiceActions=control;
  const {call,incoming}=model;
+ if(!call||call.sid!==previous?.call?.sid)lastHealth30=null;
+ if(S.dialog==='voiceHealth'&&call?.sid!==healthDialogSid30)voiceCloseDialog();
  compareRefresh30(previous?.call,call);
  if(model.taking!==previous?.taking||model.canCancelTake!==previous?.canCancelTake||model.elsewhere!==previous?.elsewhere)queueVoiceRender();
  if(typeof mediaTransfer30==='function')mediaTransfer30(previous,model,command);
@@ -655,6 +846,10 @@ function voiceUpdate(model,control,command=''){
  if(command==='choose')return chooseCall();
  if(!call)return;
  updateVoicePrivacy();
+ if(S.call&&call.previousSid===S.call.sid&&call.roomKey&&call.roomKey===chatAddress(S.call.key)){
+  // A reconciled group keeps its UI, history entry and local camera.
+  S.call.sid=call.sid;voiceAudience='';
+ }
  const fresh=!S.call||S.call.sid!==call.sid;
  if(fresh){
   const contact=call.peers[0];
@@ -698,6 +893,7 @@ function voiceUpdate(model,control,command=''){
  const next=JSON.stringify([call.sid,call.phase,call.host,call.owner,call.awaitingRoster,call.canInvite,call.free,model.mic,model.muted,model.deaf,model.busy,
   model.needsResume,model.giving,model.settings?.ptt,model.settings?.micVolume,S.cam,...call.peers.map(p=>[p.id,p.name,p.face,p.phase,p.ringing,p.recovering,p.admitted,p.kickToken,p.muted,p.deaf,!!p.camera])]);
  const changed=voiceRoster!==next;voiceRoster=next;
+ if(changed)lastHealth30=readHealth30(call.sid);
  if((changed||previous?.incoming?.sid!==incoming?.sid)&&typeof nativeSync30==='function')nativeSync30();
  if(command==='open'||(S.dialog==='outgoing'||previous?.call?.sid===call.sid&&previous.call.phase==='outgoing')&&call.phase!=='outgoing'){
   if(pendingDial30())outgoing(S.call.key,S.call.video,false);
@@ -712,6 +908,7 @@ function voiceUpdate(model,control,command=''){
  }else paintSpeakers();
 }
 function voiceDispose(){
+ lastHealth30=null;healthDialogSid30='';
  if(typeof mediaRelease==='function'){mediaRelease();clearIncoming30();}
  if(voiceMeter){clearTimeout(voiceMeter.timer);voiceMeter=null;}
  stopMicCheck();
@@ -793,7 +990,9 @@ function refreshVoiceInvite(){
  const group=S.dialog==='voiceGroup';
  if(group&&!voiceDialList)return;
  const space=group?5:voiceSeats();
- const ids=group&&!voiceDialList.adhoc?voiceCandidates(voiceDialList.key):friends.filter(i=>online(i)&&!meshPerson(i)&&!voicePeers.has(i));
+ const currentGroup=roleGroup30(rooms[S.call?.key]);
+ const ids=group&&!voiceDialList.adhoc?voiceCandidates(voiceDialList.key):friends.filter(i=>online(i)&&!meshPerson(i)&&!voicePeers.has(i)&&
+  (!currentGroup||!groupRoles30.role(currentGroup,i)||groupRoles30.can(currentGroup,'voice',i)));
  const valid=new Set(ids);
  let n=0;
  for(const i of S.selected){
@@ -1487,6 +1686,10 @@ function voiceAction(a,v,button){
   else if(a==='mismatchLeave30'&&reportMismatch30){dismiss();mediaLeave();}
   break;
  }
+ case 'voiceHealth':openHealth30(v);break;
+ case 'voiceCheck':case 'voiceRepair':case 'voiceDetails':case 'voiceCopy':
+  if(dialog.contains(button))healthAction30(a,healthDialogSid30,+v);
+  break;
  case 'voicePrivacy':
   if(meshCall()){if(api.transportSettings)showTransportSettings();else voiceActions.details();break;}
   if(voiceModel?.call){

@@ -62,6 +62,13 @@ async function client(platform,meshOnly=true,advanced=false){
   onClose:reason=>closed.push(reason)
  });
  const side={api,trace,hooks,
+  fakeAudio(){
+   ctx.FrameConnectAudio=({send})=>{
+    hooks.frame=send;
+    return {async start(){},mute(){},volume(){},enable(){},stop(){},play:bytes=>bytes==='pcm'};
+   };
+  },
+  later(ms){ctx.Date=class extends Date{static now(){return Date.now()+ms;}};},
   async tickAfter(ms){
    // The main TLS heartbeat remains healthy while all UDP packets time out.
    ctx.Date=class extends Date{static now(){return Date.now()+ms-250;}};
@@ -186,6 +193,51 @@ async function pair(updateCapable=true,advanced=false,peerAdvanced=false){
  return {pc,phone,start,prove,approve,confirm,switchToVpn,phase,blocked,
   close(){for(const c of both())c.api.close();}
  };
+}
+
+async function audioStats(){
+ const s=await pair(),{phone,pc}=s;
+ try{
+  pc.fakeAudio();phone.fakeAudio();
+  await s.start();await s.prove('L');await s.confirm();
+  const call=async()=>{
+   await phone.api.call();
+   const {id}=await phone.deliver(pc,'invite');
+   await until(()=>pc.api.state().call==='incoming','Mesh ring');
+   assert.equal(pc.api.audioStats(id),null);
+   await pc.api.accept();
+   await pc.deliver(phone,'answer');
+   await pc.deliver(phone,'micState');
+   await phone.deliver(pc,'micState');
+   for(const side of [phone,pc]){
+    assert.equal(side.api.audioStats('other'),null);
+    assert.deepEqual(structuredClone(side.api.audioStats(id)),{sent:0,received:0,rttMs:null});
+   }
+   return id;
+  };
+  const id=await call();
+  phone.hooks.frame('rejected');await phone.deliver(pc,'audio');
+  phone.hooks.frame('pcm');await phone.deliver(pc,'audio');
+  await until(()=>pc.api.audioStats(id).received===1,'accepted PCM');
+  assert.deepEqual(structuredClone(pc.api.audioStats(id)),{sent:0,received:1,rttMs:null});
+  assert.deepEqual(structuredClone(phone.api.audioStats(id)),{sent:2,received:0,rttMs:null});
+  assert(!phone.commands.length&&!pc.commands.length,'reading counters sends nothing');
+  phone.hooks.tick();await phone.deliver(pc,'ping');await pc.deliver(phone,'pong');
+  await until(()=>phone.api.audioStats(id).rttMs>0,'recent control RTT');
+  phone.later(11000);assert.equal(phone.api.audioStats(id).rttMs,null);
+  phone.hooks.tick();await phone.deliver(pc,'ping');
+  const late=await pc.frame('pong');
+  phone.api.hangup();await phone.deliver(pc,'hangup');
+  await until(()=>pc.api.state().call==='idle','Mesh ended');
+  assert.equal(phone.api.audioStats(id),null);assert.equal(pc.api.audioStats(id),null);
+  const next=await call();assert.notEqual(next,id);
+  phone.event('data',{data:encode(late)});
+  pc.hooks.tick();await pc.deliver(phone,'ping');await phone.deliver(pc,'pong');
+  assert.equal(phone.api.audioStats(next).rttMs,null,'late pong from the previous call');
+  assert.equal(phone.api.audioStats(id),null);assert.equal(pc.api.audioStats(id),null);
+  assert.equal(phone.api.stats().sent,2,'link totals remain unchanged between calls');
+ }finally{s.close();}
+ console.log('PASS  Mesh call counters isolated, no stale control RTT, transport addresses, or additional commands');
 }
 
 // The same proof protocol also works when Android holds the invitation.
@@ -803,6 +855,7 @@ async function enhanced(badProof=false,legacy=false,nat='remap'){
 }
 
 (async()=>{
+ await audioStats();
  await enhanced(false,true);
  await enhanced(true);
  await enhanced();

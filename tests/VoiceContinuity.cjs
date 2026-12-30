@@ -56,7 +56,11 @@ function observe(){
   const sec=window.FrameCallSecurity;
   window.FrameCallSecurity=Object.freeze({...sec,async verifyMedia(...args){
    try{
-    const ret=await sec.verifyMedia(...args);events.push('verified media');return ret;
+    const ret=await sec.verifyMedia(...args);
+    // Associate a connection with the authenticated peer only after the
+    // production certificate and transport verification has succeeded.
+    (window.verifiedCallPeers??=new WeakMap()).set(args[0],{id:args[2],sid:args[3]});
+    events.push('verified media');return ret;
    }catch(e){
     const hint=['Missing identity','Unexpected call tracks','Unexpected media transport',
      'DTLS not connected','Ambiguous certificate report','DTLS identity mismatch'].includes(e.message)?e.message:e.name;
@@ -829,4 +833,5 @@ async function run(mode){
 async function suite(){
  for(const mode of process.argv.length>2?[process.argv[2]]:['--network','--paired','--guest','--output','--speakers','--mesh-speakers'])await run(mode);
 }
-suite().catch(err=>{console.error(err);process.exitCode=1;});
+if(require.main===module)suite().catch(err=>{console.error(err);process.exitCode=1;});
+module.exports={open,friends,groupTab,act,modal,show,click,ui,dock,dockSelector};

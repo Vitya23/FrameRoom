@@ -271,27 +271,21 @@ async function run(){
   // The answer transition replaces the ringing poster with the active tile.
   await phone.waitForTimeout(1800);
   for(const p of [phone,pc]){
-   const tile=q(p,':is(.peerBody,.phVideo) .portraitDetail30');
+   // These peers explicitly lack HD. In a large call tile the unscaled
+   // poster replaces the tiny strip, retaining its own mask and framing.
+   const tile=q(p,':is(.peerBody,.phVideo) .portraitStill30');
    await tile.waitFor();
-   const outcome=await tile.evaluate(async c=>{
-    const seen=new Set(),start=performance.now(),root=c.getRootNode();
-    let gaps=0,swaps=0;
-    while(performance.now()-start<1100){
-     await new Promise(resolve=>requestAnimationFrame(resolve));
-     if(!c?.isConnected){
-      c=root.querySelector(':is(.peerBody,.phVideo) .portraitDetail30');
-      if(!c){gaps++;continue;}
-      swaps++;
-     }
-     const tx=new DOMMatrixReadOnly(getComputedStyle(c).transform);
-     seen.add(Math.round(-tx.m41/c.parentElement.clientWidth));
-    }
-    const css=getComputedStyle(c);
-    return {side:c.height,moved:seen.size,gaps,swaps,width:c.getBoundingClientRect().width/c.parentElement.getBoundingClientRect().width,
-      timing:css.animationTimingFunction,source:getComputedStyle(c.parentElement.querySelector('img')).visibility};
+   const outcome=await tile.evaluate(async still=>{
+    await still.decode();
+    const strip=still.parentElement,source=strip.querySelector('img:not(.portraitStill30)');
+    return {side:still.naturalHeight,small:source.naturalHeight,animated:getComputedStyle(still).animationName,
+     width:still.getBoundingClientRect().width/strip.getBoundingClientRect().width,
+     source:getComputedStyle(source).visibility,mask:getComputedStyle(still).maskImage!=='none',
+     current:still.src==='data:image/webp;base64,'+Object.values(book().contacts)[0].avatar};
    });
-   assert(outcome.side>48&&outcome.moved>=7&&Math.abs(outcome.width-32)<.02&&outcome.source==='hidden',JSON.stringify(outcome));
-   console.log('PASS call tile',p===pc?'Windows':'Android',JSON.stringify(outcome));
+   assert(outcome.current&&outcome.side===128&&outcome.small===48&&Math.abs(outcome.width-1)<.02&&
+    outcome.animated==='none'&&outcome.source==='hidden'&&(p!==phone||outcome.mask),JSON.stringify(outcome));
+   console.log('PASS call without HD',p===pc?'Windows':'Android',JSON.stringify(outcome));
    await shot(p,p===pc?'TileWindows':'TileAndroid','allow');
   }
   await act(phone,'leave','.phActions');await modal(phone,'mediaHang');

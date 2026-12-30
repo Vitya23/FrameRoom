@@ -1,17 +1,17 @@
-// Presence is transient. Only the group owner may forward a channel
-// announcement between two members who do not share a friendship link.
+// Authenticated participants announce their own seats directly. The old
+// owner relay remains a display-only fallback for mixed-version groups.
 const forwarded=new Map(),viaGroup=new Map();
 const activeChannels=()=>api.voice()?.state().channels||[];
 const friendRooms=()=>activeChannels().filter(c=>c.access==='friends'&&!c.roomKey);
 function distributePresence(){
  const now=new Map();
  for(const c of activeChannels()){
-  if(!c.roomKey||!c.access)continue;
+  if(c.privateReturn||!c.roomKey||!c.access)continue;
   const key=chatLookup(c.roomKey),r=rooms[key];
   if(r?.kind!=='voice'||!manageChat(r)||!voiceUids(key).includes(c.id))continue;
   for(const i of r.people){
    const to=people[i]?.uid;
-   if(to===c.id||!reachable(i)||!friends.includes(i))continue;
+   if(to===c.id||!reachable(i)||!friends.includes(i)||!voiceUids(key).includes(to))continue;
    const entry={op:'channelPresence',a:c.roomKey,host:c.id,sid:c.sid,count:c.count,occupants:c.occupants,
     access:c.access==='friends'&&r.friendsOpen?'friends':'group'};
    const id=to+':'+c.id+':'+c.roomKey,prior=forwarded.get(id);
@@ -36,7 +36,7 @@ function distributePresence(){
 }
 function receivePresence(from,b){
  const key=chatLookup(b.a),r=rooms[key];
- if(r?.kind!=='voice'||groups[r.g]?.owner!==from||!reachable(byUid.get(from))||
+ if(r?.kind!=='voice'||!roleVoice30(r)||groups[r.g]?.owner!==from||!reachable(byUid.get(from))||
     b.host===from||!voiceUids(key).includes(b.host)||!Number.isInteger(b.count)||b.count<0||b.count>6||
     typeof b.sid!=='string'||!/^[a-f0-9]{32}$/.test(b.sid))return;
  if(!b.count){
@@ -53,14 +53,22 @@ function receivePresence(from,b){
 }
 function findChannel(key){
  const r=rooms[key];
- if(r?.kind!=='voice')return null;
+ if(!r||r.kind!=='voice'&&r.kind!=='group'||!roleVoice30(r))return null;
  if(r.guest)return friendRooms().find(c=>c.sid===r.guest.sid&&c.id===r.guest.id);
  const address=chatAddress(key);
  if(!address)return null;
  const ids=voiceUids(key);
- const direct=activeChannels().find(c=>c.roomKey===address&&ids.includes(c.id));
+ const candidates=activeChannels().filter(c=>c.roomKey===address);
+ const direct=candidates.filter(c=>!c.privateReturn&&ids.includes(c.id)).sort((a,b)=>a.id<b.id?-1:1)[0];
  const relayed=viaGroup.get(key);
- return direct||(relayed&&ids.includes(relayed.id)&&reachable(byUid.get(relayed.owner))?relayed:null);
+ return direct||(relayed&&ids.includes(relayed.id)&&reachable(byUid.get(relayed.owner))?relayed:
+  candidates.find(c=>c.privateReturn)||null);
+}
+function groupVoiceChanged30(uid){
+ if(voiceDestroyed||signal.aborted)return;
+ voiceAudience='';
+ api.voice()?.groupChanged?.(typeof uid==='string'?uid:undefined);
+ if(!host.hidden)queueVoiceRender();
 }
 function rosterFor(key,entry=findChannel(key)){
  if(!inCall(key))return directoryPeople(key,entry);
@@ -102,8 +110,12 @@ function channelFace(p,size){
 function occupantsHtml(list,local=false,key=''){
  if(!list.length)return '';
  return '<div class="channel-people" aria-label="В разговоре">'+list.map(p=>{
-  if(p.connecting)return '<span class="channel-person connecting" title="Подключение…">'+channelFace(p,23)+
-   '<span class="truncate">'+esc(p.name)+'</span><span aria-label="Подключение…">'+icon('Clock3',14)+'</span></span>';
+  if(p.connecting){
+   const waiting=local&&p.i!=null&&!voiceModel?.call?.awaitingRoster;
+   const stage=waiting?esc(healthStage30(p.i)):'Сверяем состав…';
+   return '<span class="channel-person connecting" title="'+stage+'"'+(waiting?' data-health-wait="'+p.i+'"':'')+'>'+channelFace(p,23)+
+    '<span class="truncate">'+esc(p.name)+'</span><span aria-label="'+stage+'">'+icon('Clock3',14)+'</span></span>';
+  }
   const tag=p.i!=null?'button':'span';
   const sharing=key&&p.i!=null&&streamChoices(key).some(o=>o.host===p.i);
   const activity=sharing?'<span aria-label="Показывает экран">'+frIcon('screen',16)+'</span>':'';
@@ -298,8 +310,8 @@ function channelRow(key,side){
  const alerts=config&&side?'':channelAlertButton(key,true);
  const options=config.replace('<button ','<button data-id="G02.options" ');
  const watch=voice&&live&&!inCall(key)?ib('room','MonitorPlay','Открыть показ без входа в разговор',key,'channel-watch',17):'';
- const jump=voice&&!inCall(key)?'join':'room';
- const title=jump==='join'?(n>=6?'Канал заполнен':('Войти в «'+r.name+'» '+(joinWithMic()?'с микрофоном':'без микрофона'))):r.name;
+ const jump=voice&&!inCall(key)?roleVoice30(r)?'join':'channelChat':'room';
+ const title=jump==='channelChat'?'Открыть чат · Вход в голос ограничен ролью':jump==='join'?(n>=6?'Канал заполнен':('Войти в «'+r.name+'» '+(joinWithMic()?'с микрофоном':'без микрофона'))):r.name;
  const description=compactVoice?title+' · '+(open?'Открытый':'Закрытый')+' · занято '+n+' из 6':title;
  const grip=move&&(!side||voice&&(!edit||!frMobile));
  return '<div class="channel-item"><div class="row channelRow channel-row'+(on?' selected':'')+(chatStore.alertsMuted(key)?' is-muted':'')+'" data-channel-key="'+esc(key)+'"'+(move?' draggable="true"':'')+'>'+
@@ -436,6 +448,8 @@ function channelAction(a,v,button){
   if(rooms[v]?.kind==='voice'&&!rooms[v].guest)room(v,false,true);
   break;
  case 'toggleAccess':
+  if(!dialog.contains(button)||!button.closest('.channel-access'))break;
+  if(S.dialog==='newchannel'&&(!groups[dialogGroup]||!groupRoles30.isOwner(groups[dialogGroup])))break;
   channelPublic=!channelPublic;
   button.closest('.channel-access').outerHTML=accessChoice();
   const hint=$('#accessHint30',dialog);

@@ -27,7 +27,9 @@ async function run(){
   const trio=[pc,phone,third];
   const connect=async(a,b)=>{
    await act(a,'addfriend');await a.fill('#newName',await b.textContent('#codeText'));await modal(a,'saveName');
-   await act(b,'filter','','sent');await act(b,'approveFriend');await require('./StudioRoutes.cjs').confirmFriend(b);
+   await act(b,'filter','','sent');
+   await q(b,'#friendList .pending30 [data-do=approveFriend]').click({timeout:35000});
+   await require('./StudioRoutes.cjs').confirmFriend(b);
    for(const p of [a,b])await act(p,'filter','','all');
   };
   await connect(phone,pc);await connect(third,pc);await connect(phone,third);
@@ -73,13 +75,15 @@ async function run(){
   for(const p of trio){
    await q(p,'.history article:nth-of-type(9)').waitFor();
    const data=await q(p,'.history').evaluate(h=>[...h.querySelectorAll('article')].map(row=>({
-    author:row.querySelector('.author30')?.textContent||'',face:!!row.querySelector('.avatarBtn'),
+    author:row.querySelector('.author30')?.firstChild?.textContent||'',face:!!row.querySelector('.avatarBtn'),
+    role:row.querySelector('.author30 .roleBadge30')?.textContent||'',
     moving:!!row.querySelector('.loop30'),mine:row.classList.contains('mine'),
     stamp:!!row.querySelector('time.stamp30'),text:row.querySelector('p')?.innerText
    })));
    assert.equal(data.length,9);
    assert(data.every(r=>r.stamp&&!r.moving&&(!r.mine||!r.face&&!r.author)));
    if(p===phone){
+    assert.deepEqual(data.slice(0,5).map(r=>r.role),['Владелец','','','','']);
     console.log('Group layout',data.map(r=>[r.author,r.face,r.text]));
     assert.deepEqual(data.slice(0,5).map(r=>[r.author,r.face]),[['Саша',false],['',false],['',true],['Даша',false],['',true]]);
    }

@@ -24,13 +24,19 @@ function addGroupChat(name,ids,key='thread'+chatStore.nonce()){
 }
 function groupMembers(id){return [...new Set([SELF,...(groups[id]?.members||[])])];}
 function conversationMembers(r){return r.g!=null?groupMembers(r.g):[...r.people,SELF];}
-function manageChat(r){return !!r&&r.kind!=='direct'&&chatStore.canManage(r);}
+function manageChat(r){
+ const g=roleGroup30(r);
+ return !!g&&groupRoles30.isOwner(g)&&chatStore.canManage(r);
+}
+const roleInvites30=g=>!!g&&groupRoles30.can(g,'inviteGroup');
 function updateMembersForChat(r,ids){
- if(!manageChat(r)||ids.some(i=>!friends.includes(i)||i===SELF)||ids.length>=chatStore.maxMembers)return false;
- const obj=r.g!=null?groups[r.g]:r,field=r.g!=null?'members':'people';
- const old=obj[field];obj[field]=ids;
- if(chatStore.sync(obj))return true;
- obj[field]=old;return false;
+ const g=roleGroup30(r);
+ if(!g||!manageChat(r)||ids.includes(SELF)||ids.length>=chatStore.maxMembers)return false;
+ const field=r.g!=null?'members':'people',old=g[field];
+ if(ids.some(i=>!old.includes(i)&&!friends.includes(i)))return false;
+ g[field]=ids;
+ if(chatStore.sync(g))return true;
+ g[field]=old;return false;
 }
 function changeChatName(){
  const r=here();if(!manageChat(r))return;
@@ -39,20 +45,29 @@ function changeChatName(){
  $('#changeChatName')?.select();
 }
 function memberControls(r){
- if(r?.kind==='group'&&!r.guest)return option('threadMembers30','Состав и настройки группы','UsersRound')+(manageChat(r)?option('addMembers','Добавить участников','UserRoundPlus')+option('renameChat','Переименовать группу','Pencil'):'');
- if(!manageChat(r))return '';
- return option('addMembers','Добавить участников','UserRoundPlus')+option('renameChat','Переименовать группу','Pencil');
+ const g=roleGroup30(r);
+ if(!g)return '';
+ const settings=r.kind==='group'?option('threadMembers30','Состав и настройки группы','UsersRound'):option('roleSettings30','Роли группы','Shield');
+ return settings+(roleInvites30(g)?option('addMembers','Добавить участников','UserRoundPlus'):'')+
+  (manageChat(r)?option('renameChat','Переименовать группу','Pencil'):'');
 }
 function membershipControls(r,ids){
- return ids.map(i=>'<div class="chat-member">'+personLine(i,'profile','',i===SELF?'Вы':people[i].status)+
-  (i!==SELF&&manageChat(r)?ib('removeChatMember','X','Исключить из группы',i):'')+'</div>').join('');
+ const g=roleGroup30(r);
+ return ids.map(i=>'<div class="chat-member">'+personLine(i,'profile','',roleBadge30(g,i)||(i===SELF?'Вы':esc(people[i].status)))+
+  (roleCanRemove30(g,i)?ib('removeChatMember','X','Исключить из группы',i):'')+'</div>').join('');
+}
+// A call can change the visible room while a picker or confirmation is open.
+const memberActions30=new WeakMap();
+function bindMemberAction30(button,r){
+ const g=roleGroup30(r),version=g?.version;
+ memberActions30.set(button,()=>here()===r&&roleGroup30(r)===g&&g?.version===version);
 }
 function roomIcon(r){return formats[r.kind]?.[0]||'MessagesSquare'}
 function roomType(r){return formats[r.kind]?.[1]||'Чат'}
 function isPrivate(){return here()?.g==null&&!here()?.guest}
 
 function channelTypes(){
- return `<div class="type-list typeList">${Object.entries(formats).map(([key,[ic,label,sub]],i)=>`<button data-id="G02.kind.${i}" class="typePick type-row ${key===channelKind?'chosen':''}" ${act('kind',key)} aria-pressed="${key===channelKind}">${icon(ic,21)}<span class="friend-info"><b>${label}</b><small>${sub}</small></span>${icon('Check',18)}</button>`).join('')}${channelKind==='voice'?'<details class="creationAccess30"><summary>Доступ · '+(channelPublic?'открытый':'закрытый')+'</summary>'+accessChoice()+'</details>':''}</div>`
+ return `<div class="type-list typeList">${Object.entries(formats).map(([key,[ic,label,sub]],i)=>`<button data-id="G02.kind.${i}" class="typePick type-row ${key===channelKind?'chosen':''}" ${act('kind',key)} aria-pressed="${key===channelKind}">${icon(ic,21)}<span class="friend-info"><b>${label}</b><small>${sub}</small></span>${icon('Check',18)}</button>`).join('')}${channelKind==='voice'&&groups[dialogGroup]&&groupRoles30.isOwner(groups[dialogGroup])?'<details class="creationAccess30"><summary>Доступ · '+(channelPublic?'открытый':'закрытый')+'</summary>'+accessChoice()+'</details>':''}</div>`
 }
 function startConversation(){
  if(!friends.length){toast('Добавьте друга для переписки.');return;}
@@ -149,28 +164,48 @@ function conversationAction(a,v,b){
 
   case 'kind':channelKind=v;$('.type-list').outerHTML=channelTypes();$('.inputwrap .icon').outerHTML=icon(formats[v][0],18);$('#newName').focus();break;
 
+  case 'roleSettings30':{
+   const r=here(),g=roleGroup30(r);
+   if(!g)break;
+   const direct=r.g==null,key=direct?S.room:r.g;
+   openRoles30(key,direct,()=>membership30(key,direct));break;
+  }
   case 'members':{
-   const r=here(),ids=conversationMembers(r);
-   present('members','Участники · '+ids.length,'<div class="picker-list scroll">'+membershipControls(r,ids)+'</div>',
-    manageChat(r)?'<button class="btn primary" '+act('addMembers')+'>'+icon('UserRoundPlus',17)+'Добавить участников</button>':'','picker');break;
+   const r=here(),ids=conversationMembers(r),g=roleGroup30(r);
+   const roles=g?`<button class="btn secondary" ${act('roleSettings30')}>${frIcon('shield',17)}Роли</button>`:'';
+   const add=roleInvites30(g)?'<button class="btn primary" '+act('addMembers')+'>'+icon('UserRoundPlus',17)+'Добавить участников</button>':'';
+   present('members','Участники · '+ids.length,'<div class="picker-list scroll">'+membershipControls(r,ids)+'</div>',roles+add,'picker');break;
   }
   case 'addMembers':{
-   if(!manageChat(here()))break;
+   const r=here(),g=roleGroup30(r);
+   if(!roleInvites30(g))break;
    S.selected=new Set();
-   present('addMembers','Добавить участников','<p class="notice">Новые участники получат только последующие сообщения'+(isPrivate()?'.':' во всех каналах этой группы.')+'</p>'+queryField('Найти друга')+'<div class="picker-list scroll" id="results">'+pickList('','addMembers')+'</div>',actions('saveMembers','Добавить',true),'picker');break;
+   present('addMembers','Добавить участников','<p class="notice">Друзья получат базовую роль и увидят только новые сообщения'+(isPrivate()?'.':' во всех каналах этой группы.')+'</p>'+queryField('Найти друга')+'<div class="picker-list scroll" id="results">'+pickList('','addMembers')+'</div>',actions('saveMembers','Добавить',true),'picker');
+   bindMemberAction30($('#submit',dialog),r);break;
   }
   case 'saveMembers':{
-   if(!updateMembersForChat(here(),[...new Set([...here().people,...S.selected])])){toast('Проверьте список друзей. В группе до 32 участников.');break;}
-   dismiss();render();toast('Состав группы обновлён');break;
+   const r=here(),g=roleGroup30(r),add=[...S.selected];
+   if(S.dialog!=='addMembers'||!memberActions30.get(b)?.()||!roleInvites30(g)||!add.length||
+    add.some(i=>!friends.includes(i)||r.people.includes(i))||
+    !(manageChat(r)?updateMembersForChat(r,[...r.people,...add]):groupRoles30.invite(g,add))){
+    toast('Проверьте список друзей и права. В группе до 32 участников.');break;
+   }
+   dismiss();render();toast(manageChat(r)?'Состав группы обновлён':'Добавляем участников');break;
   }
   case 'removeChatMember':{
-   if(!manageChat(here())||!here().people.includes(i))break;
+   const r=here();
+   if(!roleCanRemove30(roleGroup30(r),i)||!r.people.includes(i))break;
    present('removeChatMember','Исключить участника?','<p class="notice">'+nameOf(i)+' больше не получит новые сообщения этой группы.</p>',
-    '<button class="btn primary" '+act('confirmRemoveMember',i)+'>Исключить</button>','picker');break;
+    '<button class="btn primary" '+act('confirmRemoveMember',i)+'>Исключить</button>','picker');
+   bindMemberAction30($('[data-do=confirmRemoveMember]',dialog),r);break;
   }
   case 'confirmRemoveMember':{
-   if(updateMembersForChat(here(),here().people.filter(id=>id!==i))){dismiss();render();}
-   break;
+   const r=here(),g=roleGroup30(r);
+   if(S.dialog!=='removeChatMember'||!memberActions30.get(b)?.()||!roleCanRemove30(g,i)||!r.people.includes(i)||
+    !(manageChat(r)?updateMembersForChat(r,r.people.filter(id=>id!==i)):groupRoles30.exclude(g,i))){
+    toast('Состав или права изменились. Откройте группу заново.');break;
+   }
+   dismiss();render();break;
   }
   case 'renameChat':changeChatName();break;
   case 'saveChatName':{
@@ -189,38 +224,55 @@ function conversationAction(a,v,b){
 // while another conversation remains visible in the main pane.
 function membership30(target,direct=false,draft=null){
  const r=direct?rooms[target]:groups[target];
- if(!r||r.retired||direct&&r.kind!=='group')return;
- const writable=()=>direct?manageChat(r):canManageGroup(r.id);
- const owner=writable(),memberKey=direct?'people':'members',ids=(r[memberKey]||[]).filter(i=>i!==SELF);
- const signature=()=>(r[memberKey]||[]).join(','),initial=signature();
- const valid=()=>!signal.aborted&&!r.retired&&(direct?rooms[target]:groups[target])===r&&writable()&&initial===signature();
+ if(!r||r.retired||direct&&r.kind!=='group'||!groupRoles30.role(r,SELF))return;
+ const owner=groupRoles30.isOwner(r),memberKey=direct?'people':'members',ids=(r[memberKey]||[]).filter(i=>i!==SELF);
+ const signature=()=>JSON.stringify([r.version,r[memberKey]]),initial=signature();
+ const valid=()=>!signal.aborted&&!r.retired&&(direct?rooms[target]:groups[target])===r&&owner===groupRoles30.isOwner(r)&&initial===signature();
  const names=users=>users.map(i=>`<option value="${i}" ${draft?.add===i?'selected':''}>${esc(people[i].display)}</option>`).join('');
  const available=friends.filter(i=>i!==SELF&&!ids.includes(i)&&people[i].uid);
  const add=ids.length+1>=chatStore.maxMembers?'<div class="note">Все 32 места заняты.</div>':available.length?
-  `<label>Добавить друга<select data-id="G01.add"><option value="">Не добавлять</option>${names(available)}</select></label>`:
+  `<label>Добавить друга<select data-id="G01.add"><option value="">Выберите друга</option>${names(available)}</select></label>
+   ${owner?'':'<button class="btn primary" type="button" data-id="G01.invite" disabled>Добавить в группу</button>'}`:
   '<small class="sub">Нет друзей, которых можно добавить.</small>';
  const item=(id,action,sym,name,detail)=>`<button class="entry" data-id="${id}" ${act(action,target)}>${frIcon(sym,21)}<span class="grow"><b>${name}</b><small class="sub">${detail}</small></span>${frIcon('next',18)}</button>`;
- const content=`<section class="stack" data-zone="G01"><div class="note">Вы · ${owner?'владелец':'участник'}. ${direct?'':'Для пересылки нужен подключённый владелец. '}Новый участник увидит сообщения с момента входа.${owner?'':' Состав меняет владелец.'}</div>
- ${owner?`<label>Название<input data-id="G01.rename" maxlength="48" value="${esc(draft?.name??r.name)}"></label>${add}`:''}
- ${ids.map(i=>`<div class="row">${ava(i,32,true)}<div class="grow"><b class="cut">${displayName(i)}</b><small class="sub">${esc(people[i]?.status||'')}</small></div>
- ${owner?`<button type="button" class="secondary" data-id="G01.exclude" data-exclude="${i}">Исключить</button>`:''}</div>`).join('')}
+ const content=`<section class="stack" data-zone="G01">
+ <button type="button" class="entry roleEntry30" data-id="G07.open">${frIcon('shield',21)}
+  <span class="grow"><b>Роли группы</b><small class="sub">${owner?'Права, цвета и назначения':'Ваша роль · '+esc(groupRoles30.role(r,SELF).name)}</small></span>${frIcon('next',18)}</button>
+ ${owner?`<label>Название<input data-id="G01.rename" maxlength="48" value="${esc(draft?.name??r.name)}"></label>`:''}
+ ${roleInvites30(r)?`<div class="roleInvite30">${add}<small class="sub">Новые участники получат базовую роль и увидят сообщения с момента входа.</small></div>`:''}
+ <h3>Участники · ${ids.length+1}</h3>
+ ${[SELF,...ids].map(i=>`<div class="row">${ava(i,32,true)}<div class="grow"><b class="cut">${displayName(i)}${i===SELF?' · вы':''}</b>${roleBadge30(r,i)}</div>
+ ${roleCanRemove30(r,i)?`<button type="button" class="secondary" data-id="G01.exclude" data-exclude="${i}">Исключить</button>`:''}</div>`).join('')}
  ${!direct&&canMuteGroup(r)?item('G06.group','groupAlerts30','bell','Тишина в группе','Имеет приоритет над каналами'):''}
- ${!direct&&owner?item('G02.tree','newchannel','group','Создать канал','Текст, голос или трансляция'):''}
+ ${!direct&&canManageGroup(r.id)?item('G02.tree','newchannel','group','Создать канал','Текст, голос или трансляция'):''}
  <small role="alert" hidden></small></section>`;
  present('membership30','Участники · '+esc(r.name),content,
   owner?`<button class="btn secondary" data-id="G01.cancel" ${act('close')}>Отмена</button><button type="button" class="btn primary" id="submit" data-id="G01.save">Сохранить</button>`:'','form-sheet frGroup30');
- if(!owner)return;
  const field=$('[data-id="G01.rename"]',dialog),addFriend=$('[data-id="G01.add"]',dialog);
- const error=msg=>{const e=$('[role=alert]',dialog);e.hidden=false;e.textContent=msg;};
- const entry=()=>({name:field.value,add:addFriend?.value?Number(addFriend.value):null});
+ const error=msg=>{const e=$('[role=alert]',dialog);e.hidden=false;e.textContent=msg;e.scrollIntoView({block:'nearest'});};
+ const entry=()=>({name:field?.value,add:addFriend?.value?Number(addFriend.value):null});
  const save=(name,list)=>{
-  if(!valid())return false;
+  if(!valid()||!owner)return false;
   const oldName=r.name,oldMembers=r[memberKey];
   r.name=name;r[memberKey]=list;
   if(chatStore.sync(r))return true;
   r.name=oldName;r[memberKey]=oldMembers;return false;
  };
- $('#submit',dialog).onclick=()=>{
+ $('[data-id="G07.open"]',dialog).onclick=()=>{
+  const pending=entry();
+  openRoles30(target,direct,()=>membership30(target,direct,pending));
+ };
+ if(!owner&&addFriend){
+  const invite=$('[data-id="G01.invite"]',dialog);
+  addFriend.onchange=()=>{invite.disabled=!addFriend.value;};addFriend.onchange();
+  invite.onclick=()=>{
+   const id=entry().add;
+   if(!valid()||!roleInvites30(r)||!available.includes(id)||!friends.includes(id)||!groupRoles30.invite(r,[id]))
+    return error('Проверьте состав группы, права и выбранного друга.');
+   dismiss();render();toast('Добавляем участника');
+  };
+ }
+ if(owner)$('#submit',dialog).onclick=()=>{
   if(!field.isConnected||S.dialog!=='membership30')return;
   const values=entry(),name=chatStore.clean(values.name,48);
   if(!name){error('Введите название.');field.focus();return;}
@@ -231,14 +283,17 @@ function membership30(target,direct=false,draft=null){
  for(const btn of $$('[data-exclude]',dialog))btn.onclick=()=>{
   if(!valid())return error('Состав изменился. Откройте настройки заново.');
   const id=Number(btn.dataset.exclude),pending=entry();
-  if(!ids.includes(id))return;
+  if(!ids.includes(id)||!roleCanRemove30(r,id))return;
   present('confirmExclude30','Исключить участника?',`<div class="note">${displayName(id)} потеряет доступ к новым сообщениям.</div>`,
    '<button type="button" class="btn secondary" data-id="G01.cancel">Отмена</button><button class="btn red" type="button" data-id="G01.confirm">Исключить</button>','form-sheet');
   $('[data-id="G01.cancel"]',dialog).onclick=()=>membership30(target,direct,pending);
   $('[data-id="G01.confirm"]',dialog).onclick=()=>{
    if(S.dialog!=='confirmExclude30')return;
-   if(!save(r.name,ids.filter(i=>i!==id))){dismiss();toast('Состав изменился. Откройте настройки заново.');return;}
-   render();membership30(target,direct,pending);
+   if(!valid()||!roleCanRemove30(r,id)||!(owner?save(r.name,ids.filter(i=>i!==id)):groupRoles30.exclude(r,id))){
+    dismiss();toast('Состав изменился. Откройте настройки заново.');return;
+   }
+   if(owner){render();membership30(target,direct,pending);}
+   else{dismiss();render();toast('Исключаем участника');}
   };
  };
 }

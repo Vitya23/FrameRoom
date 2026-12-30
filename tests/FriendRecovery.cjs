@@ -100,7 +100,66 @@ async function pushDialRecovery(){
  controller.cancel();
  console.log('PASS cancelled, responsive and stale push dial, one wake, one matching ring after reconnect');
 }
+async function groupRecovery(){
+ const t=build(),net=t.make(false),sdk=t.clients[0],id='a'.repeat(32);
+ let now=100000,ongoing=true,secure=false,slot=true,admitted=true;
+ t.ctx.Date={now:()=>now};
+ const views=[],probes=[];
+ sdk.view=async code=>views.push(code);
+ const healthy={peer:'peer',secondary:false,dc:{readyState:'open'},at:now,lastBeat:now,
+  pc:{connectionState:'connected'},drop(){net.links.delete('peer');}};
+ net.links.set('peer',healthy);
+ sdk.connectOK();await flush();sdk.publishOK();await flush();
+ const desktop={...healthy,peer:id,drop(){net.links.delete(id);}};
+ net.links.set(id,desktop);
+ net.cb.pending=uid=>uid===id&&admitted;
+ net.cb.recovering=(uid,s)=>uid===id&&slot===s;
+ net.cb.mediaActive=uid=>uid===id&&secure;
+ const attempt=(s=true)=>net.repairLink(id,s,()=>ongoing);
+ assert(!net.repairLink(id,undefined,()=>true));assert(!attempt(false));
+ admitted=false;assert(!attempt());admitted=true;
+ ongoing=false;assert(!attempt());ongoing=true;
+ secure=true;assert(!attempt());secure=false;
+ net.book.contacts[id]={state:'blocked'};assert(!attempt());
+ net.book.contacts[id].state='declined';assert(!attempt());
+ delete net.book.contacts[id]; // Admitted guest, no permanent profile.
+ net.cb.paths.mode='udp';assert(!attempt());
+ net.cb.paths.mode='turn';assert(!attempt());
+ net.cb.relay=true;assert(attempt());assert(!attempt());
+ assert.deepEqual(views,['pfa'+id]);
+ assert.equal(net.links.get(id),desktop);
+ const phone={...desktop,secondary:true,feedback:true,received:0,
+  send(m){probes.push(m.challenge);return true;},
+  drop(){net.standby.delete(id);}};
+ net.standby.set(id,phone);
+ const probe=()=>{now+=21000;assert(attempt());assert(!attempt());};
+ probe();secure=true;t.fire(2000);t.fire(6000);secure=false;
+ assert.equal(probes.length,1,'resumed media cancels the second challenge');
+ probe();slot=false;t.fire(6000);slot=true;
+ probe();ongoing=false;t.fire(6000);ongoing=true;
+ probe();net.book.contacts[id]={state:'blocked'};t.fire(6000);delete net.book.contacts[id];
+ assert.equal(net.standby.get(id),phone);
+ probe();
+ const replacement={...phone,probe:0};
+ net.standby.set(id,replacement);t.fire(6000);
+ assert.equal(net.standby.get(id),replacement);
+ replacement.feedback=false;
+ probe();replacement.received++;t.fire(6000);
+ assert.equal(net.standby.get(id),replacement,'legacy passive evidence');
+ replacement.feedback=true;
+ now+=21000;replacement.send=()=>false;assert(!attempt());assert.equal(t.timeouts.size,0);
+ replacement.send=phone.send;
+ probe();replacement.received++;t.fire(2000);t.fire(6000);
+ assert(probes.at(-1)&&probes.at(-1)===probes.at(-2));
+ assert.deepEqual(views,['pfa'+id,'pfa'+id],'one redial for a failed directional check');
+ assert(!net.standby.has(id));assert.equal(net.links.get(id),desktop);
+ assert.equal(net.links.get('peer'),healthy);assert.equal(sdk.closed,0);
+ assert.equal(t.clients.length,1);assert(!t.timeouts.size);
+ net.close();assert(!attempt());
+ console.log('PASS group recovery scoped to one admitted slot, revoked or stale callbacks ignored, live peers retained');
+}
 (async()=>{
+ await groupRecovery();
  await pushDialRecovery();
  const {make,clients,fire,events,move,window,document,timeouts,listeners}=build();
  const isolated=make(true);

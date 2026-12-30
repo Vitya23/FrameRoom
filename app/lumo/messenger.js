@@ -214,7 +214,7 @@ function delivery30(r,m){
  const {state,n}=deliveryState30(m);
  const steps=[['local','Сохранено у вас','На диске'],['queued','Ожидает подключения','В очереди'],
   ['sent','Отправлено','Передано'],['delivered','Доставлено','На устройстве'],['read','Прочитано','Открыто'],['failed','Ошибка отправки','Нужен повтор']];
- const note=r.g!=null||r.kind==='group'?(chatStore.canManage(r)?'Сообщения хранятся здесь и уходят участникам при подключении.':'Сообщения сохраняются здесь и передаются через владельца, когда он в сети.'):
+ const note=r.g!=null||r.kind==='group'?'Сообщения сохраняются на устройстве. Каждый получатель подтверждает доставку отдельно. Владелец может быть вне сети.':
   r.kind==='direct'&&!meshRoom(S.room)?'Подтверждение приходит с устройства собеседника.':'Для доставки нужна связь с участниками.';
  const items=steps.map(([key,name,hint])=>`<div class="row" data-delivery-step="${key}"><span>${frIcon(key===state?'done':'history',16)}</span>
    <span class="grow">${name}</span><small class="sub">${hint}</small></div>`).join('');
@@ -423,7 +423,7 @@ function downloadOffer30(key,m){
  present('downloadOffer30','Куда скачать?',`<section class="stack" data-zone="C07">
  <div class="note"><bdi>${esc(m.offer.name)}</bdi> · ${transfer.size(m.offer.size)}. ${note}</div>
  <label class="stack">Папка<button class="entry secondary folderPicker30" type="button" data-id="C07.disk">Выбрать при сохранении${frIcon('fold',16)}</button></label>
- <small class="sub">Для загрузки нужен автор в сети. Если вы не друзья, может понадобиться владелец группы. Прерванная загрузка начнётся сначала.</small>
+ <small class="sub">Для загрузки нужна связь с автором файла. Прерванная загрузка начнётся сначала.</small>
  </section>`,`<button class="btn secondary" data-id="C07.cancel" ${act('close')}>Отмена</button>
  <button class="btn primary" data-id="C07.begin">Скачать</button>`,'form-sheet detail30 folder30');
  const start=()=>{
@@ -515,11 +515,12 @@ function message(m,i,compact,continues=false,more=false,hue=authorHue30(m.user))
  const links=typeof videoLinks30==='undefined'?'':videoLinks30.html(m,i);
  const caption=links?videoLinks30.caption(m):text;
  const line=m.voice?voiceNote(m,i):loading?'<div class="picture" aria-busy="true" aria-label="Загружается фото"></div>':file&&!picture?fileCard30(file,i):'';
- const group=here().kind!=='direct',author=group&&!mine;
+ const group=here().kind!=='direct',author=group&&!mine,readOnly=group&&roleReadOnly30(here());
  const stamp=`<time class="stamp30">${esc(time)}${mine?messageStatus(m,i):''}</time>`;
  const plain=!line&&!picture&&!m.offer&&!links;
- const label=author&&!continues?`<button type="button" class="author30 cut hue${hue}" ${act('profile',user)}>${nameOf(user)}</button>`:
-  !author?`<b class="lineAuthor30 cut hue${hue}">${mine?'Вы':nameOf(user)}</b>`:'';
+ const badge=group&&!continues?roleBadge30(roleGroup30(here()),user,true):'';
+ const label=author&&!continues?`<button type="button" class="author30 cut hue${hue}" ${act('profile',user)}>${nameOf(user)}${badge}</button>`:
+  !author?`<b class="lineAuthor30 cut hue${hue}">${mine?'Вы':nameOf(user)}${badge}</b>`:'';
  return `<article class="entry msg ${mine?'mine':'theirs'} ${group?'group30':'dm30'}${continues?' continues30':''}${more?' more30':''}${picture||loading?' has-picture':''}${links?' has-clip':''}" id="m-${i}" data-msg="${i}" aria-label="${mine?'Вы':nameOf(user)}">
  ${author&&!more?`<button class="avatarBtn" data-id="F01.author" ${act('profile',user)} aria-label="${nameOf(user)}">${ava(user,compact?28:32,false,true)}</button>`:''}
  <div class="grow">${label}
@@ -529,9 +530,9 @@ function message(m,i,compact,continues=false,more=false,hue=authorHue30(m.user))
  ${plain?stamp+'</div>':''}
  ${picture?`<button class="picture" data-id="C05.photo" ${act('zoom',i,'Посмотреть фото')}><img loading="lazy" src="${picture}" alt="${esc(file?.name||'Фото из переписки')}"></button>`:''}
  ${m.offer?channelFileCard(m,i):line}${links}${plain?'':stamp}
- ${!meshRoom(S.room)&&Object.values(reactions).some(r=>r.count)?`<div class="message-reactions">${Object.entries(reactions).filter(([,r])=>r.count).map(([e,r])=>`<button data-id="C02.react" class="r-chip ${r.mine?'applied':''}" ${act('react',i+'|'+e)} aria-pressed="${r.mine}"><span>${e}</span>${r.count}</button>`).join('')}</div>`:''}
+ ${!meshRoom(S.room)&&Object.values(reactions).some(r=>r.count)?`<div class="message-reactions">${Object.entries(reactions).filter(([,r])=>r.count).map(([e,r])=>`<button data-id="C02.react" ${readOnly?'disabled':''} class="r-chip ${r.mine?'applied':''}" ${act('react',i+'|'+e)} aria-pressed="${r.mine}"><span>${e}</span>${r.count}</button>`).join('')}</div>`:''}
  </div>${chatKey30('messageMenu30','more','Действия с сообщением',i,'tiny',16)}
- ${meshRoom(S.room)?'':`<div class="tools">${chatKey30('reply','reply','Ответить',i,'tiny',16)}${chatKey30('smile','smile','Добавить реакцию',i,'tiny',16)}</div>`}
+ ${readOnly||meshRoom(S.room)?'':`<div class="tools">${chatKey30('reply','reply','Ответить',i,'tiny',16)}${chatKey30('smile','smile','Добавить реакцию',i,'tiny',16)}</div>`}
  </article>`
 }
 function chatPanel(compact){
@@ -547,7 +548,7 @@ function chatPanel(compact){
  <button class="jump" data-id="C02.bottom" hidden ${act('latest30')}>К последним<span class="jumpCount30" hidden></span></button>
  <div class="inputbox composer">
  <div id="mentionList" class="mentions mention-list scroll" role="listbox" aria-label="Упомянуть участника" hidden></div>
- ${!chatStore.writable(r)?`<div class="chat-readonly">${chatStore.needsRepair()?option('retrySave','Повторить сохранение','RotateCw'):r.retired?'Доступ к группе закрыт':'Переписка недоступна'}</div>`:`
+ ${!chatStore.writable(r)?`<div class="chat-readonly">${chatStore.needsRepair()?option('retrySave','Повторить сохранение','RotateCw'):r.retired?'Доступ к группе закрыт':roleReadOnly30(r)?'Ваша роль разрешает только чтение':'Переписка недоступна'}</div>`:`
  ${reply?`<div class="row reply-preview">${icon('Reply',18)}<span class="friend-info"><b>Ответ · ${nameOf(reply.user)}</b><small class="truncate">${esc(reply.text||reply.file?.name||reply.offer?.name||'Вложение')}</small></span>${ib('cancelReply','X','Отменить ответ','','',17)}</div>`:''}
  ${file&&!file.voice?`<div class="row reply-preview">${file.local?`<img src="${file.local}" width="54" height="38">`:icon('FileText')}${r.g!=null&&!file.voice&&!file.photo?`<span class="friend-info"><b class="truncate">${esc(file.file.name)}</b><small>${chatStore.channelFiles.size(file.file.size)} · Оставьте приложение открытым</small></span>`:`<span class="truncate">${esc(file.file.name)} · ${chatStore.channelFiles.size(file.file.size)}</span>`}<span class="grow"></span>${ib('removeFile','X','Убрать вложение')}</div>`:''}
  <div class="lv-draft" hidden><span></span>${ib('skipCover','X','Отправить без обложки','','',16)}</div>
@@ -709,7 +710,7 @@ function infoPane(){
  const ids=g?groupMembers(r.g):[...r.people,SELF];
  return `<aside class="info-pane scroll"><div class="info-title"><h2>${d?'Профиль':g?'О канале':'О группе'}</h2>${ib('info','X','Закрыть')}</div>
  <div class="person-card">${threadImage(S.room,80)}<h2>${esc(r.name)}</h2><small>${d?'@'+esc(people[id].tag)+' · '+esc(people[id].status):countName(ids.length)}</small></div>
- <div class="details">${!g?option('pinThread',S.pins.has(S.room)?'Открепить чат':'Закрепить чат',S.pins.has(S.room)?'PinOff':'Pin'):manageChat(r)?option('newchannel','Создать канал','Plus',r.g):''}
+ <div class="details">${!g?option('pinThread',S.pins.has(S.room)?'Открепить чат':'Закрепить чат',S.pins.has(S.room)?'PinOff':'Pin'):canManageGroup(r.g)?option('newchannel','Создать канал','Plus',r.g):''}
  ${memberControls(r)}${option('findText','Найти сообщение','Search')}${shareMenu()}</div>
  ${pics.length?`<h3>Фото</h3><div class="media-gallery">${pics.join('')}</div>`:''}
  ${d?'':`<div class="info-title"><h3>Участники · ${ids.length}</h3></div>${membershipControls(r,ids)}`}</aside>`
@@ -720,7 +721,7 @@ function extraAction(a,v,b){
  case 'mention':mentions.pick(i);break;
  case 'folder':S.folder=v;render({top:true});break;
  case 'info':if(hasSideChat()||frMobile&&r.g!=null){if(r.kind==='direct')showProfile(r.dm);else conversationAction('members','',b)}else{S.info=!S.info;render()}break;
- case 'more':menu(b,(r.g!=null&&!frMobile?option('mentions30','Упоминания','AtSign'):'')+(r.kind==='voice'&&!inCall()&&!r.guest?option('video','Войти с видео','Video',S.room):'')+(frMobile||directViewer30()?option('findText','Поиск в переписке','Search')+(privateCallRoom(r)&&!S.call&&!meshRoom(S.room)?option('video','Видеозвонок','Video',S.room):''):'')+option('info',r.kind==='direct'?'Профиль':r.g!=null?'О канале':'О группе',r.kind==='direct'?'UserRound':'UsersRound')+memberControls(r)+(isPrivate()?option('pinThread',S.pins.has(S.room)?'Открепить чат':'Закрепить чат',S.pins.has(S.room)?'PinOff':'Pin'):manageChat(r)?option('newchannel','Создать канал','Plus',r.g):'')+(canPresentTo(S.room)?'<hr>'+shareMenu():''));break;
+ case 'more':menu(b,(r.g!=null&&!frMobile?option('mentions30','Упоминания','AtSign'):'')+(r.kind==='voice'&&!inCall()&&!r.guest&&roleVoice30(r)?option('video','Войти с видео','Video',S.room):'')+(frMobile||directViewer30()?option('findText','Поиск в переписке','Search')+(privateCallRoom(r)&&!S.call&&!meshRoom(S.room)&&roleVoice30(r)?option('video','Видеозвонок','Video',S.room):''):'')+option('info',r.kind==='direct'?'Профиль':r.g!=null?'О канале':'О группе',r.kind==='direct'?'UserRound':'UsersRound')+memberControls(r)+(isPrivate()?option('pinThread',S.pins.has(S.room)?'Открепить чат':'Закрепить чат',S.pins.has(S.room)?'PinOff':'Pin'):canManageGroup(r.g)?option('newchannel','Создать канал','Plus',r.g):'')+(canPresentTo(S.room)?'<hr>'+shareMenu():''));break;
  case 'pinThread':if(S.pins.has(S.room))S.pins.delete(S.room);else S.pins.add(S.room);chatStore.schedule();render({reveal:true});break;
  case 'attach':if(!meshRoom(S.room))attach30();break;
  case 'attachVideo30':dismiss();pickFile(false,true);break;

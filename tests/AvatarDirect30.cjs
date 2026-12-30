@@ -78,14 +78,16 @@ async function run(){
   const inspect=async(p,selector)=>{
    const hd=q(p,selector);
    await hd.waitFor({timeout:16000});
-   const result=await hd.evaluate(async el=>{
-    const frames=new Set();
+   const result=await hd.evaluate(async (el,selector)=>{
+    const frames=new Set(),root=el.getRootNode();
     for(let n=0;n<20;n++){
-     frames.add(el.toDataURL('image/png'));
      await new Promise(resolve=>setTimeout(resolve,60));
+     if(!el?.isConnected)el=root.querySelector(selector);
+     if(el)frames.add(el.toDataURL('image/png'));
     }
+    if(!el)throw Error('HD disappeared from the current tile');
     return {side:el.width,distinct:frames.size,visible:getComputedStyle(el).visibility,compact:getComputedStyle(el.parentElement.querySelector('img')).visibility};
-   });
+   },selector);
    assert(result.distinct>=6&&result.side>=128&&result.visible==='visible'&&result.compact==='hidden',JSON.stringify(result));
    return result;
   };

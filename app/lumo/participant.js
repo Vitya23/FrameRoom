@@ -21,10 +21,12 @@ function participantState(m){
  if(!m.sid&&m.source==='roster'&&!listeners(m.room).includes(m.i))return null;
  const active=!!m.sid&&(self||p.phase==='active');
  const mix=self?null:active?p:!m.sid&&!p?voiceActions?.playback?.(m.uid):null;
- const kick=active&&!self&&voiceModel.call.channel&&voiceModel.call.owner?p.kickToken:0;
+ const kick=active&&!self&&voiceModel.call.channel?p.kickToken:0;
  if(m.pendingKick&&m.pendingKick!==kick)return null;
  const relation=self?'self':api.relationship(m.uid);
- return {mix,kick,self,active,relation,name:people[m.i].display,pin:active&&S.call.others.length>0,
+ const health=m.sid&&lastHealth30?.sid===m.sid?lastHealth30:null;
+ const repair=!!health&&!health.mesh&&!self&&!!peerHealth30(m.i,health)?.canRepair;
+ return {mix,kick,self,active,relation,repair,health,name:people[m.i].display,pin:active&&S.call.others.length>0,
   pinned:S.spot===m.i,muted:mix?.volume===0,mic:self&&S.mic,ears:self&&S.ears};
 }
 function participantButton(action,label,symbol,disabled=false){
@@ -55,6 +57,7 @@ function activePeerCard30(m,s){
    <div class="voiceRange30"><input data-id="V05.volume" id="participantVolume" type="range" min="0" max="200" aria-label="Громкость собеседника"><output for="participantVolume"></output></div>
   </div>
   <div class="voiceCardActions30">${action('mute','local','Отключить звук у меня','head')}${action('resetLevel','reset','Сброс')}</div>
+  ${s.health?`<div class="voiceCardActions30 healthActions30">${action('health','health',s.health.canCheck?'Проверить связь':'Качество связи','wave')}${s.repair?action('repair','repair','Восстановить соединение','retry'):''}</div>`:''}
   ${s.kick?action('kick','kick','Отключить от канала'):''}
  </section>`;
 }
@@ -77,6 +80,8 @@ function participantContents(m,s){
  if(self&&active)html+=button('mic',s.mic?'Выключить микрофон':'Включить микрофон',s.mic?'MicOff':'Mic')+
    button('ears',s.ears?'Выключить звук разговора':'Включить звук разговора',s.ears?'HeadphoneOff':'Headphones')+
    (meshCall()?'':button('settings','Голос и устройства','Settings'))+'<hr>';
+ if(s.health)html+=button('health',s.health.canCheck?'Проверить связь':'Качество связи','Radio');
+ if(s.repair)html+=button('repair','Восстановить соединение','RotateCw');
  if(pin)html+=button('pin',pinned?'Открепить':'Закрепить',pinned?'PinOff':'Pin');
  if(relation==='friend')html+=button('message','Написать сообщение','MessageCircleMore');
  else if(relation==='incoming')html+=button('accept','Принять заявку','UserRoundCheck');
@@ -128,7 +133,7 @@ function syncParticipantMenu(){
   if(!m.anchor)return closeParticipant();
   lastPopup=m.anchor;m.anchor.setAttribute('aria-expanded','true');
  }
- const key=JSON.stringify([s.name,people[m.i].status,s.relation,s.active,!!s.mix,s.kick,m.pendingKick,s.pin,s.pinned,s.mic,s.ears,api.avatars.version]);
+ const key=JSON.stringify([s.name,people[m.i].status,s.relation,s.active,!!s.mix,s.kick,m.pendingKick,s.pin,s.pinned,s.mic,s.ears,s.health?.canCheck,s.repair,api.avatars.version]);
  if(m.key!==key){
   const focus=root.activeElement,focused=popup.contains(focus),action=focus?.dataset.personAction;
   m.key=key;popup.innerHTML=participantContents(m,s);applyStyles(popup);
@@ -178,6 +183,12 @@ function participantAction(action){
  if(action==='resetLevel'&&s.mix)return setParticipantLevel(m,s,1);
  if(action==='mute'&&s.mix)return setParticipantLevel(m,s,s.muted?s.mix.restoreVolume||1:0);
  closeParticipant();
+ if(action==='health'||action==='repair'){
+  const h=readHealth30(m.sid);
+  if(!h||action==='repair'&&(!s.repair||!peerHealth30(i,h)?.canRepair))return;
+  openHealth30(m.sid);
+  return healthAction30(action==='repair'?'voiceRepair':'voiceCheck',m.sid,i);
+ }
  if(action==='profile')return showProfile(i);
  if(action==='pin'&&s.pin){
   S.spot=s.pinned?null:i;

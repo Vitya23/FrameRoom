@@ -410,3 +410,72 @@
  .lm #dialog.frSettings30 .audioPage30 .mic-signal.listening .checkMeter30{display:none}
  .lm #dialog.frSettings30 .audioPage30 .mic-signal.listening{row-gap:0;padding-block:5px}
 }
+
+/* Local call diagnostics. Bar count, labels and text also convey the state without colour. */
+.lm .healthBars30{display:inline-flex;flex:none;align-items:end;gap:2px;width:18px;height:16px;color:var(--sub);vertical-align:middle}
+.lm .healthBars30>i{flex:1;background:currentColor;border-radius:1.5px;height:100%;opacity:.34}
+.lm .healthBars30>i:first-child{height:29%}
+.lm .healthBars30>i:nth-child(2){height:53%}
+.lm .healthBars30>i:nth-child(3){height:76%}
+.lm .healthBars30[data-signal=good]{color:var(--mint)}
+.lm .healthBars30[data-signal=poor]{color:var(--alert)}
+.lm .healthBars30[data-signal=recovering]{color:var(--accent)}
+.lm .healthBars30[data-signal=lost]{color:var(--danger)}
+.lm .healthBars30[data-signal=good]>i,.lm .healthBars30[data-signal=poor]>i:nth-child(-n+2),.lm .healthBars30:is([data-signal=recovering],[data-signal=lost])>i:first-child{opacity:1}
+.lm .call-heading .healthKey30{display:inline-flex;align-items:center;justify-content:center;flex:none}
+.lm .studio.call-body .tile .healthBars30{width:11px;height:10px;gap:1px;--mint:#83e8c4;--sub:#ced3e0;--accent:#c8b4ff;--danger:#ff938b;--alert:#ffd18b}
+.lm .studio.call-body .tile .reconnecting{overflow:hidden;max-width:54%;text-overflow:ellipsis}
+@container tile (max-width:180px){
+ .lm .studio.call-body .peerTile .tagName:has(.reconnecting){grid-template-columns:15px 13px minmax(0,1fr)}
+ .lm .studio.call-body .tile .reconnecting{max-width:100%}
+}
+.lm #popup .healthActions30 .voiceCardBtn30{flex:auto}
+.lm #dialog.voiceHealth30{width:min(488px,96vw);font:550 14px/20px var(--font);letter-spacing:-.014em}
+.lm #dialog.voiceHealth30>.sheet-content{display:flex;flex-direction:column;gap:12px;padding-bottom:16px;overflow:auto}
+.lm #dialog.voiceHealth30>.sheet-content>*{flex:none;min-width:0}
+.lm #dialog.voiceHealth30 .healthSummary30{display:flex;align-items:center;gap:14px;border-radius:16px;padding:12px 16px;background:var(--surface)}
+.lm .healthSummary30 .healthBars30{width:23px;height:21px;gap:3px}
+.lm .healthSummary30 b{font-size:16px;letter-spacing:-.025em}
+.lm #dialog.voiceHealth30 small{display:block;overflow-wrap:anywhere}
+.lm .healthNumbers30{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));text-align:center;padding:4px 0}
+.lm .healthNumbers30>div+div{border-left:1px solid var(--seam)}
+.lm .healthNumbers30 b{font:745 18px/23px var(--font);letter-spacing:-.025em}
+.lm #dialog.voiceHealth30 .healthNumbers30 small{font:545 12px/18px var(--font)}
+.lm .healthPeer30{display:flex;flex-direction:column;gap:6px;padding-block:11px;border-top:1px solid var(--seam)}
+.lm .healthPeer30:last-child{padding-bottom:0}
+.lm .healthPerson30{display:flex;align-items:center;gap:10px}
+.lm .healthPerson30 .grow,.lm .healthSummary30 .grow{min-width:0}
+.lm .healthPerson30 b{display:block}
+.lm .healthPerson30 button{flex:none;color:var(--accent);background:var(--soft)}
+.lm .healthPerson30 button:disabled{color:var(--sub);background:var(--surface)}
+.lm .healthMedia30{display:flex;flex-wrap:wrap;gap:4px}
+.lm .healthMedia30 span{display:inline-flex;padding:2px 8px;border-radius:8px;background:var(--surface);font:610 12px/18px var(--font);color:var(--sub)}
+.lm .healthMedia30 [data-flow=ok]{color:var(--mint)}
+.lm .healthMedia30 [data-flow=lost]{color:var(--danger);background:var(--negative)}
+.lm #dialog.voiceHealth30 .healthStats30{font-size:12px;line-height:17px;text-wrap:balance;font-variant-numeric:tabular-nums}
+.lm #dialog.voiceHealth30 :is(.healthNotice30,.healthStats30,.healthMedia30,.healthPairs30,.healthEvents30):empty{display:none}
+.lm #dialog.voiceHealth30>footer{display:flex;flex-wrap:wrap;justify-content:space-between;gap:6px}
+.lm #dialog.voiceHealth30 .healthNotice30{flex:0 0 100%;color:var(--fg);text-align:center}
+.lm #dialog.voiceHealth30>footer button[aria-expanded=true] svg{transform:rotate(180deg)}
+.lm #healthDetails30{display:flex;flex-direction:column;gap:10px;padding-top:14px;border-top:1px solid var(--seam);overflow-wrap:anywhere}
+.lm .healthPair30{display:grid;grid-template-columns:16px minmax(0,1fr) auto minmax(0,1fr) minmax(0,1.7fr);align-items:center;gap:6px;padding:6px 0;font-size:13px}
+.lm .healthPair30 .healthBars30{width:12px;height:11px;gap:1px}
+.lm #dialog.voiceHealth30 .healthPair30 small{text-align:right;font-size:12px;line-height:15px}
+.lm .healthEvents30{font:520 12px/18px var(--font);background:var(--surface);white-space:pre-line;border-radius:12px;padding:10px 12px;max-height:150px;overflow:auto}
+.lm #healthDetails30>small{text-align:center}
+.lm #healthDetails30 textarea{width:100%;resize:none;height:110px}
+.lm[data-fr-device=android] #dialog.voiceHealth30 :is(button,.healthPerson30 button){min-height:44px}
+.lm[data-fr-device=android] #dialog.voiceHealth30 .ico{min-width:44px}
+@media(max-width:440px){
+ .lm #dialog.voiceHealth30.detail30{--dx:14px}
+ .lm #dialog.voiceHealth30 .healthNumbers30 small{font-size:11px;letter-spacing:-.03em}
+ .lm #dialog.voiceHealth30 .healthNumbers30{grid-template-columns:1fr .8fr 1.25fr}
+ .lm #dialog.voiceHealth30>footer>button{padding-inline:10px;gap:4px;font-size:13px}
+ .lm .healthPerson30{gap:7px}
+}
+@media(max-width:355px){
+ .lm #dialog.voiceHealth30>footer>button{padding-inline:7px}
+ .lm #dialog.voiceHealth30>footer>button.primary svg{display:none}
+ .lm .healthPair30{grid-template-columns:16px minmax(0,1fr) auto minmax(0,1fr)}
+ .lm #dialog.voiceHealth30 .healthPair30 small{grid-column:2/-1;text-align:left}
+}

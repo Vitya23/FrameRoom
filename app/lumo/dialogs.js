@@ -114,7 +114,7 @@ function selectionCount(){
  b.textContent=(S.dialog==='tofriends'?'Выбрать':S.dialog==='addMembers'?'Добавить':'Пригласить')+(count?' · '+count:'');
 }
 function editName(key,g=0){
- if(key==='newchannel'&&!canManageGroup(g))return toast('Каналы создаёт владелец группы.');
+ if(key==='newchannel'&&!canManageGroup(g))return toast('Ваша роль не позволяет создавать каналы.');
  if(key==='addfriend')return friendCode30();
  dialogGroup=g;channelKind='text';channelPublic=false;
  if(key==='newgroup')return newGroup30();
@@ -158,7 +158,7 @@ function create(){
  if(category&&!groups[g].categories?.some(c=>c.id===category))return;
  groups[g].channels.push(k);
  rooms[k]={name:key==='newgroup'?'Общий':v,g,kind:key==='newgroup'?'text':channelKind,people:[],voice:[],messages:[]};
- if(rooms[k].kind==='voice')rooms[k].friendsOpen=channelPublic;
+ if(rooms[k].kind==='voice')rooms[k].friendsOpen=groupRoles30.isOwner(groups[g])&&channelPublic;
  if(category)rooms[k].category=category;
  if(!syncGroup(g)){groups[g].channels.pop();delete rooms[k];if(key==='newgroup')groups.pop();return;}
  if(category&&groups[g].collapsed?.includes(category))toggleCategory(groups[g],category);
@@ -308,7 +308,7 @@ function showTransportSettings(){
  const state=api.transportSettings();
  const list=Object.entries(FrameFriendPaths.modes).map(([id,label])=>'<option value="'+id+'">'+label+'</option>').join('');
  present('developer','Соединение','<div class="stack network30"><div class="note" id="pathHint"></div><div class="wrap" id="pathModes">'+Object.entries(FrameFriendPaths.modes).map(([key,name],i)=>'<button type="button" data-id="P03.mode.'+i+'" data-mode="'+esc(key)+'" class="secondary">'+esc(name)+'</button>').join('')+'</div><select id="pathMode" hidden aria-label="Соединение">'+list+'</select>'+
-  '<b>Диагностика</b><div class="note" id="discoveryState" role="status"></div><div id="pathResults" aria-live="polite"></div><div class="note" id="deliveryHealth" hidden></div>'+
+  '<b>Диагностика</b><div class="note" id="discoveryState" role="status"></div><div id="personalPathHint" class="note" hidden>Здесь показаны личные соединения. Маршрут звука для каждой пары можно посмотреть в звонке в разделе «Качество связи».</div><div id="pathResults" aria-live="polite"></div><div class="note" id="deliveryHealth" hidden></div>'+
   '<div class="wrap"><button class="primary" data-id="P04.test" '+act('refreshPaths')+'></button>'+
   '<button class="secondary" data-id="P04.mesh" '+(meshAvailable()?act('meshTalk'):'disabled aria-describedby="meshBuild30"')+'>'+frIcon('qr',18)+'Привязка Mesh по QR</button></div>'+
   '<small id="meshBuild30">Привязка Mesh доступна только в соответствующих сборках. Вход в профиль находится в разделе устройств.</small>'+
@@ -340,7 +340,7 @@ function refreshPaths(){
    s.mode==='udp'?'Прямой Mesh · личные сообщения и звонки вдвоём. Групповой голос и просмотр трансляций недоступны.':
   s.mode==='rtc'?'Режим WebRTC. Прямой путь или ретранслятор. Отдельный UDP-маршрут выключен.':
   s.mode==='turn'?'Только через TURN. Если ретранслятор недоступен, прямого подключения не будет.':
-  'Личные сообщения и голос поддерживают Mesh. Видеозвонки и показ экрана используют WebRTC. При смене режима друзья подключатся заново через VDO.Ninja.';
+  'Личные звонки и сообщения поддерживают Mesh. В группе каждая пара соединяется через WebRTC напрямую или через TURN. При смене режима друзья подключатся заново через VDO.Ninja.';
  const discovery={online:'Поиск друзей подключён',connecting:'Подключаемся к серверу поиска друзей…',retry:'Сервер поиска друзей не ответил. Повторим автоматически. Статус друзей без соединения неизвестен.'};
  $('#discoveryState',dialog).textContent=discovery[s.discovery]||'';
  const health=$('#deliveryHealth',dialog),v=s.quality;
@@ -371,6 +371,7 @@ function refreshPaths(){
   rows.append(item);
  }
  rows.hidden=!s.rows.length;
+ $('#personalPathHint',dialog).hidden=rows.hidden;
 }
 // Android owns the release URL, version checks and installer. The settings
 // screen only sends a user action and displays status from the private port.

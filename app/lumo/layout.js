@@ -35,6 +35,7 @@ function room(key,mini=false,openChat=false){
  else if(r.g!=null){selectedGroup30=r.g;S.expanded.add(r.g);S.lastChannel=key}
  else{S.activeThread=key;if(!recent.includes(key))promote(key);if(S.folder==='new'||S.folder==='group'&&r.kind!=='group'||S.folder==='direct'&&r.kind!=='direct')S.folder='all'}
  if(r.kind==='direct')wakeMesh(r.dm);
+ else if(!r.guest&&!same)groupRoles30.dial(roleGroup30(r));
  render({top:true,reveal:true,bottom:true});
 }
 function navigate(v,pip=false){
