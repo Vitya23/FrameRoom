@@ -193,6 +193,15 @@ const chatStore=(()=>{
   for(const tag of data.seen)seen.add(tag);
   for(const q of data.pending){pending.set(q.tag,q);saved.add(q.tag);}
  }
+ // A sender or recipient waits for the snapshot containing its own row.
+ // A busy conversation can keep the writer dirty across many subsequent
+ // transactions. Backups, logout and account sync still wait for the drain.
+ const barriers=[];
+ function commitRow(){
+  if(dead||!ready)return Promise.resolve(false);
+  const durable=new Promise(done=>barriers.push(done));
+  commit();return durable;
+ }
  // An acknowledgement must follow the IndexedDB commit, including any
  // queued copies for other group members and the encrypted attachment.
  async function commit(){
@@ -200,10 +209,11 @@ const chatStore=(()=>{
   dirty=true;
   clearTimeout(timer);timer=null;
   if(writing)return writing;
-  writing=(async()=>{
+  writing=Promise.resolve().then(async()=>{
+   let covered=[];
    try{
     while(dirty){
-     dirty=false;
+     dirty=false;covered=barriers.splice(0);
      const tags=[...pending.keys()],parts=[...unsaved];
      const batch=[await seal('catalog',utf8.encode(snapshot()))];
      for(const [id,data] of parts)batch.push(await seal(id,data));
@@ -215,14 +225,18 @@ const chatStore=(()=>{
      });
      for(const [id] of parts)unsaved.delete(id);
      for(const tag of tags)if(pending.has(tag))saved.add(tag);
+     for(const done of covered)done(true);
+     covered=[];
+     if(dirty&&!damaged)wake();
     }
     damaged=false;wake();api.devices?.changed();api.account?.changed();
     flushPhoneReads();return true;
    }catch{
+    for(const done of [...covered,...barriers.splice(0)])done(false);
     if(!dead&&!damaged)toast('История не сохранена. Проверьте свободное место и повторите попытку.');
     damaged=true;return false;
    }finally{writing=null;}
-  })();
+  });
   return writing;
  }
  function settled(){
@@ -244,6 +258,10 @@ const chatStore=(()=>{
  function schedule(){
   if(!ready||dead)return;
   clearTimeout(timer);timer=setTimeout(commit,180);
+ }
+ function showDelivery(k,id,bottom=false){
+  if(dead)return;
+  if(!k||typeof refreshText30!=='function'||!refreshText30(k,id,bottom))renderSoon(bottom);
  }
  function renderSoon(bottom=false){
   if(dead)return;
@@ -348,7 +366,7 @@ const chatStore=(()=>{
  function remove(tag){
   const q=pending.get(tag);
   if(q)pushing.delete(q);
-  if(q&&jobs.get(q.to)?.tag===tag)jobs.delete(q.to);
+  jobs.delete(tag);
   saved.delete(tag);pending.delete(tag);backgroundDelivery.forget(tag);posters?.wake();
  }
  function entity(id){
@@ -487,13 +505,45 @@ const chatStore=(()=>{
  function resume(id){
   if(!ready||dead||damaged)return;
   posters?.wake();
-  for(const [to,j] of jobs){
-   if(id&&to!==id)continue;
-   const q=pending.get(j.tag);
-   if(!q||j.path!==api.chatPath?.(to,q.body))jobs.delete(to);
+  for(const [tag,j] of jobs){
+   if(id&&j.to!==id)continue;
+   const q=pending.get(tag);
+   if(!q||j.path!==api.chatPath?.(q.to,q.body))jobs.delete(tag);
    else if(!id&&!j.busy&&j.offset<0)j.due=0;
   }
   wake();
+ }
+ // Ephemeral summaries only, derived from the existing protected queue.
+ function waitingReason(q){
+  const j=jobs.get(q.tag);
+  if(!saved.has(q.tag))return 'save';
+  if(q.pushAccepted)return 'accepted';
+  if(pushing.has(q))return 'sending';
+  if(!j)return 'queued';
+  if(j.blocked||j.stalled)return 'blocked';
+  if(j.offset>=0)return 'sending';
+  if(j.attempts>1)return 'retry';
+  return j.attempts?'receipt':'queued';
+ }
+ function queueHealth(){
+  const counts={queued:0,blocked:0,receipt:0,retry:0,accepted:0,sending:0,save:0};
+  // One group message may still be pending for several recipients. Count
+  // the most delayed copy once, just like queuedMessages().
+  const reasons=new Map(),order=['save','blocked','retry','queued','sending','receipt','accepted'];
+  for(const q of pending.values()){
+   if(q.body.kind!=='message')continue;
+   const key=q.body.author+':'+q.body.id,state=waitingReason(q);
+   if(!reasons.has(key)||order.indexOf(state)<order.indexOf(reasons.get(key)))reasons.set(key,state);
+  }
+  for(const state of reasons.values())counts[state]++;
+  return counts;
+ }
+ function deliveryReason(k,m){
+  if(!m||m.user!==SELF||!rooms[k]?.messages.includes(m))return '';
+  if(m.failed)return 'failed';
+  for(const q of pending.values())if(q.body.kind==='message'&&q.body.id===m.id&&q.body.author===self()&&q.body.a===address(k))
+   return waitingReason(q);
+  return '';
  }
  function checkPending(k,m){
   const r=rooms[k];
@@ -502,7 +552,7 @@ const chatStore=(()=>{
   for(const q of pending.values()){
    if(q.body.a!==address(k)||outgoing(q)!==m)continue;
    queued=true;
-   const j=jobs.get(q.to);
+   const j=jobs.get(q.tag);
    if(j?.tag===q.tag&&!j.busy&&j.offset<0)j.due=0;
   }
   if(queued)wake();
@@ -522,7 +572,7 @@ const chatStore=(()=>{
    if(ids.length!==g[k].length){g[k]=ids;sync(g);}
   }
   for(const r of Object.values(rooms))if(r.dm!=null)r.name=people[r.dm].display||people[r.dm].name;
-  for(const id of jobs.keys())if(!friend(id)||!reachable(index(id)))jobs.delete(id);
+  for(const [tag,j] of jobs)if(!friend(j.to)||!reachable(index(j.to)))jobs.delete(tag);
   if(changed)schedule();
   wake();
  }
@@ -583,6 +633,12 @@ const chatStore=(()=>{
   if(level==='read')retirePhone(keyOf(r),m);
   const target=uid(m.user);
   if(target===self()||!writable(r)||!members(r).includes(target))return;
+  // A read implies delivery. It has a fresh tag, so it cannot be
+  // swallowed by deduplication of an earlier delivered receipt.
+  if(level==='read'&&r.kind==='direct')for(const q of pending.values()){
+   if(q.to===target&&q.body.kind==='receipt'&&q.body.a===''&&q.body.id===m.id&&
+      q.body.level==='delivered'&&!jobs.has(q.tag))remove(q.tag);
+  }
   route(r,{kind:'receipt',a:address(keyOf(r)),id:m.id,author:self(),targets:[target],level});
  }
  function outgoing(q){
@@ -709,7 +765,7 @@ const chatStore=(()=>{
   const msg=append(r,b,raw,fileId);
   if(b.offer)channelFiles.share(msg,attachment);
   route(r,b,fileId);
-  if(!(await commit())){
+  if(!await commitRow()){
    // Keep the draft and make retry possible after a storage error.
    for(const q of pending.values())if(q.body.id===msg.id)remove(q.tag);
    const at=r.messages.indexOf(msg);if(at>=0)r.messages.splice(at,1);
@@ -721,8 +777,7 @@ const chatStore=(()=>{
   await accountHistory.sent(k,msg);
   return true;
  }
- // One in-flight record per peer preserves ordering on reconnect and
- // limits buffering. Chunks stay well below the contact channel's ceiling.
+ // A fresh commit or a receipt can bring an existing timer forward.
  function wake(delay=0){
   if(dead||!ready||damaged||!pending.size)return;
   if(reminder&&delay)return;
@@ -740,36 +795,91 @@ const chatStore=(()=>{
   const ids=members(r);
   return ids.includes(q.to)&&ids.includes(author)&&(owner(r)===self()||owner(r)===q.to);
  }
+ const promptDelay=900;
+ function newJob(q,path){
+  const {to,tag,body}=q,j={to,tag,offset:-1,attempts:0,path,checkAt:Date.now()+promptDelay};
+  const waiting=()=>!dead&&!damaged&&jobs.get(tag)===j&&pending.get(tag)===q&&(j.offset<0||j.stalled)&&friend(to)&&
+    authorizedGroupCopy(q)&&api.chatPath?.(to,body)===j.path;
+  j.watch=api.chatWatch?.(to,path,waiting,body);
+  jobs.set(tag,j);
+  return j;
+ }
+ // Batch adjacent small records only on a negotiated, authenticated full
+ // client link. Each tag still needs its own durable receipt. A dropped
+ // frame loses the whole batch, never a gap in the middle of the stream.
+ function sendBatch(first,path){
+  const to=first.to,send=api.chatBatch?.(to,path);
+  if(!send)return false;
+  const rows=[],items=[];
+  let bytes=1;
+  for(const q of pending.values()){
+   if(q.to!==to)continue;
+   const b=q.body;
+   if(!saved.has(q.tag)||jobs.has(q.tag)||q.fileId||q.pushAccepted||b.a!==''||b.file||b.offer||
+      b.author!==self()||b.targets?.length!==1||b.targets[0]!==to||
+      !['message','receipt'].includes(b.kind)||api.chatPath(to,b)!==path||
+      b.kind==='receipt'&&backgroundDelivery.media.joined(to,b.id))break;
+   const item={tag:q.tag,body:b.kind==='message'&&!liveMessages.has(q)?{...b,quiet:true}:b};
+   bytes+=utf8.encode(JSON.stringify(item)).length+1;
+   if(bytes>11500)break;
+   rows.push(q);items.push(item);
+   if(rows.length===12)break;
+  }
+  if(items.length<2||rows[0]!==first||!send({op:'batch',tag:first.tag,items}))return false;
+  const now=Date.now();
+  for(const q of rows){
+   const j=newJob(q,path);
+   j.batched=true;j.attempts=1;j.due=now+promptDelay;j.secondDue=now+13500;
+   if(liveMessages.has(q))j.liveUntil=now+4000;
+   liveMessages.delete(q);
+   const m=outgoing(q);
+   if(m&&!m.sent){m.sent=true;showDelivery('dm'+index(to),m.id);}
+  }
+  schedule();return true;
+ }
  function pump(){
   reminder=null;
   if(!ready||dead||damaged)return;
-  const busy=new Set();
-  // A pending receipt or a group transfer cannot block personal delivery.
+  const lanes=new Map(),selected=new Set();
   for(const q of pending.values()){
-   if(!q.pushAccepted&&saved.has(q.tag)&&friend(q.to)&&q.body.kind==='message'&&q.body.a==='')
-    backgroundDelivery.offer(q,reachable(index(q.to)));
-  }
-  for(const q of pending.values()){
-   if(busy.has(q.to))continue;
-   // Paired-device membership changes can arrive after a message was queued.
-   if(!authorizedGroupCopy(q)){remove(q.tag);schedule();continue;}
-   busy.add(q.to);
-   if(!friend(q.to)||!reachable(index(q.to))||!saved.has(q.tag)){jobs.delete(q.to);continue;}
-   // A replaced link must start with a fresh header, even if the friend
-   // stayed online and the previous ACK timer has a minute left to run.
-   const path=api.chatPath?.(q.to,q.body);
-   let j=jobs.get(q.to);
-   if(j&&(j.path!==path||j.tag!==q.tag)){jobs.delete(q.to);j=null;}
-   if(j?.busy||j?.due>Date.now())continue;
-   const job=j||{tag:q.tag,offset:-1,attempts:0,path,watch:api.chatWatch?.(q.to,path),started:Date.now()};
-   if(job.watch&&(job.offset<0||job.stalled)&&Date.now()-job.started>=1600){
-    job.watch();job.watch=null;
+   const {to,tag,body}=q;
+   const available=friend(to)&&saved.has(tag)&&reachable(index(to));
+   // The one-to-one background budget is independent of peer scheduling.
+   if(!q.pushAccepted&&saved.has(tag)&&friend(to)&&body.kind==='message'&&body.a==='')
+    backgroundDelivery.offer(q,available);
+   if(lanes.get(to)==='full')continue;
+   if(!authorizedGroupCopy(q)){remove(tag);schedule();continue;}
+   if(!available){lanes.set(to,'full');continue;}
+   // Keep a single ordered stream of texts. A receipt or a file may have
+   // one short text beside it. Older receivers reset file assembly on any
+   // new header, so never interleave a file without explicit peer support.
+   const lane=lanes.get(to);
+   if(lane){
+    if(body.kind==='receipt')continue;
+    lanes.set(to,'full');
+    if(body.kind!=='message'||q.fileId||body.file||body.offer||body.reply)continue;
+   }else lanes.set(to,body.kind==='receipt'?'receipt':q.fileId&&api.chatParallel?.(to)?'file':'full');
+   selected.add(tag);
+   let path=api.chatPath?.(to,body),j=jobs.get(tag);
+   if(j&&j.path!==path){jobs.delete(tag);j=null;}
+   if(j?.busy)continue;
+   if(j?.watch&&(j.offset<0||j.stalled)&&Date.now()>=j.checkAt){
+    const changed=j.watch();j.watch=null;
+    if(changed===true){
+     j.path=path=api.chatPath(to,body);j.due=0;
+    }
    }
-   jobs.set(q.to,job);job.busy=true;
-   sendChunk(q,job).catch(()=>{job.due=Date.now()+4000;}).finally(()=>{job.busy=false;});
+   if(j?.due>Date.now())continue;
+   if(!j&&!lane&&body.a===''&&sendBatch(q,path)){lanes.set(to,'full');continue;}
+   if(!j)j=newJob(q,path);
+   j.batched=false;j.busy=true;
+   sendChunk(q,j).catch(()=>{j.due=Date.now()+4000;}).finally(()=>{j.busy=false;});
   }
+  for(const [tag,j] of jobs)if(!selected.has(tag)&&!j.batched)jobs.delete(tag);
   if(pending.size&&jobs.size){
-   const next=[...jobs.values()].map(j=>j.busy?15:j.due-Date.now());
+   const now=Date.now();
+   const next=[...jobs.values()].filter(j=>selected.has(j.tag)).map(j=>j.busy?15:
+    Math.min(j.due,j.watch&&(j.offset<0||j.stalled)?j.checkAt:Infinity)-now);
    wake(Math.max(15,Math.min(3000,...next)));
   }
  }
@@ -783,29 +893,39 @@ const chatStore=(()=>{
    if(q.fileId&&!j.bytes){
     j.bytes=await get(q.fileId);
     if(!j.bytes||j.bytes.length!==body.file?.size){
-     if(jobs.get(to)!==j||!pending.has(tag))return;
+     if(jobs.get(tag)!==j||!pending.has(tag))return;
      const m=outgoing(q);remove(tag);if(m)m.failed=true;
      toast('Вложение недоступно. Прикрепите его заново.');schedule();renderSoon();wake();return;
     }
    }
-   if(dead||jobs.get(to)!==j||!pending.has(tag))return;
-   const packet=body.kind==='message'&&!liveMessages.has(q)?{...body,quiet:true}:body;
+   if(dead||jobs.get(tag)!==j||!pending.has(tag))return;
+   // Only the first prompt retry on this very same authenticated channel
+   // may be the first copy the recipient actually sees. The original tag
+   // still deduplicates it, even during the receiver's storage transaction.
+   const repair=j.attempts===1&&j.liveUntil>Date.now()&&!q.pushAccepted;
+   const packet=body.kind==='message'&&!liveMessages.has(q)&&!repair?{...body,quiet:true}:body;
    // This ticket travels beside a 1:1 transfer, outside the chat catalog.
    const share=j.bytes&&body.a===''&&!q.pushAccepted?
     await backgroundDelivery.media.prepare(to,body.id,j.bytes,body.at).catch(()=>undefined):undefined;
    // A durable delivered/read receipt can arrive before, or instead of,
    // the transport ACK. Both carry the same one-file reader hash.
    const joined=body.kind==='receipt'&&body.a===''&&backgroundDelivery.media.joined(to,body.id);
-   if(dead||jobs.get(to)!==j||!pending.has(tag))return;
-   if(!authorizedGroupCopy(q)||api.chatPath?.(to,body)!==j.path){jobs.delete(to);wake();return;}
-   if(!emit(to,{op:'begin',tag,body:packet,...(share?{share}:joined?{joined}:{})})){j.due=Date.now()+240;return;}
+   if(dead||jobs.get(tag)!==j||!pending.has(tag))return;
+   if(!authorizedGroupCopy(q)||api.chatPath?.(to,body)!==j.path){jobs.delete(tag);wake();return;}
+   if(!emit(to,{op:'begin',tag,body:packet,...(share?{share}:joined?{joined}:{})})){
+    if(!j.blocked)api.chatDelay?.(true);
+    j.blocked=true;j.due=Date.now()+240;return;
+   }
+   if(j.attempts)api.chatDelay?.(false);
+   j.blocked=false;
+   if(!j.attempts&&j.watch&&!j.bytes&&liveMessages.has(q))j.liveUntil=Date.now()+4000;
    liveMessages.delete(q);
    j.offset=0;
   }
   if(j.bytes){
    const end=Math.min(j.bytes.length,j.offset+chunk);
    const data=btoa(String.fromCharCode(...j.bytes.subarray(j.offset,end)));
-   if(!emit(to,{op:'part',tag,offset:j.offset,data})){j.stalled=true;j.due=Date.now()+120;return;}
+   if(!emit(to,{op:'part',tag,offset:j.offset,data})){if(!j.stalled)api.chatDelay?.(true);j.stalled=true;j.due=Date.now()+120;return;}
    j.stalled=false;j.offset=end;
    if(end<j.bytes.length){j.due=Date.now()+12;return;}
   }
@@ -814,11 +934,16 @@ const chatStore=(()=>{
   if(!q.pushAccepted){
    const m=outgoing(q);
    if(m&&(!m.sent||j.attempts===1)&&m.delivered.length<m.targets.length){
-    m.sent=true;m.delayed=j.attempts>0&&!pushing.has(q);schedule();renderSoon();
+    m.sent=true;m.delayed=j.attempts>0&&!pushing.has(q);schedule();showDelivery(!body.a&&'dm'+index(to),m.id);
    }
   }
-  j.offset=-1;j.bytes=null;
-  j.due=Date.now()+Math.min(60000,4500*2**Math.min(j.attempts++,4));
+  // Move the first existing retry forward for short peer packets. Keep
+  // later deadlines, attachment transfers and reserved Mesh paths unchanged.
+  const now=Date.now();
+  if(!j.attempts&&j.watch&&!j.bytes){
+   j.due=now+promptDelay;j.secondDue=now+13500;
+  }else j.due=Math.max(j.secondDue||0,now+Math.min(60000,4500*2**Math.min(j.attempts,4)));
+  j.attempts++;j.offset=-1;j.bytes=null;
  }
  // A live transport is marked by the local receiver, never by an envelope.
  // History, retries and offline copies do not inherit this flag.
@@ -879,7 +1004,7 @@ const chatStore=(()=>{
   if(dead||!friend(from))return;
   return reply?reply(packet):emit(from,packet);
  }
- async function accept(from,tag,body,raw,peerLive=false,mirror,share,reply){
+ async function accept(from,tag,body,raw,peerLive=false,mirror,share,reply,updates){
   const token=from+':'+tag;
   const existing=pendingAcks.get(token);
   if(existing){
@@ -910,10 +1035,12 @@ const chatStore=(()=>{
     const incoming=typeof result==='string'&&fresh(body)&&
       (rooms[result].kind==='direct'||liveChannel(from))?rooms[result].messages.at(-1):null;
     const tail=$('.history'),bottom=result===S.room&&(!tail||tail.scrollHeight-tail.scrollTop-tail.clientHeight<90);
-    renderSoon(bottom);
+    const liveKey=body.a===''&&(body.kind==='receipt'||body.kind==='message')?'dm'+index(from):null;
+    if(updates)updates.push({key:liveKey,id:body.id,bottom});
+    else showDelivery(liveKey,body.id,bottom);
     const directFile=share&&raw&&body?.kind==='message'&&body.a===''&&body.author===from&&typeof result==='string';
     if(directFile)await backgroundDelivery.media.join(from,body.id,share,raw,body.at);
-    if(!await commit()||dead||!friend(from))return false;
+    if(!await commitRow()||dead||!friend(from))return false;
     if(body?.kind==='message'&&body.a===''&&body.author===from){
      if(flight.live)backgroundDelivery.seen(from,body.id);
      if(typeof result==='string')backgroundDelivery.noticeStored?.(from,body.id);
@@ -941,6 +1068,28 @@ const chatStore=(()=>{
  function receive(from,b,peerLive=false,reply){
   if(!ready||dead||!friend(from)||!valid(b?.tag))return;
   const {op,tag,body}=b;
+  if(op==='batch'){
+   const list=b.items;
+   if(reply?.batch!==true||!Array.isArray(list)||list.length<2||list.length>12||list[0]?.tag!==tag||
+      utf8.encode(JSON.stringify(list)).length>11500||
+      new Set(list.map(x=>x?.tag)).size!==list.length||list.some(x=>{
+       const p=x?.body;
+       return !valid(x?.tag)||!valid(p?.id)||p.a!==''||p.file||p.offer||p.author!==from||!Array.isArray(p.targets)||
+        !['message','receipt'].includes(p.kind)||p.targets?.length!==1||p.targets[0]!==self();
+      }))return;
+   // Apply in wire order, sharing the normal encrypted commit barrier.
+   // Stage all synchronous changes before reading layout. A single batch
+   // must not rebuild the whole conversation once for each record.
+   const updates=[];
+   const savedRows=Promise.all(list.map(x=>accept(from,x.tag,x.body,null,peerLive,null,null,reply,updates)));
+   const bottom=updates.some(x=>x.bottom);
+   for(const {key,id} of updates){
+    if(!key||typeof refreshText30!=='function'||!refreshText30(key,id,bottom)){
+     renderSoon(bottom);break;
+    }
+   }
+   return savedRows;
+  }
   if(op==='videoPoster'||op==='videoPosterSaved')return posters?.receive(from,b,reply);
   if(op==='channelFile')return channelFiles.receive(from,b,reply);
   if(op==='mediaReady')return backgroundDelivery.media.available(from,tag,b.id)?.catch(()=>{});
@@ -949,8 +1098,8 @@ const chatStore=(()=>{
    // A chat-level receipt may already have removed the transport tag.
    if(op==='ack'&&b.joined)backgroundDelivery.media.confirm(from,b.joined)?.catch(()=>{});
    const q=pending.get(tag);
-   if(q?.to!==from||jobs.get(from)?.tag!==tag&&!(op==='ack'&&q.pushAccepted))return;
-   if(op==='reject'&&reply?.path&&jobs.get(from)?.path&&reply.path!==jobs.get(from).path)return;
+   if(q?.to!==from||!jobs.has(tag)&&!(op==='ack'&&q.pushAccepted))return;
+   if(op==='reject'&&reply?.path&&jobs.get(tag)?.path&&reply.path!==jobs.get(tag).path)return;
    if(op==='reject'&&repairGroup(q,b.reason))return;
    if(op==='ack'&&q.fileId&&!q.pushAccepted&&q.body.a==='')backgroundDelivery.media.direct(from,q.body.id,'friend');
    remove(tag);
@@ -958,14 +1107,13 @@ const chatStore=(()=>{
    const m=outgoing(q);
    // A direct ACK follows the peer's local commit. A group owner's ACK
    // says nothing about delivery to the remaining group members.
-   if(m&&op==='ack'&&m.targets.includes(from)){delivered(m,from);renderSoon();}
+   if(m&&op==='ack'&&m.targets.includes(from)){delivered(m,from);showDelivery(!q.body.a&&'dm'+index(from),m.id);}
    if(m&&op==='reject'&&m.delivered.length<m.targets.length){m.failed=true;renderSoon();}
    if(m)commit();else schedule();
    wake();return;
   }
   const path=reply?.path||from;
   if(op==='begin'){
-   rx.delete(path);
    if(!body||typeof body!=='object')return;
    if(body.kind==='receipt'&&body.a===''&&body.author===from&&body.id===b.joined?.msg)
     backgroundDelivery.media.confirm(from,b.joined)?.catch(()=>{});
@@ -979,6 +1127,7 @@ const chatStore=(()=>{
        !(Number.isInteger(body.voice)&&body.voice>=1&&body.voice<=180&&voiceTypes.includes(body.file.type))){
     respond(from,reply,{op:'reject',tag,reason:'invalid'});return;
    }
+   rx.delete(path);
    for(const [id,j] of rx)if(Date.now()-j.at>60000)rx.delete(id);
    if([...rx.values()].reduce((s,j)=>s+j.bytes.length,body.file.size)>4*fileLimit)return;
    rx.set(path,{tag,body,peerLive,share:body.a===''?b.share:undefined,bytes:new Uint8Array(body.file.size),at:Date.now(),offset:0});
@@ -1036,17 +1185,47 @@ const chatStore=(()=>{
   if(!r.messages.length)return;
   const rect=node.getBoundingClientRect();
   let changed=false;
-  for(let i=0;i<r.messages.length;i++){
+  const read=m=>{
+   m.unread=false;mentions.count(k,m,-1);receipt(r,m,'read');changed=true;
+  };
+  const list=typeof drawnHistory30==='undefined'?null:node.querySelector?.('.inside');
+  const drawn=list&&drawnHistory30.get(list);
+  if(drawn&&drawn.messages===r.messages&&drawn.count===r.messages.length&&drawn.count>=24){
+   // Late messages can stay unread above the viewport. Only measure the
+   // visible part of the sorted DOM, never mark through a storage index.
+   const first=readingRow30(node,0);
+   for(let row=first&&list.querySelector('#m-'+first.i);row;row=row.nextElementSibling){
+    const box=row.getBoundingClientRect();
+    if(box.top>=rect.bottom)break;
+    const m=r.messages[row.dataset.msg];
+    if(m?.unread&&box.bottom>rect.top)read(m);
+   }
+  }else for(let i=0;i<r.messages.length;i++){
    const m=r.messages[i];if(!m.unread)continue;
    const box=$('#m-'+i)?.getBoundingClientRect();
    if(!box||box.bottom<=rect.top||box.top>=rect.bottom)continue;
-   m.unread=false;mentions.count(k,m,-1);receipt(r,m,'read');changed=true;
+   read(m);
   }
   if(changed){
    S.unread[k]=r.messages.filter(m=>m.unread).length;
    if(!S.unread[k]&&r.g!=null)api.clearChannelNotice?.(k);
-   commit();renderSoon();
+   if(typeof syncReading30==='function')syncReading30();
+   commit();showDelivery(r.kind==='direct'&&k);
   }
+ }
+ function recipientStates(r,m){
+  if(!r||!m||m.user!==SELF||r.kind==='direct'||!r.messages.includes(m))return [];
+  const membersNow=members(r),a=address(keyOf(r)),ownGroup=owner(r)===self();
+  const copies=new Map();
+  for(const q of pending.values())if(q.body.kind==='message'&&q.body.id===m.id&&q.body.author===self()&&q.body.a===a)copies.set(q.to,q);
+  return m.targets.map(id=>{
+   const present=writable(r)&&membersNow.includes(id),person=present&&people[index(id)];
+   const target=ownGroup?id:owner(r),q=copies.get(target),job=q&&jobs.get(q.tag);
+   const state=m.read.includes(id)?'Прочитано':m.delivered.includes(id)?'Доставлено':
+    !present?'Нет доступа':!q&&m.failed?'Нужен повтор':!q&&!ownGroup?'У владельца':
+    job?.attempts>1?'Повторяем отправку':job?.attempts?'Ждём подтверждения':'В очереди';
+   return {name:person?.display||person?.name||'Участник',state};
+  });
  }
  function retry(k,i){
   const r=rooms[k],m=r?.messages[i];
@@ -1056,13 +1235,16 @@ const chatStore=(()=>{
   if(!targets.length)return;
   const a=address(k),copies=[...pending.values()].filter(q=>q.body.a===a&&q.body.kind==='message'&&q.body.author===self()&&q.body.id===m.id);
   if(copies.some(q=>q.pushAccepted||pushing.has(q)))return;
-  if(!copies.length){
-   route(r,{kind:'message',a,id:m.id,at:m.at,text:m.text,author:self(),targets:m.targets,
-    file:m.file,offer:m.offer,voice:m.voice,levels:m.levels,transcript:m.transcript,reply:r.messages[m.reply]?.id,
-    mentions:m.mentions,quiet:true},m.fileId);
-  }
+  const body={kind:'message',a,id:m.id,at:m.at,text:m.text,author:self(),targets:m.targets,
+   file:m.file,offer:m.offer,voice:m.voice,levels:m.levels,transcript:m.transcript,reply:r.messages[m.reply]?.id,
+   mentions:m.mentions,quiet:true};
+  // Keep the original audience in the signed-in history. Retry only the
+  // missing hops, even if another member still has a queued copy.
+  if(a&&owner(r)===self()){
+   for(const id of targets)if(!copies.some(q=>q.to===id))enqueue(id,body,m.fileId);
+  }else if(!copies.length)route(r,body,m.fileId);
   for(const q of copies){
-   if(jobs.get(q.to)?.tag===q.tag)jobs.delete(q.to);
+   jobs.delete(q.tag);
    if(q.relay){q.relay.attempt=0;q.relay.due=0;}
    backgroundDelivery.forget(q.tag);
   }
@@ -1389,7 +1571,7 @@ const chatStore=(()=>{
  })();
  const posters=typeof createPosterStore30==='function'?createPosterStore30({
   uid,self,friend,valid,localData,address,lookup,index,owner,writable,
-  busy:id=>jobs.has(id)||[...pending.values()].some(q=>q.to===id),
+  busy:id=>[...pending.values()].some(q=>q.to===id),
   repaint:()=>renderSoon()
  }):null;
  return {init,receive,mark,readFromPhone,readThrough,destroy,localCue,accountHistory,posters,
@@ -1416,8 +1598,11 @@ const chatStore=(()=>{
    pushed,pushSending,
    stillPending:q=>pending.get(q.tag)===q&&saved.has(q.tag)&&friend(q.to)&&!dead,
    alertMode,setAlertMode,groupAlertMode,setGroupAlertMode,snoozeUntil,snooze,groupMuteUntil,muteGroup,alertsMuted,pinChannel,
-   onlineChanged,resume,lost:path=>rx.delete(path),checkPending,schedule,commit,post,react,retry,sync,address,lookup,
+   onlineChanged,resume,lost:path=>rx.delete(path),checkPending,recipientStates,deliveryReason,queueHealth,schedule,commit,post,react,retry,sync,address,lookup,
    queued:id=>id?[...pending.values()].filter(q=>q.to===id&&q.body.kind==='message').length:0,
+   // A group message can have several outstanding copies. Count it once.
+   queuedMessages:()=>new Set([...pending.values()].filter(q=>q.body.kind==='message')
+    .map(q=>q.body.author+':'+q.body.id)).size,
    waitingGroup:(to,gid)=>{
     for(const q of pending.values())if(q.to===to&&q.body.kind==='group'&&q.body.gid===gid)return true;
     return false;

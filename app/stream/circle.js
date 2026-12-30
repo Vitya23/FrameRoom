@@ -1,7 +1,7 @@
 // Friends use a separate, data-only WebRTC connection. No media or credentials in room advertisements.
 (()=>{
 'use strict';
-const {random,to64,decode,encoder,EC,signature,digest,clean,valid,avatarSize,validAvatar,validArt,archives,credential,
+const {random,to64,decode,encoder,EC,signature,digest,clean,valid,avatarSize,validAvatar,validArt,motionFrames,archives,credential,
   database,storeProfile,finishSession,seal,unseal,saveProfile,profile}=window.createFrameProfiles();
 const meshProfiles=(window.frameRoomMeshOnly===true||window.frameRoomHybrid===true);
 const integrated=window.frameRoomFriends===true;
@@ -89,6 +89,37 @@ window.setupCircle=function(opts){
   const target=()=>room||callTarget||($('target').value==='personal'&&selectedFriends.some(anyone)?
     shareDestination||{id:'personal',name:'Личный показ',theme:'sunset',open:false}:book?.rooms.find(r=>!r.voice&&r.id===$('target').value)||null);
   const busy=()=>['starting','paused','live'].includes(phase);
+  // A private text may temporarily use the existing profile channel if
+  // the automatic route stalls. Never dial, switch installations, relax a
+  // transport policy or change the route of a file, call or Mesh contact.
+  function alternateText(id,link){
+    const saved=book?.contacts[id]?.meshResume;
+    return integrated&&me&&anyone(id)&&!direct(id)&&!prefs.relayOnly&&routes?.mode==='auto'&&
+      routes.known(id)&&routes.online(id)&&link?.dc.readyState==='open'&&link===net?.links.get(id)&&
+      book.contacts[id].state==='friend'&&saved&&!!saved.secondary===link.secondary;
+  }
+  function personalText(id){
+    const path=routes?.online(id)&&routes.current(id);
+    const link=net?.links.get(id);
+    if(path&&link?.textHold?.path===path&&performance.now()<link.textHold.until&&alternateText(id,link))return;
+    return path;
+  }
+  function watchText(id,path,waiting,body){
+    if(!me||!path||!anyone(id))return;
+    const link=net?.links.get(id);
+    const check=link?.dc===path?net.watchWake(id,waiting):null;
+    if(body.a!==''||body.file||!['message','receipt'].includes(body.kind)||!alternateText(id,link))return check;
+    const original=routes.current(id);
+    return ()=>{
+      if(!waiting())return;
+      if(!alternateText(id,link)||routes.current(id)!==original)return check?.();
+      if(path===original)link.textHold={path:original,until:performance.now()+12000};
+      else if(path===link.dc)delete link.textHold;
+      else return;
+      net.quality.rerouted++;
+      return true;
+    };
+  }
   const send=(id,m)=>{
     if(integrated){
       if(anyone(id)&&m.op==='chat'&&routes?.mode==='udp'&&!routes.online(id))return false;
@@ -100,11 +131,12 @@ window.setupCircle=function(opts){
         // otherwise receive the first pieces via a separate text route.
         const text=m.body?.op!=='channelFile'&&m.body?.op!=='part'&&
           (m.body?.op!=='begin'||b?.a===''&&!b.file&&['message','receipt'].includes(b.kind));
-        if(text&&routes.online(id)){
+        const route=text&&personalText(id);
+        if(route){
           // The message may have originated on the secondary installation
           // while Mesh is connected to the primary. ACKs carry only a tag.
           if(['ack','reject'].includes(m.body?.op))net?.standby.get(id)?.send(m);
-          return routes.current(id).send(m);
+          return route.send(m);
         }
         if(direct(id)||text&&routes.mode!=='auto')return false;
       }
@@ -289,7 +321,7 @@ window.setupCircle=function(opts){
     clear:()=>{history().length=0;if(me)save();safety.refresh();}
   });
   function transportSettings(){
-    return {discovery,mode:FrameFriendPaths.mode(prefs.relayOnly),locked:prefs.relayOnly,busy:!canEdit(),rows:routes?.report()||[]};
+    return {discovery,mode:FrameFriendPaths.mode(prefs.relayOnly),locked:prefs.relayOnly,busy:!canEdit(),quality:net&&{...net.quality},rows:routes?.report()||[]};
   }
   function transportMode(value){
     if(!integrated||!canEdit()||!FrameFriendPaths.choose(value,prefs.relayOnly))return false;
@@ -322,6 +354,12 @@ window.setupCircle=function(opts){
             b.author!==id||b.targets?.length!==1||b.targets[0]!==me.id))return;
         }
         if(m.op==='chat'&&m.body?.op==='channelFile')return;
+        if(m.op==='chat'&&routes?.online(id)){
+          const path=routes.current(id);
+          const reply=body=>!!me&&anyone(id)&&routes?.current(id)===path&&routes.online(id)&&path.send({op:'chat',body});
+          reply.path=path;
+          return receive(id,m,reply);
+        }
         receive(id,m);
       },
       change(id){if(profile!==book)return;voice?.meshChanged(id);draw();},
@@ -346,7 +384,7 @@ window.setupCircle=function(opts){
       failed:()=>warning('Связь через TURN не установлена. Прямое соединение отключено.'),
       voice:(id,m,slot)=>voice?.receive(id,m,slot),pending:id=>voice?.pending(id),
       lost:(id,slot,dc)=>{voice?.lost(id,slot,dc);surface?.chatLost?.(dc);},extraReady:id=>voice?.linkReady(id),
-      recovering:id=>voice?.recovering(id),
+      recovering:id=>voice?.recovering(id),mediaActive:id=>voice?.mediaActive(id),
       receive,profile:friendGreeting,card:receiveCard,
       presence:sendPresence,shareRoute:id=>surface?.pushHello?.(id),ready:id=>{greet(id);voice?.linkReady(id);surface?.chatReady?.(id);draw();},
       gone:id=>{
@@ -565,6 +603,7 @@ window.setupCircle=function(opts){
     book.profileArt=value;
   }
   function clearMotion(){
+    rendition=null;
     if(book.profileArt?.motion)Object.assign(book.profileArt,{motion:'',ms:0});
   }
   async function receiveArt(id,r,m){
@@ -586,10 +625,13 @@ window.setupCircle=function(opts){
     while(artJobs.get(r)===job){
       const next=job.next;
       let ok=true;
-      for(const [src,w,h] of [[next.value.motion,768,96],[next.value.banner,384,128]]){
+      for(const [src,moving] of [[next.value.motion,true],[next.value.banner,false]]){
         if(!src)continue;
         const img=new Image();img.src='data:image/webp;base64,'+src;
-        try{await img.decode();ok=img.naturalWidth===w&&img.naturalHeight===h;}catch{ok=false;}
+        try{
+          await img.decode();
+          ok=moving?!!motionFrames(src,img):img.naturalWidth===384&&img.naturalHeight===128;
+        }catch{ok=false;}
         if(!ok||artJobs.get(r)!==job||next!==job.next)break;
       }
       if(book?.contacts[id]!==r||r.state!=='friend'||artJobs.get(r)!==job)return;
@@ -601,9 +643,24 @@ window.setupCircle=function(opts){
   }
   // Send only the same rendered derivatives as the authenticated greeting.
   // Neither an invitation ticket nor the status belongs to a Mesh card.
+  // A local rendition may replace bytes in an ordinary authenticated
+  // greeting. It never edits a profile, wakes a peer or starts a sync.
+  let rendition=null;
+  function samePortrait(p){
+    return !!(me&&!signingOut&&p&&p.owner===me.id&&p.face===book.face&&p.photo===book.avatar&&
+      p.motion===(book.profileArt?.motion||'')&&p.ms===(book.profileArt?.ms||0));
+  }
+  function usePortrait(p,still,clip){
+    if(!samePortrait(p)||!p.photo||!validAvatar(still)||still.length>p.photo.length||
+      typeof clip!=='string'||clip.length>p.motion.length||!!clip!==!!p.motion)return false;
+    if(clip&&(!validArt({...book.profileArt,motion:clip})||motionFrames(clip)<motionFrames(p.motion)))return false;
+    rendition={source:{...p},still,clip};return true;
+  }
   function publicCard(id){
     if(!me||signingOut||!anyone(id))return;
-    return {name:book.name,face:book.face,avatar:book.avatar||null,art:book.profileArt||null,
+    if(rendition&&!samePortrait(rendition.source))rendition=null;
+    const art=rendition?.clip?{...book.profileArt,motion:rendition.clip}:book.profileArt;
+    return {name:book.name,face:book.face,avatar:rendition?.still||book.avatar||null,art:art||null,
       cardVersion:book.accountVersions?.profile||0};
   }
   function friendGreeting(id){
@@ -627,7 +684,7 @@ window.setupCircle=function(opts){
     receiveArt(id,r,m);
   }
   const avatars={
-    validArt,art:profileArt,
+    validArt,motionFrames,art:profileArt,usePortrait,
     saveArt:value=>{
       if(!me||!validArt(value)||value.motion!==(book.profileArt?.motion||'')||value.ms!==(book.profileArt?.ms||0))return false;
       setArt(value);avatarVersion++;contacts();for(const [id] of friends())greet(id);return true;
@@ -1030,6 +1087,7 @@ window.setupCircle=function(opts){
       case 'presence':receivePresence(id,m.presence);break;
       case 'pushRoute':return surface?.pushRoute?.(id,m,slot);
       case 'chat':
+        if(m.body?.op==='batch'&&(!integrated||direct(id)||!reply?.batch))return;
         if(m.body&&typeof m.body==='object')surface?.receive(id,m.body,true,reply);
         break;
       case 'friend':
@@ -1303,7 +1361,9 @@ window.setupCircle=function(opts){
       ownSlot:()=>!!net?.cb.secondary,
       slot:id=>net?.links.get(id)?.secondary,
       control:(id,slot)=>net?.link(id,slot)?.dc,
-      probe:(id,slot)=>net?.probe(net.link(id,slot)),
+      probe:(id,slot,waiting)=>net?.probe(net.link(id,slot),waiting),
+      mediaStall:()=>{if(net)net.quality.media++;},
+      voiceRepair:connected=>{if(net)net.quality[connected?'resumed':'voice']++;},
       dial:(id,slot)=>net?.dial(id,true,slot),receiveScreen,
       release:id=>{
         const link=net?.links.get(id);
@@ -1312,9 +1372,12 @@ window.setupCircle=function(opts){
         });
       },
       config:(id,slot)=>transport(id,null,null,null,slot).configuration,
-      send:(id,msg,slot)=>{
+      send:(id,msg,slot,retryAddition=false)=>{
         const link=net?.link(id,slot);
         if(link?.send({...msg,op:'voice'}))return true;
+        // The coordinator can retry an addition without leaving an old
+        // grant in place. Revocations and teardown must still fail closed.
+        if(retryAddition&&msg.type==='members')return false;
         // An undeliverable roster could leave a stale screen grant on a
         // remote guest. Closing this link makes both ends retire it.
         if(link&&['members','sync','handoff','end','leave'].includes(msg.type))queueMicrotask(()=>link.drop());
@@ -1393,9 +1456,11 @@ window.setupCircle=function(opts){
     const profile=book,current=surface,show=!me?.pinSalt&&!busy()&&(kind==='call'?showCaller():profile.phonePreview!==false);
     if(kind==='message'||kind==='channel')current?.mobileEvent30?.(kind,{uid:id,name:nameOf(id),key:channelKey,private:!show});
     if(!phoneAlertsOn())return;
-    const options=current?.phoneOptions30?.(id,kind,channelKey,sid,show);
-    const sender=nameOf(id)+(channelName?' · '+(options?.destination||channelName):'');
-    return window.FrameAndroid.privateNotice(kind,show?sender:'',show?preview:'',(action,value)=>{
+    const options=current?.phoneOptions30?.(id,kind,channelKey,sid,show)||{};
+    // A person's name and a channel can both contain a middle dot.
+    // Keep them separate all the way to Android's conversation template.
+    if(show&&kind==='channel'&&!options.destination)options.destination=channelName;
+    return window.FrameAndroid.privateNotice(kind,show?nameOf(id):'',show?preview:'',(action,value)=>{
       if(profile!==book||current!==surface||!phoneAlertsOn()||!anyone(id)||myPresence()==='dnd')return;
       if(['reply','read','snooze'].includes(action)&&options?.actions&&show&&!busy()&&!me?.pinSalt)
         return current?.phoneReply30?.(id,sid,value,false,action,channelKey,options.scope);
@@ -1531,7 +1596,7 @@ window.setupCircle=function(opts){
   }
   async function replaced(device,ack){
     if(signingOut||!me||!book||book.accountDevice!==device)return;
-    signingOut=true;
+    signingOut=true;rendition=null;
     stopProbe();
     // Never send a blanket push-route removal to friends here. Their
     // current route might already point to the newly enrolled phone.
@@ -1719,7 +1784,7 @@ window.setupCircle=function(opts){
         if(avatar&&!validAvatar(avatar))return false;
         if(art!==undefined){
           if(!validArt(art)||art.motion&&!avatar)return false;
-          setArt(art);avatarVersion++;
+          rendition=null;setArt(art);avatarVersion++;
         }else if(avatar!==book.avatar||face!==book.face)clearMotion();
         if((book.avatar||null)!==(avatar||null)){
           if(avatar)book.avatar=avatar;else delete book.avatar;
@@ -1747,12 +1812,21 @@ window.setupCircle=function(opts){
       chatPath:(id,body)=>{
         if(!me||!anyone(id))return;
         if(body.a===''&&!body.file&&['message','receipt'].includes(body.kind)){
-          if(routes?.online(id))return routes.current(id);
+          const route=personalText(id);
+          if(route)return route;
           if(!integrated&&direct(id))return mesh;
         }
         return net?.links.get(id)?.dc;
       },
-      chatWatch:(id,path)=>me&&path&&anyone(id)&&net?.links.get(id)?.dc===path?net.watchWake(id):undefined,
+      chatWatch:watchText,
+      chatBatch:(id,path)=>{
+        const link=net?.links.get(id);
+        if(!me||!anyone(id)||direct(id)||!link?.feedback||link.dc!==path||!integrated||
+           routes?.mode!=='auto'||prefs.relayOnly||book.contacts[id]?.state!=='friend'||personalText(id))return;
+        return body=>link===net?.links.get(id)&&!personalText(id)&&link.send({op:'chat',body});
+      },
+      chatParallel:id=>!!me&&anyone(id)&&!!net?.links.get(id)?.feedback,
+      chatDelay:blocked=>{if(net)net.quality[blocked?'blocked':'retried']++;},
       // Only the authenticated profile channel can issue a push capability.
       pushRoute:(id,data,slot)=>!!me&&anyone(id)&&(slot===undefined?net?.send(id,{...data,op:'pushRoute'}):
         net?.link(id,slot)?.send({...data,op:'pushRoute'})),

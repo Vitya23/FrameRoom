@@ -43,8 +43,8 @@ b{font-size:16px;line-height:24px;font-weight:740;letter-spacing:-.027em}
 #share{background:var(--soft);padding:10px 12px 12px}
 #sourceTitle{font-size:14px;line-height:20px}
 #detail{color:var(--fg)}
-#source{justify-content:flex-start;min-height:40px;padding:0 4px;width:100%;gap:12px}
-#share>.row{margin-top:8px}
+#source{justify-content:flex-start;min-height:40px;padding:0 4px;flex:1;min-width:0;gap:12px}
+#share>.row+.row{margin-top:8px}
 #mix,#stop{font-weight:600}
 #stop{margin-left:auto}
 __CARD_STYLE__
@@ -81,7 +81,10 @@ body:not(.keyboard) .ncCard button:focus-visible{outline:0}
  </div>
 </section>
 <section hidden id="share">
- <button id="source" data-cmd="share" data-icon="share"><span class="name"><b id="sourceTitle"></b><small id="detail"></small></span></button>
+ <div class="row">
+  <button id="source" data-cmd="share" data-icon="share"><span class="name"><b id="sourceTitle"></b><small id="detail"></small></span></button>
+  <button class="tiny" data-cmd="hideShare" data-icon="min" title="Скрыть панель показа. Трансляция продолжится" aria-label="Скрыть панель показа"></button>
+ </div>
  <div class="row">
   <button id="mix" data-cmd="mixer" data-icon="tune">Микшер</button>
   <button id="pause" class="tiny" data-cmd="pause"></button>

@@ -120,6 +120,7 @@ function render(opts={}){
  if(signal.aborted)return;
  if(roomOpen()&&!here()){S.view='chats';S.room=''}
  syncShare();
+ if(frMobile)syncReading30();
  rememberReading30();
  releaseReading30();
  const prev=$('.history'),past=prev?.scrollTop||0,atBottom=!prev||prev.scrollHeight-prev.clientHeight-past<32;
@@ -141,7 +142,7 @@ function render(opts={}){
  if(area){saveDraft(area);updateSend();if(typing&&!opts.top){area.focus({preventScroll:true});area.setSelectionRange(caret,caret)}}
  mentions.render(area);
  // Reserve any offline notice before restoring the bottom of the thread.
- networkHint30();
+ networkHint30();updateDelivery30();
  if(h)restoreReading30(h,opts,atBottom,past);else unreadStart30=null;
  refreshAudio();renderShare();renderVoice();applyStyles(root);if(people[SELF]?.uid)markRead();
  if(anchor&&messageAnchor30){

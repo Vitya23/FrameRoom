@@ -43,12 +43,16 @@ final class PrivateAlerts implements PushPort.Ring {
         long until;
         Conversation(int id,boolean channel){this.id=id;this.channel=channel;}
     }
+    private final NoticeStyle sample=new NoticeStyle();
     private final LinkedHashMap<String,Conversation> cards=new LinkedHashMap<>(16,.75f,true);
     private static final int FIRST=9400,COUNT=16;
     private Conversation slot(String key,boolean channel){
         Conversation c=cards.get(key);
         if(c!=null)return c.channel==channel?c:null;
-        if(cards.size()>=COUNT)manager.cancel(cards.remove(cards.keySet().iterator().next()).id);
+        if(cards.size()>=COUNT){
+            Conversation retired=cards.remove(cards.keySet().iterator().next());
+            manager.cancel(retired.id);retired.style.clear(host);
+        }
         boolean[] used=new boolean[COUNT];
         for(Conversation current:cards.values())used[current.id-FIRST]=true;
         int i=0;while(used[i])i++;
@@ -60,7 +64,7 @@ final class PrivateAlerts implements PushPort.Ring {
             Conversation c=it.next();
             if(channelsOnly&&!c.channel)continue;
             if(manager!=null)manager.cancel(c.id);
-            it.remove();
+            c.style.clear(host);it.remove();
         }
     }
     void retire(String handle,boolean latest){
@@ -68,7 +72,7 @@ final class PrivateAlerts implements PushPort.Ring {
         while(it.hasNext()){
             Conversation c=it.next();
             if(!c.handle.equals(handle))continue;
-            if(latest){it.remove();if(manager!=null)manager.cancel(c.id);}
+            if(latest){it.remove();if(manager!=null)manager.cancel(c.id);c.style.clear(host);}
             else c.style.keepLatest(host,manager,c.id);
             return;
         }
@@ -77,7 +81,7 @@ final class PrivateAlerts implements PushPort.Ring {
         for(Conversation c:cards.values())if(c.handle.equals(handle)){
             if(!c.active||"reply".equals(verb)&&!c.reply||locked()||SystemClock.elapsedRealtime()>=c.until||
                 !channelAvailable(c.channel?CHANNELS:MESSAGES))return false;
-            c.active=false;c.style.clear();return true;
+            c.active=false;c.style.clear(host);return true;
         }
         return false;
     }
@@ -175,11 +179,14 @@ final class PrivateAlerts implements PushPort.Ring {
             NotificationChannel channel=new NotificationChannel(MESSAGES,"Личные сообщения",NotificationManager.IMPORTANCE_DEFAULT);
             channel.setLockscreenVisibility(Notification.VISIBILITY_PRIVATE);
             manager.createNotificationChannel(channel);
-            Notification check=base(MESSAGES,"FrameRoom · Проверка","Системные уведомления работают")
+            String line="Системные уведомления работают";
+            Notification.Builder check=base(MESSAGES,"FrameRoom",line).setCategory(Notification.CATEGORY_MESSAGE)
                 .setVisibility(Notification.VISIBILITY_PRIVATE).setLocalOnly(true).setTimeoutAfter(20000)
                 .setContentIntent(PendingIntent.getActivity(host,TEST,appIntent(),PendingIntent.FLAG_IMMUTABLE))
-                .setAutoCancel(true).build();
-            manager.notify(TEST,check);return true;
+                .setAutoCancel(true);
+            sample.clear(host);
+            sample.post(host,manager,TEST,check,"FrameRoom","",line,"","",!locked());
+            return true;
         }catch(RuntimeException unavailable){return false;}
     }
     private void clearChannel(){
@@ -188,7 +195,7 @@ final class PrivateAlerts implements PushPort.Ring {
         if(manager!=null)manager.cancel(CHANNEL);
     }
     private void clear(){
-        selection=selectedKind=shareToken="";clearCards(false);
+        selection=selectedKind=shareToken="";clearCards(false);sample.clear(host);
         clearChannel();
         if(manager!=null){manager.cancel(MESSAGE);manager.cancel(TEST);manager.cancel(SHARE);}
         end();
@@ -308,13 +315,21 @@ final class PrivateAlerts implements PushPort.Ring {
                 IncomingNotice.post(host,manager,CALL,id,title,remaining,action("ring"),action("decline"),action("answer"),portrait);
                 host.directCallShown(data.optString("pushId",""));
             }else{
-                Notification.Builder note=base(id,title,text.isEmpty()?generic:text)
+                String group=channelPost&&!name.isEmpty()?clean(data.optString("conversation",""),64):"";
+                if(channelPost&&!name.isEmpty()&&group.isEmpty())group="Канал";
+                String line=text.isEmpty()?generic:text;
+                Notification.Builder note=base(id,group.isEmpty()?title:group,group.isEmpty()?line:name+" · "+line)
                     .setVisibility(Notification.VISIBILITY_PRIVATE)
                     .setPublicVersion(base(id,"FrameRoom",generic).build()).setCategory(Notification.CATEGORY_MESSAGE);
-                if(!text.isEmpty())note.setStyle(new Notification.BigTextStyle().bigText(text));
-                int noticeId=SHARE;
-                if(share)shareToken=key;
-                else{
+                // The opaque handle is checked in memory and only valid for the current page.
+                Intent open=appIntent().setAction(OPEN).setIdentifier(key);
+                note.setContentIntent(PendingIntent.getActivity(host,0,open,PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_ONE_SHOT))
+                    .setAutoCancel(true);
+                if(share){
+                    shareToken=key;
+                    if(!text.isEmpty())note.setStyle(new Notification.BigTextStyle().bigText(text));
+                    manager.notify(SHARE,note.build());
+                }else{
                     String slot=data.optString("slot",key);
                     if(!slot.matches("[0-9a-f-]{36}"))return;
                     Conversation c=slot(slot,channelPost);
@@ -322,16 +337,10 @@ final class PrivateAlerts implements PushPort.Ring {
                     c.handle=key;c.until=SystemClock.elapsedRealtime()+900000;
                     c.active=!name.isEmpty()&&data.optBoolean("actions",false);
                     c.reply=c.active&&data.optBoolean("reply",false);
-                    c.style.render(note,title,channelPost?name+" · "+text:text,avatar,data.optString("thumb",""),!name.isEmpty()&&!secured);
                     if(c.active)QuickReply.add(host,note,key,false,c.reply);
                     note.setLocalOnly(true).setTimeoutAfter(900000);
-                    noticeId=c.id;
+                    c.style.post(host,manager,c.id,note,name,group,line,avatar,data.optString("thumb",""),!name.isEmpty()&&!secured);
                 }
-                // The opaque handle is checked in memory and only valid for the current page.
-                Intent open=appIntent().setAction(OPEN).setIdentifier(key);
-                note.setContentIntent(PendingIntent.getActivity(host,0,open,PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_ONE_SHOT))
-                    .setAutoCancel(true);
-                manager.notify(noticeId,note.build());
             }
         }catch(RuntimeException unavailable){
             if(call)end();

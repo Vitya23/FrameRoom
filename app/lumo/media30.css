@@ -357,7 +357,7 @@
 .lm #dialog.frSettings30 .audioToggle30 .toggle.on,.lm #dialog.frSettings30 .qualityForm input[role=switch]:checked{background:var(--accent);border-color:var(--accent)}
 .lm #dialog.frSettings30 .audioToggle30 .toggle.on::after,.lm #dialog.frSettings30 .qualityForm input[role=switch]:checked::after{transform:translateX(16px);background:var(--onAccent)}
 .lm #dialog.frSettings30 .audioToggle30 .toggle::before,.lm #dialog.frSettings30 .qualityForm input[role=switch]::before{display:none}
-.lm #dialog.frSettings30 .manualGate30 .mic-scale{border-radius:8px;background:linear-gradient(var(--raised),var(--raised)) left 17px / 100% 6px no-repeat}
+.lm #dialog.frSettings30 .manualGate30 .mic-scale{border-radius:8px;background:none}
 .lm #dialog.frSettings30 .audioPage30 #voiceSettingsError{color:var(--danger)}
 .lm #dialog:is(.frSettings30,.fr-quality-sheet) .qualityTarget{display:flex;align-items:center;gap:12px;border-radius:14px;background:var(--soft);color:var(--fg);border:0;padding:12px 14px}
 .lm #dialog:is(.frSettings30,.fr-quality-sheet) .qualityTarget>span{flex:1;min-width:0;display:flex;flex-direction:column}

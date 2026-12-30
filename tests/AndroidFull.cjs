@@ -58,7 +58,7 @@ function guest(phone){
    const keys={share:'kind,name,op,text,token',clearShare:'kind,op',call:'kind,name,op,remaining,token',message:'kind,name,op,text,token',channel:'kind,name,op,text,token',clearChannel:'kind,op',endCall:'kind,op,token',clear:'kind,op'};
    const art=['avatar','thumb'].filter(k=>Object.hasOwn(m,k));
    if(m.kind==='call')keys.call=['kind','name','op','remaining','token',...art].sort().join(',');
-   if(['message','channel'].includes(m.kind))keys[m.kind]=['kind','name','op','text','token','actions','reply','slot','tone',...art,...(['sender','text'].includes(m.lock)?['lock']:[])].sort().join(',');
+   if(['message','channel'].includes(m.kind))keys[m.kind]=['kind','name','op','text','token','actions','reply','slot','tone',...art,...(m.kind==='channel'&&m.name?['conversation']:[]),...(['sender','text'].includes(m.lock)?['lock']:[])].sort().join(',');
    const ok=Object.keys(m).sort().join(',')===keys[m.kind]&&art.every(k=>/^data:image\/webp;base64,/.test(m[k])&&m[k].length<=4200)&&
     (!['message','channel'].includes(m.kind)||/^[0-9a-f-]{36}$/.test(m.slot)&&typeof m.actions==='boolean'&&typeof m.reply==='boolean')&&
     (!['message','channel'].includes(m.kind)||/^[0-9a-f-]{36}$/.test(m.token)&&Array.from(m.text).length<=160&&!/[\r\n\u202e]/.test(m.text))&&
@@ -290,7 +290,8 @@ async function noticeThreads(phone,pc,other){
  await groupTone.press('End');await groupTone.press('Tab');
  await modal(phone,'close');await navigatePage(phone,'channels');await show(phone,channel);await focus(false);
  const group=await send(pc,'Сообщение группы');
- assert.equal(group.kind,'channel');assert(group.actions&&group.reply&&group.name.includes('Наши'));assert.equal(group.tone,3);
+ assert.equal(group.kind,'channel');assert(group.actions&&group.reply);assert.equal(group.tone,3);
+ assert.equal(group.name,'Компьютер');assert.equal(group.conversation,'Наши · Общий');
  await use(group,'reply','Вижу в группе');await show(pc,'.entry:has-text("Вижу в группе")');
  assert.equal(await pc.locator('.entry:has-text("Вижу в группе")').count(),1);
  const stale=await send(pc,'Изменение группы');
@@ -454,7 +455,7 @@ async function checkAlerts(phone,pc){
  await show(phone,channel+' .channel-unread');
  await phone.waitForFunction(()=>testAlerts.notes.at(-1)==='channel');
  const post=await packet();assert.equal(post.text,'Прямая доставка');
- assert.match(post.name,/Компьютер.*Общий/);
+ assert.equal(post.name,'Компьютер');assert.match(post.conversation,/Общий/);
  await pc.fill('#compose','@Мо');await click(pc,'#mentionList [data-do=mention]:has-text("Мобильный")');
  await pc.keyboard.insertText('ты тут?');await pc.press('#compose','Enter');
  await show(phone,channel+' .mention-badge');

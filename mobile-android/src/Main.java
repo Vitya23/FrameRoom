@@ -184,12 +184,44 @@ public final class Main extends Activity {
     static void fitWindow(Activity activity,View root){
         if(Build.VERSION.SDK_INT>=30){
             activity.getWindow().setDecorFitsSystemWindows(false);
+            new KeyboardInsets(root);
+        }
+    }
+
+    // Android delivers the final insets before the first animation frame.
+    // Defer that jump and use the system IME fraction, including interruptions.
+    @android.annotation.TargetApi(30)
+    private static final class KeyboardInsets extends android.view.WindowInsetsAnimation.Callback {
+        private final View root;
+        private WindowInsets target;
+        private android.view.WindowInsetsAnimation ime;
+        KeyboardInsets(View root){
+            super(DISPATCH_MODE_STOP);
+            this.root=root;
+            root.setWindowInsetsAnimationCallback(this);
             root.setOnApplyWindowInsetsListener((view,insets)->{
-                android.graphics.Insets bars=insets.getInsets(WindowInsets.Type.systemBars()|
-                    WindowInsets.Type.displayCutout()|WindowInsets.Type.ime());
-                view.setPadding(bars.left,bars.top,bars.right,bars.bottom);
+                target=insets;
+                if(ime==null)fit(insets);
                 return WindowInsets.CONSUMED;
             });
+        }
+        private void fit(WindowInsets insets){
+            android.graphics.Insets bars=insets.getInsets(WindowInsets.Type.systemBars()|
+                WindowInsets.Type.displayCutout()|WindowInsets.Type.ime());
+            root.setPadding(bars.left,bars.top,bars.right,bars.bottom);
+        }
+        @Override public void onPrepare(android.view.WindowInsetsAnimation animation){
+            if((animation.getTypeMask()&WindowInsets.Type.ime())!=0)ime=animation;
+        }
+        @Override public WindowInsets onProgress(WindowInsets insets,java.util.List<android.view.WindowInsetsAnimation> running){
+            if(ime!=null)fit(insets);
+            return insets;
+        }
+        @Override public void onEnd(android.view.WindowInsetsAnimation animation){
+            if(ime==animation){
+                ime=null;
+                if(target!=null)fit(target);
+            }
         }
     }
 
@@ -501,7 +533,7 @@ public final class Main extends Activity {
             if("quickEnd".equals(op)){QuickReply.detach(this);return;}
             if("quickResult".equals(op)){QuickReply.result(this,message);return;}
             if("privateNotice".equals(op)){
-                if(LocalMirror.running()||media!=null&&media.projecting()){message.remove("name");message.remove("text");message.remove("lock");message.remove("avatar");message.remove("thumb");}
+                if(LocalMirror.running()||media!=null&&media.projecting()){message.remove("name");message.remove("conversation");message.remove("text");message.remove("lock");message.remove("avatar");message.remove("thumb");}
                 if(push==null||!push.duplicate(message))privateAlerts.show(message,background&&!resumed);
                 return;
             }

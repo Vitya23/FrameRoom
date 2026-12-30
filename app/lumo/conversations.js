@@ -111,11 +111,12 @@ function findMessages(){
  const search=$('#query',dialog);
  const fill=()=>{
   const hits=[];
-  for(const [i,m] of channel.messages.entries()){
+  for(const i of messageOrder30(channel.messages)){
+   const m=channel.messages[i];
    const description=m.text||m.file?.name||m.offer?.name||m.transcript||(m.voice?'Голосовое сообщение':'Вложение');
    if(matches([description,m.file?.name||'',m.offer?.name||'',m.transcript||'',people[m.user]?.display],search.value))
     hits.push(`<button type="button" class="entry listline" data-id="C02.match" ${act('jumpMessage',i)}>${frIcon('chat',20)}
-     <div class="grow"><b class="cut">${nameOf(m.user)} · ${esc(m.time)}</b><small class="cut">${esc(description)}</small></div>${frIcon('next',17)}</button>`);
+     <div class="grow"><b class="cut">${nameOf(m.user)} · ${messageClock30(m)}</b><small class="cut">${esc(description)}</small></div>${frIcon('next',17)}</button>`);
   }
   $('#results',dialog).innerHTML=hits.reverse().join('')||'<div class="note">Совпадений нет. Проверьте написание.</div>';
  };
@@ -144,7 +145,7 @@ function conversationAction(a,v,b){
   }
   case 'react':if(S.dialog==='emoji30')dismiss();toggleReaction(v);break;
   case 'findText':findMessages();break;
-  case 'jumpMessage':{dismiss();if(hasSideChat()&&!mediaChat()){if(surfaceCall())S.callChat=true;else S.chat=true;render()}const el=$('#m-'+i);el?.scrollIntoView({block:'center',behavior:'instant'});el?.classList.add('flash');setTimeout(()=>el?.classList.remove('flash'),1300);break}
+  case 'jumpMessage':{dismiss();if(hasSideChat()&&!mediaChat()){if(surfaceCall())S.callChat=true;else S.chat=true;render()}focusMessage30(i);break}
 
   case 'kind':channelKind=v;$('.type-list').outerHTML=channelTypes();$('.inputwrap .icon').outerHTML=icon(formats[v][0],18);$('#newName').focus();break;
 

@@ -184,6 +184,19 @@ internal static partial class DesktopWindow {
             corner=="tl"||corner=="tr"?work.Top+dy:work.Bottom-height-dy,width,height);
     }
 
+    // A call and a screen share can outlive one another. Hiding either row
+    // is local to its current session and never changes media or tray state.
+    sealed class PanelVisibility {
+        bool suppressed;
+        internal bool Manual {get;private set;}
+        internal bool Visible(bool minimized){return !suppressed&&(minimized||Manual);}
+        internal void Select(bool show){suppressed=!show;Manual=show;}
+        internal void Reset(){suppressed=Manual=false;}
+        internal bool Update(bool active,bool minimized){
+            if(!active)Reset();
+            return active&&Visible(minimized);
+        }
+    }
     // Native secondary HWNDs use the same pinned runtime, but never the main
     // page, authenticated URLs, permission handlers, PTT or any host objects.
     sealed class SmallPanel : Form {
@@ -348,7 +361,7 @@ internal static partial class DesktopWindow {
                         if(incoming?command!="answer"&&command!="answerMuted"&&command!="decline":
                            noticeState==null||!CardCommand(noticeState,command))return;
                     }else switch(command){
-                        case "pin":case "hide":case "return":case "mic":case "ears":case "cam":
+                        case "pin":case "hide":case "hideShare":case "return":case "mic":case "ears":case "cam":
                         case "leave":case "share":case "mixer":case "pause":case "stop":break;
                         default:return;
                     }
@@ -712,7 +725,8 @@ internal static partial class DesktopWindow {
             }
         }
         bool? deskHidden;
-        bool captionAvailable,customCaption,positionRestored,suppressPanel,priorCall,manualPanel;
+        bool captionAvailable,customCaption,positionRestored;
+        readonly PanelVisibility callBar=new PanelVisibility(),shareBar=new PanelVisibility();
         string trayMode="",windowMode="",openingNotice="";
         Icon originalSmall,currentSmall;
         int lastBadge=-1;
@@ -746,7 +760,11 @@ internal static partial class DesktopWindow {
             Activated+=delegate{
                 if(ringPanel!=null)ringPanel.Conceal();
                 HideMessages();
-                if(manualPanel){manualPanel=false;RefreshPanels();}
+                if(callBar.Manual||shareBar.Manual){
+                    if(callBar.Manual)callBar.Reset();
+                    if(shareBar.Manual)shareBar.Reset();
+                    RefreshPanels();
+                }
             };
             Deactivate+=delegate{
                 if(!exiting&&IsHandleCreated&&desk.Flag("ring"))
@@ -837,7 +855,7 @@ internal static partial class DesktopWindow {
             }
             if(value=="frameroom:desk:compact:"+desk.Text("revision")){
                 if(!prompting&&Visible&&ContainsFocus&&desk.Flag("ready")&&desk.Flag("call")){
-                    suppressPanel=false;
+                    callBar.Reset();
                     WindowState=FormWindowState.Minimized;
                     RefreshPanels();
                 }
@@ -888,7 +906,7 @@ internal static partial class DesktopWindow {
         }
         void ResetPanels(){
             desk=new PanelState();windowMode=openingNotice="";deskHidden=null;
-            suppressPanel=manualPanel=priorCall=false;Caption(false);
+            callBar.Reset();shareBar.Reset();Caption(false);
             if(menu.Visible)menu.Close();
             if(compactPanel!=null){compactPanel.Dispose();compactPanel=null;}
             ReleaseMessages();displayCount=0;quietCheck.Stop();
@@ -984,11 +1002,15 @@ internal static partial class DesktopWindow {
                     add("Вернуться в разговор","return",TrayPaint.Symbol.Phone);
                     add(desk.Flag("mic")?"Выключить микрофон":"Включить микрофон","mic",
                         desk.Flag("sending")?TrayPaint.Symbol.Mic:TrayPaint.Symbol.Mute);
-                    bool visible=compactPanel!=null&&!compactPanel.IsDisposed&&compactPanel.Visible&&!suppressPanel;
+                    bool visible=callBar.Visible(MinimizedToTray);
                     add(visible?"Скрыть панель":"Показать панель",visible?"hide":"show",TrayPaint.Symbol.Compact);
                     add(desk.Flag("channel")?"Выйти из канала":"Завершить разговор","leave",TrayPaint.Symbol.End);
                 }else if(desk.Flag("elsewhere"))menu.Items.Add("Разговор идёт на телефоне").Enabled=false;
-                if(desk.Flag("sharing"))add("Остановить показ","stop",TrayPaint.Symbol.Stop);
+                if(desk.Flag("sharing")){
+                    bool visible=shareBar.Visible(MinimizedToTray);
+                    add(visible?"Скрыть панель показа":"Показать панель показа",visible?"hideShare":"showShare",TrayPaint.Symbol.Compact);
+                    add("Остановить показ","stop",TrayPaint.Symbol.Stop);
+                }
                 if(desk.Flag("call")||desk.Flag("sharing"))menu.Items.Add(new ToolStripSeparator());
                 var status=new ToolStripMenuItem("Статус");
                 status.Tag=TrayPaint.Symbol.User;
@@ -1024,10 +1046,16 @@ internal static partial class DesktopWindow {
             menu.Size=new Size((int)(294*scale)+2*inset,height);
             using(var outline=PromptShape(0,0,menu.Width,menu.Height,15*scale))menu.Region=new Region(outline);
         }
+        bool MinimizedToTray{get{return !Visible||WindowState==FormWindowState.Minimized;}}
         void DesktopAction(string stamp,string command){
             if(exiting||prompting||!desk.Flag("ready")||stamp!=desk.Text("revision"))return;
+            if(command=="hideShare"||command=="showShare"){
+                if(!desk.Flag("sharing"))return;
+                shareBar.Select(command=="showShare");RefreshPanels();return;
+            }
             if(command=="hide"||command=="show"){
-                suppressPanel=command=="hide";manualPanel=!suppressPanel;RefreshPanels();return;
+                if(!desk.Flag("call"))return;
+                callBar.Select(command=="show");RefreshPanels();return;
             }
             if(command=="answer"||command=="answerMuted"||command=="decline"){
                 if(!desk.Flag("ring")||desk.Until(true)<=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()||!NotificationsAllowed())return;
@@ -1042,10 +1070,9 @@ internal static partial class DesktopWindow {
             if(exiting||IsDisposed||tray==null||desk==null)return;
             bool active=desk.Flag("ready"),call=active&&desk.Flag("call"),sharing=active&&desk.Flag("sharing");
             TrayMark(call||sharing);
-            if(call!=priorCall){suppressPanel=manualPanel=false;priorCall=call;}
-            bool hidden=!Visible||WindowState==FormWindowState.Minimized;
-            bool compact=call&&!suppressPanel&&(hidden||manualPanel);
-            bool showCapture=sharing&&(hidden||manualPanel);
+            bool hidden=MinimizedToTray;
+            bool compact=callBar.Update(call,hidden);
+            bool showCapture=shareBar.Update(sharing,hidden);
             bool ring=active&&desk.Flag("ring"),notice=active&&desk.Flag("notice");
             if(runtime==null||core==null)return;
             if(!active){deskHidden=null;displayCount=0;}

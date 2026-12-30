@@ -311,7 +311,8 @@ function ringBar30(){
  const key=pending?.key||(call?S.call.key:failed.key),r=rooms[key];
  if(!r||r.retired)return '';
  const video=pending?pending.video:call?S.call.video:failed.video;
- const state=pending?.answered?'Соединяем…':call?.peers.some(p=>p.ringing)?'Идут гудки…':'Вызываем…';
+ const state=pending?.answered?'Соединяем…':pending?'Проверяем связь…':
+  call?.peers.some(p=>p.recovering)?'Восстанавливаем связь…':call?.peers.some(p=>p.ringing)?'Идут гудки…':'Вызываем…';
  const caption=failed?failed.reason:(video?'Видеозвонок':'Аудиозвонок')+' · '+state;
  const name=r.adhoc?call.peers.map(p=>p.name).join(', '):r.name;
  return `<div class="callbar ringing frRinging30" data-zone="V02">${threadImage(key,40)}
@@ -856,7 +857,9 @@ function updateMicLevel(){
    meter.choice.setAttribute('aria-checked',String(!manual));
    $('.toggle',meter.choice).classList.toggle('on',!manual);
    meter.scale.hidden=!manual;
-   meter.scale.style.setProperty('--gate',micPosition(limit??-47));
+   // The analyser ends at 0 dB, but the manual slider ends at -12 dB.
+   const fraction=(gate.valueAsNumber-Number(gate.min))/(Number(gate.max)-Number(gate.min));
+   meter.scale.style.setProperty('--gate','calc(8px + (100% - 16px) * '+fraction+')');
   }
   gate.setAttribute('aria-valuetext',manual?label:limit==null?'Автоматически':'Автоматически, '+label);
   if(threshold.textContent!==label)threshold.textContent=label;

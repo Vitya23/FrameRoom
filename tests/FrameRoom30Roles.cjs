@@ -48,6 +48,12 @@ async function run(){
    assert(!await find(p,'[data-network-hint]').isVisible());
   }
   await find(removed,'.history article').waitFor();
+  await act(owner,'delivery30','.history .mine');
+  for(const name of ['Первый участник','Второй участник','Третий участник']){
+   await find(owner,'[data-recipients] .row:has-text("'+name+'") :is(small:has-text("Доставлено"),small:has-text("Прочитано"))').waitFor();
+  }
+  await owner.keyboard.press('Escape');
+  console.log('PASS group delivery details for three individual recipients including Android');
   await act(owner,'groupMenu30');
   await find(owner,'#dialog .row:has-text("Третий участник") [data-id="G01.exclude"]').click();
   await find(owner,'#dialog [data-id="G01.confirm"]').click();

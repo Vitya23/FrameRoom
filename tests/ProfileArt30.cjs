@@ -89,15 +89,41 @@ async function run(){
   const movie=q(phone,'.friend-row .loop30 img');
   await movie.waitFor();
   assert.equal(await movie.getAttribute('src'),expected,'friend preview did not match the actual animation');
-  const check=await movie.evaluate(async img=>{
-   await img.decode();
-   const c=document.createElement('canvas');c.width=c.height=96;const g=c.getContext('2d');
-   const frames=new Set();
-   for(let i=0;i<8;i++){g.drawImage(img,i*96,0,96,96,0,0,96,96);frames.add(c.toDataURL());}
-   return [img.naturalWidth,img.naturalHeight,frames.size,getComputedStyle(img).animationName,img.src.startsWith('data:image/webp;base64,')];
-  });
-  assert.deepEqual(check.slice(0,2),[768,96]);assert(check[2]>1);assert.match(check[3],/friendFrames/);assert(check[4]);
-  console.log('PASS new animated avatar and GIF layer by default, preview matches Android',check.slice(0,4));
+  const inspectMovie=async(img,owner)=>{
+   const check=await img.evaluate(async node=>{
+    await node.decode();
+    const side=node.naturalHeight,count=node.naturalWidth/side;
+    const c=document.createElement('canvas');c.width=c.height=side;const g=c.getContext('2d');
+    const frames=new Set();
+    for(let i=0;i<count;i++){
+     g.drawImage(node,i*side,0,side,side,0,0,side,side);frames.add(c.toDataURL());
+    }
+    const style=getComputedStyle(node);
+    return {count,side,frames:frames.size,animation:style.animationName,timing:style.animationTimingFunction,
+     width:node.getBoundingClientRect().width/node.parentElement.getBoundingClientRect().width,
+     webp:node.src.startsWith('data:image/webp;base64,')};
+   });
+   const sizes=await owner.evaluate(()=>{const {avatar,profileArt:a}=book();return {still:avatar.length,motion:a.motion.length,ms:a.ms};});
+   console.log('ART_METRICS '+JSON.stringify({...check,...sizes}));
+   assert(check.count*check.side*check.side<=768*96&&sizes.motion<=23552&&sizes.still<=8192);
+   assert.equal(check.count,32);assert.equal(sizes.ms,2560);
+   assert(check.frames>=28,'Expected the actual GIF frames in the friend copy');
+   assert.match(check.animation,/friendFrames/);assert.match(check.timing,/steps\(32/);
+   assert(Math.abs(check.width-check.count)<.02);assert(check.webp);
+   const progress=await img.evaluate(async node=>{
+    const samples=new Set(),start=performance.now();
+    while(performance.now()-start<1150){
+     await new Promise(resolve=>requestAnimationFrame(resolve));
+     const frame=new DOMMatrixReadOnly(getComputedStyle(node).transform);
+     samples.add(Math.round(-frame.m41/node.parentElement.getBoundingClientRect().width));
+    }
+    return samples.size;
+   });
+   console.log('Visible positions over 1150 ms',progress);
+   assert(progress>=7,'Avatar remained at the old playback rate');
+  };
+  await inspectMovie(movie,pc);
+  console.log('PASS new animated avatar and GIF layer by default, preview matches Android');
   phase='Android chat motion';
   const look=k=>q(phone,'#dialog [data-id="W06.'+k+'"]');
   const effects=async()=>{
@@ -204,6 +230,7 @@ async function run(){
   await shot(phone,'EditorAndroid','allow');
   await mobile('commit').click();await q(phone,'#dialog[open]').waitFor({state:'hidden'});
   await q(pc,'.friend-row .loop30 img').waitFor();
+  await inspectMovie(q(pc,'.friend-row .loop30 img'),phone);
   console.log('PASS Android GIF appears on Windows without an extra toggle');
   assert.deepEqual(errors,[]);
  }catch(e){console.error('Phase',phase,e.message.slice(0,380),errors.map(e=>String(e).slice(0,120)));process.exitCode=1;}

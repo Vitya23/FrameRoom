@@ -126,7 +126,11 @@ final class PushNotices {
     private void remove(String hash){
         JSONObject old=cards.remove(hash);
         if(old!=null&&manager!=null)manager.cancel(notification(old));
-        styles.remove(hash);
+        forgetStyle(hash);
+    }
+    private void forgetStyle(String hash){
+        NoticeStyle old=styles.remove(hash);
+        if(old!=null)old.clear(app);
     }
     private void clearMessage(){
         for(String hash:new java.util.ArrayList<>(cards.keySet()))remove(hash);
@@ -332,10 +336,9 @@ final class PushNotices {
                     .setCategory(Notification.CATEGORY_MESSAGE).setVisibility(Notification.VISIBILITY_PRIVATE)
                     .setTimeoutAfter(remaining).setPublicVersion(base(channel,"FrameRoom",generic).build())
                     .setContentIntent(intent(handle,"message")).setAutoCancel(true);
-                if(!preview.isEmpty())note.setStyle(new Notification.BigTextStyle().bigText(preview));
-                styles.computeIfAbsent(hash,h->new NoticeStyle()).render(note,title,preview.isEmpty()?generic:preview,avatar,"",!locked&&!name.isEmpty());
                 if(meta.optBoolean("actions"))QuickReply.add(app,note,handle,true,meta.optBoolean("reply"));
-                manager.notify(notification(meta),note.build());
+                styles.computeIfAbsent(hash,h->new NoticeStyle()).post(app,manager,notification(meta),note,
+                    name,"",preview.isEmpty()?generic:preview,avatar,"",!locked&&!name.isEmpty());
             }
         }
         catch(RuntimeException denied){if(call)end();else{remove(hash);persist();}return;}
@@ -360,7 +363,7 @@ final class PushNotices {
         if(!bridge.eligible(c,hash)||c.optJSONObject("peers").optJSONObject(hash).optBoolean("history"))return null;
         try{
             message.put("reply",false).put("actions",false);
-            styles.remove(hash);
+            forgetStyle(hash);
             if(!persist())return null;
             return obj("profile",c.optString("profile"),"grantHash",hash,"id",message.optString("id"));
         }catch(Exception unavailable){return null;}

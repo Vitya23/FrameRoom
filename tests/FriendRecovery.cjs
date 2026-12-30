@@ -62,16 +62,25 @@ async function pushDialRecovery(){
  });
  await controller.init();
  const dial=()=>controller.dial('dm',false,true);
- dial();controller.cancel();
- assert(![...timeouts.values()].some(t=>t.ms===1600));
+ dial();const staleCheck=[...timeouts.values()].find(t=>t.ms===600).fn;controller.cancel();
+ assert(![...timeouts.values()].some(t=>t.ms===1600||t.ms===600));
  dial();
  const active=controller.dialing();
+ staleCheck();assert.equal(checks.length,2);
+ fire(600);assert.equal(checks.length,3);assert.equal(checks[1],checks[2]);
+ controller.received(uid,{wakeReply:checks[0]});assert.equal(rings.length,0);
  S.dialog='settings';controller.cancel('0'.repeat(32));controller.dial('dm',false,true);
  assert.equal(controller.dialing().sid,active.sid,'A redraw must not fork or cancel the session');
  controller.received(uid,{wakeReply:checks.at(-1)});
  assert.equal(S.dialog,'settings','Finishing a probe must not close unrelated settings');
  assert.equal(rings.length,1);assert.equal(sent.length,0);assert.equal(probes.length,0);
- dial();fire(1600);
+ // A reply can arrive after expiry of the local grace period but before
+ // the async encryption step completes. No cloud send should be queued.
+ dial();fire(600);link.received++;fire(1600);
+ const late=controller.dialing().sid;
+ controller.received(uid,{wakeReply:checks.at(-1)});
+ await flush();assert.equal(rings.pop(),late);assert.equal(sent.length,0);
+ dial();fire(600);fire(1600);
  assert.equal(probes.length,1,'unanswered wakeCheck must probe a silent SCTP link');
  for(let i=0;i<500&&!sent.length;i++)await new Promise(resolve=>setTimeout(resolve,2));
  assert.equal(sent.length,1);assert.equal(sent[0].kind,'call');
@@ -167,6 +176,49 @@ async function pushDialRecovery(){
  net.probe(link);net.probe(link);fire(6000);assert.equal(probes,3);assert.equal(drops,1);
  const stuck={received:0,send:()=>false,drop(){drops++;}};
  net.probe(stuck);fire(6000);assert.equal(drops,2);
+ // A silent friend must not wait for the next global discovery interval
+ // while another live conversation keeps the current SDK open.
+ const dials=[];live.view=async id=>dials.push(id);
+ const silent={peer:'other',secondary:true,received:0,drop(){net.links.delete('other');}};
+ net.book.contacts.other={state:'friend'};net.links.set('other',silent);
+ net.cb.pending=id=>id==='other';
+ net.probe(silent);fire(6000);
+ assert.deepEqual(dials,['pfaother']);assert.equal(net.links.get('peer'),link);
+ net.refresh();assert.equal(dials.length,1,'regular refresh must reuse the same dial budget');
+ net.links.set('other',silent);net.nextTry.clear();net.cb.recovering=()=>true;
+ net.probe(silent);fire(6000);assert.equal(dials.length,1);
+ net.links.set('other',silent);net.cb.recovering=()=>false;
+ net.probe(silent);net.book.contacts.other.state='blocked';fire(6000);
+ assert.equal(dials.length,1);
+ console.log('PASS one early redial for a silent peer, exact slot, no parallel discovery, block and media recovery respected');
+ const checks=[];
+ const asymmetric={peer:'other',secondary:true,feedback:true,received:0,send(m){checks.push(m.challenge);return true;},
+  drop(){net.links.delete('other');}};
+ net.links.set('other',asymmetric);net.book.contacts.other.state='friend';net.nextTry.clear();
+ let pending=true;
+ const waiting=()=>pending,stillThere=net.watchWake('other',waiting);
+ asymmetric.received++;stillThere();fire(700);
+ assert(checks[0]&&checks[0]===checks[1]);
+ pending=false;fire(1800);
+ assert.equal(net.links.get('other'),asymmetric,'late receipt cancels removal');
+ pending=true;net.cb.mediaActive=()=>true;
+ net.watchWake('other',waiting)();fire(700);fire(1800);
+ assert.equal(net.links.get('other'),asymmetric,'live call protected');
+ net.cb.mediaActive=()=>false;
+ const count=checks.length;
+ net.probe(asymmetric); // network changed just before the first pending send
+ let first=true;
+ net.watchWake('other',()=>first)();
+ net.watchWake('other',waiting)();
+ first=false;fire(700);
+ assert.equal(checks.length,count+3);
+ assert.equal(net.quality.overlap,1);assert.equal(net.quality.late,1);
+ assert(checks[count+1]&&checks[count+1]===checks[count+2]);
+ console.log('PASS passive check promoted once, second unresolved message survives first ACK');
+ asymmetric.received++;fire(1800);
+ assert(!net.links.has('other'));assert.equal(dials.length,2);
+ assert.equal(net.links.get('peer'),link);
+ console.log('PASS directional timeout, late receipt and healthy media preserved, bounded reconnect');
  net.links.clear();
  move('mobile');fire(350);
  assert.equal(live.closed,1);

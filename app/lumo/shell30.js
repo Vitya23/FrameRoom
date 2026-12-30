@@ -24,9 +24,15 @@ function start30(){
 }
 function servers30(){
  return groups.map(g=>{
-  const n=g.channels.reduce((sum,k)=>sum+(rooms[k]?.kind==='voice'?rosterFor(k).length:0),0);
-  const ping=g.channels.some(k=>S.unread[k]),selected=section()==='channels'&&g===activeGroup30();
-  return `<button class="${frMobile?'phGroup':'server'}${selected?(frMobile?' chosen':' sel'):''}" ${act('server30',g.id,g.name)} data-room="${g.id}" data-id="G02.open" ${selected?'aria-current="true"':''}>${groupMark(g.id,44)}${n?`<span class="${frMobile?'phCount':'countVoice'}">${n}</span>`:''}${ping?'<span class="pingMark"></span>':''}</button>`;
+  let seats=0,unread=0;
+  for(const k of g.channels){
+   if(rooms[k]?.kind==='voice')seats+=rosterFor(k).length;
+   unread+=S.unread[k]||0;
+  }
+  const selected=section()==='channels'&&g===activeGroup30();
+  const tip=g.name+(seats?' · В голосовых каналах — '+seats:'')+(unread?' · Непрочитанных — '+unread:'');
+  const badge=(key,n)=>n?'<span class="groupCount30 '+key+'" aria-hidden="true">'+frIcon(key==='inVoice'?'friends':'chat',13)+(n>99?'99+':n)+'</span>':'';
+  return `<button class="${frMobile?'phGroup':'server'}${selected?(frMobile?' chosen':' sel'):''}" ${act('server30',g.id)} title="" data-tip="${esc(tip)}" aria-label="${esc(g.name)}" aria-description="${esc(tip.slice(g.name.length+3))}" data-room="${g.id}" data-id="G02.open" ${selected?'aria-current="true"':''}>${groupMark(g.id,44)}${badge('inVoice',seats)}${badge('newPosts',unread)}</button>`;
  }).join('');
 }
 function nav30(deck){
@@ -55,13 +61,13 @@ function deck30(){
 function inbox30(){
  const list=recent.filter(k=>rooms[k]&&(S.folder==='all'||S.folder==='new'&&S.unread[k]||S.folder===rooms[k].kind));
  const row=k=>{
-  const r=rooms[k],m=r.messages.at(-1),pin=S.pins.has(k),unread=S.unread[k],selected=!frMobile&&roomOpen()&&S.room===k;
+  const r=rooms[k],m=latestMessage30(r.messages),pin=S.pins.has(k),unread=S.unread[k],selected=!frMobile&&roomOpen()&&S.room===k;
   const prefix=!m?'':m.user===SELF?'Вы · ':r.kind==='group'?people[m.user]?.name+' · ':'';
   const preview=inCall(k)?levels()+' Идёт звонок':S.drafts[k]||S.pendingFile[k]?'<span class="amber">Черновик</span> · '+esc(S.drafts[k]||'Вложение'):!m?'Начните разговор':esc(prefix)+(m.voice?frIcon('mic',14)+' Голосовое · '+duration(m.voice):esc(m.text||m.file?.name||(m.photo?'Фото':'')));
   return `<button class="entry thread-row ${selected?'sel active':''}" ${act('room',k)} data-thread="${esc(k)}" data-id="C01.thread" ${selected?'aria-current="true"':''}>
    ${r.kind==='group'?'<span class="av roomMark">'+frIcon('friends',22)+'</span>':threadImage(k,44)}
    <div class="grow"><b class="cut">${esc(r.name)}</b><small class="cut">${preview}</small></div>
-   <div class="meta"><time>${esc(m?.time)}</time>${mentionBadge(k)||(unread?`<span class="badge">${unread}</span>`:pin?frIcon('pin',14):'')}</div></button>`;
+   <div class="meta"><time>${m?messageClock30(m):''}</time>${mentionBadge(k)||(unread?`<span class="badge">${unread}</span>`:pin?frIcon('pin',14):'')}</div></button>`;
  };
  const header=`<h1 class="cut">Чаты</h1></div><div class="row">${chatKey30('composeChat','edit','Новый чат','',frMobile?'newPh':'tiny secondary',frMobile?21:18)}`;
  const body=['Закреплённые','Недавние'].map((title,i)=>{const keys=list.filter(k=>S.pins.has(k)===!i);return keys.length?'<div class="eyebrow">'+title+'</div>'+keys.map(row).join(''):'';}).join('');
@@ -137,7 +143,7 @@ function heading30(){
  let lastMention=-1;
  if(desktopChannel){
   for(let i=r.messages.length-1;i>=0;i--){
-   if(r.messages[i].user!==SELF&&mentions.mine(r.messages[i])){lastMention=i;break;}
+   if((lastMention<0||r.messages[i].at>r.messages[lastMention].at)&&r.messages[i].user!==SELF&&mentions.mine(r.messages[i]))lastMention=i;
   }
  }
  const more=key('more','more','Действия с беседой','','moreDirect menu-action');
@@ -180,7 +186,7 @@ function viewerChatHead30(r){
 function surface30(inside,call,side){
  const first=!people[SELF].uid&&!meshOnly,view=section(),list=!inside&&['chats','channels'].includes(view);
  const front=inside&&(!S.drawer||call),groupsView=view==='channels';
- if(inside&&hasSideChat()&&mediaChat()&&(directViewer30()||innerWidth<1100))side=false;
+ if(inside&&hasSideChat()&&mediaChat()&&(directViewer30()||innerWidth<1100&&!(groupsView&&call&&S.drawer)))side=false;
  const bar=typeof nativeTitleBar30==='function'?nativeTitleBar30():'';
  const popupLayer=(S.pip&&stream(S.pip)&&(!inside||S.room!==S.pip)?miniPlayer():'')+(frMobile?'':waitingCall());
  const mode=front?call?'call':hasSideChat()?'media':'chat':({chats:'inbox',account:'account',calls:'log',friends:'friends',channels:'directory'})[view];
@@ -308,7 +314,11 @@ function navAction30(a,v,b){
   if(text)navigator.clipboard?.writeText(text).then(()=>toast('Текст скопирован'),()=>toast('Нет доступа к буферу обмена'));
   break;
  }
- case 'latest30':{const h=$('.history');if(h)h.scrollTo({top:h.scrollHeight,behavior:S.reduce?'instant':'smooth'});break;}
+ case 'latest30':{
+  const h=$('.history'),typing=frMobile&&root.activeElement?.id==='compose';
+  if(h)h.scrollTo({top:h.scrollHeight,behavior:S.reduce||typing?'instant':'smooth'});
+  break;
+ }
  default:return false;
  }
  return true;
@@ -335,7 +345,14 @@ function bindView30(){
   grip.ondblclick=()=>app.style.removeProperty('--fr-side');
  }
  const h=$('.history'),jump=$('[data-do="latest30"]');
- if(h&&jump){h.onscroll=()=>{jump.hidden=h.scrollHeight-h.clientHeight-h.scrollTop<110;};h.onscroll();}
+ if(h&&jump){
+  // Cancelling the pointer's default focus transfer keeps the IME and caret.
+  // Keyboard users can still tab to the button and activate it normally.
+  if(frMobile)jump.onpointerdown=jump.onmousedown=e=>{
+   if(e.button===0&&root.activeElement?.id==='compose')e.preventDefault();
+  };
+  syncReading30();
+ }
  if(typeof renderAppearance3==='function')renderAppearance3();
  if(typeof nativeSync30==='function')nativeSync30();
 }
@@ -374,33 +391,109 @@ listen(root,'contextmenu',e=>{
 
 // Keep the reading position in memory for this unlocked profile. Never persist text.
 const readingPositions30=new Map();
-let readingResize30=null;
-function releaseReading30(){readingResize30?.disconnect();readingResize30=null}
-signal.addEventListener('abort',releaseReading30,{once:true});
+let readingResize30=null,syncReading30=()=>{},readingDayTimer30,highlight30,highlightTimer30;
+function releaseReading30(){
+ readingResize30?.disconnect();readingResize30=null;syncReading30=()=>{};
+ clearTimeout(readingDayTimer30);
+}
+signal.addEventListener('abort',()=>{
+ releaseReading30();clearTimeout(highlightTimer30);readingPositions30.clear();
+},{once:true});
+function focusMessage30(i){
+ const el=$('#m-'+i),m=here()?.messages[i];
+ if(!el||!m)return;
+ clearTimeout(highlightTimer30);
+ $('.history .msg.flash')?.classList.remove('flash');
+ highlight30={room:S.room,id:m.id};
+ el.scrollIntoView({block:'center',behavior:'instant'});el.classList.add('flash');
+ highlightTimer30=setTimeout(()=>{highlight30=null;$('.history .msg.flash')?.classList.remove('flash');},1650);
+}
+// A sorted thread may receive a photo from an earlier day. Find the first
+// visible row by geometry, without enumerating every offscreen avatar.
+function readingRow30(node,threshold=1){
+ const content=node.querySelector('.inside'),children=content?.children;
+ const messages=drawnHistory30.get(content)?.messages;
+ if(!children?.length||!messages)return;
+ const y=node.getBoundingClientRect().top;
+ let lo=0,hi=children.length;
+ while(lo<hi){
+  const mid=(lo+hi)>>1;
+  if(children[mid].getBoundingClientRect().bottom<=y+threshold)lo=mid+1;else hi=mid;
+ }
+ while(lo<children.length&&!children[lo].hasAttribute('data-msg'))lo++;
+ const row=children[lo],i=Number(row?.dataset.msg),m=messages[i];
+ if(m)return {i,id:m.id,offset:row.getBoundingClientRect().top-y,at:m.at};
+}
+function alignReading30(node,row){
+ if(!row?.id)return false;
+ const ms=drawnHistory30.get(node.querySelector('.inside'))?.messages;
+ const i=ms?.[row.i]?.id===row.id?row.i:ms?.findIndex(m=>m.id===row.id);
+ const el=i>=0&&node.querySelector('#m-'+i);
+ if(!el)return false;
+ const delta=el.getBoundingClientRect().top-node.getBoundingClientRect().top-row.offset;
+ if(Math.abs(delta)>.5)node.scrollTop+=delta;
+ return true;
+}
 function rememberReading30(){
  const node=$('.history[data-key30]');if(!node||!node.clientHeight)return;
  const bottom=node.scrollHeight-node.scrollTop-node.clientHeight<32;
- readingPositions30.set(node.dataset.key30,{bottom,top:node.scrollTop});
+ readingPositions30.set(node.dataset.key30,{bottom,top:node.scrollTop,row:bottom?null:readingRow30(node)});
 }
 function restoreReading30(node,opts,atBottom,past){
- const saved=readingPositions30.get(S.room);
+ const saved=readingPositions30.get(S.room),content=node.querySelector('.inside'),messages=here()?.messages;
  node.dataset.key30=S.room;
- if(opts.reveal&&saved&&!saved.bottom)node.scrollTop=saved.top;
+ if(content&&messages)drawnHistory30.set(content,{messages,count:messages.length,tail:messages.at(-1)});
+ if(highlight30?.room===S.room&&messages){
+  const i=messages.findIndex(m=>m.id===highlight30.id);
+  node.querySelector('#m-'+i)?.classList.add('flash');
+ }else highlight30=null;
+ const resume=saved&&!saved.bottom&&(opts.reveal||!opts.bottom&&!atBottom);
+ if(resume){if(!alignReading30(node,saved.row))node.scrollTop=saved.top;}
  else node.scrollTop=opts.bottom||atBottom?node.scrollHeight:past;
- // The call strip, reply and decoded photos can resize independently, even
- // after the render pass. Keep the end in view only for readers already there.
- const content=node.querySelector('.inside');
+ const jump=$('[data-do="latest30"]',node.parentElement),badge=jump?.querySelector('.jumpCount30');
+ const floating=node.querySelector('.readingDay30 span');
+ let height=node.clientHeight,end=Math.max(0,node.scrollHeight-height),width=node.clientWidth;
+ let following=end-node.scrollTop<32,row=following?null:readingRow30(node),day='',top=node.scrollTop;
+ // The IME can dispatch scroll before resize. Correct geometry first, then
+ // remember the new anchor. User scrolling always replaces the anchor.
+ syncReading30=()=>{
+  if(signal.aborted||!node.isConnected||!node.clientHeight)return;
+  const nextHeight=node.clientHeight,nextEnd=Math.max(0,node.scrollHeight-nextHeight);
+  const resized=nextHeight!==height||nextEnd!==end||width!==node.clientWidth;
+  const moved=top!==node.scrollTop;
+  if(resized){
+   if(following)node.scrollTo({top:nextEnd,behavior:'instant'});
+   else if(row)alignReading30(node,row);
+   width=node.clientWidth;height=nextHeight;end=nextEnd;
+  }
+  following=end-node.scrollTop<32;top=node.scrollTop;
+  if(moved||resized)row=following?null:readingRow30(node);
+  if(jump){
+   jump.hidden=end-top<110;
+   const n=S.unread[node.dataset.key30]||0;
+   if(badge&&badge.dataset.count!==String(n)){
+    badge.dataset.count=String(n);badge.hidden=!n;badge.textContent=n>99?'99+':n||'';
+    jump.setAttribute('aria-label','К последним'+(n?' · Непрочитанных — '+n:''));
+   }
+  }
+  if(!floating)return;
+  if(!row||top<32){floating.classList.remove('visible');return;}
+  if(!moved||resized)return;
+  const date=new Date(row.at),key=date.toDateString();
+  if(key!==day){
+   day=key;floating.textContent=key===new Date().toDateString()?'Сегодня':
+    date.toLocaleDateString('ru-RU',{day:'numeric',month:'long',year:'numeric'});
+  }
+  floating.classList.add('visible');clearTimeout(readingDayTimer30);
+  readingDayTimer30=setTimeout(()=>floating.classList.remove('visible'),1050);
+ };
+ node.onscroll=syncReading30;
  if(!content||typeof ResizeObserver!=='function')return;
- let previousEnd=Math.max(0,node.scrollHeight-node.clientHeight);
- readingResize30=new ResizeObserver(()=>{
-  if(signal.aborted||!node.isConnected||node.clientHeight===0)return;
-  const end=Math.max(0,node.scrollHeight-node.clientHeight);
-  if(end>previousEnd&&node.scrollTop>=previousEnd-2)node.scrollTop=end;
-  previousEnd=end;
- });
+ readingResize30=new ResizeObserver(syncReading30);
  readingResize30.observe(node);readingResize30.observe(content);
 }
 if(frMobile){
+ listen(window,'resize',()=>syncReading30());
  let gesture=null,heldRow=null;
  // The compatibility click after a touch-and-hold targets the message behind
  // or inside the new menu. A genuine next tap always begins with pointerdown.
@@ -494,7 +587,8 @@ function networkHint30(){
  const message=r.retired?'Нет доступа. Обратитесь к владельцу.':
   damaged?'Переписку не удалось сохранить. Повторите сохранение.':
   navigator.onLine===false?'Нет сети. Сообщения сохранятся на устройстве и отправятся при подключении.':
-  away?'Владелец вне сети. Сообщения отправятся автоматически, когда связь восстановится.':'';
+  away?'Владелец вне сети. Сообщения отправятся автоматически, когда связь восстановится.':
+  r.kind==='direct'&&!reachable(r.dm)&&chatStore.queued(people[r.dm]?.uid)?'Сообщения в очереди. Продолжим доставку автоматически.':'';
  node.classList.toggle('warn',!!(r.retired||damaged||away&&navigator.onLine!==false));
  node.hidden=!message;node.textContent=message;
 }

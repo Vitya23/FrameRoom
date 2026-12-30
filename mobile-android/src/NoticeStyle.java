@@ -16,7 +16,15 @@ import java.util.Base64;
 /** Local thumbnails and short, memory-only history. No external URI, file
  * access, contact permission or original media is needed to draw a card. */
 final class NoticeStyle {
-    private final ArrayDeque<String> lines=new ArrayDeque<>();
+    private static final class Line {
+        final String text;
+        final long time=System.currentTimeMillis();
+        final Person author;
+        Line(String text,Person author){this.text=text;this.author=author;}
+    }
+    private final ArrayDeque<Line> lines=new ArrayDeque<>();
+    private final NoticeShortcut shortcut=new NoticeShortcut();
+    private String group="";
     private long last;
     static Bitmap bitmap(String data){
         final String prefix="data:image/webp;base64,";
@@ -37,40 +45,78 @@ final class NoticeStyle {
         note.setLargeIcon(face);
         if(person!=null)person.setIcon(Icon.createWithBitmap(face));
     }
-    void clear(){lines.clear();last=0;}
+    void clear(Context app){
+        lines.clear();last=0;group="";
+        shortcut.forget(app);
+    }
+    private void messages(Notification.Builder note){
+        Notification.MessagingStyle conversation=new Notification.MessagingStyle(
+            new Person.Builder().setName("Вы").setKey("self").build());
+        conversation.setGroupConversation(!group.isEmpty());
+        if(!group.isEmpty())conversation.setConversationTitle(group);
+        for(Line line:lines)conversation.addMessage(line.text,line.time,line.author);
+        note.setNumber(lines.size()).setStyle(conversation);
+    }
     void keepLatest(Context app,NotificationManager manager,int id){
         if(lines.size()<2||manager==null)return;
-        String lastLine=lines.getLast();lines.clear();lines.add(lastLine);
+        Line latest=lines.getLast();lines.clear();lines.add(latest);
         try{
             for(android.service.notification.StatusBarNotification item:manager.getActiveNotifications()){
                 if(item.getId()!=id||item.getTag()!=null)continue;
                 Notification current=item.getNotification();
-                Notification.Builder updated=Notification.Builder.recoverBuilder(app,current)
-                    .setStyle(new Notification.BigTextStyle().bigText(lastLine)).setNumber(1).setOnlyAlertOnce(true);
+                Notification.Builder updated=Notification.Builder.recoverBuilder(app,current).setOnlyAlertOnce(true);
+                messages(updated);
                 manager.notify(id,updated.build());
                 break;
             }
         }catch(RuntimeException ignored){/* Retain the current card if the OS prevents updating it. */}
     }
-    void render(Notification.Builder note,String title,String line,String avatar,String thumb,boolean visible){
+    void post(Context app,NotificationManager manager,int id,Notification.Builder note,
+              String sender,String conversation,String line,String avatar,String thumb,boolean visible){
         long now=android.os.SystemClock.elapsedRealtime();
-        if(!visible||now-last>900000)clear();
-        if(!visible)return;
-        // Coalesce a burst, but a later distinct message may alert again.
+        note.setColor(0xff9d91ff).setAllowSystemGeneratedContextualActions(false);
+        if(!visible||now-last>900000||!group.equals(conversation))clear(app);
+        if(!visible){
+            // Keep the caller's redacted text and public version. Never put
+            // a private Person, image, channel name or history in this card.
+            manager.notify(id,note.build());
+            return;
+        }
+        group=conversation;
         note.setOnlyAlertOnce(last>0&&now-last<1500);
         last=now;
         if(lines.size()==4)lines.removeFirst();
-        lines.addLast(line);
-        Bitmap face=bitmap(avatar),photo=bitmap(thumb);
-        if(face!=null||photo!=null)note.setLargeIcon(photo!=null?photo:face);
-        if(lines.size()>1){
-            Notification.InboxStyle style=new Notification.InboxStyle().setBigContentTitle(title);
-            for(String value:lines)style.addLine(value);
-            note.setNumber(lines.size()).setStyle(style);
-        }else if(photo!=null){
-            Notification.BigPictureStyle style=new Notification.BigPictureStyle().bigPicture(photo).setSummaryText(line);
-            if(face!=null)style.bigLargeIcon(face);
-            note.setStyle(style);
+        // A single locally available photo can still be expanded. No URI
+        // grants or notification content provider are needed for a preview.
+        Bitmap photo=lines.isEmpty()?bitmap(thumb):null;
+        String title=group.isEmpty()?sender:group;
+        boolean posted=false;
+        try{
+            String shortcutId=photo==null?shortcut.begin(app,title):null;
+            Bitmap face=NoticePortrait.make(app,bitmap(avatar),shortcutId!=null);
+            Person.Builder person=new Person.Builder().setName(sender);
+            if(face!=null)person.setIcon(Icon.createWithBitmap(face));
+            lines.addLast(new Line(line,person.build()));
+            if(shortcutId!=null)note.setShortcutId(shortcutId);
+            else if(face!=null)note.setLargeIcon(face);
+            if(photo!=null){
+                note.setNumber(1).setStyle(new Notification.BigPictureStyle().bigPicture(photo)
+                    .setSummaryText(group.isEmpty()?line:sender+" · "+line));
+            }else messages(note);
+            try{
+                manager.notify(id,note.build());
+            }catch(IllegalArgumentException unsupported){
+                if(shortcutId==null)throw unsupported;
+                // Some vendor launchers reject a valid shortcut. Deliver the
+                // same notification and actions without binding a shortcut.
+                note.setShortcutId(null);
+                if(face!=null)note.setLargeIcon(face);
+                manager.notify(id,note.build());
+            }
+            posted=true;
+        }finally{
+            shortcut.finish();
+            if(!posted)clear(app);
         }
     }
     // Android owns sound and DND policy. Never bypass a disabled or silenced

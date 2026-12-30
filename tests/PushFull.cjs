@@ -41,7 +41,7 @@ const wait=async(reason,fn,ms=11000)=>{
  assert(fn(),reason);
 };
 
-function guest({phone,endpoint,guided}){
+function guest({phone,endpoint,guided,profileOnly}){
  if(location.protocol==='about:')return;
  window.frameRoomFriends=window.frameRoomFullMedia=true;
  localStorage.setItem('frameroom.calls.setup.1.done','1');
@@ -52,7 +52,7 @@ function guest({phone,endpoint,guided}){
   const reply=e=>setTimeout(()=>phone?send({sid:m.sid,...e}):FrameConnectEvent({sid:m.sid,...e}),5);
   switch(m.op){
    case 'roomInit':return reply({type:'init',network:phone?'mobile':'ethernet',dialVpn:!phone,mobileState:'ready',
-      meetVersion:1,resumeVersion:1,resumeList:'',addresses:[],canJoin:true,canListen:true});
+      meetVersion:profileOnly?0:1,resumeVersion:1,resumeList:'',addresses:[],canJoin:true,canListen:true});
    case 'roomMeetStart':if(m.resume)reply({type:'meetReady',list:''});return;
    case 'mediaRequest':return reply({type:'mediaReady',id:m.id,ok:true});
    case 'roomMic':return reply({type:'mic',ok:true});
@@ -73,6 +73,34 @@ function guest({phone,endpoint,guided}){
  RTCDataChannel.prototype.send=function(data){
   if(typeof data==='string'&&data[0]==='{'){
    const payload=Object.values(JSON.parse(data).pipe||{})[0]?.p;
+   if(observed.batch&&payload?.op==='chat'){
+    const b=payload.body;
+    if(b.op==='ack')observed.seen[b.tag]??=Date.now();
+    let drop=false;
+    if(b.op==='batch')observed.batches=(observed.batches||0)+1;
+    for(const row of b.op==='batch'?b.items:b.op==='begin'?[b]:[]){
+     const item=observed.batch[row.body?.text];
+     if(!item)continue;
+     if(item.tag&&item.tag!==row.tag)throw Error('new tag on retry');
+     if(!item.tag){
+      item.tag=row.tag;
+      if(Number(row.body.text.split('-').at(-1))%97===7){observed.lost++;drop=true;}
+     }
+    }
+    if(drop)return;
+   }
+   if(observed.loss&&payload){
+    const b=payload.op==='chat'&&payload.body;
+    const chat=(b?.op==='batch'?b.items:b?.op==='begin'?[b]:[]).find(row=>row.body?.text==='Первая строка');
+    const type=chat?'message':payload.op==='voice'?payload.type:payload.op==='pushRoute'&&payload.wakeCheck?'wakeCheck':'';
+    if(Object.hasOwn(observed.loss,type)){
+     const media=type==='offer'||type==='answer';
+     if(media)observed.media[type]??=payload.sdp;
+     const proof=media?payload.sdp===observed.media[type]:chat?chat.tag:payload.nonce||payload.wakeCheck||payload.list?.[0]?.key;
+     observed.trace.push({type,id:chat?chat.body.id:payload.sid,proof});
+     if(observed.loss[type]>0){observed.loss[type]--;return;}
+    }
+   }
    if(payload?.op==='pushRoute'){
     if(payload.wakeCheck){
      observed.probes++;
@@ -109,6 +137,11 @@ function guest({phone,endpoint,guided}){
 async function run(){
  assert(site,'Set FR_FULL_WEB to the staged Android client');
  const firstPhone=process.argv.includes('--phone-first');
+ const soak=process.argv.includes('--soak');
+ const active=process.argv.includes('--active-link')||soak,desktopPair=active&&process.argv.includes('--desktop-pair');
+ // A hybrid peer may switch to its separate encrypted Mesh channel between
+ // packets. Exercise that mode too, but only inject text loss on a fixed path.
+ const profileOnly=active&&!process.argv.includes('--auto-route');
  const {handle}=await import('../push-relay/relay.mjs');
  const {participant,browser,server,errors}=await openClients(true,false);
  let stage='initialize',pc,phone,profile='',peers=[],nextOpen=null,box=null,version=0;
@@ -225,7 +258,12 @@ async function run(){
   };
   await p.exposeFunction(androidClient?'nativePhone':'desktopRelay',safe(mobile?android:firstPhone?second:send));
   const guided=mobile&&process.argv.includes('--guide');
-  await p.addInitScript(guest,{phone:androidClient,endpoint,guided});await p.reload();
+  if(process.argv.includes('--one-way'))await p.addInitScript(()=>addEventListener('DOMContentLoaded',()=>{
+   const proto=FrameFriendNetwork.prototype,attach=proto.channel;
+   proto.channel=function(...args){window.netTest=this;return attach.apply(this,args);};
+  }));
+  if(soak)await p.addInitScript(require('./DeliveryLoad.cjs').inspectLoad);
+  await p.addInitScript(guest,{phone:androidClient,endpoint,guided,profileOnly});await p.reload();
   await act(p,'setup');await p.fill('#nickname',name);await modal(p,'saveIdentity');
   await q(p,'.my-face .online').waitFor();
   if(guided){
@@ -251,8 +289,86 @@ async function run(){
   await click(p,'.navlist [data-val=friends]');await click(p,'[data-val=all]');await click(p,'.friend-row [data-do=dm]');
  };
  const text=async(p,m)=>{await p.fill('#compose',m);await p.press('#compose','Enter');};
+ // Drop an individual application packet while encrypted RTC and the reverse
+ // direction remain usable. Do not simulate delivery by calling either client.
+ async function activeChat(sender,recipient){
+  stage='active conversation, message queue';
+  const startUsage=structuredClone(usage);
+  await text(sender,'Уже общаемся');await q(recipient,'.entry:has-text("Уже общаемся")').waitFor();
+  await q(sender,'.msg-state.read').waitFor();
+  const healthy=process.argv.includes('--healthy'),mediaLoss=process.argv.includes('--media-loss');
+  for(const page of [sender,recipient])await page.evaluate(({fixed,mediaLoss,healthy})=>{
+   observed.loss={ring:1,accept:1,check:1,confirm:1,members:1,wakeCheck:1};
+   if(fixed)observed.loss.message=1;
+   if(mediaLoss||healthy)Object.assign(observed.loss,{offer:1,answer:1});
+   if(healthy)for(const name in observed.loss)observed.loss[name]=0;
+   observed.trace=[];observed.media={};
+  },{fixed:profileOnly,mediaLoss,healthy});
+  const time=Date.now();
+  if(process.argv.includes('--rapid')){
+   await sender.evaluate(()=>{
+    const root=document.getElementById('frameLumo').shadowRoot;
+    for(const data of ['Первая строка','Первая строка','Вторая строка']){
+     const input=root.querySelector('#compose');
+     input.value=data;
+     input.dispatchEvent(new InputEvent('input',{bubbles:true,composed:true,data}));
+     input.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',code:'Enter',bubbles:true,cancelable:true,composed:true}));
+    }
+   });
+  }else{
+   await text(sender,'Первая строка');
+   await text(sender,'Вторая строка');
+  }
+  await text(recipient,'Встречное сообщение');
+  await q(sender,'.entry:has-text("Встречное сообщение")').waitFor();
+  await q(recipient,'.entry.msg:has-text("Вторая строка")').waitFor({timeout:8000});
+  const delivery=Date.now()-time;
+  const rows=await recipient.locator('#frameLumo .entry.msg').allTextContents();
+  assert(rows.findIndex(s=>s.includes('Первая строка'))>=0);
+  assert(rows.findIndex(s=>s.includes('Первая строка'))<rows.findIndex(s=>s.includes('Вторая строка')));
+  console.log('Active chat: first message + queued message in',delivery,'ms');
+  for(const p of [sender,recipient]){
+   assert.equal(await p.locator('#frameLumo .entry.msg:has-text("Первая строка")').count(),1);
+   assert.equal(await p.locator('#frameLumo .entry.msg:has-text("Вторая строка")').count(),1);
+   assert.equal(await q(p,'#compose').inputValue(),'');
+  }
+  stage='active conversation, call handshake';
+  if(process.argv.includes('--busy-link')){
+   // Simulate file traffic occupying the ordinary send budget. The browser
+   // still delivers control records over its actual authenticated channel.
+   for(const page of [sender,recipient])await page.evaluate(()=>{
+    const proto=RTCDataChannel.prototype,get=Object.getOwnPropertyDescriptor(proto,'bufferedAmount').get;
+    Object.defineProperty(proto,'bufferedAmount',{get(){return Math.max(139264,get.call(this));}});
+   });
+  }
+  const called=Date.now();
+  await click(sender,'.topbar [data-do=join]');
+  await q(recipient,'#dialog[open] [data-do=accept]').waitFor({timeout:6400});
+  const ring=Date.now()-called,accepted=Date.now();
+  await modal(recipient,'accept');await verifyAudio([sender,recipient]);
+  const audio=Date.now()-accepted;
+  const [a,b]=await Promise.all([sender,recipient].map(p=>p.evaluate(()=>observed.trace)));
+  const packets=[...a,...b];
+  const tracked=['ring','accept','check','confirm','members'];
+  if(mediaLoss||healthy)tracked.push('offer','answer');
+  if(profileOnly)tracked.push('message');
+  if(process.argv.includes('--subscribed'))tracked.push('wakeCheck');
+  for(const type of tracked){
+   const hits=packets.filter(p=>p.type===type);
+   assert.equal(hits.length,healthy?1:2,type+' send count');
+   assert.equal(hits[0].id,hits.at(-1).id,type+' must retain the message or call ID');
+   assert(hits[0].proof&&hits[0].proof===hits.at(-1).proof,type+' must retain its original parameters');
+  }
+  const phases=packets.filter(p=>!['message','wakeCheck'].includes(p.type));
+  assert(phases[0].id&&new Set(phases.map(p=>p.id)).size===1);
+  assert.deepEqual(usage,startUsage,'no cloud operations for live repair');
+  assert.equal(notices.length,0);
+  assert(delivery<3400&&ring<4200);
+  assert.deepEqual(errors,[]);assert.deepEqual(failures,[]);
+  console.log('PASS active conversation, ring in',ring,'ms, two-way Opus after',audio,'ms, one SID and no relay');
+ }
  try{
-  phone=await start(true,'Мобильный');
+  phone=await start(!desktopPair,'Мобильный');
   if(process.argv.includes('--guide')){
    assert.deepEqual(errors,[]);assert.deepEqual(failures,[]);
    console.log('PASS first-run setup, native permission and single explicit opt-in without silent registration');return;
@@ -267,6 +383,38 @@ async function run(){
    await click(p,'.friend-row [data-do=dm]');
   }
   assert.equal(box,null);assert.equal(notices.length,0);
+  if(process.argv.includes('--one-way')){
+   assert(profileOnly);
+   stage='asymmetric outage';
+   const before=structuredClone(usage);
+   await bothReady();
+   async function bothReady(){
+    for(const p of [phone,pc])await p.waitForFunction(()=>[...netTest.links.values()][0]?.feedback);
+   }
+   await text(pc,'Начало');await q(phone,'.entry.msg:has-text("Начало")').waitFor();
+   await q(pc,'.msg-state.read').waitFor();
+   await pc.evaluate(()=>{
+    const l=window.stuck=[...netTest.links.values()][0];
+    window.failedChecks=0;
+    l.send=m=>{if(m.challenge)failedChecks++;return true;};
+   });
+   const start=Date.now();
+   await text(pc,'До замены');await text(pc,'После замены');
+   await text(phone,'Встречный трафик');await q(pc,'.entry.msg:has-text("Встречный трафик")').waitFor();
+   await q(phone,'.entry.msg:has-text("После замены")').waitFor({timeout:16000});
+   assert(await pc.evaluate(()=>failedChecks===2&&stuck.dc.readyState==='closed'&&[...netTest.links.values()][0]!==stuck));
+   assert.equal(await phone.locator('#frameLumo .entry.msg:has-text("До замены")').count(),1);
+   assert.deepEqual(usage,before);assert.deepEqual(errors,[]);
+   console.log('PASS one-way silence during active chat, both messages automatically recovered in',Date.now()-start,'ms');return;
+  }
+  if(soak){
+   stage='offline load';const original=structuredClone(usage);
+   const pages=process.argv.includes('--reverse')?[phone,pc]:[pc,phone];
+   const results=await require('./DeliveryLoad.cjs')(pages,{q,click,modal,verifyAudio});
+   assert.deepEqual(usage,original);assert.equal(notices.length,0);assert.deepEqual(errors,[]);assert.deepEqual(failures,[]);
+   console.log('PASS DELIVERY_LOAD',JSON.stringify(results));return;
+  }
+  if(active&&!process.argv.includes('--subscribed'))return await activeChat(...(process.argv.includes('--reverse')?[phone,pc]:[pc,phone]));
   stage='enable';
   await settings(phone);
   assert.equal(await q(phone,'#dialog [data-do=alerts]').getAttribute('aria-checked'),'true');
@@ -289,6 +437,7 @@ async function run(){
   await modal(phone,'close');
   await direct(phone);
   assert.equal(peers[0].name,'Компьютер');
+  if(active)return await activeChat(pc,phone);
   if(firstPhone){
    scenario('phoneFirstCall');stage='phone-to-phone, first incoming event is the call';
    await shut(phone);await shut(pc);await restore(pc,url);await direct(pc);
@@ -518,7 +667,7 @@ async function run(){
    const root=document.querySelector('#frameLumo')?.shadowRoot;
    return {online:!!root?.querySelector('.friend-row .status.online'),dialog:root?.querySelector('dialog[open]')?.className,
     routes:window.observed?.routes,acks:window.observed?.acks,off:window.observed?.off,discovery:!!window.discovery,calls:window.fixture?.calls().length,
-    phases:window.observed?.voice?.map(v=>v[0]).slice(-12),media:window.fixture?.pcs?.filter(pc=>pc.getTransceivers().length).map(pc=>[pc.connectionState,pc.getTransceivers().map(t=>[t.receiver.track.kind,t.currentDirection])])};
+    phases:window.observed?.voice?.map(v=>v[0]).slice(-12),media:window.fixture?.pcs?.filter(pc=>pc.getTransceivers().length).slice(-3).map(pc=>[pc.connectionState,pc.getTransceivers().map(t=>[t.receiver.track.kind,t.currentDirection])])};
   }).catch(()=>null));
   throw e;
  }finally{await browser.close();server.close();}

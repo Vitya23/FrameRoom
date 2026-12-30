@@ -308,7 +308,7 @@ function showTransportSettings(){
  const state=api.transportSettings();
  const list=Object.entries(FrameFriendPaths.modes).map(([id,label])=>'<option value="'+id+'">'+label+'</option>').join('');
  present('developer','Соединение','<div class="stack network30"><div class="note" id="pathHint"></div><div class="wrap" id="pathModes">'+Object.entries(FrameFriendPaths.modes).map(([key,name],i)=>'<button type="button" data-id="P03.mode.'+i+'" data-mode="'+esc(key)+'" class="secondary">'+esc(name)+'</button>').join('')+'</div><select id="pathMode" hidden aria-label="Соединение">'+list+'</select>'+
-  '<b>Диагностика</b><div class="note" id="discoveryState" role="status"></div><div id="pathResults" aria-live="polite"></div>'+
+  '<b>Диагностика</b><div class="note" id="discoveryState" role="status"></div><div id="pathResults" aria-live="polite"></div><div class="note" id="deliveryHealth" hidden></div>'+
   '<div class="wrap"><button class="primary" data-id="P04.test" '+act('refreshPaths')+'></button>'+
   '<button class="secondary" data-id="P04.mesh" '+(meshAvailable()?act('meshTalk'):'disabled aria-describedby="meshBuild30"')+'>'+frIcon('qr',18)+'Привязка Mesh по QR</button></div>'+
   '<small id="meshBuild30">Привязка Mesh доступна только в соответствующих сборках. Вход в профиль находится в разделе устройств.</small>'+
@@ -343,6 +343,20 @@ function refreshPaths(){
   'Личные сообщения и голос поддерживают Mesh. Видеозвонки и показ экрана используют WebRTC. При смене режима друзья подключатся заново через VDO.Ninja.';
  const discovery={online:'Поиск друзей подключён',connecting:'Подключаемся к серверу поиска друзей…',retry:'Сервер поиска друзей не ответил. Повторим автоматически. Статус друзей без соединения неизвестен.'};
  $('#discoveryState',dialog).textContent=discovery[s.discovery]||'';
+ const health=$('#deliveryHealth',dialog),v=s.quality;
+ if(health&&v){
+  health.hidden=false;
+  const q=chatStore.queueHealth();
+  const now=[['save','сохраняем'],['queued','ожидают отправки'],['blocked','канал занят'],['sending','передаём'],['receipt','ждём ответ'],['accepted','фоновая доставка'],['retry','повторяем']]
+   .filter(([k])=>q[k]).map(([k,label])=>label+' — '+q[k]).join(' · ');
+  health.textContent='За этот сеанс · сообщений в очереди '+chatStore.queuedMessages()+(now?' ('+now+')':'')+
+   ' · повторов отправки '+v.retried+' · задержек передачи '+v.blocked+
+   ' · проверок связи '+v.checks+' · обрывов '+v.stalls+' · смен маршрута '+v.rerouted+
+   ' · повторов сигнала звонка '+v.voice+' · восстановлений звонка '+v.resumed+
+   ' · совпавших проверок '+(v.overlap||0)+' · снятых ожиданий '+(v.late||0)+
+   ' · пропаданий аудиопотока '+(v.media||0)+
+   '. Только на этом устройстве. Содержимое переписки не записывается в диагностику.';
+ }
  const repeat=$('[data-do=refreshPaths]',dialog);
  if(repeat){
   const relay=s.mode==='turn'||s.locked;

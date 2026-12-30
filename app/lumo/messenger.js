@@ -2,7 +2,7 @@
 // request is invalidated on cancel, navigation and profile teardown.
 const duration=s=>Math.floor(s/60)+':'+String(Math.floor(s%60)).padStart(2,'0');
 let playing=null,recording=null;
-const posting=new Set();
+const posting=new Map();
 function stopAudio(){
  const p=playing;playing=null;
  if(p?.audio){p.audio.pause();p.audio.removeAttribute('src');p.audio.load();}
@@ -153,26 +153,69 @@ function deliveryState30(m){
 }
 function messageStatus(m,i){
  const {state,n}=deliveryState30(m);
- const label={failed:'Ошибка отправки. Повторить',local:'Сохранено у вас',read:'Прочитано',delivered:'Доставлено',sent:'Отправлено',queued:'Ожидает подключения'}[state];
+ const label={failed:'Не отправлено. Нажмите для повтора',local:'Сохранено на этом устройстве',read:'Прочитано',delivered:'Доставлено на устройство',sent:'Отправлено, ждём подтверждения',queued:'В очереди на отправку'}[state];
  const tip=label+(n>1?' · доставлено '+m.delivered.length+' из '+n+', прочитано '+m.read.length:'');
- if(state==='failed')return ib('retryMessage','RotateCw',tip,i,'retry-message',15);
- if(m.delayed&&(state==='sent'||state==='queued'))return ib('retryMessage','RotateCw','Нет подтверждения доставки. Повторить сейчас',i,'retry-message',15);
+ if(state==='failed'&&n<=1)return ib('retryMessage','RotateCw',tip,i,'retry-message',15);
+ if(n<=1&&m.delayed&&(state==='sent'||state==='queued'))return ib('retryMessage','Clock3','Доставка задерживается. Повторим автоматически. Нажмите для повтора сейчас',i,'retry-message delayed30',15);
  return '<button type="button" data-id="C04.state" data-do="delivery30" data-val="'+i+'" class="ico tiny msg-state '+state+'" data-tip="'+esc(tip)+'" aria-label="'+esc(tip)+'">'+
-   icon(state==='read'||state==='delivered'?'CheckCheck':state==='queued'?'Clock3':'Check',15)+'</button>';
+   icon(state==='read'||state==='delivered'?'CheckCheck':state==='failed'?'RotateCw':state==='queued'||m.delayed?'Clock3':'Check',15)+'</button>';
+}
+const deliveryHints30={
+  save:'Сохраняем сообщение на устройстве.',
+  accepted:'Сообщение передано для фоновой доставки. Ждём подтверждения от получателя.',
+  sending:'Идёт передача. Повторно нажимать «Отправить» не нужно.',
+  queued:'Сообщение в очереди. Отправим автоматически, когда появится связь.',
+  blocked:'Канал занят. Передача продолжится автоматически.',
+  retry:'Подтверждение задерживается. Повторяем отправку автоматически.',
+  receipt:'Ждём подтверждения с устройства получателя.',
+  failed:'Отправить не удалось. Проверьте подключение и повторите отправку.'
+};
+let openDelivery30;
+function updateDelivery30(){
+ if(!openDelivery30)return;
+ const {r,m}=openDelivery30;
+ if(S.dialog!=='delivery30'||!dialog.open||here()!==r||!r.messages.includes(m)){openDelivery30=null;return;}
+ const box=$('[data-recipients]',dialog);
+ if(!box)return;
+ const {n,state}=deliveryState30(m);
+ const label={local:'Сохранено у вас',queued:'В очереди',sent:'Отправлено',delivered:'Доставлено',read:'Прочитано',failed:'Ошибка отправки'};
+ const reason=n===1&&r.kind==='direct'&&!['read','delivered'].includes(state)?chatStore.deliveryReason(S.room,m):'';
+ const hint=$('[data-delivery-hint]',dialog);
+ const title=reason==='retry'?'Повторная отправка':reason==='blocked'?'Ожидаем освобождения канала':label[state];
+ if($('#dialogTitle',dialog).textContent!==title)$('#dialogTitle',dialog).textContent=title;
+ if(hint){
+  const text=deliveryHints30[reason]||'';
+  if(hint.textContent!==text)hint.textContent=text;
+  hint.hidden=!text;
+ }
+ for(const el of $$('[data-delivery-step]',dialog)){
+  const steps=['local','queued','sent','delivered','read'],step=el.dataset.deliveryStep;
+  const current=step===state,done=steps.indexOf(step)<=steps.indexOf(state);
+  el.hidden=step==='failed'&&state!=='failed';
+  if(current)el.setAttribute('aria-current','step');else el.removeAttribute('aria-current');
+  el.classList.toggle('done30',done);
+  $('span',el).innerHTML=frIcon(step==='failed'?'retry':done?'done':'history',16);
+ }
+ const recipients=chatStore.recipientStates(r,m);
+ const summary=recipients.length?'<small class="sub">Доставлено '+m.delivered.length+' из '+n+' · Прочитано '+m.read.length+'</small>':'';
+ const rows=recipients.map(({name,state})=>'<div class="row"><b class="grow cut">'+esc(name)+'</b><small class="sub">'+esc(state)+'</small></div>').join('');
+ const html=summary+rows;
+ if(box.innerHTML!==html)box.innerHTML=html;
 }
 function delivery30(r,m){
  if(!m||m.user!==SELF||!r.messages.includes(m))return;
  const {state,n}=deliveryState30(m);
  const steps=[['local','Сохранено у вас','На диске'],['queued','Ожидает подключения','В очереди'],
-  ['sent','Отправлено','Ждём ответ'],['delivered','Доставлено','На устройстве'],['read','Прочитано','Открыто']];
+  ['sent','Отправлено','Передано'],['delivered','Доставлено','На устройстве'],['read','Прочитано','Открыто'],['failed','Ошибка отправки','Нужен повтор']];
  const note=r.g!=null||r.kind==='group'?(chatStore.canManage(r)?'Сообщения хранятся здесь и уходят участникам при подключении.':'Сообщения сохраняются здесь и передаются через владельца, когда он в сети.'):
   r.kind==='direct'&&!meshRoom(S.room)?'Подтверждение приходит с устройства собеседника.':'Для доставки нужна связь с участниками.';
- const items=steps.map(([key,name,hint])=>`<div class="row" ${state===key?'aria-current="step"':''}>${frIcon(key===state?'done':'history',16)}
+ const items=steps.map(([key,name,hint])=>`<div class="row" data-delivery-step="${key}"><span>${frIcon(key===state?'done':'history',16)}</span>
    <span class="grow">${name}</span><small class="sub">${hint}</small></div>`).join('');
  const key=S.room;
  present('delivery30',steps.find(t=>t[0]===state)?.[1]||'Ошибка отправки',
-  `<section class="stack" data-zone="C04"><div class="note">${note}</div>${items}${n>1?`<small class="sub">Доставлено ${m.delivered.length} из ${n} · Прочитано ${m.read.length}</small>`:''}</section>`,
+  `<section class="stack" data-zone="C04"><div class="note">${note}</div><div class="note deliveryHint30" data-delivery-hint aria-live="polite" hidden></div>${items}<div class="stack" data-recipients aria-live="polite"></div></section>`,
   n?`<button class="btn secondary" data-id="C04.retry">${frIcon('retry',18)}Проверить доставку</button>`:'','form-sheet');
+ openDelivery30={r,m};updateDelivery30();
  const retry=$('[data-id="C04.retry"]',dialog);
  if(retry)retry.onclick=()=>{
   if(signal.aborted||S.dialog!=='delivery30'||key!==S.room||r!==here()||!r.messages.includes(m))return;
@@ -184,18 +227,124 @@ function delivery30(r,m){
 // Keep the visual boundary while this history is on screen. Read
 // receipts and notification counters continue to use m.unread only.
 let unreadStart30=null;
-function messageDates(ms,compact){
- let previous='';
- if(!unreadStart30||unreadStart30.room!==S.room||!ms.includes(unreadStart30.first)){
-  const first=ms.find(m=>m.unread);
-  unreadStart30=first?{room:S.room,first}:null;
+// Updating an active thread must not recreate hundreds of rows in the
+// critical path of a receipt or an encrypted write. Use the same templates
+// for appended text. The normal render still owns navigation and rich media.
+const drawnHistory30=new WeakMap();
+let threadRefresh30;
+// A send and its reply often cross on the wire. Insert plain text into
+// the existing day, preserving DOM identity, receipts and storage indices.
+// A new day or rich content still takes the full layout path.
+function insertEarlier30(list,ms,start,prior){
+ const day=new Date(prior.at).toDateString();
+ for(let i=start;i<ms.length;i++)if(new Date(ms[i].at).toDateString()!==day)return false;
+ const rows=Array.from(list.querySelectorAll('article[data-msg]'));
+ if(rows.length!==start)return false;
+ let divider=list.querySelector('.unread30');
+ for(let i=start;i<ms.length;i++){
+  const m=ms[i];
+  let lo=0,hi=rows.length;
+  while(lo<hi){
+   const mid=(lo+hi)>>1;
+   if(ms[rows[mid].dataset.msg].at<=m.at)lo=mid+1;else hi=mid;
+  }
+  const next=rows[lo],before=next&&divider&&divider.nextElementSibling===next?divider:next;
+  const html=message(m,i,false);
+  if(before)before.insertAdjacentHTML('beforebegin',html);
+  else list.insertAdjacentHTML('beforeend',html);
+  const row=before?before.previousElementSibling:list.lastElementChild;
+  rows.splice(lo,0,row);
+  if(m.unread&&(!divider||unreadStart30?.room!==S.room||m.at<unreadStart30.first.at)){
+   unreadStart30={room:S.room,first:m};
+   if(divider)row.before(divider);
+   else{
+    row.insertAdjacentHTML('beforebegin',unreadMarker30);
+    divider=row.previousElementSibling;
+   }
+  }
+  applyStyles(row);
  }
- return ms.map((m,i)=>{
-  const date=new Date(m.at),day=date.toDateString();
-  const label=day===new Date().toDateString()?'Сегодня':date.toLocaleDateString('ru-RU',{day:'numeric',month:'long',year:'numeric'});
-  const header=previous===day?'':'<div class="date date-row">'+esc(label)+'</div>';
-  previous=day;
-  const divider=m===unreadStart30?.first?'<div class="date unread30" role="separator">Новые сообщения</div>':'';
+ return true;
+}
+function refreshText30(k,id,bottom=false){
+ if(k!==S.room||!roomOpen()||S.call||S.writing||dialog.open||signal.aborted)return false;
+ const r=rooms[k],ms=r?.messages;
+ if(r?.kind!=='direct'||ms.length<24||!chatStore.writable(r))return false;
+ const h=$('.main-chat .history'),list=h?.querySelector('.inside');
+ const drawn=drawnHistory30.get(list);
+ if(!drawn||h.dataset.key30!==k||drawn.messages!==ms)return false;
+ const start=drawn.count;
+ if(!Number.isInteger(start)||start<1||start>ms.length||drawn.tail!==ms[start-1])return false;
+ const i=id?ms.findIndex(m=>m.id===id):ms.length-1;
+ if(i<0||ms[i].file||ms[i].offer||ms[i].voice)return false;
+ if(start<ms.length){
+  // A delayed delivery can belong above the current last row, even on another day.
+  const prior=ms[Number(list.lastElementChild?.dataset.msg)];
+  if(!prior)return false;
+  let earlier=false;
+  for(let j=start;j<ms.length;j++){
+   if(ms[j].at<(j===start?prior:ms[j-1]).at){earlier=true;break;}
+  }
+  if(ms.slice(start).some(m=>m.file||m.offer||m.voice||m.reply!=null||m.mentions||/https?:/i.test(m.text)))return false;
+  const follow=bottom||h.scrollHeight-h.scrollTop-h.clientHeight<32;
+  if(earlier){
+   if(!insertEarlier30(list,ms,start,prior))return false;
+  }else{
+   const tail=list.lastElementChild;
+   list.insertAdjacentHTML('beforeend',messageDates(ms,false,start,prior));
+   for(let row=tail.nextElementSibling;row;row=row.nextElementSibling)applyStyles(row);
+  }
+  drawn.count=ms.length;drawn.tail=ms.at(-1);
+  if(follow)h.scrollTop=h.scrollHeight;
+  syncReading30();markRead();
+ }
+ if(ms[i].user===SELF){
+  const button=$('#m-'+i+' time button',list);
+  if(!button)return false;
+  button.outerHTML=messageStatus(ms[i],i);
+ }
+ clearTimeout(threadRefresh30);
+ threadRefresh30=setTimeout(()=>{
+  threadRefresh30=null;
+  if(!signal.aborted&&S.room===k&&roomOpen())render();
+ },550);
+ return true;
+}
+// Keep storage indices for quotes, reactions, attachments and read receipts.
+// Sorting the view also repairs the order of already saved, late arrivals.
+function messageOrder30(ms,start=0){
+ const indices=[];
+ let sorted=true;
+ for(let i=start;i<ms.length;i++){
+  if(i>start&&ms[i].at<ms[i-1].at)sorted=false;
+  indices.push(i);
+ }
+ return sorted?indices:indices.sort((a,b)=>ms[a].at-ms[b].at||a-b);
+}
+function latestMessage30(ms){
+ return ms?.reduce((last,m)=>!last||m.at>=last.at?m:last,null);
+}
+function messageClock30(m){
+ const d=new Date(m.at);
+ return String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0');
+}
+const unreadMarker30='<div class="date unread30" role="separator">Новые сообщения</div>';
+function messageDates(ms,compact,start=0,prior=null){
+ const order=messageOrder30(ms,start),today=new Date().toDateString();
+ let previous=prior?new Date(prior.at).toDateString():'';
+ const keep=unreadStart30?.room===S.room&&ms.includes(unreadStart30.first);
+ const first=ms[order.find(i=>ms[i].unread)];
+ if(!keep||first&&first.at<unreadStart30.first.at)
+  unreadStart30=first?{room:S.room,first}:null;
+ return order.map(i=>{
+  const m=ms[i],date=new Date(m.at),day=date.toDateString();
+  let header='';
+  if(previous!==day){
+   const label=day===today?'Сегодня':date.toLocaleDateString('ru-RU',{day:'numeric',month:'long',year:'numeric'});
+   header='<div class="date date-row">'+esc(label)+'</div>';
+   previous=day;
+  }
+  const divider=m===unreadStart30?.first?unreadMarker30:'';
   return header+divider+message(m,i,compact);
  }).join('');
 }
@@ -315,7 +464,7 @@ async function filePreview30(r,i){
  }catch{if(preview.isConnected)preview.textContent='Не удалось прочитать файл.';}
 }
 function message(m,i,compact){
- const {user,time,text,reactions,reply,file}=m,ref=here().messages[reply];
+ const {user,text,reactions,reply,file}=m,ref=here().messages[reply],time=messageClock30(m);
  const mine=user===SELF;
  const loading=chatStore.photo(m),picture=m.local;
  const links=typeof videoLinks30==='undefined'?'':videoLinks30.html(m,i);
@@ -339,11 +488,11 @@ function chatPanel(compact){
  const placeholder=mesh&&!reachable(r.dm)?'Отправим при подключении…':compact?'Сообщение…':'Написать сообщение';
  return `<section class="${!compact&&typeof frMobile!=='undefined'&&frMobile?'phoneThread':'chat'} conversation ${compact?'rail-chat withStage':'main-chat'}" aria-label="Переписка">
  ${!compact?heading30():directViewer30()||!frMobile&&surfaceCall()&&r.kind==='direct'&&stream()?.joined?viewerChatHead30(r):`<header class="conversation-head"><h2>${r.g!=null?'Чат канала':'Чат'}</h2><span class="grow"></span>${ib('findText','Search','Найти сообщение','','',18)}${ib('toggleChat','X','Скрыть чат','','',19)}</header>`}
- <div class="note warn" data-network-hint hidden role="status"></div><div class="history scroll" data-zone="C02"><div class="inside">
+ <div class="note warn" data-network-hint hidden role="status"></div><div class="history scroll" data-zone="C02"><div class="readingDay30" aria-hidden="true"><span></span></div><div class="inside">
  ${ms.length?messageDates(ms,compact):`<div class="blank-messages emptyThread30">${r.kind==='direct'?threadImage(S.room,64):`<span class="av">${r.g!=null?icon(roomIcon(r),26):frIcon('chat',26)}</span>`}<h2>${esc(r.name)}</h2><small>Здесь пока нет сообщений.</small></div>`}
  </div></div>
  <div class="inside compose" data-zone="C03">
- <button class="jump" data-id="C02.bottom" hidden ${act('latest30')}>К последним</button>
+ <button class="jump" data-id="C02.bottom" hidden ${act('latest30')}>К последним<span class="jumpCount30" hidden></span></button>
  <div class="inputbox composer">
  <div id="mentionList" class="mentions mention-list scroll" role="listbox" aria-label="Упомянуть участника" hidden></div>
  ${!chatStore.writable(r)?`<div class="chat-readonly">${chatStore.needsRepair()?option('retrySave','Повторить сохранение','RotateCw'):r.retired?'Доступ к группе закрыт':'Переписка недоступна'}</div>`:`
@@ -365,11 +514,17 @@ function updateSend(){
 
 async function sendMessage(){
  const key=S.room;
- if(posting.has(key)||S.writing||!here())return;
- const input=$('#compose'),value=input?.value||'',extra=S.pendingFile[key];
+ if(S.writing||!here())return;
+ const input=$('#compose'),value=input?.value||'',extra=S.pendingFile[key],current=posting.get(key);
+ if(current){
+  // A new Enter can arrive while the previous encrypted commit is in
+  // progress. Never turn a double tap or a later edit into a second send.
+  if(!current.file&&!extra&&value.trim()&&value!==current.value&&S.replies[key]==null)current.next=value;
+  return;
+ }
  if(!value.trim()&&!extra){input?.focus();return;}
  const reply=S.replies[key];
- posting.add(key);
+ const flight={value,file:!!extra};posting.set(key,flight);
  try{
   let file=extra?.file;
   if(extra?.photo){
@@ -380,6 +535,7 @@ async function sendMessage(){
   const details=extra?.voice&&extra.includeTranscript===false?{...extra,transcript:''}:extra;
   const ok=await chatStore.post(key,extra?.voice?'Голосовое сообщение':value,file,details);
   if(!ok||signal.aborted)return;
+  flight.saved=true;
   if(!extra?.voice&&S.drafts[key]===value){delete S.drafts[key];mentions.clear(key);}
   if(S.replies[key]===reply)delete S.replies[key];
   if(extra===S.pendingFile[key])removeAttachment(key);
@@ -387,10 +543,16 @@ async function sendMessage(){
   if(key===S.room){
    S.folder='all';
    if(!extra?.voice&&$('#compose')?.value===value)$('#compose').value='';
-   render({bottom:true});$('#compose')?.focus({preventScroll:true});
+   if(extra||reply!=null||!refreshText30(key,null,true))render({bottom:true});
+   else{saveDraft($('#compose'));updateSend();mentions.render($('#compose'));}
+   $('#compose')?.focus({preventScroll:true});
   }else render();
  }catch{toast('Отправка не удалась. Черновик сохранён.');}
- finally{posting.delete(key);}
+ finally{
+  posting.delete(key);
+  if(flight.saved&&flight.next&&!signal.aborted&&S.room===key&&!S.pendingFile[key]&&S.replies[key]==null&&
+     !dialog.open&&$('#compose')?.value===flight.next)sendMessage();
+ }
 }
 function removeAttachment(k){
  if(playing&&playing.m===S.pendingFile[k])stopAudio();

@@ -11,6 +11,10 @@ public final class PushReplyTest {
         f.profile.put("target","t").put("preview",true).put("mode","sender");
         f.notices.show(f.profile,"message",ID,HASH,System.currentTimeMillis()+90000,obj("preview","Тест"));
         assert f.notification().title.equals("Друг");
+        // No KeyguardManager in this fixture means locked. Sender-only mode
+        // must not hand the text, avatar or a chat shortcut to System UI.
+        assert f.notification().style==null&&f.notification().shortcut==null&&f.notification().large==null;
+        assert f.notification().redacted.title.equals("FrameRoom")&&!f.notification().text.contains("Тест");
         return f;
     }
     static void independentDialogs()throws Exception{

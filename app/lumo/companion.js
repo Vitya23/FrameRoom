@@ -12,11 +12,11 @@ const companion=(()=>{
  function snapshot(peer){
   if(!has(peer))peer='';
   const cards=friends.filter(i=>has(people[i].uid)).map(i=>{
-   const k='dm'+i,last=rooms[k]?.messages.at(-1);
+   const k='dm'+i,last=latestMessage30(rooms[k]?.messages);
    return {...person(i),last:summary(last).slice(0,100),at:last?.at||0,unread:S.unread[k]||0};
   });
   const thread=peer?rooms['dm'+byUid.get(peer)]?.messages||[]:[];
-  const messages=thread.slice(-40).map(m=>({
+  const messages=messageOrder30(thread).slice(-40).map(i=>thread[i]).map(m=>({
    id:m.id,text:summary(m),at:m.at,mine:m.user===SELF,unread:!!m.unread,
    status:m.user!==SELF?'':m.failed?'failed':m.read.includes(peer)?'read':m.delivered.includes(peer)?'delivered':m.sent?'sent':'pending'
   }));

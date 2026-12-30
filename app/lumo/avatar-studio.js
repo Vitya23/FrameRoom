@@ -147,6 +147,7 @@ async function storeFace(identity,items,photo,serial){
  await new Promise((ok,no)=>{
   const tx=db.transaction(store,'readwrite'),records=tx.objectStore(store);
   tx.oncomplete=()=>ok();tx.onabort=tx.onerror=()=>no(tx.error||Error('storage'));
+  records.delete(path('rendition-v2'));
   for(const [name,value] of writes)records.put(value,name);
   for(const id of storedIds)if(!keep.has(id)){
    records.delete(path(id));if(id.startsWith('gif:'))records.delete(path(id+'/gif'));
@@ -262,16 +263,31 @@ function source(x,still=false){
 }
 // Match the reference 600 × 680 workspace. A circular legacy avatar needs
 // additional room above the portrait for a hat and below for decorations.
-async function flatten(x,frames=null){
+function portraitExtent(x){
+ if(!layerKeys.some(k=>x[k]!=='none'))return 250;
+ return x.hat!=='none'||layerKeys.some(k=>typeof x[k]==='object')?380:300;
+}
+async function flatten(x,frames=null,images=new Map(),measureLegacy=false){
+ const still=src=>{
+  if(!images.has(src))images.set(src,image(src));
+  return images.get(src);
+ };
  const dressed=layerKeys.some(k=>x[k]!=='none');
  if(!dressed&&!x.image&&x.shape==='round'&&x.zoom===100)return x.base||null;
- const art=frames?.get(x.image)||await image(source(x,true));
+ const art=frames?.get(x.image)||await still(source(x,true));
  const canvas=document.createElement('canvas'),n=api.avatars.size;
  canvas.width=canvas.height=n;
  const g=canvas.getContext('2d',{alpha:false});
  g.imageSmoothingQuality='high';g.fillStyle='#1d1936';g.fillRect(0,0,n,n);
- const scale=dressed?n/680:n/500;
- g.scale(scale,scale);g.translate(dressed?300:250,dressed?380:250);
+ // The face centre is (300,380) on a 600 x 680 guide. Anchor that
+ // point to the centre of the square, leaving headroom for hats.
+ const extent=portraitExtent(x);
+ if(measureLegacy&&dressed){
+  // Budget reference only. This previous layout is never shown or sent.
+  g.scale(n/680,n/680);g.translate(300,380);
+ }else{
+  g.translate(n/2,n/2);g.scale(n/(2*extent),n/(2*extent));
+ }
  g.save();g.beginPath();
  if(x.shape==='round')g.arc(0,0,250,0,Math.PI*2);
  else g.roundRect(-250,-250,500,500,x.shape==='soft'?160:85);
@@ -290,20 +306,25 @@ async function flatten(x,frames=null){
     g.save();g.strokeStyle=colors[layer];g.lineWidth=12;
     if(layer==='lights')g.setLineDash([9,12]);
     g.beginPath();g.roundRect(-255,-255,510,510,x.shape==='soft'?160:85);g.stroke();g.restore();
-   }else g.drawImage(await image('stream/assets/wear-'+layer+'.svg'),-300,-380,600,680);
+   }else g.drawImage(await still('stream/assets/wear-'+layer+'.svg'),-300,-380,600,680);
    continue;
   }
-  const decoration=frames?.get(layer.src)||await image(media.get(layer.src).poster);
+  const decoration=frames?.get(layer.src)||await still(media.get(layer.src).poster);
   const dw=layer.w*layer.size/100,dh=layer.h*layer.size/100;
   g.save();g.beginPath();g.rect(-300,-380,600,680);g.clip();
   g.translate(layer.x-300,layer.y-380);g.rotate(layer.angle*Math.PI/180);
   g.drawImage(decoration,-dw/2,-dh/2,dw,dh);g.restore();
  }
  if(frames)return canvas;
- for(const quality of [.86,.74,.59,.42,.24,.12]){
+ const cap=dressed&&!measureLegacy?(await flatten(x,null,images,true)).length:8192;
+ let smallest='';
+ for(const quality of [.86,.74,.59,.42,.24,.12,.04,0]){
   const encoded=avatarFrame(canvas.toDataURL('image/webp',quality));
-  if(encoded)return encoded;
+  if(!encoded)continue;
+  if(encoded.length<=cap)return encoded;
+  if(!smallest||encoded.length<smallest.length)smallest=encoded;
  }
+ if(smallest)return smallest;
  throw Error('compress');
 }
 
@@ -339,14 +360,20 @@ function decal(k,v){
  return !v||v==='none'?'':'<span aria-hidden="true" class="decal '+k+'" data-wear="'+v+'"></span>';
 }
 function profileAvatar(x,z,dot=false,own=false){
- return '<span class="av identityFace '+(own?'avatar':'')+'" data-fr-self data-shape="'+x.shape+'" data-lumo-style="--size:'+Number(z)+'px">'+
+ return '<span class="av identityFace '+(own?'avatar':'')+'" data-fr-self '+(own?'data-fit="'+portraitExtent(x)+'" ':'')+'data-shape="'+x.shape+'" data-lumo-style="--size:'+Number(z)+'px">'+
  '<span class="faceClip"><span class="faceImage" data-crop="'+[x.zoom,x.shift,x.vertical??50].join(',')+'"><img alt="" draggable="false" class="motionArt" '+(x.image?'data-art="'+x.image+'"':'')+' src="'+esc(source(x,true))+'"></span></span>'+
  ['rim','trim','hat'].map(k=>decal(k,x[k])).join('')+(dot?presenceDot(SELF):'')+'</span>';
 }
-// The only public animation is an opaque eight-frame filmstrip. Decode
-// originals locally and draw the fully composited result, never its layers.
-async function filmstrip(face,serial,preview){
- const tracks=[],frames=new Map();
+// A single opaque WebP is shared. All layers and the original GIF stay local.
+// Spend the same pixel and byte budget on more temporal samples when needed.
+async function filmstrip(face,serial,preview,upgrade=null){
+ const tracks=[],frames=new Map(),images=new Map();
+ const current=upgrade?upgrade.current:()=>inEditor()&&revision===serial&&(preview===undefined||preview===draftPreview);
+ const strip=(count,side)=>{
+  const canvas=document.createElement('canvas');canvas.width=count*side;canvas.height=side;
+  const ctx=canvas.getContext('2d',{alpha:false});ctx.imageSmoothingQuality='high';
+  return {canvas,ctx,side,count};
+ };
  try{
   for(const id of new Set([face.image,...layerKeys.map(k=>face[k]?.src)])){
    const item=media.get(id);
@@ -356,25 +383,45 @@ async function filmstrip(face,serial,preview){
   }
   if(!tracks.length)throw Error('gif');
   const period=Math.max(...tracks.map(t=>t.period)),ms=Math.min(4800,Math.max(640,period));
+  const changes=Math.max(...tracks.map(t=>t.ends.length*period/t.period));
+  const count=changes<=8?8:changes<=16?16:changes<=32||ms<=1600?32:64;
+  const options=[[8,96],[16,64],[32,48],[64,32]].filter(([n])=>n<=count).map(([n,size])=>strip(n,size));
+  const reference=layerKeys.some(k=>face[k]!=='none')?strip(8,96):options[0];
   for(const t of tracks){
-   t.samples=Array.from({length:8},(_,i)=>t.ends.findIndex(end=>(i*period/8)%t.period<end));
-   // A long first frame or a fast looping decoration can land on the
-   // same frame at every sample. Keep the short change in the loop.
-   if(t.samples.every(n=>n===0))t.samples[7]=t.ends.length-1;
+   t.samples=Array.from({length:count},(_,i)=>t.ends.findIndex(end=>(i*period/count)%t.period<end));
+   // Preserve a brief change even if the capture times align with one frame.
+   if(t.samples.every(n=>n===0))t.samples[count-count/8]=t.ends.length-1;
   }
-  const strip=document.createElement('canvas');strip.width=768;strip.height=96;
-  const ctx=strip.getContext('2d',{alpha:false});ctx.imageSmoothingQuality='high';
-  for(let index=0;index<8;index++){
+  for(let i=0;i<count;i++){
    for(const t of tracks){
-    if(!inEditor()||revision!==serial||(preview!==undefined&&preview!==draftPreview))throw Error('cancel');
-    const {image}=await t.decoder.decode({frameIndex:t.samples[index],completeFramesOnly:true});
-    frames.set(t.id,image);
+    if(!current())throw Error('cancel');
+    const index=t.samples[i];
+    if(index===t.index)continue;
+    frames.get(t.id)?.close();frames.delete(t.id);
+    const {image}=await t.decoder.decode({frameIndex:index,completeFramesOnly:true});
+    frames.set(t.id,image);t.index=index;
    }
-   ctx.drawImage(await flatten(face,frames),index*96,0,96,96);
-   for(const frame of frames.values())frame.close();
-   frames.clear();
+   if(reference!==options[0]&&i%(count/8)===0)
+    reference.ctx.drawImage(await flatten(face,frames,images,true),i*8/count*96,0,96,96);
+   const composite=await flatten(face,frames,images);
+   for(const {ctx,side,count:n} of options){
+    const cell=i*n/count;
+    if(Number.isInteger(cell))ctx.drawImage(composite,cell*side,0,side,side);
+   }
   }
-  return {motion:encodeArt30(strip,'motion',ms),ms};
+  if(!current())throw Error('cancel');
+  // Measure the eight-frame rendition for this exact composition. Never send
+  // it alongside the denser one, or trade a larger packet for smoother motion.
+  const base=encodeArt30(reference.canvas,'motion',ms);
+  if(upgrade&&(base!==upgrade.source.motion||ms!==upgrade.source.ms))throw Error('different source');
+  const reuse=!upgrade&&canReuseClip(face),budget=reuse?Math.min(base.length,s.openedMotion.length):base.length;
+  for(const {canvas} of options.reverse()){
+   if(!current())throw Error('cancel');
+   const motion=canvas===reference.canvas?base:encodeArt30(canvas,'motion',ms,budget,canvas.height===32 ? .2 : 0);
+   if(motion&&motion.length<=budget)return {motion,ms};
+  }
+  if(reuse)return {motion:s.openedMotion,ms:s.openedMs};
+  throw Error('art');
  }finally{
   for(const frame of frames.values())frame.close();
   for(const t of tracks)t.decoder.close();
@@ -451,12 +498,38 @@ async function tickMotion(state){
   }
  }
 }
+// Observe the container, since rendering into a canvas hides its image.
+const observed=new Set();
+const visibility=typeof IntersectionObserver==='function'?new IntersectionObserver(entries=>{
+ let changed=false;
+ for(const {target,isIntersecting} of entries){
+  if(!observed.has(target)||!target.isConnected)continue;
+  if(target.classList.contains('outOfView30')===!isIntersecting)continue;
+  target.classList.toggle('outOfView30',!isIntersecting);
+  if(target.hasAttribute('data-fr-self'))changed=true;
+ }
+ if(changed)refreshMotion();
+}):null;
+function observePortrait(node){
+ if(!visibility||!node||observed.has(node)||signal.aborted)return;
+ observed.add(node);visibility.observe(node);
+}
+function releasePortraits(){
+ let changed=false;
+ for(const node of observed)if(!node.isConnected){
+  visibility.unobserve(node);observed.delete(node);
+  if(node.hasAttribute('data-fr-self'))changed=true;
+ }
+ if(changed&&!signal.aborted)refreshMotion();
+}
+listen(signal,'abort',()=>{visibility?.disconnect();observed.clear();});
 function refreshMotion(){
  const nodes=new Map(),still=motionOff()||document.hidden;
  for(const el of $$('img[data-art]',root)){
   const id=el.dataset.art,item=media.get(id);
   if(!item?.animated)continue;
-  const active=!still&&!el.closest('dialog:not([open])');
+  observePortrait(el.closest('[data-fr-self]'));
+  const active=!still&&!el.closest('dialog:not([open]),.outOfView30');
   const managed=active&&!item.native&&typeof ImageDecoder==='function';
   const url=active&&!managed?item.live:item.poster;
   if(el.getAttribute('src')!==url)el.src=url;
@@ -490,7 +563,13 @@ function refreshMotion(){
  }
 }
 listen(signal,'abort',stopMotion);
-listen(document,'visibilitychange',refreshMotion);
+function motionVisibility(){
+ frUI.classList.toggle('hiddenMotion30',document.hidden);
+ refreshMotion();
+}
+listen(document,'visibilitychange',motionVisibility);
+if(reduce.addEventListener)listen(reduce,'change',refreshMotion);
+frUI.classList.toggle('hiddenMotion30',document.hidden);
 
 function decorate(scope){
  for(const el of $$('[data-fr-self] [data-wear]',scope)){
@@ -649,7 +728,10 @@ listen(dialog,'pointerdown',event=>{
 });
 let draftPreview=0,previewTimer=0,previewClip=null;
 async function clipFor(face,serial,preview){
- if(canReuseClip(face))return {motion:s.openedMotion,ms:s.openedMs};
+ // A linked device may have only the public copy. With the private source
+ // available, an explicit save also upgrades an older eight-frame portrait.
+ if(canReuseClip(face)&&(!isAnimated(face)||typeof ImageDecoder!=='function'||api.avatars.motionFrames?.(s.openedMotion)>8))
+  return {motion:s.openedMotion,ms:s.openedMs};
  const stamp=JSON.stringify(face);
  if(previewClip?.stamp===stamp)return previewClip.clip;
  const clip=await filmstrip(face,serial,preview);
@@ -774,6 +856,35 @@ async function open(photoOnly=false){
  s.photoOnly=photoOnly;if(photoOnly)startPhoto();
  status();refreshEditor();
 }
+// Recreate only a previously shared composition from its own encrypted
+// local library. The legacy still and strip must both match byte for byte.
+async function upgradePortrait(){
+ const face=s.identity,serial=revision;
+ if(!face||!selfCurrent()||!publicPhoto||!api.avatars.usePortrait||inEditor())return;
+ const {motion='',ms=0}=cardArt30(SELF);
+ if(isAnimated(face)!==!!motion||motion&&api.avatars.motionFrames?.(motion)!==8)return;
+ if(!motion&&portraitExtent(face)===250)return;
+ const source={owner,face:publicFace,photo:publicPhoto,motion,ms};
+ const current=()=>selfCurrent()&&s.identity===face&&serial===revision&&!inEditor()&&
+  picture()===source.photo&&people[SELF].face===source.face&&
+  (cardArt30(SELF).motion||'')===motion&&(cardArt30(SELF).ms||0)===ms;
+ if(!current())return;
+ const memo='rendition-v2',bytes=await read(memo);
+ if(!current())return;
+ if(bytes){
+  const saved=JSON.parse(new TextDecoder().decode(bytes));
+  if(JSON.stringify(saved.source)===JSON.stringify(source)&&api.avatars.usePortrait(source,saved.still,saved.clip))return;
+ }
+ if(motion&&typeof ImageDecoder!=='function')return;
+ const images=new Map();
+ if(await flatten(face,null,images,true)!==source.photo||!current())return;
+ const still=await flatten(face,null,images);
+ if(!current()||still.length>source.photo.length)return;
+ const clip=motion?(await filmstrip(face,serial,undefined,{source,current})).motion:'';
+ if(!current()||!api.avatars.usePortrait(source,still,clip))return;
+ const [name,value]=await seal(memo,new TextEncoder().encode(JSON.stringify({source,still,clip})));
+ if(current())db.transaction(store,'readwrite').objectStore(store).put(value,name);
+}
 function own(size,dot){
  if(uid()&&api.preferences?.()?.studioInitials===true&&!picture())return initials30(people[SELF].name,size,dot);
  if(s.identity&&!isAnimated(s.identity)&&api.avatars.art?.(uid())?.motion)return '';
@@ -784,7 +895,12 @@ function onRender(){
  if(!uid()||signal.aborted)return;
  if(!loading){
   owner=uid();loading=load();
-  loading.then(()=>{if(ready&&selfCurrent()&&s.identity&&!host.hidden)render();});
+  loading.then(()=>{
+   if(!ready||!selfCurrent()||!s.identity)return;
+   if(!host.hidden)render();
+   // Optional, local-only. Old cards remain usable if the source is missing.
+   upgradePortrait().catch(()=>{});
+  });
  }
  if(s.avatarDraft&&!inEditor())discard();
  if(s.identity||s.avatarDraft)decorate(root);
@@ -825,7 +941,7 @@ function sharingHint(){
   return 'Друзья видят стоп-кадр. Нажмите, чтобы включить анимацию.';
  return '';
 }
-return {own,open,onRender,sharingHint};
+return {own,open,onRender,sharingHint,observePortrait,releasePortraits};
 })();
 function ownAvatar3(size,status){return avatarStudio3.own(size,status);}
 function openAvatarStudio(){return avatarStudio3.open();}
@@ -934,12 +1050,25 @@ function initials30(name,size,dot=false){
 function cardArt30(id){
  return api.avatars.art?.(people[id]?.uid)||{motion:'',ms:0,banner:'',effect:'none'};
 }
-function encodeArt30(canvas,key,ms=0){
+function encodeArt30(canvas,key,ms=0,budget=0,minQuality=0){
  const valid=value=>api.avatars.validArt({motion:'',ms,banner:'',effect:'none',[key]:value});
+ const encode=q=>avatarFrame(canvas.toDataURL('image/webp',q),valid,18000);
+ let high=.87;
  for(const q of [.87,.72,.55,.36,.2,.09,.03]){
-  const data=avatarFrame(canvas.toDataURL('image/webp',q),valid,18000);
-  if(data)return data;
+  if(q<minQuality)break;
+  let data=encode(q);
+  if(!budget&&data)return data;
+  if(!data||data.length>budget){high=q;continue;}
+  // Spend the remaining bytes on detail. Check the actual encoded size
+  // every time, even if the encoder is non-monotonic.
+  let low=q;
+  for(let i=0;i<3&&high-low>.01;i++){
+   const mid=(high+low)/2,candidate=encode(mid);
+   if(candidate&&candidate.length<=budget){data=candidate;low=mid;}else high=mid;
+  }
+  return data;
  }
+ if(budget)return '';
  throw Error('art');
 }
 function motionAvatar30(id){
@@ -948,7 +1077,8 @@ function motionAvatar30(id){
 }
 function friendFrames30(a){
  if(!a.motion)return '';
- return '<span class="loop30"><img draggable="false" alt="" src="data:image/webp;base64,'+a.motion+'" data-lumo-style="--clip:'+a.ms+'ms"></span>';
+ const count=api.avatars.motionFrames?.(a.motion)||8;
+ return '<span class="loop30" data-frames="'+count+'"><img draggable="false" alt="" src="data:image/webp;base64,'+a.motion+'" data-lumo-style="--clip:'+a.ms+'ms"></span>';
 }
 function cardBanner30(id,a=cardArt30(id)){
  if(!a.banner&&a.effect==='none')return '';

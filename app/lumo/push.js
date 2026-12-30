@@ -480,7 +480,7 @@ const backgroundDelivery=(()=>{
    const job=waiting;
    if(job&&job.id===id&&job.proof===m.wakeReply&&current(job)&&linked(job)){
     job.proof='';job.slot=slot;job.live=true;
-    if(job.waking)advance();else direct(job);
+    if(job.queued)advance();else direct(job);
    }
    return;
   }
@@ -1208,7 +1208,7 @@ const backgroundDelivery=(()=>{
  }
  function clearDial(job){
   if(waiting!==job)return;
-  waiting=null;clearTimeout(job.timer);clearTimeout(job.expiry);
+  waiting=null;clearTimeout(job.timer);clearTimeout(job.expiry);clearTimeout(job.recheck);
   if(!signal.aborted&&typeof queueVoiceRender==='function')queueVoiceRender();
  }
  function retire(job){
@@ -1274,7 +1274,7 @@ const backgroundDelivery=(()=>{
   const {cap,ref}=job;
   if(route(job.id)!==cap)return finish('Настройки звонков друга изменились.');
   if(remaining(job)<=0)return finish('Нет ответа');
-  job.proof='';job.waking=true;
+  clearTimeout(job.recheck);
   // Recover the silent channel in parallel with the one push invitation.
   // The normal 95 s dead-link timeout exceeds the entire 32 s call window.
   checkLink?.();
@@ -1328,7 +1328,18 @@ const backgroundDelivery=(()=>{
   // Presence can outlive a dismissed WebView. Probe only a confirmed,
   // opted-in phone that advertised support. A probe never rings or opens input.
   const checkLink=api.pushWatch?.(id);
-  if(startedOnline&&probe(job)){job.timer=setTimeout(()=>wake(job,checkLink),1600);return;}
+  if(startedOnline&&linked(job)){
+   probe(job);
+   if(waiting!==job)return;
+   // A single lost peer check must not turn a live call into a cloud
+   // invitation. Repeat the same challenge once within the existing grace.
+   const proof=job.proof;
+   job.recheck=setTimeout(()=>{
+    if(proof&&current(job)&&job.proof===proof&&!job.queued&&linked(job)&&remaining(job)>0)
+     api.pushRoute(id,{wakeCheck:proof});
+   },600);
+   job.timer=setTimeout(()=>wake(job,checkLink),1600);return;
+  }
   wake(job,checkLink);
  }
  function destroy(){

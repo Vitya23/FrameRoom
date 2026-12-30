@@ -159,7 +159,7 @@ function channelSections(g,side){
   const label=esc(c.name),live=folded&&keys.some(k=>stream(k));
   const mentioned=folded&&keys.some(k=>mentionBadge(k));
   const badge=(mentioned?'<span class="mention-badge" aria-label="Есть непрочитанные упоминания">@</span>':'')+
-   (folded&&unread?'<span class="channel-unread">'+unread+'</span>':'');
+   (folded&&unread?unreadBadge30(unread):'');
   return '<section class="channel-category named" data-category="'+esc(c.id)+'" data-group="'+g.id+'" aria-label="'+label+'">'+
    '<div class="category-head"><button class="category-toggle" '+act('toggleCategory',token,c.name)+' aria-expanded="'+!folded+'">'+
     icon(folded?'ChevronRight':'ChevronDown',15)+'<span class="truncate">'+label+'</span>'+
@@ -277,6 +277,9 @@ function bindChannelPosition30(key){
  destination.addEventListener('change',refresh);refresh();
  if(S.dialog==='moveChannel')destination.focus();
 }
+function unreadBadge30(n){
+ return '<span class="channel-unread" aria-label="Непрочитанных сообщений — '+n+'">'+frIcon('chat',13)+(n>99?'99+':n)+'</span>';
+}
 function channelRow(key,side){
  const r=rooms[key],on=roomOpen()&&S.room===key;
  const entry=findChannel(key),voice=r.kind==='voice',live=stream(key);
@@ -284,8 +287,9 @@ function channelRow(key,side){
  const open=entry?.access?entry.access==='friends':r.friendsOpen===true;
  const unread=S.unread[key]||0;
  const show=live?'<span class="channel-live" aria-label="Идёт трансляция"><i class="hot"></i>Эфир</span>':'';
- const status=(!voice?show:'')+mentionBadge(key)+
-  (unread?'<span class="channel-unread" aria-label="Непрочитанных сообщений: '+unread+'">'+(unread>99?'99+':unread)+'</span>':'');
+ const compactVoice=voice&&frMobile&&side;
+ const seats=n?'<small class="seat-count" aria-label="В голосовом канале — '+n+' из 6">'+frIcon('friends',14)+n+'/6</small>':'';
+ const status=(!voice?show:'')+mentionBadge(key)+(unread?unreadBadge30(unread):'')+(compactVoice&&n<6?seats:'');
  const edit=voice&&manageChat(r)?ib('channelAccess','Settings','Доступ к каналу',key,'channel-config',15):'';
  const quick=voice?ib('channelChat','MessageCircleMore','Открыть чат канала',key,'channel-chat',16).replace('<button ','<button data-id="G03.text" '):'';
  // Each owner sheet provides position, pinning and notifications.
@@ -296,7 +300,6 @@ function channelRow(key,side){
  const watch=voice&&live&&!inCall(key)?ib('room','MonitorPlay','Открыть показ без входа в разговор',key,'channel-watch',17):'';
  const jump=voice&&!inCall(key)?'join':'room';
  const title=jump==='join'?(n>=6?'Канал заполнен':('Войти в «'+r.name+'» '+(joinWithMic()?'с микрофоном':'без микрофона'))):r.name;
- const compactVoice=voice&&frMobile&&side;
  const description=compactVoice?title+' · '+(open?'Открытый':'Закрытый')+' · занято '+n+' из 6':title;
  const grip=move&&(!side||voice&&(!edit||!frMobile));
  return '<div class="channel-item"><div class="row channelRow channel-row'+(on?' selected':'')+(chatStore.alertsMuted(key)?' is-muted':'')+'" data-channel-key="'+esc(key)+'"'+(move?' draggable="true"':'')+'>'+
@@ -304,7 +307,7 @@ function channelRow(key,side){
   '<button data-id="'+(voice?'G03.room':'G03.channel')+'" class="jump entry grow '+(side?'channel ':'')+(on?'active':'')+'" '+act(jump,key,description)+(on?' aria-current="page"':'')+'>'+
   icon(roomIcon(r),18)+'<span class="channel-summary"><span class="truncate">'+esc(r.name)+'</span>'+
   (status?'<span class="channel-flags">'+status+'</span>':'')+
-  (compactVoice&&n<6?show:voice?'<span class="channel-meta">'+channelAccessLabel(open)+(n?'<small class="seat-count">'+n+'/6</small>':'')+show+'</span>':'')+
+  (compactVoice&&n<6?show:voice?'<span class="channel-meta">'+channelAccessLabel(open)+seats+show+'</span>':'')+
   '</span></button>'+watch+quick+options+alerts+'</div>'+occupantsHtml(list,inCall(key),key)+'</div>';
 }
 // Drag only a local, currently editable row. Neither file drops nor

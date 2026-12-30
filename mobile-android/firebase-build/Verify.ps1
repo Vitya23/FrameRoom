@@ -23,7 +23,10 @@ foreach($name in 'QuickReply','QuickReply$Open'){
 foreach($id in 1..3){
     if($values -cnotmatch ("raw/fr_cue"+$id+'\b')){throw "Missing local notification cue $id"}
 }
-Write-Host 'PASS private reply components and three packaged notification sounds'
+foreach($resource in 'notice','fr_launcher_foreground'){
+    if($values -cnotmatch ("drawable/"+$resource+'\b')){throw "Missing Android notification artwork $resource"}
+}
+Write-Host 'PASS private reply components, notification icons and three packaged notification sounds'
 if($WithoutFirebase){
     if($xml -match 'com\.google\.firebase|firebase_messaging|\.Push(Service|WakeJob|BindingJob)' -or $values -match 'string/(google_app_id|push_endpoint)'){
         throw 'Unexpected Firebase dependency in the standalone app.'

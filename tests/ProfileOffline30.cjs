@@ -39,7 +39,9 @@ async function run(){
   await owner();await ui(phone,'#dialog [data-do=avatarStudio]').click();
   await field('editorPhoto').click();await ui(phone,'#file-photo').setInputFiles(path.join(examples,'Fox.gif'));
   await ui(phone,'#avatarStatus3').waitFor({state:'hidden'});await field('apply').click();
-  await field('broadcast').click();await field('commit').click();
+  assert.equal(await field('broadcast').getAttribute('aria-pressed'),'true','A new GIF starts with animation enabled');
+  await ui(phone,'#dialog .friendMessage .loop30 img').waitFor();
+  await field('commit').click();
   await ui(phone,'#dialog[open]').waitFor({state:'hidden'});
   phase='save offline banner';
   await owner();await field('banner').click();

@@ -16,7 +16,7 @@ class VideoStream {
 }
 let now=10000,serial=0;
 const token=()=>(++serial).toString(16).padStart(32,'0');
-const queue=[],sent=[],clients=new Map(),timers=new Set();
+const queue=[],sent=[],clients=new Map(),timers=new Map();
 function participant(id){
   const p={id,blocked:new Set(),screens:[],contacts:new Set([A,B,C].filter(peer=>peer!==id)),enabled:0,pcs:[]};
   clients.set(id,p);
@@ -40,7 +40,7 @@ function participant(id){
   class RTC {
     constructor(){
       p.pcs.push(this);
-      this.transport={state:'connected',getRemoteCertificates:()=>[p.certificate||leaf]};
+      this.transport=Object.assign(new EventTarget(),{state:p.pendingTransport?'connecting':'connected',getRemoteCertificates:()=>[p.certificate||leaf]});
     }
     addTransceiver(kind){
       if(kind!=='audio')assert(p.video&&kind==='video');
@@ -73,7 +73,7 @@ function participant(id){
     addEventListener(){},FrameVoiceAudio:Audio,RTCPeerConnection:RTC,MediaStream:VideoStream,
     RTCRtpReceiver:{getCapabilities:()=>null},AbortController,TextEncoder,
     crypto:{randomUUID:token,subtle:{digest:async(alg,data)=>{assert.equal(alg,'SHA-256');return hash(data);}}},Date:{now:()=>now},
-    setTimeout:fn=>{timers.add(fn);return fn;},clearTimeout:fn=>timers.delete(fn),
+    setTimeout:(fn,ms)=>{timers.set(fn,ms);return fn;},clearTimeout:fn=>timers.delete(fn),
     createVoiceUI(actions){
       p.ui=actions;return {open(){},destroy(){},draw:model=>{p.view=model;}};
     }
@@ -149,16 +149,29 @@ async function run(){
   for(const client of [a,b]){
     client.api.control=(_id,slot)=>slot===false?path:undefined;client.api.slot=()=>false;
   }
+  const repair=()=>{
+    const found=[...timers].filter(([,ms])=>ms===600);
+    assert.equal(found.length,1);return found[0][0];
+  };
   const same=token(),deadline=now+19000;
   assert(a.ui.call([B],'',false,'',true,false,same,deadline,false));
+  const stale=repair();
   const dropped=queue.shift().m;path=null;a.voice.gone(B,true);a.voice.linkReady(B);
   assert(a.voice.busy()&&!queue.length);
   path={readyState:'open'};a.voice.linkReady(B);a.voice.linkReady(B);
+  stale();assert(!timers.has(stale));
   assert.equal(queue.length,1);const resumed=queue.shift().m;
   assert.deepEqual(resumed,dropped);assert.equal(resumed.sid,same);
   b.voice.receive(A,resumed,false);const original=b.view.incoming;
   assert.equal(original.until,deadline);
-  a.voice.receive(B,queue.shift().m,false);
+  const lostAck=queue.shift().m;assert.equal(lostAck.type,'ringing');
+  const again=repair();timers.delete(again);again();
+  assert.equal(queue.length,1);
+  const retried=queue.shift().m;assert.deepEqual(retried,resumed);
+  b.voice.receive(A,retried,false);assert.equal(b.view.incoming,original);
+  const actualAck=queue.shift().m;assert.deepEqual(actualAck,lostAck);
+  a.voice.receive(B,actualAck,false);assert(!queue.length);
+  assert(![...timers.values()].includes(600),'only one replay for a lost ring acknowledgement');
   path=null;a.voice.gone(B,true);b.voice.gone(A,true);
   assert(b.voice.busy());path={readyState:'open'};a.voice.linkReady(B);b.voice.linkReady(A);
   b.voice.receive(A,queue.shift().m,false);assert.equal(b.view.incoming.sid,same);
@@ -166,11 +179,16 @@ async function run(){
   assert(b.ui.accept(false));const answer=queue.shift().m;
   path=null;b.voice.gone(A,true);path={readyState:'open'};b.voice.linkReady(A);
   assert.deepEqual(queue.shift().m,answer);
+  const lateAnswer=repair();
   a.ui.hangup();b.voice.receive(A,queue.shift().m,false);
   assert(!a.voice.busy()&&!b.voice.busy());assert.equal(b.enabled,0);
   now+=3000;
   assert(a.ui.call([B],'',false,'',true,false,token(),now+19000,false));
-  const offline=queue.shift().m;b.voice.receive(A,offline,false);a.voice.receive(B,queue.shift().m,false);
+  const offline=queue.shift().m;
+  lateAnswer();assert(!queue.length&&!timers.has(lateAnswer),'an old answer cannot cross into a new call');
+  const acked=repair();
+  b.voice.receive(A,offline,false);a.voice.receive(B,queue.shift().m,false);
+  timers.delete(acked);acked();assert(!queue.length,'acknowledged invitations must stay quiet');
   path=null;a.voice.gone(B,true);b.voice.gone(A,true);a.ui.hangup();
   assert(!queue.length);path={readyState:'open'};a.voice.linkReady(B);
   const end=queue.shift().m;assert.equal(end.type,'end');assert.equal(end.sid,offline.sid);
@@ -384,6 +402,7 @@ async function run(){
   for(const peer of [q,r,t,u,p]){peer.ui.hangup();await flush();}
   await checkWaiting();
   await checkChannelKick();
+  await checkChannelArrival();
   await checkCamera();
   await checkSecurityGate();
   for(const p of clients.values()){
@@ -513,6 +532,87 @@ async function checkChannelKick(){
   active(next,0);assert(next.view.call.owner);assert(!other.voice.busy());
   next.ui.hangup();await flush();
 }
+async function checkChannelArrival(){
+  const all=['d1','d2','d3'].map(id=>participant(id.repeat(16)));
+  const [host,second,third]=all;
+  for(const p of all){
+    p.contacts=new Set(all.filter(q=>p!==q).map(q=>q.id));p.video=true;
+    p.voice.surface((view,actions)=>{p.view=view;p.actions=actions;});
+  }
+  const address=host.id+':'+token()+':'+token();
+  assert(host.voice.channel(address,'Канал',[second.id,third.id]));await flush();
+  const sid=host.view.call.sid;
+  second.voice.join(host.id,sid);await flush();
+  const firstPair=[second,host].map(p=>{p.ui.mic(true);return [p,p.pcs.at(-1),p.mic];});
+  const intact=n=>{
+    for(const [p,pc,mic] of firstPair){
+      assert.equal(p.view.call?.sid,sid,'an existing seat was evicted');
+      active(p,n);assert(!pc.closed);assert.equal(pc.tx.sender.track,mic);
+    }
+  };
+  const send=host.api.send;
+  let blocked=0;
+  host.api.send=(id,m,slot,retry)=>{
+    if(id===second.id&&m.type==='members'&&m.list.length===2&&++blocked===1){
+      assert.equal(retry,true);return false;
+    }
+    if(m.type==='members'&&m.list.length===1)assert(!retry,'removal must never be deferred');
+    return send(id,m,slot);
+  };
+  third.voice.join(host.id,sid);await flush();assert.equal(blocked,1);
+  const retry=[...timers].find(([,ms])=>ms===120)?.[0];assert(retry);
+  assert(!host.voice.member(sid,third.id));assert(!third.pcs.length);intact(1);
+  third.ui.hangup();await flush();
+  assert(!timers.has(retry));retry();await flush();
+  assert.equal(blocked,1);intact(1);assert(!third.voice.busy());
+  assert(!second.voice.member(sid,third.id));
+  console.log('PASS cancellation while waiting for group admission, late callback cannot restore access');
+  blocked=0;
+  third.voice.join(host.id,sid);await flush();
+  const revoked=[...timers].find(([,ms])=>ms===120)?.[0];assert(revoked);
+  host.voice.audience(address,[second.id]);await flush();
+  assert(!timers.has(revoked));revoked();await flush();
+  intact(1);assert(!third.voice.busy());assert(!third.pcs.length);
+  host.voice.audience(address,[second.id,third.id]);await flush();
+  console.log('PASS access revocation while a visitor waits cancels retries without issuing a media grant');
+  third.voice.join(host.id,sid);await flush();intact(2);
+  const stale=last(host.id,second.id,'members'),old=last(second.id,third.id,'ready');
+  const oldPc=second.pcs.at(-1);
+  // A channel survives a reconnect. Lose both leave notices to this
+  // listener, then let the same visitor return with a fresh pair grant.
+  third.ui.hangup();
+  const drop=queue.findIndex(v=>v.to===second.id&&v.m.type==='leave');assert(drop>=0);
+  const [late]=queue.splice(drop,1);
+  host.api.send=(id,m,slot)=>id===second.id&&m.type==='members'||send(id,m,slot);
+  await flush();host.api.send=send;
+  third.voice.join(host.id,sid);await flush();intact(2);active(third,2);
+  assert(oldPc.closed&&!second.pcs.at(-1).closed);
+  const fresh=last(second.id,third.id,'ready');assert.notEqual(fresh.key,old.key);
+  second.voice.receive(third.id,late.m);second.voice.receive(host.id,stale);
+  second.voice.receive(third.id,{...stale,key:fresh.key,order:999});
+  second.voice.receive(host.id,{...stale,key:token(),order:999});
+  await flush();intact(2);assert.equal(last(second.id,third.id,'ready').key,fresh.key);
+  // On a partially announced fourth admission, only recipients of the
+  // proposal need a rollback and the newcomer must receive no pair keys.
+  const fourth=participant('d4'.repeat(16));fourth.contacts=new Set([host.id]);
+  host.contacts.add(fourth.id);
+  host.voice.audience(address,[second.id,third.id,fourth.id]);await flush();
+  const start=sent.length;
+  host.api.send=(id,m,slot,addition)=>{
+    if(id===third.id&&m.type==='members'&&m.list.length===3){assert(addition);return false;}
+    return send(id,m,slot);
+  };
+  fourth.voice.join(host.id,sid);await flush();host.api.send=send;
+  assert(!fourth.voice.busy());assert(!fourth.pcs.length);
+  assert(!sent.slice(start).some(v=>v.to===fourth.id&&v.m.type==='members'));
+  assert.deepEqual(sent.slice(start).filter(v=>v.to===second.id&&v.m.type==='members').map(v=>v.m.list.length),[3,2]);
+  for(const peer of all){active(peer,2);assert(!peer.voice.member(sid,fourth.id));}
+  intact(2);
+  console.log('PASS failed partial announcement rolled back, existing three keep verified media');
+  third.ui.hangup();await flush();intact(1);
+  second.ui.hangup();await flush();host.ui.hangup();await flush();
+  console.log('PASS re-entry after missed departure, fresh pair verification and no rollback to an old grant');
+}
 async function checkSecurityGate(){
   const x=participant('8'.repeat(32)),y=participant('9'.repeat(32));
   for(const [p,q] of [[x,y],[y,x]]){
@@ -535,7 +635,14 @@ async function checkSecurityGate(){
     assert(pc.camera&&pc.tx&&!pc.camera.sender.attached&&!pc.tx.sender.attached);
     client.certificate=leaf;
   }
-  await begin();active(x,1);active(y,1);
+  x.pendingTransport=true;
+  await begin();
+  const staged=x.pcs.at(-1);
+  assert(!staged.tx.sender.attached&&!staged.camera.sender.attached&&!x.view.call.privacy.secure);
+  x.pendingTransport=false;staged.transport.state='connected';
+  staged.transport.dispatchEvent(new Event('statechange'));await flush();
+  active(x,1);active(y,1);
+  console.log('PASS early connection event waits for DTLS without attaching camera or microphone');
   const pc=x.pcs.at(-1),peer=x.view.call.peers[0];
   assert(peer.secure&&peer.verificationCode&&x.view.call.privacy.secure);
   assert(pc.tx.sender.track&&pc.camera.sender.track);

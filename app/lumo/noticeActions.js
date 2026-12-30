@@ -38,10 +38,15 @@ function phoneFace30(i){
    clearTimeout(timer);
    try{
     if(!signal.aborted&&url===personAvatar(people[i])){
-     const c=document.createElement('canvas');c.width=c.height=72;
-     c.getContext('2d').drawImage(image,0,0,72,72);
-     const data=c.toDataURL('image/webp',.65);
-     if(data.startsWith('data:image/webp;base64,')&&data.length<4200)return resolve(data);
+     const c=document.createElement('canvas'),ctx=c.getContext('2d');
+     const w=image.naturalWidth,h=image.naturalHeight,crop=Math.min(w,h);
+     // Keep the native preview bound even on detailed GIFs and photos.
+     for(const size of [96,72,48]){
+      c.width=c.height=size;
+      ctx.drawImage(image,(w-crop)/2,(h-crop)/2,crop,crop,0,0,size,size);
+      const data=c.toDataURL('image/webp',.65);
+      if(data.startsWith('data:image/webp;base64,')&&data.length<4200)return resolve(data);
+     }
     }
    }catch{}
    resolve('');

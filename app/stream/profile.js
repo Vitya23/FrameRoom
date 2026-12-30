@@ -26,13 +26,29 @@ function validStill(value,width,height,limit){
       v.getUint16(26,true)===width&&v.getUint16(28,true)===height;
   }catch{return false;}
 }
-// Optional friend-card art consists of two fixed-size opaque VP8 stills.
+// Only these square-cell strips are accepted. The legacy 8 x 96² strip
+// remains the pixel ceiling, even for the densest rendition.
+const motionSizes=new Map([[8,96],[16,64],[32,48],[64,32]]);
+function motionFrames(value,decoded=null){
+  if(typeof value!=='string'||value.length<40||value.length>23552)return 0;
+  try{
+    // Decode only VP8 dimensions on repeated display of a verified card.
+    const b=atob(value.slice(32,40)),w=b.charCodeAt(2)+256*b.charCodeAt(3),h=b.charCodeAt(4)+256*b.charCodeAt(5);
+    if(decoded&&(decoded.naturalWidth!==w||decoded.naturalHeight!==h))return 0;
+    return h&&motionSizes.get(w/h)===h?w/h:0;
+  }catch{return 0;}
+}
+function validMotion(value){
+  const count=motionFrames(value),side=motionSizes.get(count);
+  return !!count&&validStill(value,side*count,side,23552);
+}
+// Optional friend-card art consists of two bounded, opaque VP8 stills.
 // No remote URLs, animation containers, HTML, CSS, or original files.
 function validArt(a){
   return !!a&&typeof a==='object'&&!Array.isArray(a)&&Object.keys(a).length===4&&
     ['none','aurora','orbit','glow','petal'].includes(a.effect)&&
     (a.banner===''||validStill(a.banner,384,128,10240))&&
-    (a.motion===''?a.ms===0:Number.isInteger(a.ms)&&a.ms>=640&&a.ms<=4800&&validStill(a.motion,768,96,23552));
+    (a.motion===''?a.ms===0:Number.isInteger(a.ms)&&a.ms>=640&&a.ms<=4800&&validMotion(a.motion));
 }
 const archives=window.createFrameBackup({EC,signature,valid,validAvatar,validArt,decode,to64,digest});
 function database(){
@@ -161,6 +177,6 @@ async function profile(newName,face,avatar,createOnly=false){
 
 // Connection code has no use for a profile's local storage or PIN metadata.
 function credential({id,pub,key,trail}){return {id,pub,key,trail};}
-return {random,to64,decode,encoder,EC,signature,digest,clean,valid,avatarSize,validAvatar,validArt,archives,credential,
+return {random,to64,decode,encoder,EC,signature,digest,clean,valid,avatarSize,validAvatar,validArt,motionFrames,archives,credential,
   database,storeProfile,finishSession,seal,unseal,saveProfile,profile};
 };

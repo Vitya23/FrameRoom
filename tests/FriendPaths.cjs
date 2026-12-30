@@ -158,6 +158,10 @@ async function run(){
   await q(pc,'.rail-profile [data-do=settings]').click();
   assert.equal(await q(pc,'[data-do=meshTalk]').count(),0);await act(pc,'developer');
   assert(/WebRTC/.test(await q(pc,'#pathResults').innerText()));
+  const health=await q(pc,'#deliveryHealth').innerText();
+  assert.match(health,/сообщений в очереди \d+.*проверок связи \d+.*восстановлений звонка \d+/);
+  assert(!/[0-9a-f]{32}|https?:|undefined|NaN/i.test(health));
+  console.log('PASS session-only delivery counters without addresses or identifiers');
   await act(pc,'refreshPaths');await q(pc,'#pathResults').getByText(/Ответ за/).waitFor();
   if(!desktop){
    await b.click('#localProfile');await b.click('#developer summary');

@@ -67,7 +67,7 @@ let dropped=false,filterPacket;
 const paths=new Map();
 async function make(id,secret=secrets.get(id),relay){
  const win=relay?Object.assign(Object.create(doc),{FramePush:relay}):doc;
- const x=create({chatPath:peer=>paths.get(id+peer),voice:()=>null,state:()=>({}),secret:async()=>secret,toast:m=>problems.push(m),mention:key=>pings.push([id,key]),
+ const x=create({chatPath:peer=>paths.get(id+peer),chatWatch:(_,path)=>path?.watch,chatParallel:peer=>!!paths.get(id+peer)?.parallel,voice:()=>null,state:()=>({}),secret:async()=>secret,toast:m=>problems.push(m),mention:key=>pings.push([id,key]),
   message:key=>channelSounds.push([id,key]),notifyChannel:(...args)=>notices.push([id,...args]),send:(peer,data)=>{
   assert(contacts.get(id).includes(peer),'unapproved transport');
   const copy=JSON.parse(JSON.stringify(data));
@@ -489,6 +489,106 @@ async function checkColdRetry(){
  await stop(x);online.add(b);dbs.delete(a);clients.clear();packets.length=0;dropped=false;
  console.log('PASS restart after lost response reuses ciphertext and ID, pending stays undelivered and consumes no more sends');
 }
+async function checkWriteBarrier(){
+ const A=await make(a),store=A.chatStore,acks=[],holds=[];
+ const receive=text=>A.receiveChat(b,{op:'begin',tag:store.nonce(),
+  body:{kind:'message',id:store.nonce(),a:'',at:Date.now(),text,author:b,targets:[a]}},true,m=>acks.push(m));
+ holdWrite=tx=>holds.push(tx);
+ const first=receive('Один');
+ await wait(()=>holds.length===1);
+ const later=receive('Два');
+ assert.equal(acks.length,0);holds[0].finish();
+ await wait(()=>holds.length===2);
+ assert(await first);assert.equal(acks.length,1,'committed row must not wait for the next write');
+ holdWrite=null;holds[1].onabort();
+ assert.equal(await later,false);
+ assert.match(problems.pop(),/не сохранена/);
+ assert.equal(acks.length,1,'no ACK for a later failed transaction');
+ await A.destroyMessages();dbs.clear();clients.clear();packets.length=0;
+ console.log('PASS durable individual ACK while subsequent write stalls and aborts');
+}
+async function checkBatch(){
+ const A=await make(a),k=A.dm(A.uid.get(b)),store=A.chatStore,acks=[];
+ const reply=Object.assign(m=>acks.push(m),{batch:true});
+ const rows=A.rooms[k].messages;
+ const items=['Раз','Два','Три'].map(text=>({tag:store.nonce(),
+  body:{kind:'message',id:store.nonce(),a:'',at:Date.now(),text,author:b,targets:[a]}}));
+ const batch={op:'batch',tag:items[0].tag,items};
+ await A.receiveChat(b,batch,true);
+ const deliver=data=>A.receiveChat(b,data,true,reply);
+ for(const patch of [{author:c},{a:'other'},{targets:[d]},{targets:{0:a,length:1}},
+                     {file:{size:1}},{kind:'group'},{text:'я'.repeat(6000)}]){
+  const bad=structuredClone(batch);Object.assign(bad.items[1].body,patch);await deliver(bad);
+ }
+ await deliver({...batch,items:[...items,items[0]]});
+ assert.equal(rows.length,0);assert.equal(acks.length,0);
+ let resume;
+ holdWrite=tx=>{holdWrite=null;resume=()=>tx.finish();};
+ const sent=deliver(batch),replay=deliver(batch);
+ await wait(()=>resume);assert.equal(acks.length,0);
+ resume();await Promise.all([sent,replay]);
+ assert.deepEqual(rows.map(m=>m.text),['Раз','Два','Три']);
+ assert.deepEqual(acks.map(m=>m.tag),items.map(m=>m.tag));
+ assert(acks.every(m=>m.op==='ack'));
+ await A.destroyMessages();clients.clear();packets.length=0;
+ const restored=await make(a);
+ await restored.receiveChat(b,batch,true,reply);
+ assert.equal(restored.rooms[restored.dm(restored.uid.get(b))].messages.length,3);
+ assert.equal(acks.length,6);
+ await restored.destroyMessages();dbs.clear();clients.clear();packets.length=0;
+ console.log('PASS authenticated bounded batches, reject mixed targets, commit once, deduplicate across restart');
+}
+async function checkParallelText(){
+ for(const parallel of [false,true]){
+  dropped=true;
+  paths.set(a+b,{parallel});
+  const A=await make(a),B=await make(b),ab=A.dm(A.uid.get(b)),ba=B.dm(B.uid.get(a));
+  const bytes=Buffer.alloc(128000,83),file=new File([bytes],'sample.bin',{type:'application/octet-stream'});
+  assert(await post(A,ab,'Файл',file));
+  await wait(()=>packets.some(p=>p.data.op==='part'));
+  assert(await post(A,ab,'Срочный текст'));
+  await wait(()=>B.rooms[ba].messages.length===2&&!A.chatStore.queued(b));
+  const rows=B.rooms[ba].messages;
+  assert.deepEqual(rows.map(m=>m.text),parallel?['Срочный текст','Файл']:['Файл','Срочный текст']);
+  const stored=await B.chatStore.file(rows.find(m=>m.file));
+  assert.deepEqual(Buffer.from(await stored.arrayBuffer()),bytes);
+  assert.equal(packets.filter(p=>p.data.body?.text==='Файл').length,1);
+  await A.destroyMessages();await B.destroyMessages();dbs.clear();paths.clear();clients.clear();packets.length=0;dropped=false;
+ }
+ console.log('PASS short text during file, complete bytes, no duplicate headers, legacy serialization');
+}
+async function checkPromptRetry(){
+ // An accepted local write is not an ACK. Move one existing retry forward
+ // without accelerating the rest, or reviving alerts on a different route.
+ clients.set(b,{receiveChat(){}});
+ let probes=0;
+ paths.set(a+b,{watch:()=>probes++});
+ const start=ClientDate.instant=Date.now(),A=await make(a);
+ const k=A.dm(A.uid.get(b));
+ assert(await post(A,k,'Первый пакет'));assert(await post(A,k,'За ним'));
+ const at=async ms=>{ClientDate.instant=start+ms;A.chatOnline();await sleep(35);};
+ const begins=()=>packets.filter(p=>p.data.op==='begin').map(p=>p.data);
+ await wait(()=>begins().length===1);
+ await at(899);assert.equal(begins().length,1);
+ await at(900);assert.equal(probes,1);assert.equal(begins().length,2);
+ assert.deepEqual(begins()[1],begins()[0]);
+ await at(13499);assert.equal(begins().length,2);
+ await at(13500);assert.equal(begins().length,3);
+ assert.equal(begins()[2].body.quiet,true);
+ paths.set(a+b,{});A.chatStore.resume(b);
+ await wait(()=>begins().length===4);
+ assert.equal(begins()[3].body.quiet,true);
+ await at(15100);assert.equal(begins().length,4,'no early replay on a different transport');
+ assert.equal(new Set(begins().map(m=>m.tag)).size,1);
+ const ack={op:'ack',tag:begins()[0].tag};
+ A.receiveChat(b,ack);await wait(()=>begins().length===5);
+ assert.equal(begins()[4].body.text,'За ним');
+ A.receiveChat(b,ack);assert.equal(A.chatStore.queued(b),1,'late ACK must not advance a second time');
+ A.receiveChat(b,{op:'ack',tag:begins()[4].tag});
+ assert.equal(A.chatStore.queued(b),0);assert.equal(A.chatStore.queuedMessages(),0);assert.equal(probes,1);
+ await A.destroyMessages();dbs.delete(a);clients.clear();paths.clear();packets.length=0;delete ClientDate.instant;
+ console.log('PASS prompt same-link text replay, original retry budget, quiet route change, ordering and stale ACK');
+}
 async function checkPushStatus(){
  // Keep a direct link reporting success while the other device sleeps.
  // Hold both acknowledgements so the simulated clock can advance past retry.
@@ -517,11 +617,15 @@ async function checkPushStatus(){
  assert(await post(A,k,'Отложенное подтверждение'));
  let q=await sent();
  A.chatStore.pushSending(q,true);
+ assert.equal(A.chatStore.deliveryReason(k,message()),'sending');
+ assert.equal(A.chatStore.queueHealth().sending,1);
  await directRetry(q);assert.doesNotMatch(status(),/retry-message/);
  A.chatStore.pushSending(q,false);assert.match(status(),/retry-message/);
  A.chatStore.pushSending(q,true);assert.doesNotMatch(status(),/retry-message/);
  A.chatStore.pushed(q);
  A.chatStore.pushSending(q,false);
+ assert.equal(A.chatStore.deliveryReason(k,message()),'accepted');
+ assert.equal(A.chatStore.queueHealth().accepted,1);
  assert.match(status(),/msg-state sent/);assert(!message().delivered.length);
  assert(!message().failed&&!message().delayed);
  A.chatStore.retry(k,0); // A click already queued by the old UI.
@@ -537,6 +641,8 @@ async function checkPushStatus(){
  A.receiveChat(b,{op:'reject',tag:q.tag});
  assert.match(status(),/retry-message/);assert(message().failed);
  assert.equal(A.chatStore.queued(b),0);assert(forgotten.includes(q.tag));
+ assert.equal(A.chatStore.deliveryReason(k,message()),'failed');
+ assert.equal(Object.values(A.chatStore.queueHealth()).reduce((a,b)=>a+b,0),0);
  A.chatStore.pushed(q);assert(message().failed);
  A.chatStore.retry(k,0);
  const retry=await sent();assert.notEqual(q.tag,retry.tag);assert.equal(q.body.id,retry.body.id);
@@ -581,9 +687,9 @@ async function checkGroupRecovery(){
  const image=new File([bytes],'Снимок.png',{type:'image/png'});
  assert(await post(B,guest,'Снимок',image,{photo:true}));
  const imageID=last(B,guest).id;
- assert.equal(B.chatStore.queued(a),2);
+ assert.equal(B.chatStore.queued(a),2);assert.equal(B.chatStore.queuedMessages(),2);
  await B.destroyMessages();B=await make(b);
- assert.equal(B.chatStore.queued(a),2);
+ assert.equal(B.chatStore.queued(a),2);assert.equal(B.chatStore.queuedMessages(),2);
  online.delete(c);refresh(a);A.chatOnline();
  paths.set(b+a,{});let broke=false;
  filterPacket=(from,to,p)=>{
@@ -595,6 +701,7 @@ async function checkGroupRecovery(){
  online.add(a);refresh(b);B.chatOnline();
  await wait(()=>broke&&last(A,'hall')?.id===imageID&&B.chatStore.queued(a)===0);
  assert.equal(A.chatStore.queued(c),2);
+ assert.equal(Object.values(A.chatStore.queueHealth()).reduce((a,b)=>a+b,0),A.chatStore.queuedMessages());
  assert.deepEqual(A.rooms.hall.messages.map(m=>m.text),['До восстановления','Снимок']);
  assert.equal(packets.filter(p=>p.from===b&&p.data.body?.id===imageID&&p.data.body.kind==='message').length,2);
  assert(!last(A,'hall').offer);
@@ -647,10 +754,10 @@ async function checkGroupRecovery(){
  console.log('PASS group offline restart, replaced mid-image path, lost ACK, new installation, exact image, invalid image rejection, legacy fallback, same-path ACK');
 }
 async function main(){
- await checkGroupRecovery();
+ await checkWriteBarrier();await checkBatch();await checkParallelText();await checkGroupRecovery();
  assert.equal(channelSounds.length,1,'One live channel cue by default, no cue for history or retries');
  channelSounds.length=0;
- await checkRaces();await checkQuickReconnect();await checkColdRetry();await checkPushStatus();
+ await checkRaces();await checkQuickReconnect();await checkColdRetry();await checkPromptRetry();await checkPushStatus();
  const A=await make(a),B=await make(b),C=await make(c),D=await make(d);
  const ab=A.dm(A.uid.get(b)),ba=B.dm(B.uid.get(a));
  assert.notEqual(ab,ba);

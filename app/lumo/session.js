@@ -7,7 +7,18 @@ function applyStyles(container){
   if(['--person','--size','--cols','--fraction','--clip','height'].includes(key)&&value&&!/[;{}]/.test(value)){
    el.style.setProperty(key,value);
    // Recreated message rows stay in phase with the same friend's avatar.
-   if(key==='--clip'&&/^[1-9]\d{2,3}ms$/.test(value))el.style.animationDelay=-(performance.now()%parseInt(value,10))+'ms';
+   if(key==='--clip'&&/^[1-9]\d{2,3}ms$/.test(value)){
+    avatarStudio3.observePortrait(el.closest('.loop30'));
+    const ms=parseInt(value,10),delay=-(performance.now()%ms);
+    el.style.animationDelay=delay+'ms';
+    // Old cards have only eight stills. Crossfade consecutive samples locally
+    // until the owner saves a higher frame count from their original GIF.
+    if(ms>1000&&el.parentElement?.matches('.loop30[data-frames="8"]')&&!el.nextElementSibling){
+     const next=el.cloneNode(false);
+     next.className='blend30';next.style.animationDelay=(delay-ms/8)+'ms,'+delay+'ms';
+     el.after(next);
+    }
+   }
   }
  }
 }
@@ -31,6 +42,7 @@ function update(){
  });
 }
 const layoutChanges=new MutationObserver(rows=>{
+ if(rows.some(row=>Array.from(row.removedNodes).some(node=>node.nodeType===1)))avatarStudio3.releasePortraits();
  if(rows.some(row=>Array.from(row.addedNodes).some(node=>node.nodeType===1)))applyStyles(root);
 });
 let meshSession=null,meshChange=null;
@@ -132,7 +144,7 @@ function destroy(){
  meshSession?.close();meshSession=null;
  clearAvatarCrop();clearSoundEdit();clearDevices();api.clearChannelNotice?.();destroySounds();backgroundDelivery.destroy();
  abortController.abort();layoutChanges.disconnect();
- clearInterval(clockTimer);clearTimeout(hintTimer);clearTimeout(toastTimer);
+ clearInterval(clockTimer);clearTimeout(hintTimer);clearTimeout(toastTimer);clearTimeout(threadRefresh30);
  if(dialog.open)dialog.close();
  api.voice()?.surface(null);voiceDispose();destroyShare();
  // Cover the gap while replacing a profile or reloading after a lock.

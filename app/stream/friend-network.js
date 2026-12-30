@@ -12,6 +12,8 @@ class Network {
     this.links=new Map();this.standby=new Map();this.nextTry=new Map();
     this.online=false;this.connecting=false;this.destroyed=false;
     this.generation=0;this.channels=new WeakSet();
+    // Per-session totals only. No identifiers, message content or disk writes.
+    this.quality={checks:0,stalls:0,rerouted:0,blocked:0,retried:0,voice:0,resumed:0,overlap:0,late:0,media:0};
     // Private transport builds must never start legacy discovery, including retries.
     if(hooks.standalone)return;
     this.recover=()=>this.wake(true);
@@ -71,34 +73,70 @@ class Network {
   }
   // A timed-out call check can mean the old SCTP channel is only open
   // locally. Never carry that suspicion over to a new link or another slot.
-  watchWake(id){
+  watchWake(id,waiting){
     const l=this.links.get(id);
     if(!l)return;
     const received=l.received,generation=this.generation;
     return ()=>{
-      if(this.generation===generation&&this.links.get(id)===l&&l.received===received&&this.book.contacts[id]?.state==='friend')this.probe(l);
+      if(this.generation===generation&&this.links.get(id)===l&&this.book.contacts[id]?.state==='friend'&&
+         (l.received===received||l.feedback&&waiting?.()))this.probe(l,waiting);
     };
   }
-  probe(l){
-    if(!l||this.destroyed||l.probe&&l.probeGeneration===this.generation)return;
+  probe(l,waiting){
+    if(!l||this.destroyed)return;
+    const directional=!!(l.feedback&&waiting);
+    if(l.probe&&l.probeGeneration===this.generation){
+      if(!directional)return;
+      // A wake check can overlap the first send. Upgrade passive evidence
+      // once, and share the resulting challenge across the pending jobs.
+      if(l.proof){
+        if(l.waiters.size<16)l.waiters.add(waiting);
+        return;
+      }
+      this.quality.overlap++;
+    }
     clearTimeout(l.probe);
     l.probeGeneration=this.generation;
     const serial=l.received;
-    // Congestion can itself be a symptom of an obsolete network path.
-    // Even if the probe cannot be queued, allow inbound traffic to prove life.
-    this.beat(l,true);
+    // On an active conversation, unrelated inbound traffic cannot prove
+    // that our outgoing packets arrived. Old peers retain the passive test.
+    const proof=directional?random(16):undefined;
+    const waiters=l.waiters=proof?new Set([waiting]):null;
+    const pending=()=>!!waiters&&Array.from(waiters).some(test=>test());
+    // Two missed round trips after the 900 ms delivery check. Passive
+    // network probes keep their longer deadline for sleeping clients.
+    l.proof=proof;clearTimeout(l.recheck);
+    this.quality.checks++;
+    this.beat(l,true,proof);
     const probe=l.probe=setTimeout(()=>{
       if(l.probe!==probe||l.probeGeneration!==this.generation)return;
-      l.probe=0;
-      if(this.destroyed||l.received!==serial)return;
+      l.probe=0;l.proof=undefined;l.waiters=null;clearTimeout(l.recheck);
+      if(this.destroyed)return;
+      if(proof){
+        if(this.link(l.peer,l.secondary)!==l||this.book.contacts[l.peer]?.state!=='friend')return;
+        if(!pending()){this.quality.late++;return;}
+        // Never interrupt working media to repair a stalled chat.
+        if(this.cb.recovering?.(l.peer)||this.cb.mediaActive?.(l.peer))return;
+      }else if(l.received!==serial)return;
+      this.quality.stalls++;
+      const id=this.links.get(l.peer)===l?l.peer:null;
       l.drop();
       if(!this.links.size)this.wake(true);
-    },6000);
+      // Pull the next scheduled dial forward for this friend only. Keep
+      // healthy peers, a promoted backup and media recovery undisturbed.
+      else if(id&&!this.destroyed&&!this.cb.standalone&&!this.links.has(id)&&
+              this.book.contacts[id]?.state==='friend'&&!this.cb.recovering?.(id))
+        this.dial(id,false,this.cb.pending?.(id)?l.secondary:undefined);
+    },proof?1800:6000);
+    if(proof)l.recheck=setTimeout(()=>{
+      if(!this.destroyed&&l.probe===probe&&l.probeGeneration===this.generation&&pending()&&
+         this.book.contacts[l.peer]?.state==='friend')this.beat(l,true,proof);
+    },700);
   }
   // Echo the last greeting seen on this authenticated data channel. A
   // suspended phone can miss a whole change without the socket closing.
-  beat(link,probe=false){
-    link.send?.({op:'heartbeat',probe,seenCard:this.cb.profile?link.receivedCard||'':undefined});
+  beat(link,probe=false,challenge,echo){
+    link.send?.({op:'heartbeat',probe,challenge,echo,seenCard:this.cb.profile?link.receivedCard||'':undefined});
   }
   sendProfile(id,link,packet=this.cb.profile?.(id)){
     if(!link||!packet||this.destroyed||this.book.contacts[id]?.state!=='friend')return false;
@@ -254,12 +292,21 @@ class Network {
     let peer='',nonce='',key=null,ok=false,dead=false;
     const emit=data=>{
       // Keep a small reserve for membership revocation and teardown.
-      const control=data.p?.op==='voice'&&['members','sync','handoff','end','leave'].includes(data.p.type);
-      if(dead||dc.readyState!=='open'||dc.bufferedAmount>(control?163840:131072)||s!==this.s)return false;
+      const p=data.p;
+      const control=p?.op==='voice'&&['members','sync','handoff','end','leave'].includes(p.type);
+      // File traffic can fill the ordinary buffer. Keep a small lane for
+      // short handshake/receipt packets below the teardown reserve.
+      const urgent=p?.op==='voice'&&(['ring','ringing','accept','check','confirm','ready','ice','decline','busy'].includes(p.type)||
+        (p.type==='offer'||p.type==='answer')&&p.sdp?.length<=8192)||
+        p?.op==='pushRoute'&&(p.wakeCheck||p.wakeReply||p.wakeAnswered)||
+        p?.op==='heartbeat'&&(p.challenge||p.echo)||
+        p?.op==='chat'&&(['ack','reject'].includes(p.body?.op)||
+          p.body?.op==='begin'&&p.body.body?.kind==='message'&&!p.body.body.file&&p.body.body.text?.length<=3000);
+      if(dead||dc.readyState!=='open'||dc.bufferedAmount>(control?163840:urgent?147456:131072)||s!==this.s)return false;
       try{dc.send(JSON.stringify({pipe:{[tag]:data}}));return true;}catch{return false;}
     };
     const drop=()=>{
-      if(dead)return;dead=true;clearTimeout(deadline);clearTimeout(l.probe);l.probe=0;clearTimeout(l.routeTimer);
+      if(dead)return;dead=true;clearTimeout(deadline);clearTimeout(l.probe);clearTimeout(l.recheck);l.probe=0;l.waiters=null;clearTimeout(l.routeTimer);
       const selected=this.links.get(peer)===l,backup=this.standby.get(peer)===l;
       if(backup)this.standby.delete(peer);
       if((selected||backup)&&!this.destroyed)this.cb.lost?.(peer,l.secondary,dc);
@@ -283,6 +330,12 @@ class Network {
         if(!valid(a.n)||typeof a.pub!=='string'||a.pub.length>115)return drop();
         // Check the actual transport of the authenticated control channel.
         // Use the peer's advertised identity only after the checks below.
+        // The data channel and the DTLS state notification can arrive
+        // on adjacent turns. Keep the original handshake deadline.
+        const current=()=>!dead&&s===this.s&&dc.readyState==='open';
+        const pending=FrameCallSecurity.pendingTransport(pc,[pc.sctp?.transport],current);
+        if(pending)await pending;
+        if(!current())return drop();
         await FrameCallSecurity.verifyTransport(pc.sctp?.transport,theirs.replaceAll(':',''),pc);
         if(dead||s!==this.s)return;
         const raw=decode(a.pub);
@@ -298,12 +351,12 @@ class Network {
         if(typeof a.sig!=='string'||a.sig.length>128||
            !await crypto.subtle.verify(signature,key,decode(a.sig),bytes(peer,me.id,nonce,n,theirs,mine))){this.cb.alert();return drop();}
         if(dead||s!==this.s||this.book.contacts[peer]?.state==='blocked')return drop();
-        clearTimeout(deadline);ok=true;
+        clearTimeout(deadline);ok=true;l.peer=peer;
         const prev=this.links.get(peer),spare=this.standby.get(peer);
         const same=prev?.secondary===l.secondary?prev:spare;
         const preferred=(peer>me.id?'viewer':'publisher')===d.type;
         if(same&&same.dc!==dc&&same.dc.readyState==='open'&&!preferred)return drop();
-        this.nextTry.delete(peer);l.send({op:'hello'});
+        this.nextTry.delete(peer);l.send({op:'hello',delivery:1});
         if(prev&&prev.secondary!==l.secondary){
           if(spare){this.standby.delete(peer);spare.drop();}
           if(!l.secondary&&!this.cb.busy?.())this.activate(peer,l);
@@ -324,7 +377,10 @@ class Network {
         const p=a.p;
         if(this.links.get(peer)!==l&&this.standby.get(peer)!==l)return;
         l.at=Date.now();l.received++;
-        if(l.probe){clearTimeout(l.probe);l.probe=0;}
+        if(p.op==='hello'&&p.delivery===1)l.feedback=true;
+        if(l.probe&&(!l.proof||p.op==='heartbeat'&&p.echo===l.proof)){
+          clearTimeout(l.probe);clearTimeout(l.recheck);l.probe=0;l.proof=undefined;l.waiters=null;
+        }
         if(this.book.contacts[peer]?.state==='blocked')return drop();
         if(p.op==='routeSaved'){
           if(l.routeId&&p.routeId===l.routeId){clearTimeout(l.routeTimer);l.routeId='';}
@@ -340,7 +396,7 @@ class Network {
           return;
         }
         if(p.op==='heartbeat'){
-          if(p.probe===true)this.beat(l);
+          if(p.probe===true)this.beat(l,false,undefined,valid(p.challenge)?p.challenge:undefined);
           if(this.cb.profile&&this.book.contacts[peer]?.state==='friend'&&
              (p.seenCard===''||valid(p.seenCard))&&p.seenCard!==l.sentCard&&Date.now()-(l.lastRepair||0)>4000){
             l.lastRepair=Date.now();this.sendProfile(peer,l);
@@ -366,7 +422,7 @@ class Network {
           // selected installation or Mesh route can change during a commit.
           const reply=packet=>this.book.contacts[peer]?.state==='friend'&&
             (this.links.get(peer)===l||this.standby.get(peer)===l)&&l.send({op:'chat',body:packet});
-          reply.path=dc;
+          reply.path=dc;reply.batch=l.feedback===true;
           this.cb.receive(peer,p,reply,l.secondary);
         }else this.cb.receive(peer,p,undefined,l.secondary);
       }

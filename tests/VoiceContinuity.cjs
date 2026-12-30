@@ -52,8 +52,21 @@ function observe(){
    };
   }
   proto.channel=function(...args){window.network=this;return attach.apply(this,args);};
+  // Observe verification failures without inspecting identities or the SDP.
+  const sec=window.FrameCallSecurity;
+  window.FrameCallSecurity=Object.freeze({...sec,async verifyMedia(...args){
+   try{
+    const ret=await sec.verifyMedia(...args);events.push('verified media');return ret;
+   }catch(e){
+    const hint=['Missing identity','Unexpected call tracks','Unexpected media transport',
+     'DTLS not connected','Ambiguous certificate report','DTLS identity mismatch'].includes(e.message)?e.message:e.name;
+    events.push('verification rejected '+hint+' '+args[0].getTransceivers().map(t=>t.sender.transport?.state||'-').join('/'));throw e;
+   }
+  }});
   const make=createFrameVoice;
   window.createFrameVoice=api=>{
+   const draw=api.draw;
+   api.draw=(...args)=>{try{return draw(...args);}catch(e){note('draw failed '+e.name);throw e;}};
    const send=api.send,account=api.account;
    const event=(dir,m)=>{if(m&&!['ice','status'].includes(m.type))note(dir+m.type+' '+(m.rev||0));};
    api.account=m=>{
@@ -62,7 +75,9 @@ function observe(){
     }
     return account(m);
    };
-   api.send=(id,m,slot)=>{
+   api.send=(id,m,slot,...args)=>{
+    if(m.type==='leave'||m.type==='end')note(new Error().stack.split('\n').slice(2,6)
+     .map(line=>line.trim().split(' (')[0]).filter(line=>/^[a-zA-Z .]+$/.test(line)).join(' '));
     if(window.suppressResume&&m.type==='ready'){
      window.droppedResume=(window.droppedResume||0)+1;return true;
     }
@@ -70,11 +85,11 @@ function observe(){
     if(m.type==='offer'&&window.replaceDuringOffer){
      // A second authenticated channel wins just as the offer on the old
      // one is lost. Neither endpoint should need a fresh invitation.
-     window.replaceDuringOffer=false;window.interrupted=m.rev;
+     window.replaceDuringOffer=false;window.interrupted=m.rev||0;
      network.s.view((slot?'pfa':'pf4')+id);
      return true;
     }
-    const ok=send(id,m,slot);event(ok?'>':'x',m);
+    const ok=send(id,m,slot,...args);event(ok?'>':'x',m);
     return ok;
    };
    const v=window.voice=make(api);
@@ -91,6 +106,17 @@ function observe(){
 }
 async function open(p,name,phone){
  p.setDefaultTimeout(30000);
+ if(process.argv.includes('--late-dtls'))await p.addInitScript(()=>{
+  // Keep only the JS state property stale. Native DTLS, remote certificates,
+  // the selected ICE pair, WebRTC statistics and all Opus packets are real.
+  const late=window.lateTransports=new Set(),proto=RTCDtlsTransport.prototype;
+  const descriptor=Object.getOwnPropertyDescriptor(proto,'state');
+  Object.defineProperty(proto,'state',{...descriptor,get(){
+   const state=descriptor.get.call(this);
+   if(state!=='connected')return state;
+   late.add(this);return 'connecting';
+  }});
+ });
  await p.addInitScript(guest,phone);await p.addInitScript(observe);await p.reload();
  await show(p,'.welcome [data-do=linkedDesktop]');
  if(!name)return;
@@ -167,10 +193,15 @@ async function pair(pc,phone){
  await show(phone,'.my-face .online');await dismiss(pc);
  await enterThread(phone);
 }
-async function channel(host,guest,name,other){
+async function groupTab(p,page='channels'){
+ const target='.navlist [data-val='+page+']';
+ if(!await ui(p,target).isVisible())await p.evaluate(()=>window.FrameRoomBack?.());
+ await click(p,target);
+}
+async function channel(host,guest,name,other,withThird=true){
  await both(host,guest,async p=>{
   await p.setViewportSize({width:1100,height:710});
-  await click(p,'.navlist [data-val=channels]');
+  await groupTab(p);
  });
  await act(host,'newgroup');await host.fill('#newName','Группа');await modal(host,'saveName');
  await act(host,'more');await act(host,'addMembers');
@@ -178,18 +209,193 @@ async function channel(host,guest,name,other){
  if(other)await click(host,'#dialog [data-do=select]:has-text("Третий")');
  await modal(host,'saveMembers');
  await show(guest,'.group-indent .channel-section.text');
+ if(!await ui(host,'.group-block [data-do=newchannel]').isVisible())await groupTab(host);
  await click(host,'.group-block [data-do=newchannel]');await click(host,'#dialog [data-do=kind][data-val=voice]');
  await host.fill('#newName','Игровая');await modal(host,'saveName');await show(host,'.voice-lobby');
  const row='.group-indent .channel-item:has-text("Игровая")';
+ if(!await ui(host,row+' .jump').isVisible())await groupTab(host);
  await click(host,row+' .jump');await show(host,dockSelector);
  await show(guest,row+' .channel-person');await click(guest,row+' [data-do=join]');
  await both(host,guest,p=>audio(p));
- if(other){
+ if(other&&withThird){
   await click(other,'.navlist [data-val=channels]');
   await show(other,row+' .channel-person');await click(other,row+' [data-do=join]');
   await Promise.all([host,guest,other].map(p=>audio(p,2)));
  }
  return host.evaluate(()=>voice.scope().sid);
+}
+// Drop or delay only the new membership event. Retain handles to both
+// original WebRTC sessions so a second call cannot impersonate continuity.
+async function checkArrival(host,second,third,mode){
+ const phoneHost=process.argv.includes('--phone-host'),phoneThird=process.argv.includes('--phone-third');
+ await Promise.all([open(host,'Ведущий',phoneHost),open(second,'Второй',!phoneHost),open(third,'Третий',phoneThird)]);
+ await friends(second,host);
+ await groupTab(host,'friends');
+ await friends(third,host);
+ if(mode==='--join-reentry'){
+  await both(second,third,p=>groupTab(p,'friends'));await friends(second,third);
+ }
+ const sid=await channel(host,second,'Второй',true,false);
+ const row='.group-indent .channel-item:has-text("Игровая")';
+ await groupTab(third);await show(third,row+' .channel-person');
+ const original=[host,second],all=[host,second,third];
+ await Promise.all(original.map(p=>p.evaluate(()=>{
+  const pc=fixture.pcs.find(pc=>pc.connectionState==='connected'&&pc.getSenders().some(s=>s.track?.kind==='audio'));
+  const link=network.links.get(voice.scope().ids[0]);
+  const track=pc.getSenders().find(s=>s.track?.kind==='audio').track;
+  const state=window.existingSeat={pc,link,track,losses:0};
+  pc.addEventListener('connectionstatechange',()=>{if(pc.connectionState!=='connected')state.losses++;});
+  link.dc.addEventListener('close',()=>state.losses++);
+ })));
+ if(mode==='--join-blocked')await host.evaluate(()=>{
+  const link=existingSeat.link,send=link.send;
+  window.refused=0;
+  link.send=m=>{
+   if(refused<4&&m.op==='voice'&&m.type==='members'&&m.list.length===2){refused++;return false;}
+   return send(m);
+  };
+ });
+ const gap=mode==='--join-early'||mode==='--join-gap-soak';
+ if(gap)await second.evaluate(()=>{
+  // The new guest's control path is briefly unavailable when its
+  // authenticated media check completes. The host path stays online.
+  const security=window.FrameCallSecurity;
+  window.FrameCallSecurity=Object.freeze({...security,async verifyMedia(...args){
+   const value=await security.verifyMedia(...args),id=args[2],link=network.links.get(id);
+   if(link&&link!==existingSeat.link)window.verifiedArrivals=(window.verifiedArrivals||0)+1;
+   if(!window.briefGap&&link&&link!==existingSeat.link){
+    window.briefGap=true;
+    const lookup=network.link.bind(network);
+    network.link=(peer,slot)=>peer===id?undefined:lookup(peer,slot);
+    setTimeout(()=>{
+     window.noEarlyInput=args[0].getSenders().every(s=>!s.track)&&!voice.member(voice.scope()?.sid,id);
+     network.link=lookup;voice.linkReady(id);
+    },180);
+   }
+   return value;
+  }});
+ });
+ const intact=async()=>{
+  for(const p of original)assert(await p.evaluate(s=>{
+   const {pc,link,track,losses}=existingSeat;
+   return !losses&&voice.scope()?.sid===s&&pc.connectionState==='connected'&&
+    network.links.get(link.peer)===link&&link.dc.readyState==='open'&&track.readyState==='live'&&
+    pc.getSenders().some(x=>x.track===track&&track.enabled);
+  },sid),'existing participant lost the original channel or microphone');
+ };
+ const runs=mode.endsWith('-soak')?20:mode==='--join-repeat'?5:mode==='--join-reentry'?2:1;
+ for(let i=0;i<runs;i++){
+  if(gap)await second.evaluate(()=>{window.briefGap=false;window.noEarlyInput=false;window.verifiedArrivals=0;});
+  if(i&&!await ui(third,row+' [data-do=join]').isVisible())await groupTab(third);
+  await click(third,row+' [data-do=join]');
+  await host.waitForFunction(()=>voice.scope()?.ids.length===2||existingSeat.losses>0,undefined,{timeout:10000});
+  await intact();
+  await Promise.all(all.map(p=>audio(p,2)));
+  await intact();
+  for(const p of all)assert(await p.evaluate(s=>voice.scope()?.sid===s&&new Set(voice.scope().ids).size===2,sid));
+  if(process.argv.includes('--late-dtls')){
+   for(const p of all)assert(await p.evaluate(()=>lateTransports.size>=3&&network.links.size>=2&&voice.scope().ids.length===2));
+   console.log('PASS live SCTP and media DTLS evidence with stale properties on all three clients');
+  }
+  if(mode==='--join-progress'){
+   // A muted event with advancing inbound audio is not a failed link.
+   // A second participant sees only a very brief mute/unmute event.
+   await Promise.all(original.map((p,index)=>p.evaluate(brief=>{
+    const pc=fixture.pcs.find(c=>c!==existingSeat.pc&&c.connectionState==='connected'&&c.getSenders().some(s=>s.track?.kind==='audio'));
+    const track=pc.getReceivers().find(r=>r.track.kind==='audio').track;
+    const real=pc.getStats.bind(pc);
+    window.controlLink={pc,track,count:0};
+    pc.getStats=async target=>target===track?new Map([['rx',{id:'rx',type:'inbound-rtp',kind:'audio',packetsReceived:70+(brief?0:++controlLink.count)}]]):real(target);
+    Object.defineProperty(track,'muted',{configurable:true,value:true});track.onmute();
+    if(brief)setTimeout(()=>{delete track.muted;track.onunmute();},100);
+   },index===1)));
+   await host.waitForFunction(()=>controlLink.count>=2,undefined,{timeout:10000});
+   await second.waitForTimeout(300);
+   for(const p of original)assert(await p.evaluate(()=>{
+    const {pc,track}=controlLink;
+    delete track.muted;track.onunmute?.();
+    return pc.connectionState==='connected'&&network.quality.media===0;
+   }));
+   await Promise.all(all.map(p=>audio(p,2)));await intact();
+   console.log('PASS brief mute and advancing RTP both keep the existing links');
+  }
+  if(mode==='--join-media'||mode==='--join-ended'){
+   await second.evaluate(ended=>{
+    const pc=fixture.pcs.find(c=>c!==existingSeat.pc&&c.connectionState==='connected'&&
+     c.getSenders().some(s=>s.track?.kind==='audio'));
+    const t=pc.getReceivers().find(r=>r.track.kind==='audio').track;
+    window.damagedPeer=pc;
+    if(ended){
+     Object.defineProperty(t,'readyState',{configurable:true,value:'ended'});t.onended();
+    }else{
+     const real=pc.getStats.bind(pc);
+     pc.getStats=async target=>target===t?new Map([['audio',{id:'audio',type:'inbound-rtp',kind:'audio',packetsReceived:52}]]):real(target);
+     Object.defineProperty(t,'muted',{configurable:true,value:true});t.onmute();
+    }
+   },mode==='--join-ended');
+   await second.waitForFunction(()=>damagedPeer.connectionState==='closed'&&network.quality.media===1,undefined,{timeout:12000});
+   await Promise.all(all.map(p=>audio(p,2)));await intact();
+   for(const p of all)assert(await p.evaluate(s=>voice.scope()?.sid===s&&voice.scope()?.ids.length===2,sid));
+   assert(await second.evaluate(()=>network.quality.resumed>0));
+   console.log('PASS exactly one failed guest media path restored, original host pair and membership intact');
+  }
+  if(mode==='--join-badges'){
+   const out=process.env.FR_UI_SHOTS;
+   for(const p of all){
+    if(await ui(p,'[data-do=minCall]:visible').isVisible())await act(p,'minCall');
+    if(await ui(p,'[data-do=list30]:visible').isVisible())await act(p,'list30');
+    if(!await ui(p,'.group-indent .channel-section.text').isVisible())await groupTab(p);
+   }
+   await click(third,'.group-indent .channel-section.text [data-do=room]');
+   await third.fill('#compose','Встреча вечером');await act(third,'send','.composer ');
+   for(const [i,p] of original.entries()){
+    const mobile=i===Number(!phoneHost);
+    if(mobile)await p.setViewportSize({width:390,height:844});
+    const mark='[data-do=server30]';
+    await show(p,mark+' .inVoice:text-is("3") svg[data-icon=friends]');
+    await show(p,mark+' .newPosts:text-is("1") svg[data-icon=chat]');
+    assert(await ui(p,mark).evaluate(b=>{
+     const rect=k=>b.querySelector('.'+k).getBoundingClientRect(),v=rect('inVoice'),m=rect('newPosts');
+     return m.bottom<v.top&&Math.min(v.width,m.width)>24&&v.x>=0&&m.x>=0;
+    }));
+    assert(await ui(p,row+' .seat-count').evaluate(e=>e.offsetHeight<24&&e.scrollWidth<=e.clientWidth+1),'voice count must fit a single line');
+    if(out)await p.screenshot({path:require('node:path').join(out,mobile?'group-android.png':'group-pc.png')});
+    await click(p,'.group-indent .channel-section.text [data-do=room]');
+    if(mobile)await act(p,'list30');
+    await gone(p,mark+' .newPosts');await show(p,mark+' .inVoice:text-is("3")');
+   }
+   await intact();
+   console.log('PASS independent people/message badges on Windows and Android, read clears only the chat badge');
+   return;
+  }
+  if(mode==='--join-blocked')assert.equal(await host.evaluate(()=>refused),4);
+  if(gap)assert(await second.evaluate(()=>briefGap&&noEarlyInput&&verifiedArrivals>=2));
+  const miss=mode==='--join-reentry'&&!i;
+  if(miss){
+   const target=await second.evaluate(()=>network.me.id);
+   for(const [p,type] of [[host,'members'],[third,'leave']])await p.evaluate(({target,type})=>{
+    const link=network.links.get(target),send=link.send;
+    link.send=m=>{
+     if(m.op==='voice'&&m.type===type){link.send=send;window.withheld=true;return true;}
+     return send(m);
+    };
+   },{target,type});
+  }
+  await dock(third,'leave');
+  await third.waitForFunction(()=>fixture.noise.every(n=>n.track.readyState==='ended'));
+  await third.evaluate(async()=>{
+   for(const n of fixture.noise.splice(0)){n.src.stop();await n.ctx.close();}
+   fixture.pcs=fixture.pcs.filter(pc=>pc.connectionState!=='closed');
+  });
+  if(mode.endsWith('-soak')&&i%5===4)console.log('Completed arrivals',i+1);
+  if(miss){
+   await host.waitForFunction(()=>window.withheld&&voice.scope()?.ids.length===1);
+   assert(await third.evaluate(()=>window.withheld));
+  }else await Promise.all(original.map(p=>audio(p)));
+  await intact();
+ }
+ await dock(second,'leave');await dock(host,'leave');
+ console.log('PASS',mode,runs,'third arrivals, original PCs and input uninterrupted, three-way Opus');
 }
 async function channelMove(pc,phone,friend){
  const sid=await channel(pc,friend,'Друг');
@@ -456,9 +662,19 @@ async function run(mode){
  const {browser,participant,server,errors}=await openClients();
  const phone=await participant('Phone',{hybrid:true,friends:true,androidWeb:process.env.FR_FULL_WEB});
  const friend=await participant('Friend',{hybrid:true,friends:true});
+ const watched=[phone,friend];
  try{
+  if(mode.startsWith('--join-')){
+   const third=await participant('Third',{hybrid:true,friends:true,
+    androidWeb:process.argv.includes('--phone-third')?process.env.FR_FULL_WEB:undefined});
+   watched.push(third);
+   if(process.argv.includes('--phone-host'))await checkArrival(phone,friend,third,mode);
+   else await checkArrival(friend,phone,third,mode);
+   assert.deepEqual(errors,[]);return;
+  }
   if(mode==='--paired'||mode==='--guest'||mode==='--offline'){
    const pc=await participant('PC',{hybrid:true,friends:true});
+   watched.push(pc);
    await Promise.all([open(phone,null,true),open(friend,'Друг',false)]);
    if(mode==='--guest')await checkGuest(pc,phone,friend,await participant('Third',{hybrid:true,friends:true}));
    else if(mode==='--offline')await checkOutage(pc,phone,friend);
@@ -471,7 +687,35 @@ async function run(mode){
    await checkSpeakers(phone,friend,mode==='--mesh-speakers');assert.deepEqual(errors,[]);return;
   }
   if(mode==='--output'){await checkOutput(phone,friend);assert.deepEqual(errors,[]);return;}
+  if(mode==='--route'){
+   await both(phone,friend,p=>p.waitForFunction(()=>window.routes?.current(Object.keys(book().contacts)[0])?.state().phase==='online'));
+   await phone.evaluate(()=>{
+    const id=Object.keys(book().contacts)[0],path=routes.current(id),send=path.send;
+    window.original=network.links.get(id);window.pathDrops=0;
+    path.send=m=>{
+     if(m.op==='chat'&&m.body?.body?.text==='Смена маршрута'){pathDrops++;return true;}
+     return send(m);
+    };
+   });
+   const line='Смена маршрута';
+   await phone.fill('#compose',line);await phone.press('#compose','Enter');
+   await ui(friend,'.entry.msg:has-text("'+line+'")').waitFor({timeout:5000});
+   await ui(phone,'.msg-state:is(.delivered,.read)').waitFor({timeout:5000});
+   assert(await phone.evaluate(()=>pathDrops===1&&network.quality.rerouted===1&&network.links.get(original.peer)===original&&routes.online(original.peer)));
+   await phone.fill('#compose','После смены');await phone.press('#compose','Enter');
+   await show(friend,'.entry.msg:has-text("После смены")');
+   assert.equal(await friend.locator('#frameLumo .entry.msg:has-text("Смена маршрута")').count(),1);
+   assert.deepEqual(errors,[]);console.log('PASS stalled automatic route, same authenticated installation, original Mesh still online');return;
+  }
+  if(mode==='--initial')await both(phone,friend,p=>p.evaluate(()=>window.replaceDuringOffer=true));
   const sid=await talk(phone,friend);
+  if(mode==='--initial'){
+   const states=await both(phone,friend,p=>p.evaluate(()=>[window.interrupted,voice.scope()?.sid,network.quality.resumed]));
+   assert(states.some(([rev])=>rev===0)&&states.every(([,s])=>s===sid));
+   assert(states.some(([,s,n])=>n>0));assert.deepEqual(errors,[]);
+   await dock(friend,'leave');await gone(phone,dockSelector);
+   console.log('PASS authenticated replacement during first offer, original SID and two-way Opus');return;
+  }
   if(mode==='--slow')await both(phone,friend,p=>p.evaluate(()=>{
    // Keep the first replacement in flight past the 350 ms network wakeup.
    const proto=Object.getPrototypeOf(network.s),old=proto.view;
@@ -519,7 +763,12 @@ async function run(mode){
   await dock(friend,'leave');await gone(phone,dockSelector);
   assert.deepEqual(errors,[]);
  }catch(e){
-  for(const p of [phone,friend])console.error(await p.evaluate(()=>({
+  for(const p of watched)console.error(await p.evaluate(async()=>({
+   capture:fixture.noise.map(n=>[n.ctx.state,n.track.readyState,n.track.enabled]),
+   media:await Promise.all(fixture.pcs.filter(pc=>pc.connectionState==='connected'&&pc.getTransceivers().length)
+    .map(async pc=>({tx:pc.getSenders().map(s=>s.track?.readyState),dtls:pc.getTransceivers().map(t=>t.sender.transport?.state),
+     audio:[...(await pc.getStats()).values()].filter(r=>r.kind==='audio'&&['outbound-rtp','inbound-rtp'].includes(r.type))
+      .map(r=>[r.type,r.packetsSent??r.packetsReceived,r.totalAudioEnergy>0])}))),
    events:window.events?.slice(-60),links:window.network?.links.size,
    state:window.voice?.scope()?.ids?.length,pcs:fixture.pcs.map(pc=>pc.connectionState),
    lines:document.getElementById('frameLumo')?.shadowRoot?.querySelectorAll('.entry').length

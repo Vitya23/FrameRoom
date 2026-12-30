@@ -238,6 +238,7 @@
     withArt(options,art=>{
      if(!background||notices.get(key)!==item)return;
      const details=kind==='share'?{}:{slot,actions,reply:item.reply,tone:options.tone||0,...art};
+     if(kind==='channel'&&name)details.conversation=preview(options.destination,64);
      send({op:'privateNotice',kind,token,name,text:preview(text,160),lock,...details,pushId:pushCapabilities?pushId:undefined});
     });
    }
