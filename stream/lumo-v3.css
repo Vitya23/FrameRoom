@@ -7975,19 +7975,57 @@ img.frSymbol{flex:none;aspect-ratio:1;object-fit:contain;vertical-align:middle}.
 }
 
 :host([data-pwa]) {
+ position:fixed;inset:0;height:auto;
  --web-top:env(safe-area-inset-top,0px);
- --web-bottom:env(safe-area-inset-bottom,0px);
+ --web-bottom:var(--web-keyboard-inset,env(safe-area-inset-bottom,0px));
  -webkit-text-size-adjust:100%;
 }
-:host([data-pwa]) #frUI {
- box-sizing:border-box;
- padding:var(--web-top) env(safe-area-inset-right) var(--web-bottom) env(safe-area-inset-left);
- height:var(--web-height,100dvh);
+/* The phone shell owns the safe area. The wrapper must fill the entire
+   fixed viewport, including the parts behind the status and home bars. */
+:host([data-pwa]) #frUI{height:var(--web-height,100%);padding:0}
+:host([data-pwa]) #app.android {
+ height:100%;min-height:0;
+ padding:var(--web-top) env(safe-area-inset-right,0px) var(--web-bottom) env(safe-area-inset-left,0px);
 }
-:host([data-pwa]) #app{height:100%;min-height:0}
+:host([data-pwa]) #app.android>.phNav{position:relative;z-index:1}
+:host([data-pwa]) #app.android>.phNav::after {
+ content:"";position:absolute;top:100%;left:0;right:0;height:var(--web-bottom);
+ background:inherit;pointer-events:none;
+}
+:host([data-pwa]) #app .phMain>.phBar:not(.phTop){padding-inline:16px}
+:host([data-pwa]) #app .catalog>.doc:is([data-zone=F01],[data-zone=V01]){padding:9px 16px 20px;gap:12px}
+:host([data-pwa]) #app .catalog>.doc>.row:first-child h1{font-size:24px;line-height:32px}
+:host([data-pwa]) #app .phInbox:has(>.welcome){display:flex;flex-direction:column}
+:host([data-pwa]) #app .phInbox>.phSearch{flex:none}
+:host([data-pwa]) #app .phMain .welcome {
+ min-height:0;flex:1 0 auto;height:auto;overflow:visible;padding:20px 14px;
+}
+:host([data-pwa]) #app .phMain .welcome-card{width:min(100%,340px)}
+:host([data-pwa]) #app .phMain .welcome-icon{margin:0 auto 18px}
+:host([data-pwa]) #app .phMain .welcome-card h1{font-size:22px;line-height:1.25}
+:host([data-pwa]) #app .phMain .welcome-card p{margin:8px auto 20px;color:var(--sub);font-size:15px;line-height:1.45;max-width:30ch;text-wrap:balance}
+:host([data-pwa]) #app .phMain .welcome-card .profile-buttons{flex-direction:column;margin:0 auto;gap:10px;padding:0;width:min(100%,240px)}
+:host([data-pwa]) #app .phMain .welcome-card .profile-buttons button{width:100%;min-height:46px;border-radius:13px}
+:host([data-pwa]) #app .phRail:empty{display:none}
+:host([data-pwa]) #app .phRail:empty+.phTree{background:transparent;border-radius:0;padding:0 10px 12px}
+:host([data-pwa]) #app .phRail:empty+.phTree>.chan{display:flex;flex-direction:column;min-height:100%}
+:host([data-pwa]) #app .phRail:empty+.phTree .welcome{margin-block:auto}
+@media(orientation:landscape) and (max-height:550px) {
+ :host([data-pwa]) #app .phMain>.phBar:not(.phTop){min-height:56px;padding-block:6px}
+ :host([data-pwa]) #app.android>.phNav {
+  margin-inline:calc(0px - env(safe-area-inset-left,0px)) calc(0px - env(safe-area-inset-right,0px));
+  padding-inline:calc(4px + env(safe-area-inset-left,0px)) calc(4px + env(safe-area-inset-right,0px));
+ }
+}
+@media(max-height:540px) {
+ :host([data-pwa]) #app .phMain .welcome{padding-block:10px}
+ :host([data-pwa]) #app .phMain .welcome-icon{display:none}
+ :host([data-pwa]) #app .phMain .welcome-card p{margin:5px auto 12px}
+}
 :host([data-pwa]) input:not([type=range]),:host([data-pwa]) textarea,
 :host([data-pwa]) select,:host([data-pwa]) [contenteditable=true]{font-size:16px}
-:host([data-pwa]) #dialog.sheet {max-height:calc(var(--web-height,100dvh) - var(--web-top) - var(--web-bottom) - 16px)}
+:host([data-pwa]) #dialog.sheet {max-height:calc(var(--web-height,100dvh) - var(--web-top) - 16px)}
+:host([data-pwa]) #dialog.sheet.form-sheet {bottom:var(--web-keyboard,0px);padding-bottom:var(--web-bottom)}
 :host([data-pwa]) .pwaWelcome>.note{max-width:350px;text-align:left;line-height:1.5}
 :host([data-pwa]) .pwaWelcome>small{max-width:325px;line-height:1.45;color:var(--sub)}
 :host([data-pwa]) .webAlerts30 p{font-size:14px;line-height:1.5}

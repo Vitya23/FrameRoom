@@ -20459,7 +20459,13 @@ function groups30(){
  const g=activeGroup30();
  if(g&&!knownGroups30.has(g)){knownGroups30.add(g);S.expanded.add(g.id);}
  const head=g?`${canManageGroup(g.id)?chatKey30('newCategory','folderPlus','Новая категория',g.id,frMobile?'':'tiny',18):''}${chatKey30('groupMenu30','more','Состав и настройки группы',g.id).replace('data-do=', 'data-alert="'+(canMuteGroup(g)?alertBell(g.id,true).state:'group')+'" data-do=')}`:'';
- const tree=currentChannel()+friendsDirectory(true)+(g?pinnedChannels()+`<div class="group-indent group-block" ${S.expanded.has(g.id)?'':'hidden'} data-group-id="${g.id}">${channelSections(g,true)}</div>`:empty('Пока нет групп','Создайте группу, чтобы добавить каналы.'));
+ const directory=currentChannel()+friendsDirectory(true);
+ const tree=directory+(g?pinnedChannels()+`<div class="group-indent group-block" ${S.expanded.has(g.id)?'':'hidden'} data-group-id="${g.id}">${channelSections(g,true)}</div>`:
+  window.frameRoomPwa&&!directory?`<section class="welcome"><div class="welcome-card">
+   <div class="welcome-icon">${frIcon('group',36)}</div><h1>Пока нет групп</h1>
+   <p>Создайте группу, чтобы общаться с друзьями в каналах.</p>
+   <div class="profile-buttons"><button class="primary" ${act('newgroup')}>${frIcon('plus',18)}Создать группу</button></div>
+  </div></section>`:empty('Пока нет групп','Создайте группу, чтобы добавить каналы.'));
  if(frMobile)return `<div class="phBar"><div class="grow"><h1 class="cut">Группы</h1></div>${chatKey30('newgroup','plus','Создать группу','','newPh')}</div>
  <div class="phSplit"><div class="phRail phScroll">${servers30()}</div><div class="grow phScroll phTree side-scroll channels-tree">
  ${g?`<div class="phGroupTitle group-head"><button class="grow group-title cut" ${act('expand',g.id)} aria-expanded="${S.expanded.has(g.id)}">${esc(g.name)}</button>${head}</div>`:''}<div class="chan">${tree}</div></div></div>`;

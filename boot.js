@@ -9,8 +9,30 @@ window.FrameWeb=(()=>{
  const endpoint=('https://frameroom-ios.rame-oom.workers.dev'||location.origin)+'/pwa';
  const registration=navigator.serviceWorker?.register('./sw.js',{scope:'./',updateViaCache:'none'})
   .then(()=>navigator.serviceWorker.ready).catch(()=>null)||Promise.resolve(null);
- const height=()=>document.documentElement.style.setProperty('--web-height',Math.round(visualViewport?.height||innerHeight)+'px');
- height();window.visualViewport?.addEventListener('resize',height);
+ // iOS can report a shorter visual viewport in standalone mode even with
+ // no keyboard. Use the fixed viewport until an editor actually loses space.
+ const viewport=window.visualViewport;
+ function fitEditor(){
+  const style=document.documentElement.style;
+  let editor=document.activeElement;
+  while(editor?.shadowRoot?.activeElement)editor=editor.shadowRoot.activeElement;
+  const lost=document.documentElement.clientHeight-viewport.height-viewport.offsetTop;
+  const typing=editor?.matches('textarea,input:not([type=range]):not([type=checkbox]),[contenteditable=true]');
+  if(typing&&Math.abs(viewport.scale-1)<0.01&&lost>100){
+   style.setProperty('--web-height',Math.round(viewport.height+viewport.offsetTop)+'px');
+   style.setProperty('--web-keyboard',Math.round(lost)+'px');
+   style.setProperty('--web-keyboard-inset','0px');
+  }else{
+   style.removeProperty('--web-height');
+   style.removeProperty('--web-keyboard');
+   style.removeProperty('--web-keyboard-inset');
+  }
+ }
+ if(viewport){
+  const fit=()=>requestAnimationFrame(fitEditor);
+  for(const event of ['resize','scroll'])viewport.addEventListener(event,fit);
+  for(const event of ['focusin','focusout','pageshow','resize'])window.addEventListener(event,fit);
+ }
  async function post(value){
   const response=await fetch(endpoint,{method:'POST',mode:'cors',redirect:'error',cache:'no-store',credentials:'omit',
    referrerPolicy:'no-referrer',headers:{'Content-Type':'application/json'},body:JSON.stringify(value),signal:AbortSignal.timeout(9000)});
