@@ -288,11 +288,18 @@
 .lm #app .msg time button.delayed30{color:var(--accent);animation:none}
 .lm #app .msg time button.retry-message:not(.delayed30){color:var(--danger)}
 .lm #app .msg time .msg-state.read svg{stroke-width:2.6}
-/* Same 500-unit face and 600 × 680 overlay guide as the shared portrait. */
-.lm .av.avatar[data-fr-self][data-fit="380"]{--portraitRatio:.65789474}
-.lm .av.avatar[data-fr-self][data-fit="300"]{--portraitRatio:.83333333}
-.lm .av.avatar[data-fr-self]:is([data-fit="380"],[data-fit="300"]){background:#1d1936}
-.lm .av.avatar[data-fr-self][data-fit]>.faceClip{scale:var(--portraitRatio,1)}
-.lm .av.avatar[data-fr-self][data-fit]>.decal{scale:var(--portraitRatio,1);transform-origin:50% 55.88235%}
-.lm .av.avatar[data-fr-self][data-fit]:not([data-shape="round"])>.decal.rim{transform-origin:center}
+/* The photo owns the full avatar circle. Only the decorative edges may
+   extend beyond it. Keep the status dot and the hit target on the circle. */
+.lm .av[data-fr-self]>.faceClip{width:100%;height:100%}
+.lm .av>.portraitArt30,.lm .av>.loop30.portraitArt30{
+ position:absolute;inset:var(--bleed);width:auto;height:auto;border-radius:0;
+ pointer-events:none;max-width:none;max-height:none;background:none
+}
+.lm .av>img.portraitArt30,.lm .seenBy .av>img.portraitArt30{
+ width:calc(100% - 2 * var(--bleed));height:calc(100% - 2 * var(--bleed))
+}
+.lm .av>.portraitArt30[data-guide="380"]{--bleed:-26%}
+.lm .av>.portraitArt30[data-guide="300"]{--bleed:-10%}
+.lm .av>img.portraitArt30,.lm .av>.loop30.portraitArt30 img{mask-size:100% 100%;mask-repeat:no-repeat}
+.lm .av:has(>.portraitArt30)>.status{z-index:3}
 .lm.hiddenMotion30 .av .loop30 img,.lm .av .loop30.outOfView30 img{animation-play-state:paused!important}

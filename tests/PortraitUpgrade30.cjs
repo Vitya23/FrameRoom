@@ -55,7 +55,7 @@ async function run(){
   const own=q(owner,'#app .av[data-fr-self][data-fit="380"]');
   assert(await own.evaluate(e=>{
    const c=e.querySelector('.faceClip').getBoundingClientRect(),r=e.getBoundingClientRect();
-   return Math.abs((c.x+c.width/2)-(r.x+r.width/2))<.6&&Math.abs(c.width/r.width-250/380)<.02;
+   return Math.abs((c.x+c.width/2)-(r.x+r.width/2))<.6&&Math.abs(c.width/r.width-1)<.02;
   }));
   await owner.reload();await q(owner,'.my-face .online').waitFor();
   await friends(owner);await friends(viewer);
@@ -64,6 +64,13 @@ async function run(){
   await filter(owner);await filter(viewer);
   const film=q(viewer,'.friend-row .loop30[data-frames="32"]');
   await film.waitFor();const data=await film.locator('img').first().getAttribute('src');
+  await q(viewer,'.friend-row .loop30[data-guide="380"]').waitFor();
+  assert(await film.evaluate(el=>{
+   const face=el.parentElement.getBoundingClientRect(),strip=el.getBoundingClientRect();
+   return Math.abs(strip.width*250/380-face.width)<.6&&Math.abs(strip.height*250/380-face.height)<.6&&
+    Math.abs(strip.x+strip.width/2-face.x-face.width/2)<.6&&Math.abs(strip.y+strip.height/2-face.y-face.height/2)<.6&&
+    getComputedStyle(el.querySelector('img')).maskImage!=='none';
+  }),'friend should see a full-sized, centred circle with the hat outside');
   const after={photo:await viewer.evaluate(()=>Object.values(book().contacts)[0].avatar.length),motion:data.split(',')[1].length,frames:32};
   console.log('Shared WebP lengths and frames',mobile?'Android → Windows':'Windows → Android',before,after);
   assert(after.motion<=before.motion&&after.photo<=before.photo);
@@ -76,6 +83,25 @@ async function run(){
   assert.equal(await film.locator('img').evaluate(e=>getComputedStyle(e).animationPlayState),'running');
   await edit();await control('broadcast').click();await save();
   await film.waitFor({state:'detached'});assert.equal(await owner.evaluate(()=>book().profileArt.motion),'');
+  const poster=q(viewer,'.friend-row .av>img[data-guide="380"]');await poster.waitFor();
+  assert(await poster.evaluate(el=>Math.abs(el.getBoundingClientRect().width*250/380-el.parentElement.getBoundingClientRect().width)<.6),
+   'static avatar must retain the same full size');
+  if(process.env.FR_UI_SHOTS){
+   await act(viewer,'profile','.friend-row');
+   const card=q(viewer,'#dialog .profile-view .av>img[data-guide="380"]');await card.waitFor();
+   await card.evaluate(async el=>{
+    const dialog=el.closest('dialog');
+    await Promise.allSettled(dialog.getAnimations().filter(a=>Number.isFinite(a.effect.getComputedTiming().endTime)).map(a=>a.finished));
+   });
+   const box=await card.boundingBox();
+   assert(await card.evaluate(el=>{
+    const view=el.closest('.sheet-content').getBoundingClientRect(),art=el.getBoundingClientRect();
+    return art.top>=view.top-1&&art.left>=view.left-1;
+   }),'sheet must leave room above the full circle for the hat');
+   await viewer.screenshot({path:path.join(process.env.FR_UI_SHOTS,mobile?'friend-win.png':'friend-android.png'),
+    clip:{x:Math.max(0,box.x-10),y:Math.max(0,box.y-10),width:box.width+20,height:box.height+20}});
+   await viewer.keyboard.press('Escape');
+  }
   await owner.reload();await q(owner,'.my-face .online').waitFor();await friends(owner);
   await q(owner,'.friend-row .status.online').waitFor();await owner.waitForTimeout(800);
   assert.equal(await owner.evaluate(()=>renditions),0);

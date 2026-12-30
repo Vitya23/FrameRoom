@@ -261,8 +261,56 @@ function source(x,still=false){
  const item=media.get(x.image);
  return item?(still||motionOff()?item.poster:item.live):avatarUrl(x.base,x.photo);
 }
-// Match the reference 600 × 680 workspace. A circular legacy avatar needs
-// additional room above the portrait for a hat and below for decorations.
+// Friend cards have one opaque VP8 image, even for a strip of frames.
+// Keep the 500-unit portrait intact. Two dark backing colours identify the
+// outer guide in its unused corners. Old clients still see an opaque picture.
+const guides=[{extent:380,rgb:[32,32,92]},{extent:300,rgb:[84,32,76]}];
+const portraitMasks=new Map();
+listen(signal,'abort',()=>portraitMasks.clear());
+function portraitMask(img,count){
+ const side=img.naturalHeight,width=img.naturalWidth;
+ if(width!==side*count||!side||!count||width*side>768*96)return null;
+ if(count===1?side!==128:api.avatars.motionFrames?.(img.src.slice(23),img)!==count)return null;
+ const sheet=document.createElement('canvas');sheet.width=width;sheet.height=side;
+ const ctx=sheet.getContext('2d',{willReadFrequently:true});if(!ctx)return null;
+ ctx.drawImage(img,0,0);
+ const pixels=ctx.getImageData(0,0,width,side),rgba=pixels.data;
+ const distance=(i,c)=>Math.max(Math.abs(rgba[i]-c[0]),Math.abs(rgba[i+1]-c[1]),Math.abs(rgba[i+2]-c[2]));
+ const n=Math.max(2,Math.floor(side*.055)),corners=[];
+ for(let y=0;y<n;y++)for(let x=0;x<n;x++)
+  for(const top of [y,side-y-1])for(const left of [x,side-x-1])corners.push((top*width+left)*4);
+ const guide=guides.find(g=>corners.filter(i=>distance(i,g.rgb)<21).length>=corners.length*.75);
+ if(!guide)return null;
+ const radius=side*250/(2*guide.extent);
+ for(let y=0,i=0;y<side;y++)for(let x=0;x<width;x++,i+=4){
+  const dx=x%side+.5-side/2,dy=y+.5-side/2;
+  // Never remove a pixel inside the portrait, even if it matches the backing.
+  const outside=dx*dx+dy*dy>radius*radius;
+  rgba[i+3]=outside?Math.min(255,Math.max(0,(distance(i,guide.rgb)-13)*12)):255;
+  rgba[i]=rgba[i+1]=rgba[i+2]=255;
+ }
+ ctx.putImageData(pixels,0,0);
+ return {extent:guide.extent,mask:sheet.toDataURL('image/png')};
+}
+// Derive one local mask per validated picture, not a canvas per row or per
+// animation frame. A changed photo must also clear the previous guide.
+listen(root,'load',event=>{
+ const img=event.target;
+ if(!img.matches?.('.av:not([data-fr-self])>img,.av>.loop30>img'))return;
+ const strip=img.closest('.loop30'),box=strip||img,src=img.getAttribute('src')||'';
+ const count=strip?Number(strip.dataset.frames):1;
+ let art=null;
+ if(src.startsWith('data:image/webp;base64,')&&src.length<=23552+23){
+  if(!portraitMasks.has(src)){
+   if(portraitMasks.size>=48)portraitMasks.delete(portraitMasks.keys().next().value);
+   portraitMasks.set(src,portraitMask(img,count));
+  }
+  art=portraitMasks.get(src);
+ }
+ box.classList.toggle('portraitArt30',!!art);
+ if(art)box.dataset.guide=art.extent;else delete box.dataset.guide;
+ img.style.maskImage=art?'url("'+art.mask+'")':'';
+},true);
 function portraitExtent(x){
  if(!layerKeys.some(k=>x[k]!=='none'))return 250;
  return x.hat!=='none'||layerKeys.some(k=>typeof x[k]==='object')?380:300;
@@ -278,10 +326,9 @@ async function flatten(x,frames=null,images=new Map(),measureLegacy=false){
  const canvas=document.createElement('canvas'),n=api.avatars.size;
  canvas.width=canvas.height=n;
  const g=canvas.getContext('2d',{alpha:false});
- g.imageSmoothingQuality='high';g.fillStyle='#1d1936';g.fillRect(0,0,n,n);
- // The face centre is (300,380) on a 600 x 680 guide. Anchor that
- // point to the centre of the square, leaving headroom for hats.
- const extent=portraitExtent(x);
+ g.imageSmoothingQuality='high';
+ const extent=portraitExtent(x),guide=!measureLegacy&&guides.find(g=>g.extent===extent);
+ g.fillStyle=guide?'rgb('+guide.rgb.join(',')+')':'#1d1936';g.fillRect(0,0,n,n);
  if(measureLegacy&&dressed){
   // Budget reference only. This previous layout is never shown or sent.
   g.scale(n/680,n/680);g.translate(300,380);
@@ -317,14 +364,11 @@ async function flatten(x,frames=null,images=new Map(),measureLegacy=false){
  }
  if(frames)return canvas;
  const cap=dressed&&!measureLegacy?(await flatten(x,null,images,true)).length:8192;
- let smallest='';
  for(const quality of [.86,.74,.59,.42,.24,.12,.04,0]){
   const encoded=avatarFrame(canvas.toDataURL('image/webp',quality));
   if(!encoded)continue;
   if(encoded.length<=cap)return encoded;
-  if(!smallest||encoded.length<smallest.length)smallest=encoded;
  }
- if(smallest)return smallest;
  throw Error('compress');
 }
 

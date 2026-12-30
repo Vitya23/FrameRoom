@@ -50,7 +50,8 @@
 #dialog.friendSheet30 .sheet-foot button{min-height:42px;padding:8px 16px}
 #dialog.friendSheet30 .my-code{display:block;margin:0;overflow-wrap:anywhere;text-align:left;color:var(--fg)}
 #dialog.friendSheet30 #validation:empty{display:none}
-#dialog.friendSheet30 .friendCard30 .profile-view{padding:0;flex-direction:row;gap:8px}
+/* The 64px portrait stays full sized. A hat can extend 26% above it. */
+#dialog.friendSheet30 .friendCard30 .profile-view{padding:17px 0 7px;flex-direction:row;gap:10px}
 #dialog.friendSheet30 .friendCard30 .profile-view .status{width:12px;height:12px;bottom:0;right:1px;border-width:2px}
 #dialog.friendSheet30 .friendCard30 .entry{text-align:left;min-height:60px;gap:12px}
 #dialog.friendSheet30 .friendCard30 .entry>.grow{min-width:0}

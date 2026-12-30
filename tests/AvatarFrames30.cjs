@@ -22,7 +22,26 @@ async function run(){
   await control('editorPhoto').click();
   await q('#file-photo').setInputFiles({name:'marker.png',mimeType:'image/png',buffer:Buffer.from(png,'base64')});
   await q('#avatarStatus3').waitFor({state:'hidden'});await control('apply').click();
-  await control('hat.knit').click();await control('trim.snow').click();await control('rim.silver').click();
+  async function checkGuide(extent){
+   const img=q('#dialog .friendMessage img[data-flat-avatar][data-guide="'+extent+'"]');
+   await img.waitFor();
+   const values=await img.evaluate(async img=>{
+    await img.decode();
+    const art=img.getBoundingClientRect(),body=img.parentElement.getBoundingClientRect();
+    const mask=getComputedStyle(img).maskImage,loaded=new Image();
+    loaded.src=mask.slice(5,-2);await loaded.decode();
+    const c=document.createElement('canvas');c.width=c.height=128;const g=c.getContext('2d');
+    g.drawImage(loaded,0,0);const px=g.getImageData(0,0,128,128).data;
+    const radius=64*250/Number(img.dataset.guide);let missing=0;
+    for(let i=0;i<128*128;i++)if(Math.hypot(i%128-63.5,Math.floor(i/128)-63.5)<=radius&&px[i*4+3]!==255)missing++;
+    return [art.width*250/Number(img.dataset.guide)-body.width,art.height*250/Number(img.dataset.guide)-body.height,
+     art.left+art.width/2-body.left-body.width/2,art.top+art.height/2-body.top-body.height/2,missing,px[3]];
+   });
+   assert(values.every(v=>Math.abs(v)<.5),'full circle, centred, transparent margin: '+values);
+  }
+  await control('rim.silver').click();await checkGuide(300);
+  await control('hat.knit').click();await control('trim.snow').click();await checkGuide(380);
+  if(process.env.FR_UI_SHOTS)await q('#dialog .wearPreview').screenshot({path:path.join(process.env.FR_UI_SHOTS,'avatar-preview.png')});
   await control('commit').click();await q('#dialog[open]').waitFor({state:'hidden'});
   const center=await pc.evaluate(async()=>{
    const img=new Image();img.src='data:image/webp;base64,'+book().avatar;await img.decode();
@@ -33,12 +52,8 @@ async function run(){
    }
    return [x/n,y/n,n];
   });
-  if(process.env.FR_UI_SHOTS){
-   const page=await browser.newPage({viewport:{width:220,height:180}});
-   await page.setContent('<body style="background:#292037;display:grid;place-items:center;margin:0"><img style="width:128px;height:128px;border-radius:50%;border:2px solid #c1fe4d">');
-   await page.locator('img').evaluate((el,s)=>{el.src='data:image/webp;base64,'+s;return el.decode();},await pc.evaluate(()=>book().avatar));
-   await page.screenshot({path:path.join(process.env.FR_UI_SHOTS,'avatar-center.png')});await page.close();
-  }
+  const full=q('#app .av[data-fr-self][data-fit="380"]');
+  assert(await full.evaluate(node=>Math.abs(node.querySelector('.faceClip').getBoundingClientRect().width-node.getBoundingClientRect().width)<.5));
   console.log('Marker x/y, count',center);
   assert(center[2]>70&&center.slice(0,2).every(v=>Math.abs(v-64)<1.1));
   const results=await pc.evaluate(()=>{
