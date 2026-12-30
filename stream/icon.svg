@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100" viewBox="0 0 100 100"><title>FrameRoom</title>
+<rect width="100" height="100" rx="23" fill="#1D1936"/><g transform="translate(13 13) scale(.74)">
+<path fill="#D4FF52" d="M4 90V24C4 16.268 10.268 10 18 10H48L38 29H23V43H34V61H23V79L4 90Z"/>
+  <path fill="#9D91FF" d="M57 10H66C83.673 10 95 20.9 95 37C95 49 89.5 57.6 79.6 62L97 89H75L60 63V79L42 90V43H64C70.7 43 74 40.2 74 36C74 31.5 70.5 29 64 29H47L57 10Z"/>
+</g>
+</svg>

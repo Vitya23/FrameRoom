@@ -1,0 +1,16 @@
+{
+  "id": "./",
+  "name": "FrameRoom",
+  "short_name": "FrameRoom",
+  "lang": "ru",
+  "description": "Сообщения и звонки с друзьями",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "theme_color": "#19192b",
+  "background_color": "#19192b",
+  "icons": [
+    {"src":"icon.png","type":"image/png","sizes":"256x256"},
+    {"src":"stream/icon.svg","type":"image/svg+xml","sizes":"any"}
+  ]
+}

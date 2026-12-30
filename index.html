@@ -1,0 +1,1097 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; worker-src 'self' blob:; manifest-src 'self'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data: blob:; connect-src 'self' https://frameroom-ios.rame-oom.workers.dev wss://wss.vdo.ninja https://turnservers.vdo.ninja; media-src 'self' blob:; base-uri 'none'; form-action 'none'; object-src 'none'">
+  <title>FrameRoom</title>
+  <meta name="theme-color" content="#19192b">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="apple-touch-icon" href="icon.png">
+  <script src="boot.js"></script>
+  <link rel="icon" href="stream/icon.svg">
+  <link rel="stylesheet" href="stream/lumo.css">
+  <script defer src="stream/vdoninja-sdk.js"></script>
+  <link rel="stylesheet" href="stream/panel.css">
+  <link rel="stylesheet" href="stream/security.css">
+  <script defer src="stream/room-media.js"></script>
+  <script defer src="stream/hevc.js"></script>
+  <script defer src="stream/native-player.js"></script>
+  <script defer src="stream/relay-codec.js"></script>
+  <script defer src="stream/relay-plan.js"></script>
+  <script defer src="stream/quality.js"></script>
+  <script defer src="stream/relay-wire.js"></script>
+  <script defer src="stream/relay-timing.js"></script>
+  <script defer src="stream/relay-rtp.js"></script>
+  <script defer src="stream/relay-media.js"></script>
+  <script defer src="stream/relay-settings.js"></script>
+  <script defer src="stream/security.js"></script>
+  <script defer data-voice-model="local" src="stream/voice-audio.js"></script>
+  <script defer src="stream/voice-ui.js"></script>
+  <script defer src="stream/call-security.js"></script>
+  <script defer src="stream/voice-health.js"></script>
+  <script defer src="stream/voice.js"></script>
+  <script defer src="stream/desk.js"></script>
+  <script defer src="stream/avatar-detail.js"></script>
+  <script defer src="stream/lumo-v3.js"></script>
+  <script defer src="stream/profile-backup.js"></script>
+  <script defer src="stream/profile.js"></script>
+  <script defer src="stream/device-link.js"></script>
+  <script defer src="stream/device-client.js"></script>
+  <script defer src="stream/linked-devices.js"></script>
+  <script defer src="stream/friend-network.js"></script>
+  <script defer src="stream/friend-paths.js"></script>
+  <script defer src="stream/circle.js"></script>
+  <script defer src="stream/watch.js?v=8"></script>
+  <link rel="stylesheet" href="stream/updates.css">
+
+  <script defer src="stream/mixer.js"></script>
+  <script defer src="stream/gallery.js"></script>
+  <script defer src="stream/native-preview.js"></script>
+  <script defer src="stream/qrcode.js"></script>
+
+
+
+
+
+
+  <script defer src="stream/phone.js"></script>
+  <script defer src="stream/panel.js?v=8"></script>
+  <link rel="stylesheet" href="stream/desk.css">
+  <link rel="stylesheet" href="stream/mixer.css">
+  <link rel="stylesheet" href="stream/gallery.css">
+  <link rel="stylesheet" href="stream/phone.css">
+  <link rel="stylesheet" href="stream/voice.css">
+</head>
+<body data-state="idle" data-fr-starting>
+<svg id="sprites" aria-hidden="true" class="sprites" xmlns="http://www.w3.org/2000/svg">
+  <symbol id="shieldIcon" viewBox="0 0 24 24"><path d="M12 2 4 5v6c0 5 3 8 8 11 5-3 8-6 8-11V5L12 2Z"/><path d="m8.5 11.5 2.3 2.3 4.9-5"/></symbol>
+  <symbol id="phone" viewBox="0 0 24 24"><rect x="5.5" y="2" width="13" height="20" rx="3"/><path d="M10 5h4m-3 14h2"/></symbol>
+  <symbol id="mirrorGlyph" viewBox="0 0 24 24"><rect x="2" y="3" width="14" height="11" rx="2"/><rect x="8" y="9" width="14" height="11" rx="2" fill="var(--base)"/></symbol>
+  <symbol id="window" viewBox="0 0 24 24"><rect x="2.5" y="4" width="19" height="16" rx="3"/><path d="M3 9h18M6 6.5h.2M9 6.5h.2"/></symbol>
+  <symbol id="monitor" viewBox="0 0 24 24"><rect x="2" y="3.5" width="20" height="14" rx="2.5"/><path d="M12 18v3M8 21h8"/></symbol>
+  <symbol id="browser" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="M2 10h9l1.7-3.1H21M6 7h2"/></symbol>
+  <symbol id="volume" viewBox="0 0 24 24"><path d="M3 9v6h4l5 4V5L7 9H3ZM16 8a6 6 0 0 1 0 8m3-11a10 10 0 0 1 0 14"/></symbol>
+  <symbol id="mute" viewBox="0 0 24 24"><path d="M3 9v6h4l5 4V5L7 9H3ZM16 9l6 6m0-6-6 6"/></symbol>
+  <symbol id="link" viewBox="0 0 24 24"><path d="m9 15 6-6m-6 1-1 1-3 3a4 4 0 0 0 5.7 5.7l3.2-3.2M15 14l4-4a4 4 0 0 0-5.7-5.7l-3.2 3.2"/></symbol>
+  <symbol id="go" viewBox="0 0 24 24"><path d="m7 4 13 8-13 8Z" fill="currentColor"/></symbol>
+  <symbol id="check" viewBox="0 0 24 24"><path d="m4 12 5 5L20 6"/></symbol>
+  <symbol id="lock" viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="11" rx="3"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 4v3"/></symbol>
+  <symbol id="pause" viewBox="0 0 24 24"><path d="M8 6v12m8-12v12" stroke-width="4"/></symbol>
+  <symbol id="stop" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2" fill="currentColor"/></symbol>
+  <symbol id="pip" viewBox="0 0 24 24"><path d="M8 18H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h15a2 2 0 0 1 2 2v3"/><rect x="11" y="12" width="11" height="8" rx="1.6"/></symbol>
+  <symbol id="swap" viewBox="0 0 24 24"><path d="M3 8h17l-4-4M21 16H4l4 4"/></symbol>
+  <symbol id="infoIcon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5"/><path d="M9.3 9a2.8 2.8 0 1 1 4.3 2.5Q12 12.5 12 14m0 3h.01"/></symbol>
+  <symbol id="eye" viewBox="0 0 24 24"><path d="M1 12q11-15 22 0Q12 27 1 12Z"/><circle cx="12" cy="12" r="3"/></symbol>
+  <symbol id="hide" viewBox="0 0 24 24"><path d="m3 3 18 18M10 5q7-1 13 7l-3 3m-4 3q-8 3-15-6l4-5"/></symbol>
+  <symbol id="arrow" viewBox="0 0 24 24"><path d="M4 12h16m-6-6 6 6-6 6"/></symbol>
+  <symbol id="crop" viewBox="0 0 24 24"><path d="M6 3v14a1 1 0 0 0 1 1h14M3 6h14a1 1 0 0 1 1 1v14M10 14l11-11"/></symbol>
+  <symbol id="adaptiveIcon" viewBox="0 0 24 24"><path d="M2 18v2M8 14v6M14 10v10M20 5v15M2 11l8-8m-6 0h6v6"/></symbol>
+  <symbol id="list" viewBox="0 0 24 24"><path d="M4 17v3M9 13v7M14 8v12M19 4v16" stroke-width="2.6"/></symbol>
+  <symbol id="bolt" viewBox="0 0 24 24"><path d="M14 2 4 14h7l-1 8 10-13h-7Z"/></symbol>
+  <symbol id="peopleIcon" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.7"/><path d="M2 20v-1q0-5 7-5t7 5v1M16 5q6 .5 3 6l-1 1m0 3q4 0 4 5"/></symbol>
+  <symbol id="roomsIcon" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/></symbol>
+  <symbol id="copyIcon" viewBox="0 0 24 24"><rect x="8" y="8" width="13" height="13" rx="3"/><path d="M16 5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2"/></symbol>
+<symbol id="studioIcon" viewBox="0 0 24 24"><rect x="2.5" y="3.5" width="19" height="15" rx="3"/><path d="M8 21h8M10 8l5 3-5 3Z"/></symbol>
+<symbol id="bellIcon" viewBox="0 0 24 24"><path d="M6 9a6 6 0 1 1 12 0c0 5 2.5 5.5 2.5 7a1 1 0 0 1-1 1h-15a1 1 0 0 1-1-1C3.5 14.5 6 14 6 9m4 11q2 2.3 4 0"/></symbol>
+<symbol id="plusIcon" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></symbol>
+<symbol id="settingsIcon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.3"/><path d="M10 2h4l.9 2.8 2 .9 2.7-1 2 3.4-2 2.3v3.1l2 2.4-2 3.4-2.7-1-2 .9L14 22h-4l-.9-2.8-2-.9-2.7 1-2-3.4 2-2.4v-3l-2-2.4 2-3.4 2.7 1 2-.9Z"/></symbol>
+<symbol id="kbdIcon" viewBox="0 0 24 24"><rect x="1.5" y="5" width="21" height="14" rx="3"/><path d="M6 9h.1M10 9h.1M14 9h.1M18 9h.1M6 12h.1M10 12h.1M14 12h.1M18 12h.1M8 15h8"/></symbol>
+<symbol id="plusUser" viewBox="0 0 24 24"><circle cx="9" cy="8" r="4"/><path d="M2 20q0-6 7-6t7 6m3-14v6m-3-3h6"/></symbol>
+<symbol id="filmIcon" viewBox="0 0 24 24"><path d="M3 10h18v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2ZM3 10l-1-4 18-4 1 4ZM6 5l3 3m4-4 3 3"/></symbol>
+<symbol id="tuneIcon" viewBox="0 0 24 24"><path d="M3 7h3m5 0h10M3 17h10m5 0h3"/><circle cx="8.5" cy="7" r="2.5"/><circle cx="15.5" cy="17" r="2.5"/></symbol>
+<symbol id="dotUser" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21q0-6 8-6t8 6"/></symbol>
+<symbol id="downIcon" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+<symbol id="closeIcon" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
+<symbol id="pencilIcon" viewBox="0 0 24 24"><path d="m4 15 12-12 5 5-12 12-6 1ZM14 5l5 5"/></symbol>
+<symbol id="trashIcon" viewBox="0 0 24 24"><path d="M3 6h18M9 6V3h6v3M5 6l1 14h12l1-14M10 10v6m4-6v6"/></symbol>
+<symbol id="globeIcon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18 14 14 0 0 1 0-18"/></symbol>
+<symbol id="sparkIcon" viewBox="0 0 24 24"><path d="M12 3q0 9 9 9-9 0-9 9 0-9-9-9 9 0 9-9ZM19 3v4m-2-2h4"/></symbol>
+<symbol id="qualityIcon" viewBox="0 0 24 24"><path d="M3 9V4h6m6 0h6v5m0 6v5h-6m-6 0H3v-5"/><rect x="8" y="9" width="8" height="6" rx="1"/></symbol>
+<symbol id="pulseIcon" viewBox="0 0 24 24"><path d="M2 12h5l3-8 4 16 3-8h5"/></symbol>
+<symbol id="fpsIcon" viewBox="0 0 24 24"><path d="M3 15V4h14M7 8h14v12H7Z"/></symbol>
+<defs>
+<linearGradient id="waterSky" x2="0" y2="1"><stop stop-color="#112642"/><stop offset=".55" stop-color="#3b92ab"/><stop offset="1" stop-color="#f8d6bb"/></linearGradient>
+<linearGradient id="deepPurple" x2="0.8" y2="1"><stop stop-color="#171644"/><stop offset=".54" stop-color="#673599"/><stop offset="1" stop-color="#ec8a94"/></linearGradient>
+<linearGradient id="saturn" x2=".9" y2=".5"><stop stop-color="#ffebb8"/><stop offset=".44" stop-color="#ff9b70"/><stop offset=".9" stop-color="#e95688"/><stop offset="1" stop-color="#963788"/></linearGradient>
+<g id="skyStars"><circle cx="140" cy="53" r="1" fill="#fff9e6" opacity=".4"/><circle cx="531" cy="240" r="1" fill="#fff9e6" opacity=".5"/><circle cx="104" cy="204" r="1" fill="#fff9e6" opacity=".5"/><circle cx="181" cy="199" r="1" fill="#fff9e6" opacity=".7"/><circle cx="678" cy="48" r="1" fill="#fff9e6" opacity=".8"/><circle cx="145" cy="84" r="1" fill="#fff9e6" opacity=".3"/><circle cx="173" cy="82" r="1" fill="#fff9e6" opacity=".4"/><circle cx="590" cy="178" r="1" fill="#fff9e6" opacity=".4"/><circle cx="323" cy="210" r="1" fill="#fff9e6" opacity=".4"/><circle cx="375" cy="251" r="1" fill="#fff9e6" opacity=".3"/><circle cx="507" cy="112" r="1" fill="#fff9e6" opacity=".4"/><circle cx="170" cy="55" r="1" fill="#fff9e6" opacity=".4"/><circle cx="124" cy="246" r="1" fill="#fff9e6" opacity=".6"/><circle cx="169" cy="150" r="1" fill="#fff9e6" opacity=".9"/><circle cx="145" cy="149" r="1" fill="#fff9e6" opacity=".6"/><circle cx="784" cy="65" r="1" fill="#fff9e6" opacity=".4"/><circle cx="390" cy="258" r="1" fill="#fff9e6" opacity=".4"/><circle cx="681" cy="34" r="1" fill="#fff9e6" opacity=".3"/><circle cx="407" cy="39" r="1" fill="#fff9e6" opacity=".7"/><circle cx="180" cy="192" r="1" fill="#fff9e6" opacity=".5"/><circle cx="324" cy="89" r="1" fill="#fff9e6" opacity=".4"/><circle cx="764" cy="217" r="1" fill="#fff9e6" opacity=".7"/><circle cx="643" cy="54" r="2" fill="#fff9e6" opacity=".5"/><circle cx="632" cy="30" r="1" fill="#fff9e6" opacity=".3"/><circle cx="464" cy="120" r="1" fill="#fff9e6" opacity=".3"/><circle cx="582" cy="191" r="1" fill="#fff9e6" opacity=".8"/><circle cx="190" cy="134" r="1" fill="#fff9e6" opacity=".7"/><circle cx="414" cy="79" r="1" fill="#fff9e6" opacity=".5"/><circle cx="378" cy="239" r="1" fill="#fff9e6" opacity=".5"/><circle cx="231" cy="70" r="1" fill="#fff9e6" opacity=".4"/><circle cx="7" cy="106" r="1" fill="#fff9e6" opacity=".5"/><circle cx="508" cy="210" r="1" fill="#fff9e6" opacity=".4"/><circle cx="492" cy="178" r="1" fill="#fff9e6" opacity=".5"/><circle cx="70" cy="63" r="1" fill="#fff9e6" opacity=".7"/><circle cx="539" cy="12" r="1" fill="#fff9e6" opacity=".9"/><circle cx="538" cy="216" r="1" fill="#fff9e6" opacity=".9"/><circle cx="331" cy="6" r="1" fill="#fff9e6" opacity=".6"/><circle cx="70" cy="29" r="1" fill="#fff9e6" opacity=".8"/><circle cx="252" cy="243" r="2" fill="#fff9e6" opacity=".7"/><circle cx="514" cy="66" r="1" fill="#fff9e6" opacity=".8"/><circle cx="556" cy="74" r="1" fill="#fff9e6" opacity=".6"/><circle cx="285" cy="246" r="1" fill="#fff9e6" opacity=".3"/><circle cx="488" cy="211" r="1" fill="#fff9e6" opacity=".6"/><circle cx="504" cy="255" r="1" fill="#fff9e6" opacity=".3"/><circle cx="25" cy="144" r="1" fill="#fff9e6" opacity=".3"/><circle cx="195" cy="103" r="1" fill="#fff9e6" opacity=".9"/><circle cx="65" cy="115" r="1" fill="#fff9e6" opacity=".3"/><circle cx="60" cy="198" r="1" fill="#fff9e6" opacity=".6"/><circle cx="46" cy="176" r="1" fill="#fff9e6" opacity=".3"/><circle cx="730" cy="187" r="1" fill="#fff9e6" opacity=".4"/><circle cx="2" cy="141" r="1" fill="#fff9e6" opacity=".6"/><circle cx="10" cy="194" r="1" fill="#fff9e6" opacity=".4"/><circle cx="762" cy="103" r="1" fill="#fff9e6" opacity=".3"/><circle cx="439" cy="34" r="1" fill="#fff9e6" opacity=".8"/><circle cx="644" cy="241" r="1" fill="#fff9e6" opacity=".6"/><circle cx="33" cy="166" r="1" fill="#fff9e6" opacity=".7"/><circle cx="689" cy="196" r="1" fill="#fff9e6" opacity=".3"/><circle cx="306" cy="133" r="1" fill="#fff9e6" opacity=".8"/><circle cx="164" cy="122" r="1" fill="#fff9e6" opacity=".7"/><circle cx="658" cy="49" r="1" fill="#fff9e6" opacity=".5"/><circle cx="158" cy="131" r="1" fill="#fff9e6" opacity=".4"/><circle cx="768" cy="140" r="2" fill="#fff9e6" opacity=".7"/><circle cx="75" cy="8" r="1" fill="#fff9e6" opacity=".8"/><circle cx="80" cy="222" r="1" fill="#fff9e6" opacity=".6"/><circle cx="58" cy="156" r="1" fill="#fff9e6" opacity=".9"/><circle cx="469" cy="115" r="1" fill="#fff9e6" opacity=".8"/><circle cx="653" cy="124" r="1" fill="#fff9e6" opacity=".4"/><circle cx="499" cy="92" r="1" fill="#fff9e6" opacity=".9"/><circle cx="428" cy="136" r="1" fill="#fff9e6" opacity=".9"/><circle cx="120" cy="160" r="1" fill="#fff9e6" opacity=".7"/><circle cx="548" cy="151" r="1" fill="#fff9e6" opacity=".8"/><circle cx="390" cy="98" r="1" fill="#fff9e6" opacity=".3"/><circle cx="739" cy="72" r="1" fill="#fff9e6" opacity=".6"/><circle cx="494" cy="136" r="1" fill="#fff9e6" opacity=".6"/><circle cx="65" cy="61" r="1" fill="#fff9e6" opacity=".9"/><circle cx="299" cy="234" r="1" fill="#fff9e6" opacity=".4"/><circle cx="596" cy="20" r="1" fill="#fff9e6" opacity=".6"/><circle cx="140" cy="254" r="1" fill="#fff9e6" opacity=".4"/><circle cx="274" cy="256" r="1" fill="#fff9e6" opacity=".4"/><circle cx="71" cy="126" r="1" fill="#fff9e6" opacity=".6"/><circle cx="30" cy="34" r="1" fill="#fff9e6" opacity=".4"/><circle cx="455" cy="195" r="1" fill="#fff9e6" opacity=".9"/><circle cx="261" cy="203" r="2" fill="#fff9e6" opacity=".9"/><circle cx="573" cy="37" r="1" fill="#fff9e6" opacity=".3"/><circle cx="204" cy="178" r="1" fill="#fff9e6" opacity=".6"/><circle cx="102" cy="78" r="1" fill="#fff9e6" opacity=".6"/><circle cx="90" cy="27" r="1" fill="#fff9e6" opacity=".8"/><circle cx="109" cy="100" r="1" fill="#fff9e6" opacity=".6"/><circle cx="27" cy="19" r="1" fill="#fff9e6" opacity=".5"/><circle cx="162" cy="224" r="1" fill="#fff9e6" opacity=".7"/><circle cx="306" cy="89" r="1" fill="#fff9e6" opacity=".3"/><circle cx="348" cy="213" r="1" fill="#fff9e6" opacity=".3"/><circle cx="604" cy="237" r="1" fill="#fff9e6" opacity=".3"/><circle cx="262" cy="212" r="1" fill="#fff9e6" opacity=".4"/><circle cx="774" cy="14" r="1" fill="#fff9e6" opacity=".4"/><circle cx="414" cy="180" r="2" fill="#fff9e6" opacity=".7"/><circle cx="9" cy="182" r="1" fill="#fff9e6" opacity=".9"/><circle cx="667" cy="147" r="1" fill="#fff9e6" opacity=".3"/><circle cx="214" cy="173" r="1" fill="#fff9e6" opacity=".4"/><circle cx="735" cy="228" r="1" fill="#fff9e6" opacity=".6"/><circle cx="523" cy="130" r="1" fill="#fff9e6" opacity=".6"/><circle cx="210" cy="171" r="1" fill="#fff9e6" opacity=".8"/><circle cx="182" cy="226" r="1" fill="#fff9e6" opacity=".3"/><circle cx="30" cy="254" r="1" fill="#fff9e6" opacity=".7"/><circle cx="58" cy="177" r="1" fill="#fff9e6" opacity=".3"/><circle cx="325" cy="42" r="1" fill="#fff9e6" opacity=".4"/><circle cx="540" cy="145" r="1" fill="#fff9e6" opacity=".5"/><circle cx="603" cy="58" r="2" fill="#fff9e6" opacity=".6"/><circle cx="16" cy="235" r="1" fill="#fff9e6" opacity=".5"/><circle cx="612" cy="106" r="1" fill="#fff9e6" opacity=".7"/><circle cx="130" cy="92" r="1" fill="#fff9e6" opacity=".5"/><circle cx="493" cy="9" r="1" fill="#fff9e6" opacity=".7"/><circle cx="494" cy="255" r="1" fill="#fff9e6" opacity=".3"/><circle cx="591" cy="202" r="1" fill="#fff9e6" opacity=".8"/><circle cx="603" cy="10" r="1" fill="#fff9e6" opacity=".4"/><circle cx="112" cy="97" r="1" fill="#fff9e6" opacity=".7"/><circle cx="147" cy="77" r="1" fill="#fff9e6" opacity=".8"/><circle cx="399" cy="136" r="1" fill="#fff9e6" opacity=".5"/><circle cx="614" cy="232" r="1" fill="#fff9e6" opacity=".7"/><circle cx="119" cy="198" r="1" fill="#fff9e6" opacity=".3"/><circle cx="376" cy="96" r="1" fill="#fff9e6" opacity=".7"/><circle cx="17" cy="8" r="1" fill="#fff9e6" opacity=".8"/><circle cx="177" cy="197" r="1" fill="#fff9e6" opacity=".9"/><circle cx="649" cy="113" r="1" fill="#fff9e6" opacity=".4"/><circle cx="140" cy="220" r="1" fill="#fff9e6" opacity=".3"/><circle cx="707" cy="224" r="1" fill="#fff9e6" opacity=".5"/><circle cx="641" cy="226" r="2" fill="#fff9e6" opacity=".3"/><circle cx="580" cy="225" r="1" fill="#fff9e6" opacity=".4"/><circle cx="486" cy="172" r="1" fill="#fff9e6" opacity=".7"/><circle cx="797" cy="246" r="1" fill="#fff9e6" opacity=".9"/><circle cx="326" cy="227" r="1" fill="#fff9e6" opacity=".5"/><circle cx="363" cy="162" r="1" fill="#fff9e6" opacity=".8"/><circle cx="67" cy="112" r="1" fill="#fff9e6" opacity=".6"/><circle cx="461" cy="0" r="1" fill="#fff9e6" opacity=".8"/><circle cx="264" cy="58" r="1" fill="#fff9e6" opacity=".5"/><circle cx="687" cy="89" r="1" fill="#fff9e6" opacity=".6"/><circle cx="211" cy="165" r="1" fill="#fff9e6" opacity=".8"/><circle cx="623" cy="66" r="1" fill="#fff9e6" opacity=".4"/><circle cx="550" cy="33" r="1" fill="#fff9e6" opacity=".8"/><circle cx="189" cy="198" r="1" fill="#fff9e6" opacity=".4"/><circle cx="143" cy="66" r="2" fill="#fff9e6" opacity=".9"/><circle cx="392" cy="10" r="1" fill="#fff9e6" opacity=".8"/><circle cx="361" cy="96" r="1" fill="#fff9e6" opacity=".3"/><circle cx="499" cy="87" r="1" fill="#fff9e6" opacity=".4"/><circle cx="646" cy="12" r="1" fill="#fff9e6" opacity=".7"/><circle cx="706" cy="131" r="1" fill="#fff9e6" opacity=".9"/><circle cx="248" cy="124" r="1" fill="#fff9e6" opacity=".4"/><circle cx="383" cy="54" r="1" fill="#fff9e6" opacity=".6"/><circle cx="522" cy="203" r="1" fill="#fff9e6" opacity=".3"/><circle cx="632" cy="73" r="1" fill="#fff9e6" opacity=".8"/><circle cx="24" cy="217" r="2" fill="#fff9e6" opacity=".7"/><circle cx="616" cy="198" r="1" fill="#fff9e6" opacity=".9"/><circle cx="41" cy="17" r="1" fill="#fff9e6" opacity=".4"/><circle cx="569" cy="60" r="1" fill="#fff9e6" opacity=".3"/><circle cx="719" cy="253" r="1" fill="#fff9e6" opacity=".5"/><circle cx="106" cy="241" r="1" fill="#fff9e6" opacity=".5"/><circle cx="234" cy="202" r="2" fill="#fff9e6" opacity=".9"/><circle cx="463" cy="139" r="1" fill="#fff9e6" opacity=".4"/><circle cx="497" cy="94" r="1" fill="#fff9e6" opacity=".6"/><circle cx="309" cy="121" r="2" fill="#fff9e6" opacity=".5"/></g></defs>
+<symbol id="skyline" viewBox="0 0 800 300" preserveAspectRatio="xMidYMid slice">
+<path fill="url(#waterSky)" stroke="none" d="M0 0H800V300H0Z"/>
+<use href="#skyStars" stroke="none"/>
+<circle cx="605" cy="99" r="55" fill="#ffefc1" stroke="none"/>
+<path stroke="#fff0c9" opacity=".39" d="M205 106h117m220-64h-61m-9 37h65m80 39h73"/>
+<g stroke="none"><path d="M0 300V101h65V300ZM64 300V119h37V300ZM100 300V135h62V300ZM161 300V134h37V300ZM197 300V92h28V300ZM224 300V138h58V300ZM281 300V53h53V300ZM333 300V65h57V300ZM389 300V68h62V300ZM450 300V119h29V300ZM463 119v-25h2v25ZM478 300V152h41V300ZM518 300V92h49V300ZM531 92v-25h2v25ZM566 300V120h36V300ZM601 300V155h48V300ZM648 300V118h42V300ZM689 300V43h56V300ZM744 300V100h31V300ZM774 300V128h44V300ZM817 300V131h39V300Z" fill="#385385"/><path d="M0 300V210h50V300ZM49 300V156h56V300ZM104 300V163h61V300ZM164 300V196h63V300ZM226 300V125h33V300ZM258 300V166h45V300ZM302 300V153h35V300ZM315 153v-25h2v25ZM336 300V109h45V300ZM380 300V140h40V300ZM419 300V157h62V300ZM480 300V210h52V300ZM531 300V211h60V300ZM590 300V186h45V300ZM634 300V184h62V300ZM695 300V108h42V300ZM736 300V98h46V300ZM781 300V160h41V300ZM794 160v-25h2v25ZM821 300V142h35V300Z" fill="#20355f"/><path d="M0 300V227h56V300ZM13 227v-25h2v25ZM55 300V188h43V300ZM97 300V202h45V300ZM110 202v-25h2v25ZM141 300V230h42V300ZM182 300V193h42V300ZM223 300V188h37V300ZM259 300V239h42V300ZM272 239v-25h2v25ZM300 300V234h28V300ZM327 300V152h43V300ZM369 300V211h42V300ZM382 211v-25h2v25ZM410 300V186h45V300ZM454 300V274h50V300ZM467 274v-25h2v25ZM503 300V234h34V300ZM536 300V260h42V300ZM577 300V189h48V300ZM590 189v-25h2v25ZM624 300V238h33V300ZM656 300V214h62V300ZM717 300V189h63V300ZM779 300V166h38V300ZM792 166v-25h2v25ZM816 300V275h50V300Z" fill="#111932"/><path fill="#ffbd81" d="M23 248h3v4h-3ZM31 248h3v4h-3ZM31 259h3v4h-3ZM39 237h3v4h-3ZM47 281h3v4h-3ZM62 253h3v4h-3ZM62 286h3v4h-3ZM70 242h3v4h-3ZM70 264h3v4h-3ZM78 220h3v4h-3ZM78 264h3v4h-3ZM78 286h3v4h-3ZM86 231h3v4h-3ZM86 286h3v4h-3ZM86 297h3v4h-3ZM94 242h3v4h-3ZM94 286h3v4h-3ZM104 223h3v4h-3ZM104 234h3v4h-3ZM112 212h3v4h-3ZM120 289h3v4h-3ZM128 223h3v4h-3ZM128 245h3v4h-3ZM136 267h3v4h-3ZM156 240h3v4h-3ZM156 251h3v4h-3ZM164 284h3v4h-3ZM189 269h3v4h-3ZM197 203h3v4h-3ZM205 225h3v4h-3ZM213 214h3v4h-3ZM213 236h3v4h-3ZM213 247h3v4h-3ZM213 280h3v4h-3ZM230 242h3v4h-3ZM238 198h3v4h-3ZM238 231h3v4h-3ZM238 286h3v4h-3ZM246 253h3v4h-3ZM246 275h3v4h-3ZM266 271h3v4h-3ZM266 293h3v4h-3ZM282 249h3v4h-3ZM290 249h3v4h-3ZM290 260h3v4h-3ZM307 255h3v4h-3ZM315 255h3v4h-3ZM315 299h3v4h-3ZM323 244h3v4h-3ZM334 162h3v4h-3ZM334 184h3v4h-3ZM334 206h3v4h-3ZM342 162h3v4h-3ZM342 184h3v4h-3ZM342 250h3v4h-3ZM342 272h3v4h-3ZM350 173h3v4h-3ZM358 239h3v4h-3ZM358 294h3v4h-3ZM366 239h3v4h-3ZM400 232h3v4h-3ZM425 207h3v4h-3ZM425 218h3v4h-3ZM433 295h3v4h-3ZM441 251h3v4h-3ZM441 284h3v4h-3ZM449 295h3v4h-3ZM469 284h3v4h-3ZM510 244h3v4h-3ZM510 288h3v4h-3ZM526 277h3v4h-3ZM543 281h3v4h-3ZM559 292h3v4h-3ZM584 243h3v4h-3ZM584 265h3v4h-3ZM592 210h3v4h-3ZM592 254h3v4h-3ZM592 265h3v4h-3ZM592 287h3v4h-3ZM600 243h3v4h-3ZM608 232h3v4h-3ZM608 276h3v4h-3ZM616 243h3v4h-3ZM616 298h3v4h-3ZM631 281h3v4h-3ZM631 292h3v4h-3ZM639 281h3v4h-3ZM639 292h3v4h-3ZM663 224h3v4h-3ZM679 224h3v4h-3ZM679 268h3v4h-3ZM687 257h3v4h-3ZM695 257h3v4h-3ZM695 268h3v4h-3ZM703 246h3v4h-3ZM703 279h3v4h-3ZM711 235h3v4h-3ZM711 246h3v4h-3ZM724 210h3v4h-3ZM732 287h3v4h-3ZM740 243h3v4h-3ZM740 276h3v4h-3ZM748 232h3v4h-3ZM748 243h3v4h-3ZM748 254h3v4h-3ZM756 254h3v4h-3ZM756 276h3v4h-3ZM756 287h3v4h-3ZM764 199h3v4h-3ZM764 276h3v4h-3ZM772 199h3v4h-3ZM772 254h3v4h-3ZM772 287h3v4h-3ZM786 231h3v4h-3ZM786 242h3v4h-3ZM794 275h3v4h-3ZM802 176h3v4h-3ZM802 187h3v4h-3ZM802 220h3v4h-3ZM802 253h3v4h-3ZM810 176h3v4h-3ZM810 231h3v4h-3ZM810 253h3v4h-3ZM810 264h3v4h-3ZM839 296h3v4h-3ZM847 296h3v4h-3ZM855 285h3v4h-3ZM855 296h3v4h-3Z"/></g>
+<path d="M105 255v-96h8v96m5-2v-95h9v98m-24-70h24m-24 8h24m-24 24h24M685 244v-130h9v130m10 0V114h8v130m-27-110h28m-27 7h23m-23 32h26M0 240h800v8H0Z" fill="#0e1028" stroke="#101327"/>
+<path d="M-20 243Q64 210 115 165Q400 310 694 118q52 58 135 76" stroke="#ffb974" stroke-dasharray="3 5" stroke-width="3" fill="none"/>
+<path d="M-20 246Q64 213 115 168Q400 313 694 121q52 58 135 76" stroke="#0e1527" stroke-width="4" fill="none"/>
+</symbol>
+<symbol id="orbit" viewBox="0 0 800 300" preserveAspectRatio="xMidYMid slice">
+<path fill="url(#deepPurple)" stroke="none" d="M0 0H800V300H0Z"/><use href="#skyStars" stroke="none"/>
+<g transform="translate(590 128) rotate(-21)" stroke="none">
+<ellipse rx="235" ry="38" fill="none" stroke="#f1b0b4" stroke-width="16"/>
+<circle r="116" fill="url(#saturn)"/>
+<path d="M-110-34q90 33 220 0M-103-50q100 19 200 0M-72-88Q0-74 84-80M-94 68q87 29 188 0" fill="none" stroke="#ffdec2" stroke-width="8" opacity=".22"/>
+<path d="M-235 0a235 38 0 0 0 470 0" fill="none" stroke="#ffc3c2" stroke-width="16"/>
+<ellipse rx="255" ry="47" stroke="#ffe9bb" fill="none" stroke-width="2"/>
+</g>
+<circle cx="194" cy="124" r="32" fill="url(#saturn)" stroke="none"/>
+<path d="m0 195 94 34 68-9 157 44 110-21 43 11 122-6 99 5 107-43v90H0Z" fill="#26183c" stroke="none"/>
+</symbol>
+</svg>
+<svg class="sprites" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+  <symbol id="luPanelLeftClose" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/><path d="m16 15-3-3 3-3"/></symbol>
+  <symbol id="luPanelLeftOpen" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/><path d="m14 9 3 3-3 3"/></symbol>
+  <symbol id="luSearch" viewBox="0 0 24 24"><path d="m21 21-4.34-4.34"/><circle cx="11" cy="11" r="8"/></symbol>
+  <symbol id="luPhone" viewBox="0 0 24 24"><path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.6 19.6 0 0 1-17.7-17.7A2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7q.2 1.7.9 3a2 2 0 0 1-.5 2.1L8.2 10a16 16 0 0 0 5.8 5.8l1.2-1.3a2 2 0 0 1 2.1-.5q1.3.7 3 .9a2 2 0 0 1 1.7 2Z"/></symbol>
+  <symbol id="luHeadphones" viewBox="0 0 24 24"><path d="M3 14v-2a9 9 0 0 1 18 0v2M3 14h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM21 14h-3a2 2 0 0 0-2 2v3a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2z"/></symbol>
+  <symbol id="luRadio" viewBox="0 0 24 24"><path d="M16.247 7.761a6 6 0 0 1 0 8.478"/><path d="M19.075 4.933a10 10 0 0 1 0 14.134"/><path d="M4.925 19.067a10 10 0 0 1 0-14.134"/><path d="M7.753 16.239a6 6 0 0 1 0-8.478"/><circle cx="12" cy="12" r="2"/></symbol>
+  <symbol id="luUsersRound" viewBox="0 0 24 24"><path d="M18 21a8 8 0 0 0-16 0"/><circle cx="10" cy="8" r="5"/><path d="M22 20c0-3.37-2-6.5-4-8a5 5 0 0 0-.45-8.3"/></symbol>
+  <symbol id="luPlus" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="M12 5v14"/></symbol>
+  <symbol id="luChevronDown" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+  <symbol id="luChevronRight" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></symbol>
+  <symbol id="luChevronUp" viewBox="0 0 24 24"><path d="m18 15-6-6-6 6"/></symbol>
+  <symbol id="luVolume2" viewBox="0 0 24 24"><path d="M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z"/><path d="M16 9a5 5 0 0 1 0 6"/><path d="M19.364 18.364a9 9 0 0 0 0-12.728"/></symbol>
+  <symbol id="luVolume1" viewBox="0 0 24 24"><path d="M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z"/><path d="M16 9a5 5 0 0 1 0 6"/></symbol>
+  <symbol id="luVolumeX" viewBox="0 0 24 24"><path d="M11 4.702a.7.7 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.7.7 0 0 0 11 19.298z"/><path d="m16.5 14.5 5-5"/><path d="m16.5 9.5 5 5"/></symbol>
+  <symbol id="luUserRoundPlus" viewBox="0 0 24 24"><path d="M2 21a8 8 0 0 1 13.292-6"/><circle cx="10" cy="8" r="5"/><path d="M19 16v6"/><path d="M22 19h-6"/></symbol>
+  <symbol id="luSettings" viewBox="0 0 24 24"><path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915"/><circle cx="12" cy="12" r="3"/></symbol>
+  <symbol id="luAudioLines" viewBox="0 0 24 24"><path d="M2 10v3"/><path d="M6 6v11"/><path d="M10 3v18"/><path d="M14 8v7"/><path d="M18 5v13"/><path d="M22 10v3"/></symbol>
+  <symbol id="luEye" viewBox="0 0 24 24"><path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"/><circle cx="12" cy="12" r="3"/></symbol>
+  <symbol id="luEyeOff" viewBox="0 0 24 24"><path d="M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.8 10.8 0 0 1-1.444 2.49"/><path d="M14.084 14.158a3 3 0 0 1-4.242-4.242"/><path d="M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143"/><path d="m2 2 20 20"/></symbol>
+  <symbol id="luClock3" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 6v6h4"/></symbol>
+  <symbol id="luEllipsis" viewBox="0 0 24 24"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></symbol>
+  <symbol id="luMaximize" viewBox="0 0 24 24"><path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/></symbol>
+  <symbol id="luMinimize" viewBox="0 0 24 24"><path d="M8 3v3a2 2 0 0 1-2 2H3"/><path d="M21 8h-3a2 2 0 0 1-2-2V3"/><path d="M3 16h3a2 2 0 0 1 2 2v3"/><path d="M16 21v-3a2 2 0 0 1 2-2h3"/></symbol>
+  <symbol id="luPictureInPicture2" viewBox="0 0 24 24"><path d="M21 9V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v10c0 1.1.9 2 2 2h4"/><rect width="10" height="7" x="12" y="13" rx="2"/></symbol>
+  <symbol id="luPause" viewBox="0 0 24 24"><rect x="14" y="3" width="5" height="18" rx="1"/><rect x="5" y="3" width="5" height="18" rx="1"/></symbol>
+  <symbol id="luPlay" viewBox="0 0 24 24"><path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z"/></symbol>
+  <symbol id="luScreenShare" viewBox="0 0 24 24"><path d="M13 3H4a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-3"/><path d="M8 21h8"/><path d="M12 17v4"/><path d="m17 8 5-5"/><path d="M17 3h5v5"/></symbol>
+  <symbol id="luScreenShareOff" viewBox="0 0 24 24"><path d="M13 3H4a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-3"/><path d="M8 21h8"/><path d="M12 17v4"/><path d="m22 3-5 5"/><path d="m17 3 5 5"/></symbol>
+  <symbol id="luMonitorUp" viewBox="0 0 24 24"><path d="m9 10 3-3 3 3"/><path d="M12 13V7"/><rect width="20" height="14" x="2" y="3" rx="2"/><path d="M12 17v4"/><path d="M8 21h8"/></symbol>
+  <symbol id="luMonitor" viewBox="0 0 24 24"><rect width="20" height="14" x="2" y="3" rx="2"/><line x1="8" x2="16" y1="21" y2="21"/><line x1="12" x2="12" y1="17" y2="21"/></symbol>
+  <symbol id="luMonitorPlay" viewBox="0 0 24 24"><path d="M15.033 9.44a.647.647 0 0 1 0 1.12l-4.065 2.352a.645.645 0 0 1-.968-.56V7.648a.645.645 0 0 1 .967-.56z"/><path d="M12 17v4"/><path d="M8 21h8"/><rect x="2" y="3" width="20" height="14" rx="2"/></symbol>
+  <symbol id="luSettings2" viewBox="0 0 24 24"><path d="M14 17H5"/><path d="M19 7h-9"/><circle cx="17" cy="17" r="3"/><circle cx="7" cy="7" r="3"/></symbol>
+  <symbol id="luSlidersHorizontal" viewBox="0 0 24 24"><path d="M10 5H3"/><path d="M12 19H3"/><path d="M14 3v4"/><path d="M16 17v4"/><path d="M21 12h-9"/><path d="M21 19h-5"/><path d="M21 5h-7"/><path d="M8 10v4"/><path d="M8 12H3"/></symbol>
+  <symbol id="luWifi" viewBox="0 0 24 24"><path d="M12 20h.01"/><path d="M2 8.82a15 15 0 0 1 20 0"/><path d="M5 12.859a10 10 0 0 1 14 0"/><path d="M8.5 16.429a5 5 0 0 1 7 0"/></symbol>
+  <symbol id="luCheck" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
+  <symbol id="luCheckCheck" viewBox="0 0 24 24"><path d="M18 6 7 17l-5-5"/><path d="m22 10-7.5 7.5L13 16"/></symbol>
+  <symbol id="luX" viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></symbol>
+  <symbol id="luGamepad2" viewBox="0 0 24 24"><line x1="6" x2="10" y1="11" y2="11"/><line x1="8" x2="8" y1="9" y2="13"/><line x1="15" x2="15.01" y1="12" y2="12"/><line x1="18" x2="18.01" y1="10" y2="10"/><path d="M17.32 5H6.68a4 4 0 0 0-3.978 3.59l-.017.152C2.604 9.416 2 14.456 2 16a3 3 0 0 0 3 3c1 0 1.5-.5 2-1l1.414-1.414A2 2 0 0 1 9.828 16h4.344a2 2 0 0 1 1.414.586L17 18c.5.5 1 1 2 1a3 3 0 0 0 3-3c0-1.545-.604-6.584-.685-7.258q-.01-.075-.017-.151A4 4 0 0 0 17.32 5"/></symbol>
+  <symbol id="luGlobe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/></symbol>
+  <symbol id="luTv" viewBox="0 0 24 24"><path d="m17 2-5 5-5-5"/><rect width="20" height="15" x="2" y="7" rx="2"/></symbol>
+  <symbol id="luFilm" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M7 3v18"/><path d="M3 7.5h4"/><path d="M3 12h18"/><path d="M3 16.5h4"/><path d="M17 3v18"/><path d="M17 7.5h4"/><path d="M17 16.5h4"/></symbol>
+  <symbol id="luLoader" viewBox="0 0 24 24"><path d="M12 2v4"/><path d="m16.2 7.8 2.9-2.9"/><path d="M18 12h4"/><path d="m16.2 16.2 2.9 2.9"/><path d="M12 18v4"/><path d="m4.9 19.1 2.9-2.9"/><path d="M2 12h4"/><path d="m4.9 4.9 2.9 2.9"/></symbol>
+  <symbol id="luLockKeyhole" viewBox="0 0 24 24"><circle cx="12" cy="16" r="1"/><rect x="3" y="10" width="18" height="12" rx="2"/><path d="M7 10V7a5 5 0 0 1 10 0v3"/></symbol>
+  <symbol id="luLock" viewBox="0 0 24 24"><rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></symbol>
+  <symbol id="luUserRound" viewBox="0 0 24 24"><circle cx="12" cy="8" r="5"/><path d="M20 21a8 8 0 0 0-16 0"/></symbol>
+  <symbol id="luUsers" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><path d="M16 3.128a4 4 0 0 1 0 7.744"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><circle cx="9" cy="7" r="4"/></symbol>
+  <symbol id="luArrowLeft" viewBox="0 0 24 24"><path d="m12 19-7-7 7-7"/><path d="M19 12H5"/></symbol>
+  <symbol id="luArrowRight" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></symbol>
+  <symbol id="luArrowUp" viewBox="0 0 24 24"><path d="m5 12 7-7 7 7"/><path d="M12 19V5"/></symbol>
+  <symbol id="luArrowUpRight" viewBox="0 0 24 24"><path d="M7 7h10v10"/><path d="M7 17 17 7"/></symbol>
+  <symbol id="luArrowDown" viewBox="0 0 24 24"><path d="M12 5v14"/><path d="m19 12-7 7-7-7"/></symbol>
+  <symbol id="luUserPlus" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><line x1="19" x2="19" y1="8" y2="14"/><line x1="22" x2="16" y1="11" y2="11"/></symbol>
+  <symbol id="luUserRoundCheck" viewBox="0 0 24 24"><path d="M2 21a8 8 0 0 1 13.292-6"/><circle cx="10" cy="8" r="5"/><path d="m16 19 2 2 4-4"/></symbol>
+  <symbol id="luImage" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2" ry="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></symbol>
+  <symbol id="luBox" viewBox="0 0 24 24"><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/></symbol>
+  <symbol id="luSquare" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2"/></symbol>
+  <symbol id="luSquarePlay" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 9.003a1 1 0 0 1 1.517-.859l4.997 2.997a1 1 0 0 1 0 1.718l-4.997 2.997A1 1 0 0 1 9 14.996z"/></symbol>
+  <symbol id="luCopy" viewBox="0 0 24 24"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></symbol>
+  <symbol id="luLink" viewBox="0 0 24 24"><path d="m11 6 1.5-1.5a5 5 0 0 1 8.415 3.51A5 5 0 0 1 19.5 11.5L18 13"/><path d="m13 18-1.5 1.5a5 5 0 0 1-8.415-3.51A5 5 0 0 1 4.5 12.5L6 11"/><path d="m9 15 6-6"/></symbol>
+  <symbol id="luLink2" viewBox="0 0 24 24"><path d="M9 17H7A5 5 0 0 1 7 7h2"/><path d="M15 7h2a5 5 0 1 1 0 10h-2"/><line x1="8" x2="16" y1="12" y2="12"/></symbol>
+  <symbol id="luShieldCheck" viewBox="0 0 24 24"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/></symbol>
+  <symbol id="luShield" viewBox="0 0 24 24"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/></symbol>
+  <symbol id="luTriangleAlert" viewBox="0 0 24 24"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></symbol>
+  <symbol id="luInfo" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></symbol>
+  <symbol id="luMousePointer2" viewBox="0 0 24 24"><path d="M13.97 15.76a3 3 0 0 1 1.8-1.8l5.71-2.08a1 1 0 0 0-.1-1.8l-17-7a1 1 0 0 0-1.3 1.3l7 17a1 1 0 0 0 1.86-.04z"/></symbol>
+  <symbol id="luMousePointer" viewBox="0 0 24 24"><path d="M12.79 14.52a3 3 0 0 1 1.73-1.73l4.98-1.92a1 1 0 0 0-.13-1.8l-15-6a1 1 0 0 0-1.3 1.3l6 15a1 1 0 0 0 1.86-.01z"/><path d="M13.47 13.47 21 21"/></symbol>
+  <symbol id="luLayoutGrid" viewBox="0 0 24 24"><rect width="7" height="7" x="3" y="3" rx="1"/><rect width="7" height="7" x="14" y="3" rx="1"/><rect width="7" height="7" x="14" y="14" rx="1"/><rect width="7" height="7" x="3" y="14" rx="1"/></symbol>
+  <symbol id="luSearchX" viewBox="0 0 24 24"><path d="m13.5 8.5-5 5"/><path d="m8.5 8.5 5 5"/><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></symbol>
+  <symbol id="luRefreshCw" viewBox="0 0 24 24"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></symbol>
+  <symbol id="luAtSign" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-4 8"/></symbol>
+  <symbol id="luFolderPlus" viewBox="0 0 24 24"><path d="M12 10v6"/><path d="M9 13h6"/><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></symbol>
+  <symbol id="luCirclePlus" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M8 12h8"/><path d="M12 8v8"/></symbol>
+  <symbol id="luRadioTower" viewBox="0 0 24 24"><path d="M4.9 16.1C1 12.2 1 5.8 4.9 1.9"/><path d="M7.8 4.7a6.14 6.14 0 0 0-.8 7.5"/><circle cx="12" cy="9" r="2"/><path d="M16.2 4.8c2 2 2.26 5.11.8 7.47"/><path d="M19.1 1.9a9.96 9.96 0 0 1 0 14.1"/><path d="M9.5 18h5"/><path d="m8 22 4-11 4 11"/></symbol>
+  <symbol id="luCircleCheck" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m16 9-5.5 5.5L8 12"/></symbol>
+  <symbol id="luClapperboard" viewBox="0 0 24 24"><path d="m12.296 3.464 3.02 3.956"/><path d="M20.2 6 3 11l-.9-2.4c-.3-1.1.3-2.2 1.3-2.5l13.5-4c1.1-.3 2.2.3 2.5 1.3z"/><path d="M3 11h18v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="m6.18 5.276 3.1 3.899"/></symbol>
+  <symbol id="luAppWindow" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M14 4v4"/><path d="M18 4v4"/><path d="M2 8h20"/></symbol>
+  <symbol id="luHash" viewBox="0 0 24 24"><line x1="4" x2="20" y1="9" y2="9"/><line x1="4" x2="20" y1="15" y2="15"/><line x1="10" x2="8" y1="3" y2="21"/><line x1="16" x2="14" y1="3" y2="21"/></symbol>
+  <symbol id="luEarth" viewBox="0 0 24 24"><path d="M21.54 15H17a2 2 0 0 0-2 2v4.54"/><path d="M7 3.34V5a3 3 0 0 0 3 3 2 2 0 0 1 2 2c0 1.1.9 2 2 2a2 2 0 0 0 2-2c0-1.1.9-2 2-2h3.17"/><path d="M11 21.95V18a2 2 0 0 0-2-2 2 2 0 0 1-2-2v-1a2 2 0 0 0-2-2H2.05"/><circle cx="12" cy="12" r="10"/></symbol>
+  <symbol id="luKeyboard" viewBox="0 0 24 24"><path d="M10 8h.01"/><path d="M12 12h.01"/><path d="M14 8h.01"/><path d="M16 12h.01"/><path d="M18 8h.01"/><path d="M6 8h.01"/><path d="M7 16h10"/><path d="M8 12h.01"/><rect width="20" height="16" x="2" y="4" rx="2"/></symbol>
+  <symbol id="luZap" viewBox="0 0 24 24"><path d="M15.914 4a1.5 1.5 0 0 0-2.474-1.561l-9 9A1.5 1.5 0 0 0 5.5 14h4.002a.5.5 0 0 1 .471.666L8.086 20a1.5 1.5 0 0 0 2.475 1.56l9-9A1.5 1.5 0 0 0 18.5 10h-3.997a.5.5 0 0 1-.472-.667z"/></symbol>
+  <symbol id="luArrowRightLeft" viewBox="0 0 24 24"><path d="m16 3 4 4-4 4"/><path d="M20 7H4"/><path d="m8 21-4-4 4-4"/><path d="M4 17h16"/></symbol>
+  <symbol id="luSquareArrowOutUpRight" viewBox="0 0 24 24"><path d="M21 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h6"/><path d="m21 3-9 9"/><path d="M15 3h6v6"/></symbol>
+  <symbol id="luPanelsTopLeft" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M3 9h18"/><path d="M9 21V9"/></symbol>
+  <symbol id="luPanelTop" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M3 9h18"/></symbol>
+</svg>
+<main id="app">
+  <button class="veil" id="veil" aria-label="Закрыть меню" hidden></button>
+  <aside id="rail" class="sidebar">
+    <header class="brandrow"><button id="homeLogo" class="brand"><img src="stream/icon.svg" width="35" height="35" alt="">FrameRoom</button><button id="fold" class="ib" title="Свернуть меню"><svg class="icon" aria-hidden="true" width="19" height="19" viewBox="0 0 24 24"><use href="#luPanelLeftClose"/></svg></button></header>
+    <div class="side-scroll scroll">
+      <button class="quick" id="searchAll"><svg class="icon" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24"><use href="#luSearch"/></svg><span>Поиск</span><kbd>Ctrl K</kbd></button>
+      <nav class="navtop" id="nav">
+        <button class="navrow selected" id="tabCast" data-page="cast"><svg class="icon" aria-hidden="true" width="21" height="21" viewBox="0 0 24 24"><use href="#luRadio"/></svg>Трансляции <span class="number" id="rBadge">0</span></button>
+        <button class="navrow" id="tabCalls"><svg class="icon" aria-hidden="true" width="20" height="20" viewBox="0 0 24 24"><use href="#luPhone"/></svg>Звонки</button>
+        <button class="navrow" id="tabPeople" data-page="people"><svg class="icon" aria-hidden="true" width="21" height="21" viewBox="0 0 24 24"><use href="#luUsersRound"/></svg>Друзья<span class="number accent-bg" id="pBadge" hidden></span></button>
+      </nav>
+      <div class="side-title"><button data-page="rooms" id="tabRooms">Мои комнаты</button><button class="ib" id="railPlus" title="Создать комнату"><svg class="icon" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24"><use href="#luPlus"/></svg></button></div>
+      <div class="group-list" id="railRooms"></div>
+      <div id="voiceChannelsWrap" hidden>
+        <div class="side-title">Каналы друзей</div>
+        <div class="buddies" id="voiceChannels"></div>
+      </div>
+      <div id="railFriendsWrap">
+        <div class="side-title"><span id="railOnline">Друзья в сети</span><button class="ib" data-add title="Добавить друга"><svg class="icon" aria-hidden="true" width="17" height="17" viewBox="0 0 24 24"><use href="#luUserRoundPlus"/></svg></button></div>
+        <div class="buddies" id="railOnlineList"></div>
+      </div>
+    </div>
+    <div class="railEnd">
+      <button class="navrow" id="desktopTray" title="Свернуть FrameRoom в область уведомлений" hidden><svg class="icon" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24"><use href="#luMinimize"/></svg>Свернуть в трей</button>
+      <button class="navrow" id="safeBtn"><svg class="icon" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24"><use href="#luShieldCheck"/></svg>Безопасность<i id="safeDot" hidden></i></button>
+      <button class="navrow" id="updatesButton" title="Проверить обновления" hidden><svg class="icon" aria-hidden="true" width="17" height="17" viewBox="0 0 24 24"><use href="#luRefreshCw"/></svg><span id="updatesText">Обновления</span></button>
+    </div>
+    <footer class="profile">
+      <button class="identity" id="meBtn"><span id="mePic" class="avatar av40"><img alt="" src="stream/assets/face-3.webp"><i class="status" id="dot"></i></span><span><b id="meName">Гость</b><small id="meStatus">Создать профиль</small></span></button>
+      <button class="ib" id="prefsBtn" title="Настройки"><svg class="icon" aria-hidden="true" width="21" height="21" viewBox="0 0 24 24"><use href="#luSettings"/></svg></button>
+    </footer>
+  </aside>
+  <header class="topbar">
+    <button class="ib open-side" id="unfold" title="Открыть меню"><svg class="icon" aria-hidden="true" width="19" height="19" viewBox="0 0 24 24"><use href="#luPanelLeftOpen"/></svg></button>
+    <div class="crumbs" id="crumb" hidden><button class="crumb-group" data-page="cast" id="backCrumb">Трансляции</button><svg class="icon" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24"><use href="#luChevronRight"/></svg></div>
+    <h1 id="pageTitle" class="truncate">Трансляции</h1>
+    <div class="grow"></div>
+    <button class="ib" id="bell" title="Уведомления" aria-label="Уведомления" aria-expanded="false"><svg><use href="#bellIcon"/></svg><i hidden id="bellDot"></i></button>
+    <button class="btn quiet phone-entry" id="showPhone" title="Экран iPhone или Android" aria-label="Экран телефона" hidden><svg width="19" height="19"><use href="#phone"/></svg><span>Телефон</span></button>
+    <button class="btn quiet" id="status" hidden><svg class="icon" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24"><use href="#luRadio"/></svg><span id="statusText">В эфире</span></button>
+    <button class="btn quiet" id="adjust" hidden><svg class="icon" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24"><use href="#luSettings2"/></svg><span>Настроить показ</span></button>
+    <button class="btn halt" id="panic" title="Завершить показ · Ctrl + Shift + F10 для мгновенной остановки" hidden><svg class="icon" aria-hidden="true" width="19" height="19" viewBox="0 0 24 24"><use href="#luScreenShareOff"/></svg><span>Остановить показ</span></button>
+    <aside id="inbox" hidden class="social">
+      <div class="inboxHead"><h3>Уведомления</h3><button class="round" id="closeInbox" aria-label="Закрыть"><svg><use href="#closeIcon"/></svg></button></div>
+      <div id="inboxItems"></div>
+      <button id="notifyMe">Включить уведомления</button>
+    </aside>
+  </header>
+  <section class="catalog scroll" id="roomPage">
+    <div class="catalog-inner">
+      <div id="activeFeed" hidden>
+        <div class="section-title"><h2 id="feedTitle">Сейчас в эфире</h2></div>
+        <div class="live-grid" id="liveOffers"></div>
+      </div>
+      <div id="homeActions">
+        <div class="section-title"><h2>Начать показ</h2></div>
+        <div class="live-grid" id="visiting">
+          <button class="livecard quickCard" id="showDisplay" data-start="window"></button>
+          <button class="livecard quickCard" id="showWeb" data-start="browser"></button>
+        </div>
+      </div>
+      <div class="section-title" id="roomsHeading"><h2>Мои комнаты</h2><button class="add-link" id="createRoom"><svg class="icon" aria-hidden="true" width="17" height="17" viewBox="0 0 24 24"><use href="#luPlus"/></svg>Создать комнату</button></div>
+      <div class="room-list" id="owned"></div>
+    </div>
+  </section>
+  <section class="catalog scroll" id="peoplePage" hidden>
+    <div class="catalog-inner friends">
+      <div class="section-title"><h2>Мои друзья</h2><button class="add-link" data-add><svg class="icon" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24"><use href="#luUserRoundPlus"/></svg>Добавить друга</button></div>
+      <div class="friends-head">
+        <div class="seg" id="friendTabs"><button data-filter="all" class="on">Все<span id="allFriends"></span></button><button data-filter="online">В сети<span id="onlineFriends"></span></button><button data-filter="pending">Заявки<span id="pendingFriends"></span></button></div>
+        <label class="field"><svg class="icon" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24"><use href="#luSearch"/></svg><input id="friendQuery" placeholder="Найти друга" type="search" autocomplete="off"></label>
+      </div>
+      <div id="friendList"></div>
+      <div id="peopleEmpty" class="empty-result" hidden></div>
+    </div>
+  </section>
+  <section class="stage scroll" id="channel" hidden>
+    <div class="stage-inner"><div class="stage-media"><div class="no-stream">
+      <div id="channelArt" class="idle-icon"><svg class="icon" aria-hidden="true" width="40" height="40" viewBox="0 0 24 24"><use href="#luMonitorPlay"/></svg></div>
+      <h2 id="channelTitle">В комнате пока нет трансляций</h2><p id="channelDesc"></p>
+      <div class="start-tools" id="cinemaTools"><button class="btn quiet site-action" data-start="browser"><svg class="icon" aria-hidden="true" width="19" height="19" viewBox="0 0 24 24"><use href="#luGlobe"/></svg>Показать сайт</button><button class="btn primary" data-start="window"><svg class="icon" aria-hidden="true" width="19" height="19" viewBox="0 0 24 24"><use href="#luScreenShare"/></svg>Показать экран</button></div>
+      <button class="btn primary" id="voiceRoomEnter" data-op="voiceRoom" hidden><svg class="icon" aria-hidden="true" width="19" height="19" viewBox="0 0 24 24"><use href="#luHeadphones"/></svg><span>Войти в голосовой канал</span></button>
+      <button id="manageRoom" class="change"><svg class="icon" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24"><use href="#luSettings"/></svg>Настроить комнату</button>
+    </div></div></div>
+  </section>
+  <section id="studio" class="stage scroll" hidden>
+    <div class="stage-inner">
+      <div class="stage-media" id="liveSlot"></div>
+      <div class="stream-info">
+        <button class="identity" id="ownProfile"><span id="ownAvatar"></span><span><b id="castLabel"></b><small id="castDetail"></small></span></button>
+        <div class="grow"></div>
+        <button id="audienceBtn" class="watchers" title="Зрители и запросы на вход" hidden><span class="avatar-stack" id="liveAvatars"></span><span id="audienceCaption">Зрители</span><b id="headCount">0</b></button>
+        <i class="vert"></i><button class="btn invite" id="inviteMore"><svg class="icon" aria-hidden="true" width="19" height="19" viewBox="0 0 24 24"><use href="#luUserRoundPlus"/></svg><span>Пригласить</span></button>
+      </div>
+    </div>
+  </section>
+  <section id="watchSlot" class="stage scroll" hidden>
+    <div class="stage-inner">
+      <div class="stage-media" id="watchMedia"></div>
+      <div class="stream-info">
+        <button class="identity" id="hostIdentity" data-op="person"></button>
+        <div class="grow"></div>
+        <span id="viewerTotal"></span><i class="vert"></i>
+        <button class="btn quiet" id="exitWatch" hidden><svg><use href="#luArrowLeft"/></svg>Выйти из эфира</button>
+      </div>
+    </div>
+  </section>
+  <aside class="social" id="flash" role="status" hidden><div><b id="flashHead"></b><p id="flashText"></p></div><button class="green" id="flashAction" hidden></button><button id="dismissFlash" aria-label="Скрыть уведомление">×</button></aside>
+</main>
+<dialog class="sheet" id="signup">
+  <div class="sheet-heading"><h2>Создать профиль</h2><div class="grow"></div><button class="ib" data-close aria-label="Закрыть">×</button></div>
+  <div class="sheet-content"><p>Выберите аватар и имя. У вас появится личный код, по которому друзья смогут добавить вас в FrameRoom.</p>
+    <div class="avaGrid" id="newFaces"></div>
+      <form id="makeUser"><input id="nick" maxlength="24" placeholder="Ваше имя" aria-label="Ваше имя" autocomplete="off" required><button class="green" id="createUser">Создать профиль</button></form>
+      <small id="profileStorage">Профиль хранится в этом браузере на ПК. Если удалить данные сайта или сменить браузер, код изменится. При прямом соединении вашему собеседнику может быть виден IP-адрес.</small>
+      <p role="alert" id="signupError" hidden></p>
+  </div>
+</dialog>
+<dialog class="sheet" id="addFriendBox">
+  <div class="sheet-heading"><h2>Добавить друга</h2><div class="grow"></div><button data-close class="ib" aria-label="Закрыть">×</button></div>
+  <div class="sheet-content">
+      <article class="card codeBox"><h3><svg><use href="#copyIcon"/></svg>Мой код</h3><p>Отправьте этот код другу в личном сообщении один раз.</p>
+        <button id="myCode" title="Скопировать код"><span id="codeText"></span><svg><use href="#copyIcon"/></svg></button>
+      </article>
+      <article class="card codeBox"><h3><svg><use href="#plusUser"/></svg>Добавить друга</h3><p>Вставьте код из его профиля.</p>
+        <form id="addForm"><input id="friendCode" aria-label="Код друга" autocomplete="off" maxlength="65" placeholder="Код друга" required><button class="green" id="sendReq">Добавить</button></form>
+      </article>
+  </div>
+</dialog>
+  <dialog class="social" id="editRoom">
+    <form id="roomForm">
+      <h2 id="roomFormTitle">Новая комната</h2>
+      <label>Название<input id="roomName" required maxlength="32" autocomplete="off" placeholder="Например, Вечер кино"></label>
+      <label>Тип комнаты<select id="roomMode"><option value="cinema" selected>Кино · только показ</option><option value="voice">Голосовой канал с показом экрана</option></select></label>
+      <fieldset class="artOptions"><legend>Обложка комнаты</legend>
+<label><input type="radio" name="theme" value="sunset" aria-label="Кино"><span class="miniArt"></span></label>
+<label><input type="radio" name="theme" value="city" aria-label="Гонки"><span class="miniArt"><svg><use href="#skyline"/></svg></span></label>
+<label><input type="radio" name="theme" value="planet" aria-label="Ночь"><span class="miniArt"><svg><use href="#orbit"/></svg></span></label>
+</fieldset><label>Кто может войти<select id="access"><option value="private">Только приглашённые</option><option value="open">Все мои друзья</option></select></label>
+      <p id="roomHint">Приглашения можно отправить после начала показа.</p>
+      <small id="voiceRoomNote" hidden>В канале до 6 человек. Каждый участник может пригласить своих друзей. После вашего выхода группа сможет продолжить разговор.</small>
+      <div class="socialRow"><button type="button" id="deleteRoom" class="danger" title="Удалить комнату" aria-label="Удалить комнату" hidden><svg><use href="#trashIcon"/></svg></button><button id="cancelRoom" type="button">Отмена</button><button class="green" id="saveRoom">Сохранить</button></div>
+    </form>
+  </dialog>
+  <dialog class="social" id="profileBox">
+    <h2>Мой профиль</h2>
+    <form id="renameForm"><div class="avaGrid" id="editFaces"></div>
+      <label>Имя<input id="editName" maxlength="24" autocomplete="off" required></label>
+      <p id="profileLocation">Профиль и список друзей хранятся на этом компьютере в текущем профиле браузера. Используйте один и тот же запускатель.</p>
+      <div class="socialRow"><button type="button" id="cancelName">Закрыть</button><button class="green" id="rename">Сохранить</button></div>
+    </form>
+  </dialog>
+  <dialog class="social" id="confirmSocial"><h2 id="confirmTitle"></h2><p id="confirmText"></p><div class="socialRow"><button id="confirmNo">Отмена</button><button class="danger" id="confirmYes">Удалить</button></div></dialog>
+<dialog id="prefsBox" class="sheet">
+  <div class="sheet-heading"><h2>Настройки</h2><div class="grow"></div><button data-close class="ib" aria-label="Закрыть">×</button></div>
+  <div class="sheet-content menuRows scroll">
+    <button data-go="meBtn"><svg class="icon" aria-hidden="true" width="20" height="20" viewBox="0 0 24 24"><use href="#luUserRound"/></svg>Мой профиль</button>
+    <button data-go="safeBtn"><svg class="icon" aria-hidden="true" width="20" height="20" viewBox="0 0 24 24"><use href="#luShieldCheck"/></svg>Безопасность и PIN</button>
+    <button data-go="qualityBtn"><svg class="icon" aria-hidden="true" width="20" height="20" viewBox="0 0 24 24"><use href="#luSettings2"/></svg>Качество трансляции</button>
+    <button id="openVoiceSettings"><svg class="icon" aria-hidden="true" width="20" height="20" viewBox="0 0 24 24"><use href="#luHeadphones"/></svg>Голос и звук</button>
+    <section id="relayHelpBox" aria-label="Раздача при просмотре">
+      <label class="border-setting">
+        <svg aria-hidden="true"><use href="#luRadioTower"/></svg>
+        <span><b>Помогать с раздачей</b><small id="relayHelpHint">Во время просмотра этот ПК сможет пересылать видео допущенным зрителям, даже если их нет у вас в друзьях. Звук передаёт ведущий.</small></span>
+        <input id="relayHelp" type="checkbox" role="switch" aria-label="Помогать с раздачей" aria-describedby="relayHelpHint relayHelpWarning" disabled>
+      </label>
+      <div class="video-budget">
+        <label for="relayUpload">Лимит моей отдачи</label>
+        <select id="relayUpload" aria-describedby="relayHelpWarning" disabled>
+          <option value="5">5 Мбит/с</option>
+          <option value="10">10 Мбит/с</option>
+          <option value="15">15 Мбит/с</option>
+          <option value="20" selected>20 Мбит/с</option>
+          <option value="30">30 Мбит/с</option>
+          <option value="40">40 Мбит/с</option>
+          <option value="60">60 Мбит/с</option>
+          <option value="80">80 Мбит/с</option>
+          <option value="100">100 Мбит/с</option>
+          <option value="150">150 Мбит/с</option>
+          <option value="200">200 Мбит/с</option>
+          <option value="300">300 Мбит/с</option>
+          <option value="500">500 Мбит/с</option>
+        </select>
+      </div>
+      <small id="relayHelpWarning">Без скрытия IP другие участники могут узнать ваш адрес. При слабом интернете оставьте помощь выключенной.</small>
+      <small id="relayHelpState" role="status" hidden></small>
+    </section>
+    <label class="border-setting">
+        <svg aria-hidden="true"><use href="#luMonitor"/></svg>
+        <span><b>Жёлтая рамка захвата</b><small id="showCaptureBorderNote" aria-live="polite">Для окон и экранов на этом ПК</small></span>
+        <input id="showCaptureBorder" type="checkbox" role="switch" aria-label="Жёлтая рамка захвата" aria-describedby="showCaptureBorderNote" disabled>
+      </label>
+    <button id="keys"><svg class="icon" aria-hidden="true" width="20" height="20" viewBox="0 0 24 24"><use href="#luKeyboard"/></svg>Горячие клавиши</button>
+    <button id="playerInfo"><svg class="icon" aria-hidden="true" width="20" height="20" viewBox="0 0 24 24"><use href="#luGlobe"/></svg>Плеер по ссылке</button>
+    <button data-go="updatesButton" id="goUpdates"><svg class="icon" aria-hidden="true" width="20" height="20" viewBox="0 0 24 24"><use href="#luRefreshCw"/></svg>Проверить обновления</button>
+    <button id="help"><svg class="icon" aria-hidden="true" width="20" height="20" viewBox="0 0 24 24"><use href="#luInfo"/></svg>Справка</button>
+    <small>FrameRoom · Предпросмотр дизайна</small>
+  </div>
+</dialog>
+<dialog class="sheet" id="personBox">
+  <div class="sheet-heading"><h2 id="personName"></h2><button type="button" class="ib" data-close aria-label="Закрыть">×</button></div>
+  <div id="personInfo"></div><div id="personActions" class="profile-buttons"></div>
+</dialog>
+<dialog id="findBox" class="sheet">
+  <div class="sheet-heading"><h2>Поиск</h2><div class="grow"></div><button class="ib" data-close aria-label="Закрыть">×</button></div>
+  <div class="sheet-content"><label class="field"><svg class="icon" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24"><use href="#luSearch"/></svg><input type="search" id="find" autocomplete="off" placeholder="Друзья и комнаты"></label><div class="scroll" id="results"></div></div>
+</dialog>
+<dialog class="sheet" id="phoneBox" aria-labelledby="phoneTitle" data-phase="off">
+  <div class="sheet-heading"><h2 id="phoneTitle">Экран телефона</h2><div class="grow"></div>
+    <button class="ib" id="phoneClose" aria-label="Закрыть и отключить телефон"><svg><use href="#luX"/></svg></button>
+  </div>
+  <div class="sheet-content scroll">
+    <div id="phonePlatforms" role="group" aria-label="Тип телефона">
+      <button id="phoneApple" aria-pressed="true"><svg width="19" height="17"><use href="#mirrorGlyph"/></svg>iPhone</button>
+      <button id="phoneDroid" aria-pressed="false"><svg width="19" height="19"><use href="#luWifi"/></svg>Android</button>
+    </div>
+    <div id="androidMethods" hidden role="group" aria-label="Способ подключения Android">
+      <button data-droid="qr" aria-pressed="true">Через QR<small>FrameRoom.apk</small></button>
+      <button data-droid="adb" aria-pressed="false">Без APK<small>Wi-Fi или USB</small></button>
+      <button data-droid="cast" aria-pressed="false">Miracast<small id="castBadge">Встроенный</small></button>
+    </div>
+    <section id="androidBridge" hidden>
+      <div id="bridgeTransport" role="group" aria-label="Подключение без APK">
+        <button id="bridgeWifi" aria-pressed="true">По Wi-Fi</button>
+        <button id="bridgeUsb" aria-pressed="false">Кабель USB</button>
+      </div>
+      <div id="bridgeWifiGuide">
+        <p>На Android 11 или новее включите <b>«Для разработчиков» → «Беспроводная отладка»</b>. ПК можно подключить кабелем к тому же роутеру.</p>
+        <div id="bridgeDiscovery">
+          <div class="bridge-found">
+            <svg width="22" height="22" aria-hidden="true"><use href="#luWifi"/></svg>
+            <div role="status"><b id="bridgeStatus">Поиск телефона</b><small id="bridgeNote"></small></div>
+            <button type="button" id="bridgeRefresh">Найти снова</button>
+          </div>
+          <select id="bridgeDevices" aria-label="Сопряжённые телефоны в сети" hidden></select>
+          <button type="button" id="bridgeForget" hidden>Забыть сохранённый IP</button>
+        </div>
+        <div class="bridge-connect" id="bridgeConnect">
+          <button id="bridgeQrStart" type="button"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24"><path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h3v3h-3zM21 14v3M14 21h1m4-2v2h2"/></svg>Связать по QR</button>
+          <button id="bridgeCodeStart" type="button" aria-expanded="false" aria-controls="bridgePair">По коду из 6 цифр</button>
+        </div>
+        <section id="bridgeQrPanel" hidden aria-label="Сопряжение через беспроводную отладку">
+          <canvas id="bridgeQr" width="0" height="0" aria-label="Код для встроенного сканера Android"></canvas>
+          <div>
+            <b>Сканируйте в настройках Android</b>
+            <p>Откройте «Беспроводная отладка» → «Связать устройство с помощью QR-кода».</p>
+            <small>Разрешайте отладку только своему ПК. Не пересылайте этот QR-код.</small>
+            <div class="bridge-qr-time"><span id="bridgeCountdown"></span><button id="bridgeQrCancel" type="button">Отменить</button></div>
+          </div>
+        </section>
+        <details id="bridgePair">
+          <summary hidden>Связать по коду</summary>
+          <p>На телефоне нажмите «Связать устройство с помощью кода». Перепишите оба значения из всплывающего окна.</p>
+          <div class="bridge-fields">
+            <label>IP и порт сопряжения<input id="bridgePairAddress" maxlength="21" autocomplete="off" spellcheck="false" placeholder="192.168.1.20:37123"></label>
+            <label>Код<input id="bridgePin" type="password" inputmode="numeric" maxlength="6" autocomplete="off" placeholder="6 цифр"></label>
+            <button class="btn" id="bridgeLink" disabled>Связать</button>
+          </div>
+        </details>
+        <p id="bridgeResult" role="status" hidden></p>
+        <details id="bridgeManual">
+          <summary>Найти по IP или указать адрес вручную</summary>
+          <div class="bridge-direct">
+            <label id="bridgeAddressLabel">Адрес телефона<input id="bridgeAddress" maxlength="21" autocomplete="off" spellcheck="false" placeholder="192.168.1.20"></label>
+            <button type="button" id="bridgeFindPort" disabled>Найти порт</button>
+          </div>
+          <small>Введите только IP, чтобы найти порт и запомнить адрес. Для ручного подключения укажите IP и порт с основной страницы отладки. Если поиск по QR не работает, введите здесь IP и снова нажмите «Связать по QR».</small>
+        </details>
+      </div>
+      <div id="bridgeUsbGuide" hidden>
+        <p><b>Наименьшая задержка</b> · Сеть не нужна</p>
+        <ol class="phone-guide">
+          <li>Включите «Отладку по USB» в настройках разработчика.</li>
+          <li>Подключите один телефон кабелем для передачи данных и разблокируйте экран.</li>
+          <li>Нажмите «Подключить» и подтвердите отладку на телефоне только для своего ПК.</li>
+        </ol>
+      </div>
+      <p class="bridge-trust">Отладка даёт ПК широкие права. FrameRoom только принимает экран и звук. После просмотра выключите отладку.</p>
+    </section>
+    <section id="androidCast" hidden>
+      <div class="cast-card"><b id="castTitle"></b><p id="castAdvice" role="status"></p>
+        <button id="castCheck">Проверить ещё раз</button></div>
+      <ol class="phone-guide" id="castSteps">
+        <li>Откройте «Беспроводной дисплей» или «Подключить» в Windows. Оставьте окно открытым.</li>
+        <li>На телефоне включите «Трансляцию» или «Беспроводной дисплей», выберите ПК и подтвердите подключение.</li>
+        <li>Для показа друзьям вернитесь сюда и выберите окно приёмника Windows. Проверьте предпросмотр и звук.</li>
+      </ol>
+      <button class="btn" id="castShare">Выбрать окно для показа</button>
+    </section>
+    <div class="phone-hero" id="phoneHero">
+      <div class="phone-art" aria-hidden="true">
+        <svg viewBox="0 0 202 78" width="202" height="78">
+          <rect x="12" y="6" width="36" height="65" rx="8"/><path d="M26 12h8M25 65h10"/>
+          <g class="phone-beam"><path d="M63 39h2m9 0h2m9 0h2m9 0h2m9 0h2m-8-8 8 8-8 8"/></g>
+          <rect x="124" y="12" width="68" height="46" rx="6"/><path d="M158 58v10m-15 0h30"/>
+          <path class="phone-play" d="M153 27v16l13-8Z"/>
+        </svg>
+      </div>
+      <div class="phone-banner" id="phoneBanner">Повтор экрана по AirPlay</div>
+      <div class="phone-name" id="phoneName" aria-live="polite">iPhone → этот ПК</div>
+      <div id="phoneCode" hidden></div>
+      <canvas id="phoneQR" hidden aria-label="Одноразовый QR-код для приложения FrameRoom на Android"></canvas>
+      <div id="phoneTTL" hidden></div>
+    </div>
+    <div id="phoneScreen" hidden>
+      <video autoplay muted playsinline disablepictureinpicture id="phoneVideo"></video>
+      <div class="phone-bar">
+        <span id="phoneSize"></span><div class="grow"></div>
+        <button id="phoneInfo" class="ib" aria-expanded="false" aria-controls="phoneNumbers" title="Статистика приёма" aria-label="Статистика приёма"><svg><use href="#luWifi"/></svg></button>
+        <button id="phoneListen" class="ib" title="Выключить звук на ПК" aria-label="Звук на ПК"><svg><use href="#luVolume2"/></svg></button>
+        <button id="phoneFull" class="ib" title="Во весь экран" aria-label="Во весь экран"><svg><use href="#luMaximize"/></svg></button>
+      </div>
+      <div id="phoneNumbers" hidden>
+        <div><small>Запрос</small><b id="phoneRequest"></b></div>
+        <div><small>Видеопоток</small><b id="phoneTraffic"></b></div>
+        <div><small>Звук</small><b id="phoneAudio"></b></div>
+      </div>
+    </div>
+    <section id="phonePreferences" aria-label="Настройки приёма">
+      <div class="phone-choice">
+        <b>Качество на ПК</b>
+        <div id="phoneFps" role="group" aria-label="Частота приёма">
+          <button data-air-fps="30">30 FPS</button><button data-air-fps="60">60 FPS</button>
+        </div>
+      </div>
+      <div id="phoneQuality" role="group" aria-label="Разрешение приёма">
+        <button data-air-height="auto">Авто</button><button data-air-height="720">720p</button>
+        <button data-air-height="1080">1080p</button><button data-air-height="1440">2K<small>1440p</small></button>
+        <button data-air-height="2160">4K<small>2160p</small></button>
+      </div>
+      <p id="phoneQualityHint" aria-live="polite">Проверяем поддержку видео…</p>
+      <label class="phone-network"><svg width="19" height="19"><use href="#luWifi"/></svg> Домашняя сеть
+        <select id="phoneNetwork" aria-label="Сеть для телефона"></select>
+      </label>
+      <div class="phone-tuning">
+        <label title="Сокращает очередь видео и звука. Если звук прерывается, отключите перед подключением."><input type="checkbox" id="phoneFast" checked>Минимальная задержка</label>
+        <label title="Предпочитать видеокарту. При ошибке декодера FrameRoom попробует другой режим."><input type="checkbox" id="phoneGPU" checked>Ускорение GPU</label>
+      </div>
+    </section>
+    <ol class="phone-guide" id="phoneSteps">
+      <li>Подключите iPhone и ПК к одному роутеру. На ПК можно использовать кабель.</li>
+      <li>В Пункте управления iPhone нажмите <b>«Повтор экрана» <svg width="19" height="17"><use href="#mirrorGlyph"/></svg></b>.</li>
+      <li id="phoneStep">Выберите FrameRoom и введите на iPhone код, который появится здесь.</li>
+    </ol>
+    <ol class="phone-guide" id="androidSteps" hidden>
+      <li>Подключите Android и ПК к одному роутеру. На ПК можно использовать кабель.</li>
+      <li>Откройте <b>FrameRoom</b> на Android 10 или новее. Для первого запуска возьмите <a href="https://github.com/Vitya23/FrameRoom/releases/latest" target="_blank" rel="noopener noreferrer">FrameRoom.apk из выпуска на GitHub</a>.</li>
+      <li>Нажмите «Сканировать QR» на телефоне и подтвердите показ экрана в Android.</li>
+    </ol>
+    <p id="phoneHint" role="status"></p>
+    <details id="phoneHelp"><summary>Не видно компьютера?</summary><p>Проверьте, что устройства в одной домашней сети, а VPN не блокирует локальные подключения. В запросе брандмауэра разрешайте FrameRoom-Air только в доверенной частной сети. Гостевой Wi-Fi может изолировать устройства.</p></details>
+    <a class="air-license" id="phoneLicense" href="stream/receiver.txt" target="_blank" rel="noopener noreferrer">Приёмник FrameRoom · Лицензии</a>
+  </div>
+  <div class="sheet-foot">
+    <span class="phone-private"><svg width="17" height="17"><use href="#luShieldCheck"/></svg>Только у вас</span>
+    <button id="phoneCancel" class="btn cancelbtn">Закрыть</button>
+    <button id="phoneAction" class="btn primary">Включить приём</button>
+  </div>
+</dialog>
+<dialog id="who" class="sheet">
+  <div class="sheet-heading"><h2 id="whoTitle">Кто увидит показ</h2><div class="grow"></div><button class="ib" data-close aria-label="Закрыть">×</button></div>
+  <div class="sheet-content">
+    <div class="seg" id="whoTabs"><button data-kindtab="friends"><svg class="icon" aria-hidden="true" width="17" height="17" viewBox="0 0 24 24"><use href="#luUsersRound"/></svg>Друзья</button><button data-kindtab="rooms"><svg class="icon" aria-hidden="true" width="17" height="17" viewBox="0 0 24 24"><use href="#luMonitorPlay"/></svg>Комнаты</button><button data-kindtab="link"><svg class="icon" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24"><use href="#luLink"/></svg>Ссылка</button></div>
+    <label class="field"><svg class="icon" aria-hidden="true" width="17" height="17" viewBox="0 0 24 24"><use href="#luSearch"/></svg><input id="whoFilter" type="search" placeholder="Найти друга" autocomplete="off"></label>
+    <div id="choices" class="scroll"></div>
+    <div id="whoHint"></div>
+  </div>
+  <div class="sheet-foot"><button class="btn cancelbtn" data-close>Отмена</button><button id="whoNext" class="btn primary">Выбрать</button></div>
+</dialog>
+<dialog class="sheet share-sheet" id="shareSheet">
+  <div class="sheet-heading"><h2 id="shareTitle">Показать экран</h2><div class="grow"></div><button id="cancelX" class="ib" aria-label="Закрыть">×</button></div>
+  <div class="sheet-content scroll">
+    <button class="destination" id="dest"></button>
+    <div class="source-tabs" id="modes">
+      <button id="useWindow" data-kind="window"><svg class="icon" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24"><use href="#luAppWindow"/></svg>Окна</button>
+      <button id="useScreen" data-kind="monitor"><svg class="icon" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24"><use href="#luMonitor"/></svg>Весь экран</button>
+      <button id="useTab" data-kind="browser"><svg class="icon" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24"><use href="#luGlobe"/></svg>Вкладка</button>
+      <button id="usePhone" hidden><svg width="18" height="18"><use href="#phone"/></svg>Телефон</button>
+    </div>
+    <form id="webForm" hidden><label class="field"><svg class="icon" aria-hidden="true" width="17" height="17" viewBox="0 0 24 24"><use href="#luLink"/></svg><input id="webURL" type="text" autocomplete="off" placeholder="Адрес сайта или выберите открытую вкладку"></label><button class="btn quiet" title="Открыть в браузере">Открыть <svg class="icon" aria-hidden="true" width="15" height="15" viewBox="0 0 24 24"><use href="#luSquareArrowOutUpRight"/></svg></button></form>
+    <div id="sourcesStart">
+      <section id="gallery" aria-label="Источники показа" hidden>
+        <div class="gallery-tools">
+          <label class="field"><svg><use href="#luSearch"/></svg><input type="search" id="sourceSearch" aria-label="Найти окно" placeholder="Найти окно или приложение" autocomplete="off"></label>
+          <span id="sourceCount"></span>
+          <button class="ib" id="refreshSources" title="Обновить список" aria-label="Обновить список"><svg><use href="#luRefreshCw"/></svg></button>
+        </div>
+        <div class="source-grid-list scroll" id="sourceCards"></div>
+        <div id="sourceEmpty" role="status" hidden></div>
+        <button id="systemPick" class="text" hidden title="Если источник недоступен в галерее, откройте выбор браузера">Через браузер <svg><use href="#luSquareArrowOutUpRight"/></svg></button>
+      </section>
+    </div>
+    <div id="previewSlot">
+      <div id="preview" class="player">
+        <video id="video" autoplay muted playsinline disablepictureinpicture hidden></video>
+        <div id="splash" role="button" aria-label="Выбрать источник" tabindex="0">
+          <img id="screenArt" src="stream/assets/race.webp" alt="">
+          <div class="artCaption"><span id="sourceGlyph"></span><h2 id="splashTitle"></h2><p id="splashText"></p></div>
+        </div>
+        <div class="shade"></div>
+        <div class="onair">
+          <span class="live-pill" id="castPill"><i></i><span id="liveText">ВЫ В ЭФИРЕ</span></span>
+          <span class="timer" id="previewTag" hidden></span>
+          <button class="timer" type="button" id="previewEngine" hidden></button>
+        </div>
+        <button id="liveAudience" class="views" title="Управлять зрителями"><svg class="icon" aria-hidden="true" width="17" height="17" viewBox="0 0 24 24"><use href="#luEye"/></svg><span id="viewers">0</span></button>
+        <div id="cover" class="paused-overlay" hidden><svg><use id="coverIcon" href="#pause"/></svg><h2 id="coverTitle"></h2><p id="coverText"></p><button class="btn quiet" id="reveal">Продолжить</button></div>
+        <div class="player-controls" id="broadcastControls">
+          <button id="secondary" class="ib pausebtn"><svg><use id="secondaryIcon" href="#pause"/></svg><span id="secondaryText" class="sr"></span></button>
+          <button class="ib" id="liveSwap" title="Сменить источник"><svg class="icon" aria-hidden="true" width="17" height="17" viewBox="0 0 24 24"><use href="#luArrowRightLeft"/></svg><span>Сменить источник</span></button>
+          <button class="ib" id="liveSound" title="Звук источника"><svg><use id="liveSpeaker" href="#volume"/></svg></button>
+          <button id="mixLive" class="ib" title="Выбрать звук приложений или вкладки"><svg><use href="#luAudioLines"/></svg><span>Микшер</span></button>
+          <div class="grow"></div>
+          <button id="stats" title="Фактическое качество у каждого зрителя" class="ib quality"><span class="bars"><i></i><i></i><i></i><i></i></span><span id="liveQuality"></span></button>
+          <button id="hidePreview" class="ib" aria-label="Скрыть предпросмотр" hidden><svg><use id="hideIcon" href="#hide"/></svg></button>
+          <button class="ib" data-go="qualityBtn" title="Параметры показа"><svg class="icon" aria-hidden="true" width="20" height="20" viewBox="0 0 24 24"><use href="#luSettings"/></svg></button>
+          <button id="mini" class="ib" title="Мини-пульт" hidden><svg class="icon" aria-hidden="true" width="21" height="21" viewBox="0 0 24 24"><use href="#luPictureInPicture2"/></svg></button>
+          <button id="liveFull" class="ib" title="На весь экран"><svg class="icon" aria-hidden="true" width="19" height="19" viewBox="0 0 24 24"><use href="#luMaximize"/></svg></button>
+        </div>
+      </div>
+    </div>
+      <div id="picked" hidden>
+        <div><svg><use id="sourceIcon" href="#window"/></svg><strong id="size"></strong></div>
+        <button class="text" id="cropBtn" title="Выделить часть изображения"><svg><use href="#crop"/></svg><span id="cropLabel">Область</span></button>
+        <button id="swapSource" class="text"><svg><use href="#swap"/></svg>Сменить источник</button>
+      </div>
+    <section id="browserSound" aria-labelledby="browserTitle" hidden>
+      <div class="browser-heading">
+        <svg><use href="#luAudioLines"/></svg><b id="browserTitle">Звук браузера</b>
+        <span id="browserStatus" role="status"></span>
+        <button id="browserMixer" class="text">Микшер<svg><use href="#luChevronRight"/></svg></button>
+      </div>
+      <div id="browserOptions" role="group" aria-labelledby="browserTitle">
+        <button data-browser-audio="tab"><svg><use href="#luGlobe"/></svg>Одна вкладка</button>
+        <button data-browser-audio="all"><svg><use href="#luAppWindow"/></svg>Все вкладки</button>
+        <button data-browser-audio="off"><svg><use href="#luVolumeX"/></svg>Без звука</button>
+      </div>
+      <p id="browserNote"></p>
+    </section>
+    <div id="audioslot">
+      <div class="source">
+        <button class="text" id="sound" disabled><svg><use id="soundIcon" href="#mute"/></svg><span id="soundText">Звук источника</span></button>
+        <meter id="meter" min="0" max="100" value="0" aria-label="Уровень звука" hidden></meter>
+        <p id="soundHint">Без звука</p>
+        <label id="gainLabel" hidden><input type="range" min="0" max="100" step="1" value="100" id="gain" aria-label="Громкость у зрителя"><output id="level" for="gain">100%</output></label>
+        <button id="mixEdit" class="ib" title="Микшер звука" aria-label="Микшер звука"><svg><use href="#luAudioLines"/></svg></button>
+      </div>
+    </div>
+    <p class="notice" id="captureHint"></p>
+    <button type="button" id="tryGames" hidden>
+      <svg aria-hidden="true"><use href="#luGamepad2"/></svg>
+      <span><b>Новый режим «Игры»</b><small>Цель — 2K при 60 FPS с минимальной задержкой</small></span>
+      <strong>Выбрать</strong>
+    </button>
+    <div class="sourcePrefs">
+      <label>Качество <select id="quickQuality" aria-label="Качество" aria-describedby="quickRate">
+        <option value="balanced">Игры · 1080p 60 FPS</option>
+        <option value="economy">Экономный · 720p 60 FPS</option>
+        <option value="cinema">Видео · 1080p 30 FPS</option>
+        <option value="games">Игры · 2K 60 FPS</option>
+        <option id="quickFixed" value="games-fixed">Игры · 2K 60 FPS · фикс.</option>
+        <option value="movies">Фильмы · 2K 30 FPS</option>
+        <optgroup label="Вручную">
+        <option value="720-30">720p · 30 FPS</option><option value="720-60">720p · 60 FPS</option>
+        <option value="1080-30">1080p · 30 FPS</option><option value="1080-60">1080p · 60 FPS</option>
+        <option value="1440-30">1440p · 30 FPS</option><option value="1440-60">1440p · 60 FPS</option>
+        </optgroup>
+      </select></label>
+      <button class="ib" id="qualityBtn" title="Подробные настройки"><svg class="icon" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24"><use href="#luSettings2"/></svg></button>
+      <div class="grow"></div>
+      <label id="sourceAudioLabel" hidden><span id="audioLabel">Звук вкладки</span><input type="checkbox" role="switch" id="sourceAudio"></label>
+      <label id="autoWindowLabel" hidden><span>Звук окна</span><input type="checkbox" role="switch" id="autoWindow" checked></label>
+      <label id="screenAudioLabel" hidden><span>Звук программ</span><input type="checkbox" role="switch" id="screenAudio" checked></label>
+    </div>
+    <div id="quickRate" class="notice" hidden>
+      <span id="quickRateText"></span>
+      <button type="button" id="useProfileRate" class="btn quiet"></button>
+    </div>
+    <button id="mixSetup" class="destination" title="Настроить звук для зрителей">
+      <span class="mix-icon"><svg><use href="#luAudioLines"/></svg></span>
+      <span class="mix-copy"><b>Звук для зрителей</b><small class="truncate" id="mixSummary">Без звука</small></span>
+      <span class="change">Микшер <svg><use href="#luChevronRight"/></svg></span>
+    </button>
+    <p id="alert" role="alert" hidden></p>
+  </div>
+  <div class="sheet-foot">
+    <small class="private"><svg class="icon" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24"><use href="#luShieldCheck"/></svg><span id="scopeHint"></span></small><div class="grow"></div>
+    <button class="btn cancelbtn" id="end"><span id="endText">Отмена</span></button>
+    <button class="btn primary" id="primary"><svg><use id="primaryIcon" href="#arrow"/></svg><span id="primaryText">Выбрать окно</span></button>
+  </div>
+</dialog>
+<dialog class="sheet" id="mixBox" aria-labelledby="mixTitle">
+  <div class="sheet-heading">
+    <span class="mix-icon"><svg><use href="#luAudioLines"/></svg></span>
+    <div><h2 id="mixTitle">Звук для зрителей</h2><small><span id="mixWhen">Сейчас</span> · <span id="mixActive"></span></small></div>
+    <div class="grow"></div><button data-close class="ib" aria-label="Закрыть">×</button>
+  </div>
+  <div class="sheet-content scroll">
+    <p id="mixShield" hidden>Показ монитора на паузе до закрытия микшера.</p>
+    <div class="seg" id="mixTabs">
+      <button data-mix="apps"><svg><use href="#luAppWindow"/></svg>Приложения</button>
+      <button id="mixExcludeTab" data-mix="exclude" hidden><svg><use href="#luVolumeX"/></svg>Исключить</button>
+      <button data-mix="tab"><svg><use href="#luGlobe"/></svg>Одна вкладка</button>
+    </div>
+    <div id="mixWindows">
+      <p class="mix-note">Зрители услышат только выбранные программы. Оставьте Discord выключенным. У вас звук не изменится.</p>
+      <div class="mix-tools">
+        <label class="field"><svg><use href="#luSearch"/></svg><input id="mixFind" type="search" autocomplete="off" placeholder="Найти приложение" aria-label="Найти приложение"></label>
+        <button class="ib" id="mixRefresh" title="Обновить список" aria-label="Обновить"><svg><use href="#luRefreshCw"/></svg></button>
+      </div>
+      <div class="scroll" id="mixRows"></div>
+      <small class="mix-help">Слышны все окна и дочерние процессы выбранной программы. Для Discord в браузере выберите «Одна вкладка».</small>
+      <label id="mixConsentLine" hidden><input type="checkbox" id="mixConsent"><span id="mixConsentText"></span></label>
+    </div>
+    <div id="mixExcept" hidden>
+      <p class="mix-note">Отметьте, что зрители не должны слышать. Остальные приложения, в том числе открытые позже, подключатся автоматически.</p>
+      <div id="discordRule">
+        <span class="mix-icon"><svg><use href="#luVolumeX"/></svg></span>
+        <div class="mix-copy"><b>Discord на ПК</b><small>Включая PTB, Canary и другие клиенты</small></div>
+        <span class="rule-pill">Исключён</span>
+      </div>
+      <div class="mix-tools">
+        <label class="field"><svg><use href="#luSearch"/></svg><input type="search" id="excludeFind" autocomplete="off" placeholder="Найти приложение" aria-label="Поиск исключений"></label>
+        <button class="ib" id="excludeRefresh" title="Обновить список" aria-label="Обновить список"><svg><use href="#luRefreshCw"/></svg></button>
+      </div>
+      <div id="excludeRows" class="scroll" role="group" aria-label="Исключить из трансляции"></div>
+      <div class="rule-count"><b id="excludeCount"></b><button class="text" id="excludeReset">Оставить только Discord</button></div>
+      <small class="mix-help">Список сохранится на этом ПК. Если Discord открыт во вкладке, отметьте весь браузер или выберите «Одна вкладка» для фильма.</small>
+    </div>
+    <div id="mixTabHelp" hidden>
+      <div class="mix-example"><svg><use href="#luGlobe"/></svg><div><b>Только звук фильма</b><p>Выберите вкладку с видео и разрешите передачу её звука. Остальные вкладки останутся у вас.</p></div></div>
+      <p class="mix-note">Картинка останется прежней. В эфир пойдёт только звук выбранной вкладки.</p>
+    </div>
+    <p id="mixError" role="status" hidden></p>
+  </div>
+  <div class="sheet-foot">
+    <button id="mixClear" class="btn cancelbtn"><svg><use href="#luVolumeX"/></svg>Без звука</button>
+    <div class="grow"></div>
+    <button class="btn cancelbtn" id="mixDismiss" data-close>Отмена</button>
+    <button id="mixApply" class="btn primary" disabled>Применить</button>
+  </div>
+</dialog>
+<dialog class="sheet" id="switchSheet" aria-labelledby="swapHeading">
+  <div class="sheet-heading"><h2 id="swapHeading">Сменить источник</h2><div class="grow"></div><button data-close class="ib" aria-label="Закрыть">×</button></div>
+  <div class="sheet-content scroll">
+    <div class="source-tabs" id="swapModes">
+      <button data-swap="window"><svg><use href="#luAppWindow"/></svg>Окна</button>
+      <button data-swap="monitor"><svg><use href="#luMonitor"/></svg>Весь экран</button>
+      <button data-swap="browser"><svg><use href="#luGlobe"/></svg>Вкладка</button>
+    </div>
+    <div id="sourcesSwap"></div>
+    <label class="low" id="switchWindowLabel">Звук нового окна<input type="checkbox" id="switchWindow" role="switch" checked></label>
+    <label class="low" id="switchScreenLabel">Экран · звук без Discord<input type="checkbox" id="switchScreen" role="switch" checked></label>
+    <label class="low" id="switchAudioLabel">Звук новой вкладки<input type="checkbox" id="switchAudio" role="switch"></label>
+    <p id="mixKeep" hidden></p>
+    <p id="swapHelp">Сначала проверьте картинку. Зрители увидят её после подтверждения.</p>
+  </div>
+  <div class="sheet-foot"><small class="private"><svg><use href="#luShieldCheck"/></svg><span id="swapStatus">Только у вас</span></small><div class="grow"></div>
+    <button class="btn cancelbtn" data-close>Отмена</button><button class="btn primary" id="swapSystem">Выбрать вкладку</button>
+  </div>
+</dialog>
+<dialog class="sheet" id="finishBox" aria-labelledby="finishTitle" aria-describedby="finishDetail">
+  <div class="sheet-heading"><span class="finish-mark"><svg><use href="#luScreenShareOff"/></svg></span><h2 id="finishTitle">Завершить показ?</h2></div>
+  <div class="sheet-content"><p id="finishDetail"></p></div>
+  <div class="sheet-foot"><button class="btn cancelbtn" id="keepLive" autofocus>Продолжить</button><button class="btn" id="finishLive">Завершить показ</button></div>
+</dialog>
+<dialog id="relayNotice" class="sheet" aria-labelledby="relayNoticeTitle" aria-describedby="relayNoticeDetail relayJoinPrivacy relayJoinSlots">
+  <div class="sheet-heading">
+    <h2 id="relayNoticeTitle">Распределённый показ</h2>
+    <div class="grow"></div>
+    <button type="button" class="ib" data-close aria-label="Закрыть">×</button>
+  </div>
+  <div class="sheet-content scroll">
+    <b id="relayNoticeDetail"></b>
+    <p id="relayJoinSource">Видео может прийти от другого зрителя, даже если его нет у вас в друзьях. Звук передаёт ведущий.</p>
+    <p id="relayJoinPrivacy"></p>
+    <label class="border-setting" id="relayJoinChoice" hidden>
+      <svg aria-hidden="true"><use href="#luRadioTower"/></svg>
+      <span><b>Помочь в этой комнате</b><small id="relayJoinHint"></small></span>
+      <input type="checkbox" id="relayJoinHelp" role="switch" aria-label="Помочь в этой комнате" aria-describedby="relayJoinHint">
+    </label>
+    <p id="relayWatchOnly">Вы только смотрите. Этот ПК не пересылает видео другим зрителям.</p>
+    <small id="relayJoinSlots">Число мест зависит от доступной отдачи. Для раздачи нужен запас 15% сверх битрейта видео.</small>
+  </div>
+  <div class="sheet-foot">
+    <button type="button" class="btn cancelbtn" data-close autofocus>Отмена</button>
+    <button type="button" class="btn primary" id="relayJoinAccept">Войти</button>
+  </div>
+</dialog>
+<dialog id="qualityBox" class="sheet">
+  <div class="sheet-heading"><h2>Настроить показ</h2><div class="grow"></div><button data-close class="ib" aria-label="Закрыть">×</button></div>
+  <div class="sheet-content scroll">
+    <div id="soundSlot"></div>
+      <fieldset id="options">
+        <legend>Режим показа</legend>
+        <div class="switch" id="videoModes" role="radiogroup" aria-label="Режим показа" aria-describedby="modeSummary">
+          <label><input type="radio" name="videoMode" value="balanced" checked>
+            <span><svg aria-hidden="true"><use href="#luGamepad2"/></svg>Игры<small>1080p · 60 FPS</small></span>
+          </label>
+          <label><input type="radio" name="videoMode" value="economy">
+            <span><svg aria-hidden="true"><use href="#luWifi"/></svg>Экономный<small>720p · 60 FPS</small></span>
+          </label>
+          <label><input type="radio" name="videoMode" value="cinema">
+            <span><svg aria-hidden="true"><use href="#luMonitorPlay"/></svg>Видео<small>1080p · 30 FPS</small></span>
+          </label>
+          <label><input type="radio" name="videoMode" value="games">
+            <span><svg aria-hidden="true"><use href="#luGamepad2"/></svg>Игры<small>2K · 60 FPS</small></span>
+          </label>
+          <label><input type="radio" name="videoMode" value="movies">
+            <span><svg aria-hidden="true"><use href="#luFilm"/></svg>Фильмы<small>2K · 30 FPS</small></span>
+          </label>
+          <label><input type="radio" name="videoMode" value="manual">
+            <span><svg aria-hidden="true"><use href="#luSettings2"/></svg>Вручную<small id="manualSummary">1080p · 60 FPS</small></span>
+          </label>
+        </div>
+        <p id="modeSummary" aria-live="polite"></p>
+        <label class="border-setting" id="fixedGameBox" hidden>
+          <svg aria-hidden="true"><use href="#bolt"/></svg>
+          <span><b>Фиксировать 2K</b><small id="fixedGameHint">Прямой поток с целью 22 Мбит/с без автоснижения. На каждого зрителя нужно от 26 Мбит/с отдачи. При нехватке скорости возможны рывки.</small></span>
+          <input type="checkbox" id="fixedGame" role="switch" aria-label="Фиксировать 2K" aria-describedby="fixedGameHint">
+        </label>
+        <div id="manualVideo" hidden>
+        <h3>Разрешение</h3>
+        <div class="switch quality">
+          <label><input type="radio" name="height" value="720"><span>HD<small>720p</small></span></label>
+          <label><input type="radio" name="height" value="1080" checked><span>Full HD<small>1080p</small></span></label>
+          <label><input type="radio" name="height" value="1440"><span>2K<small>1440p</small></span></label>
+        </div>
+        <h3>Частота кадров</h3>
+        <div class="switch">
+          <label><input type="radio" name="fps" value="30"><span>30 кадр/с</span></label>
+          <label><input type="radio" name="fps" value="60" checked><span>60 кадр/с</span></label>
+        </div>
+        <label class="border-setting" id="priorityBox">
+          <svg aria-hidden="true"><use href="#bolt"/></svg>
+          <span><b>Приоритет 60 FPS</b><small id="priorityHint">В комнатах и личных показах. При просмотре — приоритет видеокарты. У ведущего включится стабильный битрейт без автокачества. Нагрузка может вырасти.</small></span>
+          <input type="checkbox" id="priority60" role="switch" aria-label="Приоритет 60 FPS" aria-describedby="priorityHint">
+        </label>
+        <div class="video-budget" id="codecChoice">
+          <label for="videoCodec">Видеокодек</label>
+          <select id="videoCodec" aria-describedby="codecHint">
+            <option value="auto">Авто · совместимость</option>
+            <option value="h264">H.264 / AVC</option>
+            <option value="hevc">H.265 / HEVC</option>
+            <option value="av1">AV1</option>
+            <option value="vp9">VP9</option>
+          </select>
+        </div>
+        <p id="codecHint"></p>
+        <div id="codecCheck" hidden>
+          <button type="button" id="testCodec" class="btn quiet">Проверить 60 FPS</button>
+          <span id="testResult" role="status">4 секунды на тестовой сцене. Без захвата экрана и передачи по сети.</span>
+        </div>
+        <label class="low" title="Уменьшать нагрузку при потерях и восстанавливать качество после стабилизации"><svg><use href="#adaptiveIcon"/></svg><span id="autoLabel">Автокачество</span><input type="checkbox" id="adaptive" checked role="switch"></label>
+        <p id="qualityModeHint"></p>
+        <label class="border-setting" id="steadyBox" hidden>
+          <svg aria-hidden="true"><use href="#adaptiveIcon"/></svg>
+          <span><b>Стабильный битрейт</b><small id="steadyHint">В комнатах и личных показах. Видео идёт от ведущего без помощи зрителей.</small></span>
+          <input type="checkbox" id="steadyRate" role="switch" aria-label="Стабильный битрейт" aria-describedby="steadyHint" checked>
+        </label>
+        <div class="video-budget" id="rateBox" hidden>
+          <label for="videoRate" id="rateLabel">Битрейт видео</label>
+          <select id="videoRate" aria-describedby="rateHint">
+            <option value="profile" id="profileRate">По профилю</option>
+            <option value="2700">2,7 Мбит/с</option>
+            <option value="4300">4,3 Мбит/с</option>
+            <option value="6800">6,8 Мбит/с</option>
+            <option value="14000">14 Мбит/с</option>
+            <option value="22000">22 Мбит/с</option>
+          </select>
+        </div>
+        <p id="rateHint" hidden></p>
+        </div>
+        <div class="video-budget" id="standardVideoBudget">
+          <label for="videoBudget">Общая отдача видео</label>
+          <select id="videoBudget" aria-describedby="budgetHint">
+            <option value="auto" id="budgetAuto">Авто</option>
+            <option value="off">Без общего лимита</option>
+            <option value="5">5 Мбит/с</option>
+            <option value="10">10 Мбит/с</option>
+            <option value="15">15 Мбит/с</option>
+            <option value="20">20 Мбит/с</option>
+            <option value="30">30 Мбит/с</option>
+            <option value="40">40 Мбит/с</option>
+            <option value="60">60 Мбит/с</option>
+            <option value="80">80 Мбит/с</option>
+            <option value="100">100 Мбит/с</option>
+          </select>
+        </div>
+        <p id="budgetHint" aria-live="polite"></p>
+        <label class="border-setting">
+          <svg aria-hidden="true"><use href="#luUsersRound"/></svg>
+          <span><b>Распределённый показ</b><small id="relayCastHint">Только в комнатах. Видео кодируется один раз. Зрители могут помочь с раздачей, а звук отправляет ведущий.</small></span>
+          <input type="checkbox" id="relayCast" role="switch" aria-label="Распределённый показ" aria-describedby="relayCastHint relayCastState" disabled>
+        </label>
+        <div id="relayHostBox" hidden>
+          <div class="video-budget">
+            <label for="relayHostLimit">Отдача видео с моего ПК</label>
+            <select id="relayHostLimit" aria-describedby="relayHostHint" disabled>
+              <option value="off">Без лимита</option>
+              <option value="10">10 Мбит/с</option>
+              <option value="20">20 Мбит/с</option>
+              <option value="30">30 Мбит/с</option>
+              <option value="40">40 Мбит/с</option>
+              <option value="60">60 Мбит/с</option>
+              <option value="80">80 Мбит/с</option>
+              <option value="100">100 Мбит/с</option>
+              <option value="150">150 Мбит/с</option>
+              <option value="200">200 Мбит/с</option>
+              <option value="300">300 Мбит/с</option>
+              <option value="500">500 Мбит/с</option>
+            </select>
+          </div>
+          <p id="relayHostHint">Автокачество для отдельных зрителей отключено. На каждое прямое соединение нужен полный битрейт с запасом 15%. Число мест зависит от отдачи. При скрытом IP соединение только через TURN.</p>
+        </div>
+        <p id="relayCastState" role="status" hidden></p>
+        <label id="fastBox" class="low" title="Работает со следующего запуска показа"><svg><use href="#bolt"/></svg>Минимальная задержка<input type="checkbox" id="fast" checked role="switch"></label>
+      </fieldset>
+    <label class="border-setting">
+        <svg aria-hidden="true"><use href="#luMonitor"/></svg>
+        <span><b>Жёлтая рамка захвата</b><small id="qualityCaptureBorderNote" aria-live="polite">Для окон и экранов на этом ПК</small></span>
+        <input id="qualityCaptureBorder" type="checkbox" role="switch" aria-label="Жёлтая рамка захвата" aria-describedby="qualityCaptureBorderNote" disabled>
+      </label>
+    <label class="border-setting" id="phoneSpeakerRow" hidden>
+      <svg aria-hidden="true"><use href="#luVolume2"/></svg>
+      <span><b>Звук телефона на ПК</b><small>Звук для зрителей регулируется отдельно.</small></span>
+      <input id="phoneSpeaker" type="checkbox" role="switch" checked>
+    </label>
+    <p id="privacy"></p>
+  </div>
+  <div id="liveChange" role="status" hidden></div>
+  <div class="sheet-foot">
+    <button class="btn quiet" id="replaceBtn">Сменить источник</button>
+    <button class="btn quiet" id="cancelQuality" data-close hidden>Отменить</button>
+    <button id="qualityDone" class="btn primary">Готово</button>
+  </div>
+</dialog>
+<div hidden aria-hidden="true"><div id="targetLine"><select id="target"></select></div><span id="nextTitle"></span><span id="nextDetail"></span><span id="welcomeBar"></span><span id="more"></span></div>
+  <dialog id="keysHelp">
+    <h2>Горячие клавиши</h2>
+    <p>В окне студии и мини-пульта</p>
+    <div class="keyRows"><div>Пауза и продолжение<kbd>P</kbd></div><div>Включить или выключить звук<kbd>M</kbd></div><div>Ссылка или приглашение<kbd>C</kbd></div><div>Справка<kbd>?</kbd></div></div>
+    <p>В любом окне Windows во время эфира</p>
+    <div class="keyRows"><div>Звук<kbd>Ctrl + Shift + F8</kbd></div><div>Пауза и продолжение<kbd>Ctrl + Shift + F9</kbd></div><div>Экстренная остановка<kbd>Ctrl + Shift + F10</kbd></div></div>
+    <p id="keyAvailability"></p>
+    <button id="keysDone" class="main">Понятно</button>
+  </dialog>
+  <dialog id="region">
+    <div class="regionTop"><h2>Выделите область</h2><span id="rectSize">Протяните мышью по кадру</span></div>
+    <canvas id="slice" aria-label="Нарисуйте прямоугольник поверх изображения"></canvas>
+    <p>Зритель увидит выделенную часть. Область закреплена на экране. Обрезка не меняет выбранный звук.</p>
+    <div class="regionBtns"><button id="noCrop">Весь кадр</button><button id="backCrop">Отмена</button><button class="main" id="applyCrop" disabled>Применить</button></div>
+  </dialog>
+  <dialog id="playerHelp">
+    <h2>Плеер друга</h2>
+    <p>В комнате плеер откроется сам. Для просмотра по ссылке можно <a download="FrameRoom Player.html" href="./player.html">скачать отдельный плеер</a> и отправить его другу один раз. Ссылки на ваш эфир внутри нет.</p>
+    <p>Друг открывает файл в Chrome или Edge, вставляет ссылку из Discord и нажимает «Смотреть». Двойной щелчок по видео или клавиша F разворачивает его на весь экран.</p>
+    <p>Можно также открыть саму ссылку в браузере. Закройте лишний плеер, чтобы не расходовать канал дважды.</p>
+    <button class="main" id="closePlayerHelp">Понятно</button>
+  </dialog>
+  <dialog id="info">
+    <h2>Управление показом</h2>
+    <p>В разделе «Друзья» нажмите «Добавить друга» и обменяйтесь кодами. Затем выберите «Показать экран» или «Показать сайт». Отметьте друзей для личного показа или выберите комнату. В комнате кнопка «Пригласить» доступна во время эфира. По умолчанию ведущий подтверждает каждый вход.</p>
+    <div class="shortcuts"><span><kbd>P</kbd> Пауза</span><span><kbd>M</kbd> Звук</span><span><kbd>C</kbd> Копировать ссылку</span></div>
+    <p id="globalInfo"></p>
+    <p>Клавиши работают в активной панели и мини-пульте, включая русскую раскладку. При показе всего экрана пульт тоже может попасть в кадр.</p>
+    <ol>
+      <li>Выберите один монитор, приложение или вкладку. Переключаться между ними можно кнопкой «Сменить источник» без новой ссылки.</li>
+      <li>Нажмите «Область» перед запуском и выделите нужный фрагмент. Для смены области в эфире выберите источник заново, затем выделите другой фрагмент.</li>
+      <li>Автокачество временно снижает нагрузку для отдельного зрителя. Выбранное разрешение и частота задают верхнюю границу.</li>
+      <li>В разделе «Телефон» включите приём. На iPhone выберите FrameRoom в «Повторе экрана» и введите код с ПК. На Android отсканируйте QR-код в приложении FrameRoom.</li>
+      <li>Проверьте предпросмотр и нажмите «Начать показ». Показ по ссылке доступен при выключенном приватном режиме. Для него нажмите «Копировать ссылку» и вставьте её в личное сообщение. Зрителю лучше использовать Chrome или Edge.</li>
+      <li>Если картинка замирает, не сворачивайте источник и попробуйте HD при 30 кадр/с. Качество можно менять на ходу. Режим задержки выбирается до начала показа.</li>
+    </ol>
+    <p>Камера не используется. Микрофон включается только по вашему нажатию в разговоре. Звук окна выбирается автоматически для обычных приложений. При показе монитора Discord на ПК исключён автоматически. Дополнительные исключения доступны в микшере. Для разговора в соседней вкладке браузера передавайте звук одной вкладки с фильмом. Защищённое видео может отображаться чёрным.</p>
+    <p>Видео передаётся через WebRTC с помощью VDO.Ninja. При прямом соединении собеседнику может быть виден ваш IP-адрес. Закрытие Discord не останавливает эфир. Используйте «Остановить показ».</p>
+    <button class="main" id="dismiss">Понятно</button>
+  </dialog>
+  <dialog id="details">
+    <h2>Подключения зрителей</h2>
+    <p id="statsMode"></p>
+    <p id="captureStats" hidden></p>
+    <p id="budgetStats"></p>
+    <p id="relayStats" role="status" hidden></p>
+    <p id="ordinaryStats">Разрешение, пинг и частота — у первого активного зрителя. Скорость видео — сумма по всем зрителям без звука и служебного трафика.</p>
+    <div class="metrics" id="metrics">        <div><svg><use href="#qualityIcon"/></svg><span>Разрешение</span><b id="outSize">—</b></div>
+        <div><svg><use href="#pulseIcon"/></svg><span>Пинг</span><b id="ping">—</b></div>
+        <div><svg><use href="#fpsIcon"/></svg><span>Кадр/с</span><b id="outFps">—</b></div>
+        <div><svg><use href="#list"/></svg><span>Мбит/с</span><b id="outBitrate">—</b></div></div><div id="rows"></div>
+    <p>На неподвижном экране частота кадров может снижаться. Если нет звука, проверьте источники в микшере.</p>
+    <button id="done" class="main">Закрыть</button>
+  </dialog>
+<dialog id="safety" aria-labelledby="safetyTitle">
+    <div class="safeTop"><span class="safeIcon"><svg><use href="#shieldIcon"/></svg></span>
+      <div><h2 id="safetyTitle">Безопасность</h2><small id="pathLabel"></small></div>
+      <button class="round" id="safeClose" aria-label="Закрыть"><svg><use href="#closeIcon"/></svg></button>
+    </div>
+    <div class="safeTabs">
+      <button data-shelf="protection" aria-pressed="true">Защита</button>
+      <button data-shelf="audience" aria-pressed="false">Зрители <b id="reqCount"></b></button>
+      <button data-shelf="history" aria-pressed="false">История</button>
+    </div>
+    <section id="protection">
+      <label class="choice"><span><b>Приватный режим</b><small>Только комнаты. Создание ссылок на эфир отключено.</small></span><input type="checkbox" role="switch" id="privateOnly" checked></label>
+      <label class="choice"><span><b>Скрывать IP от участников</b><small>Только через TURN, включая сеть друзей. Задержка может вырасти. Сервер видит ваш IP.</small></span><input type="checkbox" role="switch" id="relayOnly"></label>
+      <p id="safeHint" role="status"></p>
+      <div class="pinRow"><span><b>PIN-код профиля</b><small id="pinLabel"></small></span>
+        <button id="lockNow" hidden>Заблокировать</button><button id="pinEdit">Задать PIN</button>
+      </div>
+    </section>
+    <section id="audience" hidden>
+      <div id="audienceList"></div>
+      <p id="audienceHint"></p>
+    </section>
+    <section id="history" hidden>
+      <div id="eventList"></div>
+      <div class="safeFoot"><small id="logHint"></small><button id="clearLog">Очистить</button></div>
+    </section>
+    <button id="killStream" class="panic" hidden><svg><use href="#stop"/></svg>Остановить показ сейчас <kbd>Ctrl + Shift + F10</kbd></button>
+  </dialog>
+  <dialog id="pinBox" aria-labelledby="pinTitle">
+    <form id="pinForm" autocomplete="off">
+      <div class="pinBrand"><img width="64" height="64" src="stream/assets/lumo.svg" alt=""><h1>FrameRoom</h1></div>
+      <div class="safeTop"><img src="stream/icon.svg" width="38" height="38" alt=""><h2 id="pinTitle">Вход в FrameRoom</h2>
+        <button type="button" hidden data-id="A02.close" id="pinDismiss30" aria-label="Закрыть"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
+      </div>
+      <label id="oldLine"><span id="oldLabel">Текущий PIN</span><input id="pinOld" type="password" inputmode="numeric" autocomplete="off" maxlength="12"></label>
+      <div id="newLines">
+        <label>Новый PIN<input id="pinNew" type="password" inputmode="numeric" autocomplete="new-password" maxlength="12" placeholder="От 6 до 12 цифр"></label>
+        <label>Повторите PIN<input id="pinRepeat" type="password" inputmode="numeric" autocomplete="new-password" maxlength="12"></label>
+      </div>
+      <small id="pinLocal"></small>
+      <p role="alert" id="pinError"></p>
+      <div class="pinButtons"><button id="pinCancel" type="button">Отмена</button><button id="pinSave" class="main">Сохранить</button></div>
+      <button type="button" id="pinRemove" hidden>Отключить PIN</button>
+    </form>
+  </dialog>
+  <dialog data-zone="P05" id="updateDialog" aria-labelledby="updateTitle">
+    <div class="updateTop">
+      <img src="stream/assets/lumo.svg" alt="">
+      <div><strong>FrameRoom</strong><small id="currentVersion">Обновления приложения</small></div>
+      <strong class="callUpdate30">Обновление</strong>
+      <button data-id="P05.close" id="updateClose" aria-label="Закрыть">×</button>
+    </div>
+    <div aria-live="polite">
+      <h2 id="updateTitle">Обновления</h2>
+      <details class="callUpdate30"><summary>Сведения об обновлении</summary></details>
+      <p id="updateHint"></p>
+      <progress id="downloadMeter30" max="100" hidden aria-label="Загружено"></progress>
+      <p id="updateNotes" hidden></p>
+    </div>
+    <div class="updateButtons">
+      <button id="installButton" data-id="P05.install" class="main" hidden>Обновить и перезапустить</button>
+      <button id="deferUpdate" data-id="P05.defer" hidden>Установить по завершении сеанса</button>
+      <button id="cancelUpdate" data-id="P05.cancel" hidden>Отменить обновление</button>
+      <button id="checkButton" data-id="P05.check" class="main">Проверить обновления</button>
+    </div>
+    <div class="updateLinks">
+      <a href="./help.txt" target="_blank" rel="noopener noreferrer">Инструкция</a>
+      <a href="https://github.com/Vitya23/FrameRoom/releases/latest" target="_blank" rel="noopener noreferrer">Релиз на GitHub ↗</a>
+    </div>
+    <div class="updateLinks" id="webviewNotices" hidden>
+      <a href="./stream/WebView2-LICENSE.txt" target="_blank" rel="noopener noreferrer">Лицензия WebView2</a>
+      <a href="./stream/WebView2-NOTICE.txt" target="_blank" rel="noopener noreferrer">Сторонние компоненты</a>
+    </div>
+  </dialog>
+</body>
+</html>

@@ -1,0 +1,311 @@
+/* Voice calls share the app's Onest type, sheet controls and colour tokens. */
+#voiceRoomNote{display:block;margin-top:-9px}
+#roomMode{width:100%;min-width:0}
+#voiceChannels .buddy{height:54px;padding:6px 10px;gap:7px}
+#voiceChannels .identity{flex:1;gap:10px}
+#voiceChannels .identity b{font-size:14px}
+#voiceChannels .identity small{font-size:12px}
+#voiceChannels .icon,#friendList .ib[data-op=call]{color:var(--accent)}
+#voiceChannels .current,#friendList .ib[data-op=call]:hover{background:var(--accent-bg)}
+#owned .jump[data-op=voiceRoom]{color:var(--accent)}
+#voiceRoomEnter{margin-top:6px}
+.voice-ui,.voice-ui button,#voiceBar{font-family:Onest,"Segoe UI",sans-serif}
+.voice-ui .icon,#voiceBar .icon{stroke-width:1.75}
+#voiceCall[open]{
+  position:fixed;inset:0 0 0 var(--swidth);z-index:32;margin:0;
+  width:auto;height:100%;max-width:none;max-height:none;border-radius:0;
+  background:var(--base);box-shadow:none;animation:none;overflow:hidden
+}
+.voice-top{
+  display:flex;align-items:center;gap:12px;height:var(--top);flex:none;
+  padding:0 var(--gutter);border-bottom:1px solid var(--line)
+}
+.voice-top img,.voice-tile img{border-radius:50%;object-fit:cover;user-select:none}
+.voice-top .grow{min-width:0}
+.voice-top h2{font-size:16px;letter-spacing:-.25px}
+.voice-top small{display:block;margin-top:1px}
+#voiceShare{height:47px;padding-inline:18px;border-radius:15px}
+#voiceShare:disabled{opacity:.52;cursor:default}
+.voice-stage{display:flex;flex:1;padding:var(--gutter)}
+.voice-lobby{
+  display:flex;flex-direction:column;align-items:center;gap:24px;
+  width:100%;max-width:1040px;margin:auto;flex:none
+}
+.voice-status{display:flex;align-items:center;gap:8px}
+.voice-status h2{font-size:19px;letter-spacing:-.32px}
+.voice-status b,.voice-status time,#voiceJump time{color:var(--muted);font-variant-numeric:tabular-nums}
+.voice-status time{font-size:13px;font-weight:470;margin-left:5px}
+.voice-status time:empty,.voice-status b:empty,.voice-label small:empty{display:none}
+.voice-wave{color:var(--accent);display:inline-flex;align-items:center;gap:2px;flex:none;height:18px}
+.voice-status .voice-wave{gap:7px;margin-right:2px}
+.voice-wave i{display:block;height:5px;width:2.5px;border-radius:4px;background:currentColor}
+.voice-wave i:nth-child(2){height:12px;animation-delay:-.6s}
+.voice-wave i:nth-child(3){height:17px;animation-delay:-.12s}
+.voice-wave i:nth-child(4){height:10px;animation-delay:-.4s}
+.voice-wave i:nth-child(5){animation-delay:-.72s}
+.voice-tile[data-status=speaking] .voice-wave i{animation-name:voice-level;animation-duration:.85s;animation-iteration-count:infinite;animation-direction:alternate;animation-timing-function:ease-in-out}
+@keyframes voice-level{from{transform:scaleY(.45)}to{transform:scaleY(1)}}
+#voiceGrid{display:grid;width:100%;gap:12px;grid-template-columns:repeat(3,minmax(0,1fr))}
+#voiceGrid[data-count="1"]{max-width:510px;grid-template-columns:minmax(0,1fr)}
+#voiceGrid:is([data-count="2"],[data-count="4"]){grid-template-columns:repeat(2,minmax(0,1fr))}
+.voice-tile{
+  container-type:inline-size;
+  --tone:#b187ff;position:relative;display:grid;place-items:center;min-width:0;
+  height:clamp(152px,25vh,302px);border-radius:21px;overflow:hidden;padding-bottom:12px;
+  background:#27252f;
+  background:radial-gradient(ellipse at 50% 4%,color-mix(in srgb,var(--tone) 22%,#18191c),color-mix(in srgb,var(--tone) 5%,#191a20));
+  box-shadow:inset 0 0 0 1px #ffffff0a;transition:box-shadow .12s
+}
+:is(.voice-tile,.voice-person)[data-tone="self"]{--tone:var(--accent)}
+:is(.voice-tile,.voice-person)[data-tone="1"]{--tone:#51d8b8}
+:is(.voice-tile,.voice-person)[data-tone="2"]{--tone:#76c7ff}
+:is(.voice-tile,.voice-person)[data-tone="3"]{--tone:#ff9f61}
+:is(.voice-tile,.voice-person)[data-tone="4"]{--tone:#f98bba}
+:is(.voice-tile,.voice-person)[data-status=speaking]{box-shadow:inset 0 0 0 2px var(--accent)}
+.voice-tile img{width:82px;height:82px;background:#191a20;box-shadow:0 6px 25px #0002}
+.voice-label{
+  position:absolute;left:18px;right:18px;bottom:16px;
+  display:flex;align-items:center;gap:8px;font-size:15px
+}
+.voice-label b{font-weight:555;margin-right:auto}
+.voice-label small{font-size:12px;color:#d3d4dd}
+.voice-state{display:flex;flex:none;color:#d3d4dd}
+.voice-state>*{display:none}
+[data-status=mic] .voice-state>:first-child,[data-status=muted] .voice-state>:nth-child(2),
+[data-status=deaf] .voice-state>:nth-child(3),[data-status=speaking] .voice-state>.voice-wave{display:inline-flex}
+.voice-gain{
+  position:absolute;top:12px;right:13px;max-width:calc(100% - 26px);width:180px;border-radius:10px;
+  display:flex;align-items:center;gap:8px;padding:6px 10px;background:#0e0f14df;color:var(--body);
+  font-size:12px;opacity:0;transition:opacity .15s;pointer-events:none
+}
+.voice-gain input{min-width:0;flex:1}
+.voice-gain output{width:34px;text-align:right;font-variant-numeric:tabular-nums}
+.voice-watch.btn{position:absolute;left:13px;top:12px;font-size:12px;gap:6px;padding:0 11px;height:33px;border-radius:10px}
+.voice-watch:not([hidden])+.voice-gain{max-width:calc(100% - 142px)}
+@container(max-width:275px){
+  .voice-watch.btn{font-size:11px;left:9px;gap:4px;padding-inline:7px;height:28px}
+  .voice-watch:not([hidden])+.voice-gain{max-width:calc(100% - 117px);padding-inline:6px}
+  .voice-watch:not([hidden])+.voice-gain svg{display:none}
+}
+@container(max-width:215px){
+  .voice-watch.btn{width:32px;font-size:0;gap:0}
+  .voice-watch:not([hidden])+.voice-gain{max-width:calc(100% - 60px);gap:4px}
+}
+.voice-tile:hover .voice-gain,.voice-gain:focus-within{opacity:1;pointer-events:auto}
+.voice-buttons{display:flex;justify-content:center;align-items:center;gap:8px;flex-wrap:wrap}
+.voice-buttons .ib{height:47px;width:47px;background:#282a30;color:var(--text);border-radius:15px}
+.voice-buttons .ib:hover{background:#393b43}
+.voice-buttons .ib[aria-pressed=true],.voice-buttons :is(#voiceHangup,#voiceMiniHangup,#voiceScreenHangup){background:var(--danger-bg);color:var(--danger)}
+.voice-buttons .ib[aria-pressed=true]:hover,.voice-buttons :is(#voiceHangup,#voiceMiniHangup,#voiceScreenHangup):hover{background:#753340}
+.voice-buttons button[data-stop=true]{background:var(--accent-bg);color:var(--accent)}
+.voice-buttons button[data-stop=true]:hover{background:var(--danger-bg);color:var(--danger)}
+#voiceHangup{width:60px}
+#voicePttHint,#voiceResume,#voiceAlone{margin-top:-8px}
+#voicePttHint,#voiceAlone{text-align:center}
+#voiceBar{
+  flex:none;display:flex;flex-direction:column;gap:10px;background:#191c1a;
+  border-top:1px solid var(--line);padding:11px 20px 13px
+}
+#voiceJump{min-width:0;display:flex;gap:9px;justify-content:flex-start;color:var(--accent);border-radius:6px}
+#voiceJump b{font-size:13px;font-weight:580;letter-spacing:-.12px}
+#voiceJump time{font-size:12px;margin-left:auto}
+#voiceJump:hover b{color:#d8ff9d}
+#voiceBar .voice-buttons{gap:6px}
+#voiceBar .ib{flex:1;height:33px;border-radius:9px}
+#voiceBar .ib .icon{width:18px;height:18px}
+#voiceMiniResume{border-radius:8px;font-size:13px;font-weight:560;color:var(--accent);background:var(--accent-bg);min-height:30px}
+#voiceReturn{color:var(--accent);background:var(--accent-bg)}
+@media(min-width:1081px){#app:not(.collapse) #voiceReturn{display:none}}
+
+/* Keep a single set of call controls visible. Reserve the whole footer in
+   the existing 16:9 stage calculation, without overlaying the video surface. */
+#app:is([data-voice-screen],:has(>#voiceCall[open])) :is(#voiceBar,#voiceReturn),
+#app[data-voice-screen=host]>.topbar #panic,
+.voice-screen .stream-info :is(#inviteMore,#exitWatch,.vert){display:none}
+#app:has(>#voiceCall[open])>.voice-screen{visibility:hidden}
+.stage.voice-screen{
+  --call-info:clamp(58px,8vh,84px);
+  --call-heading:clamp(54px,7.4vh,74px);
+  --call-tile:clamp(88px,12.5vh,144px);
+  --call-edge:clamp(12px,2vh,24px);
+  --summary:calc(var(--call-info) + var(--call-heading) + var(--call-tile) + var(--call-edge))
+}
+.voice-screen .stream-info{height:var(--call-info)}
+.voice-screen .stream-info .identity{min-width:0}
+.voice-screen .stream-info .identity :is(b,small){max-width:34vw;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.voice-screen .stream-info #viewerTotal{white-space:nowrap}
+#voiceScreenBar{
+  width:100%;padding-bottom:var(--call-edge);container-type:inline-size;
+  box-shadow:inset 0 1px var(--line)
+}
+.voice-screen-head,.voice-screen-head h2,#voiceScreenResume{display:flex;align-items:center;gap:10px}
+.voice-screen-head{height:var(--call-heading)}
+.voice-screen-head h2{margin-right:auto;font-size:15px;letter-spacing:-.24px;white-space:nowrap}
+.voice-screen-head h2 .icon{color:var(--muted)}
+#voiceScreenCount{color:var(--muted);font-size:14px}
+#voiceScreenBar .voice-buttons{gap:7px;flex-wrap:nowrap}
+#voiceScreenBar .ib{height:38px;width:38px;border-radius:12px}
+#voiceScreenBar #voiceScreenHangup{width:49px}
+#voiceScreenResume{height:35px;border-radius:11px;padding:0 12px;color:var(--ink);background:var(--accent);font-size:13px;font-weight:590}
+#voiceScreenPeople{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:12px}
+.voice-person{
+  --tone:#b187ff;display:grid;place-items:center;position:relative;min-width:0;
+  height:var(--call-tile);padding-bottom:10px;overflow:hidden;border-radius:16px;
+  background:#282733;
+  background:radial-gradient(ellipse at 50% 4%,color-mix(in srgb,var(--tone) 22%,#18191c),color-mix(in srgb,var(--tone) 5%,#191a20));
+  box-shadow:inset 0 0 0 1px #ffffff0a;transition:box-shadow .12s
+}
+.voice-person:has(.voice-casting:not([hidden])){--tone:#ff9f61}
+.voice-person img{
+  display:block;border-radius:50%;width:calc(var(--call-tile)*.47);height:calc(var(--call-tile)*.47);
+  background:#191a20;object-fit:cover;box-shadow:0 6px 25px #0002
+}
+.voice-person .voice-label{left:13px;right:13px;bottom:10px;font-size:13px;gap:6px}
+.voice-person .voice-label>.icon{color:var(--muted)}
+.voice-person .voice-casting{position:absolute;left:13px;top:12px;color:var(--accent)}
+@container(max-width:760px){
+  #voiceScreenPeople{gap:8px}
+  .voice-person .voice-label{left:9px;right:9px;bottom:7px;font-size:12px}
+  .voice-person .voice-casting{left:9px;top:8px}
+  #voiceScreenResume span{display:none}
+}
+@container(max-width:540px){
+  .voice-screen-head h2 span{display:none}
+  .voice-screen-head,.voice-screen-head h2,#voiceScreenBar .voice-buttons{gap:5px}
+  #voiceScreenBar .ib,#voiceScreenBar #voiceScreenHangup,#voiceScreenResume{width:34px;height:34px;padding:0;justify-content:center;border-radius:10px}
+  #voiceScreenPeople{grid-auto-columns:minmax(100px,1fr);overflow-x:auto;scrollbar-width:thin;overscroll-behavior-x:contain}
+  .voice-person{border-radius:12px}
+  .voice-person .voice-casting .icon{width:13px;height:13px}
+}
+@media(max-height:760px){
+  .stage.voice-screen{--call-info:50px;--call-heading:52px;--call-tile:86px;--call-edge:10px}
+  .voice-screen .stream-info .identity .avatar{height:34px;width:34px}
+  .voice-screen .stream-info .identity b{font-size:14px}
+  .voice-screen .stream-info .identity small{font-size:12px}
+  #voiceScreenBar .ib{height:34px;width:34px;border-radius:10px}
+  .voice-person .voice-label{bottom:7px}
+}
+@media(max-height:670px),(max-width:600px){
+  .stage.voice-screen{--call-info:0px;--call-heading:51px;--call-tile:82px;--call-edge:9px}
+  .voice-screen .stream-info{display:none}
+  #voiceScreenBar{box-shadow:none}
+}
+
+/* The caller, device picker and settings use the same modal as the rest of the desktop. */
+#voiceIncoming .sheet-content{display:flex;align-items:center;flex-direction:column;text-align:center;padding-bottom:28px}
+#voiceIncoming .avatar{
+  --size:86px;margin:23px auto 23px;border-radius:50%;box-shadow:0 0 0 9px #bcfa6b0b,0 0 0 20px #bcfa6b08
+}
+#voiceIncoming .status{border-color:var(--paper);bottom:0;right:-1px}
+#voiceIncoming .sheet-content h2{font-size:22px;letter-spacing:-.6px;overflow-wrap:anywhere;max-width:100%}
+#voiceIncoming p{font-size:13px;margin:7px 0 27px;overflow-wrap:anywhere;max-width:100%}
+#voiceIncoming .profile-buttons{justify-content:center}
+#voicePickerTitle{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#voicePicker .sheet-content{min-height:0}
+.voice-search{display:flex;align-items:center;gap:9px;border-radius:11px;background:var(--ctrl);color:var(--muted);padding:0 13px;flex:none}
+#voiceSearch{height:42px;min-width:0;flex:1;color:var(--text);outline:none}
+.voice-search:focus-within{box-shadow:0 0 0 2px var(--accent)}
+#voiceFriends{max-height:min(39vh,370px);padding-inline:4px;margin-inline:-12px}
+#voiceFriends .listline{gap:12px}
+#voiceFriends .listline b{font-size:14px;font-weight:540}
+#voiceFriends .checkbox{flex:none}
+#voiceFriends .checkbox svg{visibility:hidden}
+#voiceFriends .listline[aria-pressed=true] .checkbox{background:var(--accent);border-color:var(--accent)}
+#voiceFriends .listline[aria-pressed=true] .checkbox svg{visibility:visible;color:var(--ink);stroke-width:2.5}
+#voicePicker .notice{margin:14px 0 4px}
+.voice-empty{padding:27px 12px;text-align:center}
+#voiceOptions .sheet-content{padding-bottom:22px}
+.voice-device{display:flex;align-items:center;gap:9px;font-weight:520}
+.voice-device+.voice-device{margin-top:10px}
+.voice-device select{width:58%;margin-left:auto;text-overflow:ellipsis}
+.voice-device .icon{color:var(--muted)}
+#voiceDeviceHint{font-size:12px;margin-top:9px;line-height:1.45}
+.voice-switches{display:grid;gap:4px;padding-block:13px;margin:18px 0;border-block:1px solid var(--outline)}
+.voice-switches label{position:relative;display:flex;align-items:center;min-height:37px;gap:11px;cursor:pointer}
+.voice-switches label>span:first-child{flex:1}
+.voice-switches small{display:block;font-size:12px}
+.voice-switches input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}
+.voice-switches .toggle{pointer-events:none;flex:none}
+.voice-switches input:focus-visible+.toggle{outline:2px solid var(--accent);outline-offset:3px}
+.voice-switches input:checked+.toggle{background:var(--accent)}
+.voice-switches input:checked+.toggle i{background:var(--ink);transform:translateX(15px)}
+.voice-level{display:flex;align-items:center;justify-content:space-between}
+.voice-level output{font-weight:580;color:var(--accent)}
+#voiceDeviceHint+.voice-level{margin-top:16px}
+#voiceMicVolume{display:block;width:calc(100% - 8px);margin:13px 4px 9px}
+.voice-mic-scale{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;font-size:12px;color:var(--muted)}
+.voice-mic-scale span:last-child{text-align:right}
+.voice-mic-scale button{color:var(--accent);background:var(--ctrl);font-weight:650;border-radius:9px;padding:3px 11px}
+.voice-mic-scale button:hover{background:var(--hover)}
+#voiceThreshold{width:calc(100% - 8px);margin:15px 4px}
+#voiceOptions .sheet-content>small{display:block;font-size:12px}
+#voiceError{display:flex;align-items:center;gap:10px;flex:none;background:var(--danger-bg);color:#ffadb3;
+  margin:0 20px 16px;padding:9px 10px 9px 14px;border-radius:12px;line-height:1.4;
+  max-height:25vh;overflow:auto;font-size:13px;overflow-wrap:anywhere}
+#voiceError .ib{height:29px;width:29px;color:inherit}
+body>#voiceError{position:fixed;z-index:52;right:4px;bottom:8px;max-width:min(432px,90vw);box-shadow:0 14px 40px #0007}
+#voiceCall>#voiceError{align-self:center;max-width:min(540px,90vw)}
+
+@media(max-height:760px){
+  #editRoom #roomForm{gap:12px}
+  .voice-watch.btn{top:8px;height:30px}
+  .voice-stage{padding-block:16px}
+  .voice-lobby{gap:18px}
+  .voice-tile{height:clamp(142px,23vh,180px)}
+  .voice-tile img{width:66px;height:66px}
+  .voice-label{bottom:12px;left:15px;right:15px}
+  .voice-gain{top:8px;right:10px;padding-block:4px}
+  #voiceBar{padding:9px 15px 11px;gap:8px}
+  #voiceShare{height:40px}
+}
+@media(max-width:840px){
+  #voiceGrid{grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}
+  .voice-tile{height:clamp(130px,21vh,200px)}
+  .voice-tile img{height:62px;width:62px}
+  .voice-label{font-size:13px;left:11px;right:11px;bottom:10px}
+  .voice-label small{font-size:11px}
+}
+@media(max-width:550px){
+  .voice-top{gap:9px}
+  .voice-top img,#voiceShare span{display:none}
+  .voice-top h2{font-size:14px}
+  .voice-top small{font-size:12px}
+  #voiceShare{width:40px;padding:0}
+  .voice-tile{border-radius:15px}
+  .voice-label{gap:5px}
+  .voice-label small{max-width:44%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .voice-buttons{gap:6px}
+  .voice-buttons .ib{width:40px;height:40px;border-radius:12px}
+  #voiceHangup{width:48px}
+  .voice-device{align-items:stretch;flex-wrap:wrap}
+  .voice-device select{width:100%;margin:0}
+}
+@media(hover:none){
+  .voice-gain{opacity:1;pointer-events:auto;top:6px;padding-block:2px}
+}
+#voicePrivacyBox .sheet-content{min-height:0;overflow-y:auto}
+:is(#voicePrivacy,#voiceScreenPrivacy)[data-privacy=secure],.voice-privacy[data-privacy=secure] [data-privacy-status]{color:var(--accent)}
+@container(max-width:620px){
+ .voice-screen-head h2 span{display:none}
+}
+@container(max-width:425px){
+ .voice-screen-head h2{display:none}
+ #voiceScreenPrivacy{margin-right:auto}
+}
+.voice-privacy{display:grid;gap:15px;font-size:14px;line-height:1.42;overflow-wrap:anywhere}
+.voice-privacy [hidden],.voice-privacy code:empty{display:none}
+.voice-privacy b{font-size:14px;font-weight:620}
+.voice-privacy p{color:var(--muted);font-size:13px;line-height:1.45;margin:0}
+.voice-privacy .privacy-summary p{margin-top:4px}
+.voice-privacy .privacy-common{background:var(--ctrl);padding:12px 14px;border-radius:14px}
+.voice-privacy code{display:block;font:600 14px/1.5 Consolas,monospace;letter-spacing:.15px;white-space:pre-wrap;user-select:text;cursor:text}
+.voice-privacy [data-call-code]{font-size:15px;margin:4px 0 6px}
+.voice-privacy [data-privacy-peer]{padding-top:9px}
+.voice-privacy [data-privacy-peer]+[data-privacy-peer]{border-top:1px solid var(--line);margin-top:9px}
+.voice-privacy [data-privacy-peer] bdi{display:block;color:var(--muted);font-size:13px}
+.voice-privacy [data-privacy-peer] small{color:var(--muted)}
+.voice-privacy .privacy-ip{padding-top:12px;border-top:1px solid var(--line)}
+@media(max-width:435px){
+ .voice-privacy{gap:12px}
+ .voice-privacy code,.voice-privacy [data-call-code]{font-size:13px;max-width:21ch}
+}

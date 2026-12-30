@@ -1,0 +1,132 @@
+#safeBtn{position:relative}
+#safeDot{width:7px;height:7px;border-radius:50%;background:#ffad72;margin-left:auto}
+#safeBtn.viaRelay>svg{color:var(--mint)}
+#safety,#pinBox{width:min(514px,94vw);padding:24px;box-shadow:0 28px 90px #020208aa}
+.safeTop,.safeTabs,.safeFoot,.choice,.pinRow,.pinButtons,.safeItem{display:flex;align-items:center;gap:12px}
+.safeTop h2{font-size:21px}
+.safeTop .round{margin-left:auto}
+.safeIcon{display:grid;place-items:center;width:44px;height:44px;border-radius:14px;background:#30294c;color:var(--accent)}
+.safeIcon svg{width:25px;height:25px}
+#safety small{color:var(--sub);font-size:12.5px;line-height:1.45;display:block;margin-top:3px;font-weight:400}
+#safety b{font-size:14px;font-weight:600}
+#safety p,#pinBox p{font-size:13px;line-height:1.5;margin:12px 0;color:var(--sub)}
+.safeTabs{margin:21px 0 6px;border-radius:12px;background:#101116;padding:4px;gap:3px}
+#safety .safeTabs button{flex:1;background:none;color:var(--sub);padding:7px 3px;min-height:36px}
+#safety .safeTabs button[aria-pressed=true]{color:#eeeaff;background:#332e4a;box-shadow:0 1px 4px #0003}
+#reqCount:not(:empty){color:#ffbb87}
+#safety .choice,.pinRow,.safeItem{margin:0;padding:15px 0;border-bottom:1px solid var(--line)}
+#safety .choice{cursor:pointer;gap:30px}
+#safety .choice span,.pinRow span,.safeItem>div{flex:1;min-width:0;overflow-wrap:anywhere}
+#safety .choice input{flex:none;cursor:pointer;appearance:none;background:#40404e;width:37px;height:22px;border:0;border-radius:22px;padding:3px;margin:0}
+#safety .choice input:checked{background:var(--primary)}
+#safety .choice input:before{content:"";display:block;width:16px;height:16px;border-radius:50%;background:white}
+#safety .choice input:checked:before{transform:translateX(15px)}
+#safety .choice input:disabled{opacity:.45;cursor:default}
+#safety #safeHint{background:#232330;color:#c2c1d3;border-radius:11px;padding:11px 13px}
+#safety .pinRow{border:0;padding:7px 0 0;flex-wrap:wrap}
+#safety button:not(.round),#pinBox button{font-size:13px;min-height:36px;padding:8px 12px}
+#safety .admit{background:#9aeacf;color:#10251f}
+#safety .reject,.panic{background:#452731;color:#ffacb9}
+#safety .reject:hover,.panic:hover:not(:disabled){background:#5d2b3a}
+#killStream{width:100%;margin-top:16px}
+#killStream kbd{margin-left:auto;white-space:nowrap}
+#panic{min-height:36px;padding:8px 12px}
+#panic svg{width:14px;height:14px}
+#audienceBtn.request{background:#3a302b;color:#ffc393}
+#eventList,#audienceList{max-height:40vh;overflow:auto}
+#safety .safeItem{padding:13px 3px;gap:7px}
+.safeItem time{color:var(--sub);font-size:12px;white-space:nowrap}
+.safeFoot{justify-content:space-between;margin-top:16px}
+#pinBox{width:min(398px,93vw)}
+#pinBox .safeTop{margin-bottom:19px}
+#pinBox label{font-size:13px;color:var(--light);display:block;margin-top:13px}
+#pinBox input{display:block;border-radius:11px;width:100%;background:var(--bg);outline-offset:3px;border:1px solid #393945;padding:11px;font-size:16px;margin-top:7px;letter-spacing:4px}
+#pinBox input::placeholder{letter-spacing:0;font-size:14px}
+#pinBox #pinError{color:#ffb2b7}
+#pinBox .pinButtons{margin-top:18px}
+#pinBox .pinButtons button{flex:1;margin:0;min-height:42px}
+#pinRemove{color:#ffb2ba;margin:10px auto 0;background:none;width:100%}
+#pinBox[open]::backdrop{background:#101116}
+@media(max-width:1050px){#audienceBtn span{display:none}#mini:not([hidden]){font-size:0;gap:0}}
+@media(max-width:975px){#safeDot{position:absolute;top:5px;right:6px}#panic{font-size:0;gap:0}}
+@media(max-width:570px){#safety{padding:16px}.safeItem{flex-wrap:wrap}#killStream kbd{display:none}body:not([data-state=idle]) #status{display:none}#safety .choice{gap:12px}}
+@media(max-width:385px){#rail #help{display:none}.headerTools{gap:4px}#mini:not([hidden]){padding-inline:5px}}
+
+/* The unlock form precedes the authenticated shell and owns no profile data. */
+#pinBox {font:500 16px/24px Manrope,"Segoe UI",sans-serif;letter-spacing:-.018em;color:#f4f4ff;background:#202034;border:1px solid #34354e;border-radius:18px}
+#pinBox.pinUnlock {width:100%;height:100%;max-width:none;max-height:none;box-sizing:border-box;border:0;border-radius:0;background:#19192b;padding:24px;overflow:auto}
+#pinBox.pinUnlock[open] {display:flex}
+#pinBox.pinUnlock #pinForm {width:min(400px,100%);margin:auto;display:flex;flex-direction:column;gap:12px;min-width:0}
+#pinBox .pinBrand,#pinBox.pinUnlock .safeTop img {display:none}
+#pinBox.pinUnlock .pinBrand {display:flex;flex-direction:column;align-items:center;gap:14px;margin:0 auto 20px}
+.pinBrand h1 {margin:0;font:740 22px/28px Manrope,sans-serif;letter-spacing:-.027em}
+#pinBox.pinUnlock .safeTop,#pinBox.pinUnlock label,#pinBox.pinUnlock .pinButtons {margin:0}
+#pinBox .safeTop h2 {font:740 19px/26px Manrope,sans-serif;letter-spacing:-.027em}
+#pinBox.pinUnlock h2 {font-size:16px;line-height:22px}
+#pinBox label {font:600 14px/20px Manrope,sans-serif;color:#f4f4ff}
+#pinBox input {height:44px;background:#2a2c43;color:#f4f4ff;border:1px solid #414360;border-radius:10px;padding:8px 12px}
+#pinBox #pinLocal,#pinBox p {color:#b2b4cf;font:520 13px/18px Manrope,sans-serif}
+#pinBox #pinError:empty,#pinBox #pinLocal:empty {display:none}
+#pinBox button {border-radius:11px;min-height:44px;font:650 14px/20px Manrope,sans-serif;background:#292a42;color:#f4f4ff}
+#pinBox #pinSave {background:#b4a3ff;color:#21183b;box-shadow:none}
+#pinBox #pinRemove {background:#50263f;color:#ff9bab}
+#pinBox :focus-visible {outline:2px solid #c4b6ff;outline-offset:-2px}
+
+#pinBox [hidden],#pinBox:not(.pinUnlock) .safeTop img{display:none!important}
+#pinBox:not(.pinUnlock) {width:min(500px,calc(100vw - 28px));padding:20px;max-height:calc(100dvh - 24px);overflow:auto}
+#pinBox:not(.pinUnlock) .pinButtons {justify-content:flex-end;display:flex;gap:8px;flex-wrap:wrap}
+#pinBox:not(.pinUnlock) .pinButtons button {flex:0 1 auto;padding:8px 16px;white-space:normal;height:auto}
+#pinBox:not(.pinUnlock) .safeTop {margin-bottom:12px}
+#pinBox #pinLocal:not(:empty){display:block;margin:8px 0}
+#pinBox #pinRemove{width:auto;margin-top:0;height:auto}
+#pinForm:has(#pinRemove:not([hidden])) {display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end}
+#pinForm:has(#pinRemove:not([hidden])) > :not(.pinButtons,#pinRemove){width:100%}
+#pinForm:has(#pinRemove:not([hidden])) .pinButtons{margin:0}
+/* PIN uses the live theme only when a profile is already unlocked. */
+#pinBox{font-family:var(--pin-font,Manrope,"Segoe UI",sans-serif);color:var(--pin-fg,#f4f4ff)}
+#pinBox label{font:675 14px/20px var(--pin-font,Manrope,"Segoe UI",sans-serif);letter-spacing:-.02em;color:inherit}
+#pinBox input{height:41px;margin:8px 0 0;padding:9px 13px;color:inherit;background:var(--pin-field,#292a42);border:1px solid var(--pin-seam,#414360);border-radius:11px;font-size:14px}
+#pinBox input:focus{outline:0;border-color:var(--pin-accent,#b4a3ff)}
+#pinBox #pinLocal{margin:12px 0 0;color:var(--pin-sub,#b2b4cf);font:540 13px/19px var(--pin-font,Manrope,"Segoe UI",sans-serif)}
+#pinBox #pinError{color:var(--pin-danger,#ff9bab);margin:10px 0 0}
+#pinBox #pinSave{background:var(--pin-accent,#b4a3ff);color:var(--pin-onAccent,#21183b)}
+#pinBox #pinRemove{background:var(--pin-negative,#50263f);color:var(--pin-danger,#ff9bab)}
+#pinBox.pinUnlock{padding:20px 20px 20px;box-shadow:none}
+#pinBox.pinUnlock #pinForm{padding:0;gap:12px;width:min(400px,100%);height:auto}
+#pinBox.pinUnlock .pinBrand{margin:0 auto 24px;gap:14px}
+#pinBox.pinUnlock .pinBrand h1{font:760 22px/30px Manrope,"Segoe UI",sans-serif}
+#pinBox.pinUnlock .safeTop h2{font:720 16px/23px Manrope,sans-serif;margin:0;letter-spacing:-.025em}
+#pinBox.pinUnlock #pinLocal{margin:0}
+#pinBox.pinUnlock #pinOld{background:#19192b;border-color:#8489aa;height:40px}
+#pinBox.pinUnlock #pinOld:focus-visible{border-color:#b4a3ff;box-shadow:0 0 0 1px #b4a3ff}
+#pinBox.pinUnlock #pinSave{min-height:40px;height:auto;padding:9px 16px;border-radius:12px;font:680 14px/20px Manrope,sans-serif}
+#pinBox.pinUnlock[data-device=windows] #pinForm{margin-block:auto;padding-top:min(48px,5.33vh)}
+#pinBox.pinUnlock[data-device=android] #pinForm{width:min(100%,390px);padding:0}
+#pinBox.pinUnlock[data-device=android] .pinBrand{margin-bottom:30px}
+#pinBox:not(.pinUnlock)[open]{padding:0;border:0;border-radius:24px;color:var(--pin-fg,#f4f4ff);background:var(--pin-panel,#242539);box-shadow:var(--pin-shadow,0 20px 68px #07072052)}
+#pinBox:not(.pinUnlock)[open]::backdrop{background:rgba(7,8,25,.48);backdrop-filter:blur(7px)}
+#pinBox:not(.pinUnlock) #pinForm{margin:0;padding:0 26px;display:block}
+#pinBox:not(.pinUnlock) .safeTop{gap:12px;margin:0 -6px 0 0;padding:20px 0 14px}
+#pinBox:not(.pinUnlock) .safeTop h2{margin:0;flex:1;min-width:0;font:780 22px/30px var(--pin-font,Manrope,sans-serif);letter-spacing:-.035em}
+#pinBox #pinDismiss30{display:grid;place-items:center;width:32px;height:32px;min-height:32px;flex:none;padding:0;color:var(--pin-sub,#b2b4cf);background:none;border:0}
+#pinBox #pinDismiss30:hover,#pinBox #pinCancel:hover{color:inherit;background:var(--pin-surface,#333450)}
+#pinBox:not(.pinUnlock) #oldLine{margin:6px 0 0}
+#pinBox:not(.pinUnlock) #newLines{padding:0;display:grid;gap:12px;margin:12px 0 0}
+#pinBox:not(.pinUnlock) #newLines label{margin:0}
+#pinBox:not(.pinUnlock) .pinButtons{display:flex;gap:10px;flex-wrap:wrap;margin:24px -26px 0;padding:16px 26px;border-top:1px solid var(--pin-seam,#35364f)}
+#pinBox:not(.pinUnlock) .pinButtons button{min-height:42px;padding:9px 16px;border-radius:12px;font-weight:680}
+#pinBox:not(.pinUnlock) #pinCancel{color:var(--pin-sub,#b2b4cf);background:transparent}
+#pinBox:not(.pinUnlock):has(#pinRemove:not([hidden])) #pinForm{display:grid;grid-template-columns:1fr auto;align-items:center;gap:0 10px}
+#pinBox:not(.pinUnlock):has(#pinRemove:not([hidden])) #pinForm>:not(.pinButtons,#pinRemove){grid-column:1/-1;width:auto}
+#pinBox:not(.pinUnlock) #pinForm:has(#pinRemove:not([hidden])) .pinButtons{margin-right:0;padding-right:0;border:0}
+#pinBox:not(.pinUnlock) #pinRemove{padding:9px 16px;margin:24px 0 0;min-height:42px}
+#pinBox[data-mode=remove] #pinLocal{padding:12px 14px;border-radius:12px;color:var(--pin-alert,#ffce82);background:color-mix(in srgb,var(--pin-alert,#ffce82) 12%,var(--pin-panel,#25253b))}
+#pinBox:not(.pinUnlock)[data-device=android]{max-width:100%;width:min(100%,560px);margin:auto auto 0;border-radius:24px 24px 0 0;padding-bottom:env(safe-area-inset-bottom)}
+#pinBox[data-device=android]:not(.pinUnlock) :is(#pinDismiss30,#pinRemove,.pinButtons button){min-width:44px;min-height:44px}
+@media(max-width:360px){#pinBox:not(.pinUnlock):has(#pinRemove:not([hidden])) #pinForm{display:flex;flex-direction:column;align-items:stretch}#pinBox:not(.pinUnlock) #pinForm #pinRemove{width:100%;margin:0 0 16px}#pinBox:not(.pinUnlock) .pinButtons{justify-content:stretch}#pinBox:not(.pinUnlock) .pinButtons button{flex:auto}}
+#pinBox[data-mode=remove] #pinRemove{background:var(--pin-accent,#b4a3ff);color:var(--pin-onAccent,#21183b);border-radius:12px;font-weight:680}
+#pinBox[data-mode=remove] #pinForm .pinButtons,#pinBox[data-mode=remove] #pinForm #pinRemove{margin-top:16px;margin-bottom:16px;padding-block:0}
+#pinBox[data-mode=remove] #pinForm .pinButtons{align-items:center}
+
+#downloadMeter30{display:block;width:100%;height:6px;border:0;border-radius:3px;accent-color:var(--accent,#b4a3ff)}
+#downloadMeter30[hidden]{display:none}

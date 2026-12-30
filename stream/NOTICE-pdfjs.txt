@@ -1,0 +1,5 @@
+Mozilla PDF.js · pdfjs-dist 5.6.205 · Apache License 2.0
+https://github.com/mozilla/pdf.js
+fr-document.js = legacy/build/pdf.min.mjs
+fr-document-worker.js = legacy/build/pdf.worker.min.mjs
+Unmodified distribution modules with local filenames. See LICENSE-pdfjs.txt.
