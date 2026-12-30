@@ -53,7 +53,7 @@ if($endpoint.Length -gt 512 -or $endpoint -cnotmatch '\Ahttps://[a-z0-9.-]+(:[0-
     throw 'PushEndpoint must be a canonical HTTPS origin without /v1, credentials, query or fragment.'
 }
 $src="$mobile/firebase-src"
-foreach($required in 'PushService.java','PushOpen.java','PushReject.java'){
+foreach($required in 'PushService.java','PushOpen.java','PushReject.java','PushWakeJob.java','PushBindingJob.java'){
     if(!(Test-Path -LiteralPath "$src/$required" -PathType Leaf)){throw "Missing $required"}
 }
 $project="$Stage/fcm"

@@ -335,10 +335,10 @@ window.setupCircle=function(opts){
       alert:()=>warning('Профиль не прошёл проверку'),
       failed:()=>warning('Связь через TURN не установлена. Прямое соединение отключено.'),
       voice:(id,m,slot)=>voice?.receive(id,m,slot),pending:id=>voice?.pending(id),
-      lost:(id,slot)=>voice?.lost(id,slot),extraReady:id=>voice?.linkReady(id),
+      lost:(id,slot,dc)=>{voice?.lost(id,slot,dc);surface?.chatLost?.(dc);},extraReady:id=>voice?.linkReady(id),
       recovering:id=>voice?.recovering(id),
       receive,profile:friendGreeting,card:receiveCard,
-      presence:sendPresence,shareRoute:id=>surface?.pushHello?.(id),ready:id=>{greet(id);voice?.linkReady(id);draw();},
+      presence:sendPresence,shareRoute:id=>surface?.pushHello?.(id),ready:id=>{greet(id);voice?.linkReady(id);surface?.chatReady?.(id);draw();},
       gone:id=>{
         if(!routes?.online(id)||voice?.legacyBusy())voice?.gone(id,true);revoke(id,'lost');forget(id);draw();
       }
@@ -982,7 +982,7 @@ window.setupCircle=function(opts){
       case 'signal':if(outgoing||incoming)signal(id,m);break;
     }
   }
-  function receive(id,m,reply){
+  function receive(id,m,reply,slot){
     if(!m||typeof m.op!=='string')return;
     const r=book.contacts[id],name=clean(m.name,24);
     const face=Number.isInteger(m.face)&&m.face>=0&&m.face<16?m.face:undefined;
@@ -1016,7 +1016,7 @@ window.setupCircle=function(opts){
     if(r.state!=='friend')return;
     switch(m.op){
       case 'presence':receivePresence(id,m.presence);break;
-      case 'pushRoute':return surface?.pushRoute?.(id,m);
+      case 'pushRoute':return surface?.pushRoute?.(id,m,slot);
       case 'chat':
         if(m.body&&typeof m.body==='object')surface?.receive(id,m.body,true,reply);
         break;
@@ -1308,9 +1308,9 @@ window.setupCircle=function(opts){
         if(link&&['members','sync','handoff','end','leave'].includes(msg.type))queueMicrotask(()=>link.drop());
         return false;
       },
-      notify:(id,address,personal,sid)=>{
+      notify:(id,address,personal,sid,until)=>{
         if(window.frameRoomAndroid){
-          if(personal&&!address&&sid)return phoneAlert(id,'call','',sid);
+          if(personal&&!address&&sid)return phoneAlert(id,'call','',sid,'','',until);
           return;
         }
         if(address&&surface?.mutedChannelInvite?.(id,address,true))return;
@@ -1347,7 +1347,7 @@ window.setupCircle=function(opts){
     item.note.onclick=null;item.note.onclose=null;
     try{item.note.close();}catch{}
   }
-  function phoneAlert(id,kind,preview='',sid='',channelKey='',channelName=''){
+  function phoneAlert(id,kind,preview='',sid='',channelKey='',channelName='',until){
     if(!window.frameRoomAndroid||!window.FrameAndroid?.privateNotice||
        book?.phoneAlerts!==true||!anyone(id)||myPresence()==='dnd')return;
     if(kind==='channel'&&(!channelKey||book.phoneChannels===false||!online(id)||myPresence()==='invisible'))return;
@@ -1358,7 +1358,7 @@ window.setupCircle=function(opts){
       if(profile!==book||current!==surface||!profile.phoneAlerts||!anyone(id)||myPresence()==='dnd')return;
       if(kind==='call')current?.phoneCallAction?.(sid,action);
       else if(action==='open')current?.openPhoneNotice?.(id,channelKey);
-    },show&&kind==='message'?profile.phoneLock:undefined,kind==='channel'?undefined:sid);
+    },show&&kind==='message'?profile.phoneLock:undefined,kind==='channel'?undefined:sid,until);
   }
   function notifyDirect(id,text,mid){
     if(window.frameRoomAndroid)return phoneAlert(id,'message',text,mid);
@@ -1675,9 +1675,35 @@ window.setupCircle=function(opts){
         return true;
       },
       send:(id,body)=>!!me&&anyone(id)&&send(id,{op:'chat',body}),
+      videoPreviews:()=>!!me&&!prefs.relayOnly&&routes?.mode!=='turn',
+      // Optional covers never dial, wake a peer or use Mesh / TURN. Recheck
+      // the exact authenticated channel and selected transport before send.
+      videoPeer:(id,path)=>{
+        const link=path&&net?.standby.get(id)?.dc===path?net.standby.get(id):net?.links.get(id);
+        const usable=()=>{
+          if(!link||!me||prefs.relayOnly||routes?.mode==='turn'||!anyone(id)||book.contacts[id]?.state!=='friend'||
+             path&&link.dc!==path||link.dc.readyState!=='open'||net?.links.get(id)!==link&&net?.standby.get(id)!==link)return false;
+          try{
+            const pair=link.pc.sctp.transport.iceTransport.getSelectedCandidatePair();
+            return [pair.local,pair.remote].every(candidate=>['host','srflx','prflx'].includes(candidate.type));
+          }catch{return false;}
+        };
+        if(usable())return {path:link.dc,send:body=>usable()&&link.send({op:'chat',body})};
+      },
+      chatPath:(id,body)=>{
+        if(!me||!anyone(id))return;
+        if(body.a===''&&!body.file&&['message','receipt'].includes(body.kind)){
+          if(routes?.online(id))return routes.current(id);
+          if(!integrated&&direct(id))return mesh;
+        }
+        return net?.links.get(id)?.dc;
+      },
+      chatWatch:(id,path)=>me&&path&&anyone(id)&&net?.links.get(id)?.dc===path?net.watchWake(id):undefined,
       // Only the authenticated profile channel can issue a push capability.
-      pushRoute:(id,data)=>!!me&&anyone(id)&&net?.send(id,{...data,op:'pushRoute'}),
-      pushPeer:id=>!!me&&anyone(id)&&!!net?.links.has(id),
+      pushRoute:(id,data,slot)=>!!me&&anyone(id)&&(slot===undefined?net?.send(id,{...data,op:'pushRoute'}):
+        net?.link(id,slot)?.send({...data,op:'pushRoute'})),
+      pushPeer:(id,slot)=>!!me&&anyone(id)&&!!net?.link(id,slot),
+      pushWatch:id=>me&&anyone(id)?net?.watchWake(id):undefined,
       pushConnect:id=>!!(me&&anyone(id)&&net?.dial(id,true)),
       pushPresence:id=>{if(me&&anyone(id)&&net?.links.has(id))sendPresence(id);},
       secret:async()=>{

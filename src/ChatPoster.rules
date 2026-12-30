@@ -1,0 +1,4 @@
+youtube https://www\.youtube-nocookie\.com/embed/([a-zA-Z0-9_-]{11})\?playsinline=1&autoplay=1(?:&start=[0-9]{1,6})? https://www.youtube.com/oembed?format=json&url=https%3A%2F%2Fwww.youtube.com%2Fwatch%3Fv%3D$1 json i.ytimg.com
+vimeo https://player\.vimeo\.com/video/([0-9]{1,12})\?dnt=1&autoplay=1 https://vimeo.com/api/oembed.json?url=https%3A%2F%2Fvimeo.com%2F$1 json i.vimeocdn.com
+rutube https://rutube\.ru/play/embed/([a-f0-9]{32})/\?autoplay=1(?:&t=[0-9]{1,6})? https://rutube.ru/video/$1/ og pic.rutube.ru
+vk https://vkvideo\.ru/video_ext\.php\?oid=(-?[0-9]{1,12})&id=([0-9]{1,12})&autoplay=1 https://vkvideo.ru/video$1_$2 og userapi.com vkuserphoto.ru vkvideo.ru

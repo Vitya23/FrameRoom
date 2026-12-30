@@ -91,7 +91,12 @@ if(!$before.Success){throw 'Expected a client index.html with a head, script or 
 $html=$html.Insert($before.Index,'<script src="/companion-port.js"></script>')
 [IO.File]::WriteAllText("$web/index.html",$html,[Text.UTF8Encoding]::new($false))
 
-if(!$MeshOnly -and !$Hybrid -and !$Compact){& "$PSScriptRoot/StageFull.ps1" -Web $web -Version $displayVersion}
+if(!$MeshOnly -and !$Hybrid -and !$Compact){
+    & "$PSScriptRoot/StageFull.ps1" -Web $web -Version $displayVersion
+    foreach($file in 'ChatPoster.rules','ChatVideo.html','ChatVideo.rules','ChatVideoControls.html'){
+        Copy-Item -LiteralPath "$PSScriptRoot/../src/$file" -Destination "$stage/assets/$file"
+    }
+}
 
 $files=@((Get-ChildItem -LiteralPath "$PSScriptRoot/src" -Filter '*.java' -File).FullName)
 # Same local Wi-Fi screen sender as the standalone Android companion.

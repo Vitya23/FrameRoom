@@ -6,7 +6,7 @@ const {setImmediate:turn}=require('node:timers/promises');
 const source=name=>fs.readFileSync(path.join(__dirname,'../app/lumo',name+'.js'),'utf8');
 const exitHook=source('session').split('\n').find(line=>/window\.FrameLumoPrepareExit\s*=(?!=)/.test(line));
 assert(exitHook,'The desktop session must install its exit hook');
-const code=new vm.Script([source('attachments'),source('push'),exitHook,'backgroundDelivery'].join('\n'));
+const code=new vm.Script([source('attachments'),source('profile-cloud'),source('push'),exitHook,'backgroundDelivery'].join('\n'));
 const hex=n=>randomBytes(n).toString('hex'),peer=hex(16),binding=hex(16),grant=hex(32);
 const digest=s=>createHash('sha256').update(s).digest('hex');
 const route={binding,grant,grantHash:digest(grant),key:hex(32),target:hex(32),endpoint:'https://relay.invalid',media:1};
@@ -79,7 +79,7 @@ async function pageTest(bytesForFile=bytes){
  async function reload(){
   delivery?.destroy();time.reset();
   win={FramePush:{endpoint:route.endpoint,request}};
-  delivery=code.runInNewContext({...time.globals,window:win,document:{hidden:false},chatStore,
+  delivery=code.runInNewContext({...time.globals,window:win,document:{hidden:false},chatStore,$:()=>null,dialog:{},
    TextEncoder,TextDecoder,btoa,atob,Uint8Array,meshOnly:false,signal:new AbortController().signal,
    SELF:0,people:[{uid:self},{uid:peer}],friends:[1],byUid:new Map([[peer,1]]),
    api:{state:()=>({}),account:{binding:()=>binding,changed(){},online:()=>false}},

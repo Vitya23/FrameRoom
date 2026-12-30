@@ -227,6 +227,14 @@ public final class PushMissedTest extends PushBridge {
         System.out.println("PASS latest 100 pending calls, one current notification and no outstanding alarm");
     }
     public static void main(String[] args)throws Exception{
+        var direct=new PushMissedTest();
+        direct.notices.directCallShown(ID);
+        direct.show(ID);direct.restart();direct.show(ID);direct.empty();
+        assert direct.notices.duplicate(obj("kind","call","pushId",ID));
+        var wake=new PushMissedTest();wake.show(OTHER);
+        assert wake.notices.duplicate(obj("kind","call","pushId",OTHER));
+        assert !wake.notices.duplicate(obj("kind","call","pushId",ID));
+        System.out.println("PASS same SID across direct and native notices in either order, including restart");
         callPresentation();cancelAndJournal();timeoutAndRead();suppression();privacy();bounded();
     }
 }

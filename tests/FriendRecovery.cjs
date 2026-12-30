@@ -4,6 +4,8 @@ const vm=require('node:vm');
 const fs=require('node:fs');
 const path=require('node:path');
 const src=fs.readFileSync(path.join(__dirname,'../app/stream/friend-network.js'),'utf8');
+const pushSource=['attachments','profile-cloud','push'].map(file=>
+ fs.readFileSync(path.join(__dirname,'../app/lumo/'+file+'.js'),'utf8')).join('\n');
 
 function build(){
  const clients=[],events=[],timeouts=new Map(),listeners=new Set();
@@ -29,10 +31,68 @@ function build(){
   assert.equal(pending.length,1,'one timer at '+ms+' ms');
   const [id,item]=pending[0];timeouts.delete(id);item.fn();
  }
- return {window,document,make,clients,events,fire,timeouts,listeners,move:network=>listeners.forEach(fn=>fn({network}))};
+ return {ctx,window,document,make,clients,events,fire,timeouts,listeners,move:network=>listeners.forEach(fn=>fn({network}))};
 }
 const flush=()=>new Promise(ok=>setImmediate(ok));
+async function pushDialRecovery(){
+ const {ctx,window,make,fire,timeouts}=build(),net=make(false);
+ const self='a'.repeat(32),uid='b'.repeat(32),endpoint='https://frameroom.invalid';
+ const route={endpoint,target:'c'.repeat(64),grant:'d'.repeat(64),key:'e'.repeat(64),checkVoice:true};
+ const sent=[],probes=[],checks=[],rings=[],S={};
+ let dropped=0,serial=0;
+ net.book.contacts[uid]={state:'friend'};
+ const link={received:0,dc:{readyState:'open'},send(p){
+  if(p.op==='heartbeat'&&p.probe)probes.push(p);
+  if(p.wakeCheck)checks.push(p.wakeCheck);
+  return true;
+ },drop(){dropped++;net.links.delete(uid);}};
+ net.links.set(uid,link);
+ window.FramePush={endpoint,async request(packet){sent.push(packet);return {ok:true,state:'pending'};}};
+ const api={state:()=>({}),pushPeer:id=>net.links.has(id),pushWatch:id=>net.watchWake(id),
+  pushRoute:(id,data)=>net.send(id,{...data,op:'pushRoute'})};
+ const controller=vm.runInNewContext(pushSource+'\nbackgroundDelivery;',{
+  ...ctx,api,TextEncoder,TextDecoder,crypto:require('node:crypto').webcrypto,btoa,queueMicrotask,
+  meshOnly:false,SELF:0,people:[{uid:self},{uid}],friends:[1],byUid:new Map([[uid,1]]),
+  rooms:{dm:{kind:'direct',dm:1}},signal:new AbortController().signal,S,voiceModel:{},
+  online:()=>true,listen(){},chatOnline(){},present:d=>S.dialog=d,dismiss:()=>S.dialog='',
+  threadImage(){},esc(){},act(){},icon(){},toast(){},joinWithMic(){},
+  beginVoice(k,video,unused,ids,mic,sid){rings.push(sid);return true;},
+  chatStore:{pushData:async()=>Buffer.from(JSON.stringify({routes:{[uid]:route},inbound:{}})),
+   nonce:()=>String(++serial).padStart(32,'0')}
+ });
+ await controller.init();
+ const dial=()=>controller.dial('dm',false,true);
+ dial();controller.cancel();
+ assert(![...timeouts.values()].some(t=>t.ms===1600));
+ dial();
+ const active=controller.dialing();
+ S.dialog='settings';controller.cancel('0'.repeat(32));controller.dial('dm',false,true);
+ assert.equal(controller.dialing().sid,active.sid,'A redraw must not fork or cancel the session');
+ controller.received(uid,{wakeReply:checks.at(-1)});
+ assert.equal(S.dialog,'settings','Finishing a probe must not close unrelated settings');
+ assert.equal(rings.length,1);assert.equal(sent.length,0);assert.equal(probes.length,0);
+ dial();fire(1600);
+ assert.equal(probes.length,1,'unanswered wakeCheck must probe a silent SCTP link');
+ for(let i=0;i<500&&!sent.length;i++)await new Promise(resolve=>setTimeout(resolve,2));
+ assert.equal(sent.length,1);assert.equal(sent[0].kind,'call');
+ assert.equal(rings.length,1,'no parallel direct ring while waiting for push');
+ fire(6000);assert.equal(dropped,1);assert(!net.links.has(uid));
+ const next={...link,probe:0};net.links.set(uid,next);
+ const answer={wakeAnswered:sent[0].id};
+ controller.received(uid,answer);controller.received(uid,answer);
+ assert.equal(rings.length,2);assert.equal(rings.at(-1),answer.wakeAnswered);
+ assert.equal(sent.length,1,'reconnecting must not send another wake');
+ const live=net.watchWake(uid);next.received++;live();
+ const stale=net.watchWake(uid);net.links.set(uid,link);stale();
+ assert.equal(probes.length,1,'unrelated traffic or a replacement connection proves the old check obsolete');
+ net.links.set(uid,{...link,probe:0});
+ controller.dial('dm',false,false);
+ assert.equal(probes.length,2,'offline presence must not hide an unresponsive channel');
+ controller.cancel();
+ console.log('PASS cancelled, responsive and stale push dial, one wake, one matching ring after reconnect');
+}
 (async()=>{
+ await pushDialRecovery();
  const {make,clients,fire,events,move,window,document,timeouts,listeners}=build();
  const isolated=make(true);
  isolated.wake(true);isolated.boot();isolated.close();
@@ -97,15 +157,18 @@ const flush=()=>new Promise(ok=>setImmediate(ok));
  net.book.contacts.peer.state='friend';delete link.routeId;delete net.cb.shareRoute;link.send=oldSend;
  console.log('PASS revocation supersedes pending address, retries bounded, resume rechecks consent and block stops delivery');
  move('mobile');fire(350);assert.equal(live.closed,0);
- link.received++;fire(6000);assert.equal(probes,1);assert.equal(drops,0);
+ const oldTimeout=[...timeouts.values()].find(t=>t.ms===6000).fn;
+ move('wifi');fire(350);oldTimeout();assert.equal(drops,0);
+ link.received++;fire(6000);assert.equal(probes,2);assert.equal(drops,0);
+ console.log('PASS late probe from a replaced network cannot close the current path');
  live.emit('reconnecting');fire(15000);fire(8000);
  assert.equal(drops,0);assert.equal(live.closed,0);
  live.emit('reconnected');assert(net.online);assert.equal(timeouts.size,0);
- net.probe(link);net.probe(link);fire(6000);assert.equal(probes,2);assert.equal(drops,1);
+ net.probe(link);net.probe(link);fire(6000);assert.equal(probes,3);assert.equal(drops,1);
  const stuck={received:0,send:()=>false,drop(){drops++;}};
  net.probe(stuck);fire(6000);assert.equal(drops,2);
  net.links.clear();
- move('wifi');fire(350);
+ move('mobile');fire(350);
  assert.equal(live.closed,1);
  assert.equal(clients.length,5);assert.equal(net.online,false);assert(net.connecting);
  clients.at(-1).emit('reconnectFailed');assert.equal(net.stage,'retry');

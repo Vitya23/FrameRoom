@@ -11,6 +11,7 @@ class Network {
     this.me=me;this.book=book;this.cb=hooks;
     this.links=new Map();this.standby=new Map();this.nextTry=new Map();
     this.online=false;this.connecting=false;this.destroyed=false;
+    this.generation=0;this.channels=new WeakSet();
     // Private transport builds must never start legacy discovery, including retries.
     if(hooks.standalone)return;
     this.recover=()=>this.wake(true);
@@ -18,7 +19,7 @@ class Network {
     window.addEventListener('online',this.recover);
     window.addEventListener('frameroomactivity',this.visible);
     document.addEventListener('visibilitychange',this.visible);
-    if(hooks.paths)this.unwatch=window.FrameConnect?.network(e=>{
+    this.unwatch=window.FrameConnect?.network?.(e=>{
       const key=JSON.stringify([e.network,e.vpnTransport,e.mobileState,e.dialVpn,e.blocked,e.resumeList]);
       const changed=this.networkKey!==undefined&&this.networkKey!==key;
       this.networkKey=key;
@@ -27,7 +28,7 @@ class Network {
     this.boot();this.timer=setInterval(()=>this.refresh(),4800);
   }
   close(){
-    this.destroyed=true;this.unwatch?.();this.cb.paths?.close();
+    this.destroyed=true;this.generation++;this.unwatch?.();this.cb.paths?.close();
     if(this.recover){
       window.removeEventListener('online',this.recover);
       window.removeEventListener('frameroomactivity',this.visible);
@@ -49,8 +50,11 @@ class Network {
     if(this.destroyed||this.cb.standalone)return;
     this.changed=this.changed||changed;
     clearTimeout(this.waking);
-    this.waking=setTimeout(()=>{
+    const wake=this.waking=setTimeout(()=>{
+      if(this.destroyed||this.waking!==wake)return;
+      this.waking=0;
       const moved=this.changed;this.changed=false;
+      if(moved)this.generation++;
       // An SCTP channel can still report "open" after Android changed
       // networks. Probe it before retiring it, including a call on standby.
       for(const [id,l] of [...this.links,...this.standby]){
@@ -65,13 +69,26 @@ class Network {
       }else if(this.online){this.nextTry.clear();this.refresh();}
     },350);
   }
+  // A timed-out call check can mean the old SCTP channel is only open
+  // locally. Never carry that suspicion over to a new link or another slot.
+  watchWake(id){
+    const l=this.links.get(id);
+    if(!l)return;
+    const received=l.received,generation=this.generation;
+    return ()=>{
+      if(this.generation===generation&&this.links.get(id)===l&&l.received===received&&this.book.contacts[id]?.state==='friend')this.probe(l);
+    };
+  }
   probe(l){
-    if(!l||l.probe||this.destroyed)return;
+    if(!l||this.destroyed||l.probe&&l.probeGeneration===this.generation)return;
+    clearTimeout(l.probe);
+    l.probeGeneration=this.generation;
     const serial=l.received;
     // Congestion can itself be a symptom of an obsolete network path.
     // Even if the probe cannot be queued, allow inbound traffic to prove life.
     this.beat(l,true);
-    l.probe=setTimeout(()=>{
+    const probe=l.probe=setTimeout(()=>{
+      if(l.probe!==probe||l.probeGeneration!==this.generation)return;
       l.probe=0;
       if(this.destroyed||l.received!==serial)return;
       l.drop();
@@ -108,10 +125,10 @@ class Network {
   }
   watch(s){
     clearTimeout(this.timeout);
-    this.timeout=setTimeout(()=>{if(this.s===s)this.restart();},15000);
+    const watch=this.timeout=setTimeout(()=>{if(this.timeout===watch&&this.s===s)this.restart();},15000);
   }
   ready(){
-    clearTimeout(this.timeout);clearTimeout(this.retry);
+    clearTimeout(this.timeout);clearTimeout(this.retry);this.timeout=this.retry=0;
     this.connecting=false;this.nextTry.clear();this.status(true);this.refresh();
   }
   async boot(){
@@ -143,7 +160,7 @@ class Network {
     clearTimeout(this.timeout);clearTimeout(this.retry);
     if(!this.links.size)this.retire();
     this.connecting=false;this.status(false,'retry');
-    this.retry=setTimeout(()=>this.boot(),8000);
+    const retry=this.retry=setTimeout(()=>{if(this.retry===retry)this.boot();},8000);
   }
   link(id,secondary){
     const main=this.links.get(id),extra=this.standby.get(id);
@@ -224,7 +241,8 @@ class Network {
   }
   channel(s,d){
     const c=s.connections.get(d.uuid)?.[d.type],dc=c?.dataChannel,pc=c?.pc;
-    if(!dc||!pc||dc.readyState!=='open')return;
+    if(this.destroyed||s!==this.s||!dc||!pc||dc.readyState!=='open'||this.channels.has(dc))return;
+    this.channels.add(dc);
     // Bind identity signatures to both DTLS certificates and fresh challenges.
     // Keep the existing colon-separated proof format for stored friends.
     const fingerprint=desc=>FrameCallSecurity.fingerprint(desc?.sdp).match(/../g)?.join(':');
@@ -241,17 +259,17 @@ class Network {
       try{dc.send(JSON.stringify({pipe:{[tag]:data}}));return true;}catch{return false;}
     };
     const drop=()=>{
-      if(dead)return;dead=true;clearTimeout(deadline);clearTimeout(l.probe);clearTimeout(l.routeTimer);
+      if(dead)return;dead=true;clearTimeout(deadline);clearTimeout(l.probe);l.probe=0;clearTimeout(l.routeTimer);
       const selected=this.links.get(peer)===l,backup=this.standby.get(peer)===l;
       if(backup)this.standby.delete(peer);
-      if((selected||backup)&&!this.destroyed)this.cb.lost?.(peer,l.secondary);
+      if((selected||backup)&&!this.destroyed)this.cb.lost?.(peer,l.secondary,dc);
       if(peer&&this.links.get(peer)===l){
         this.links.delete(peer);this.nextTry.delete(peer);
         const next=this.standby.get(peer);
         if(next&&!this.destroyed&&(this.book.contacts[peer]?.state==='friend'||this.cb.pending?.(peer))&&next.dc.readyState==='open'){
           this.activate(peer,next);
           next.send({op:'resumeFriend'});
-        }else this.cb.gone(peer);
+        }else if(!this.destroyed)this.cb.gone(peer);
       }
       if(dc.readyState==='open')dc.close();
       if(pc.connectionState!=='closed')pc.close();
@@ -343,11 +361,14 @@ class Network {
         if(p.op==='voice'&&this.cb.voice)return this.cb.voice(peer,p,l.secondary);
         if(p.op==='resumeFriend')this.cb.ready(peer);
         else if(p.op==='friendRoute')this.cb.paths?.receive(peer,p);
-        else if(p.op==='chat'&&p.body?.op==='channelFile'){
-          // Send the response only to the requesting installation.
-          this.cb.receive(peer,p,packet=>this.book.contacts[peer]?.state==='friend'&&
-            (this.links.get(peer)===l||this.standby.get(peer)===l)&&l.send({op:'chat',body:packet}));
-        }else this.cb.receive(peer,p);
+        else if(p.op==='chat'){
+          // ACKs and file replies belong to the authenticated sender. The
+          // selected installation or Mesh route can change during a commit.
+          const reply=packet=>this.book.contacts[peer]?.state==='friend'&&
+            (this.links.get(peer)===l||this.standby.get(peer)===l)&&l.send({op:'chat',body:packet});
+          reply.path=dc;
+          this.cb.receive(peer,p,reply,l.secondary);
+        }else this.cb.receive(peer,p,undefined,l.secondary);
       }
     };
     let queue=Promise.resolve();

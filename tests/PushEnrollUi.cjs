@@ -88,6 +88,12 @@ async function lateSuccess(){
  assert(f.status.textContent,'a timed-out tap appeared successful');
  assert.equal(f.button.getAttribute('aria-checked'),'false');
  await f.report(active);f.ready();
+ await f.report({...active,backgroundRestricted:true,lastSignal:Date.now()-1000,signalLate:true,signalNormal:true});
+ assert.match(f.controller.callStatus(),/ограничивает работу/);
+ assert.match(f.controller.callStatus(),/после окончания вызова/);
+ assert.match(f.controller.callStatus(),/обычным приоритетом/);
+ await f.report({...active,lastSignal:Date.now()-86400001,signalLate:true});
+ assert.doesNotMatch(f.controller.callStatus(),/Последний сигнал|ограничивает работу/);
  await f.report(active);await f.online();
  assert.equal(f.requests('pushEnable').length,1);
  assert.equal(f.requests('pushSync').length,1,'duplicate capabilities renewed an unchanged grant');

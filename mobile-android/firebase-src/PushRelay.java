@@ -339,29 +339,22 @@ final class PushRelay {
         if(bytes.length!=size||!Base64.getEncoder().encodeToString(bytes).equals(data))throw new Failure("relay");
         return obj("body",Base64.getUrlEncoder().withoutPadding().encodeToString(bytes));
     }
-    // One read-only retry within the initial FCM wake. Never retry a
-    // revocation, an invalid payload, a permanent HTTP failure or a POST
-    // changing state. The caller also enforces a hard deadline including DNS.
+    // Exactly one check per invocation. PushBridge moves the existing second
+    // attempt to a network-constrained job, never a second pair of checks.
     JSONObject verifyWake(JSONObject config,String kind,String id,String hash,long until,long deadline) throws Exception {
-        for(int attempt=0;;attempt++){
-            long left=Math.min(until-System.currentTimeMillis(),deadline-SystemClock.elapsedRealtime());
-            if(left<250)throw new TimeoutException();
-            int connect=(int)Math.min(1800,left*2/5);
-            int read=(int)Math.min(2300,left-connect);
-            try{return checked(config,kind,id,hash,until,connect,read);}
-            catch(IOException failed){
-                if(attempt!=0||!error(failed).matches("timeout|network|dns|http(408|500|502|503|504)")||
-                   Math.min(until-System.currentTimeMillis(),deadline-SystemClock.elapsedRealtime())<800)throw failed;
-                Thread.sleep(140);
-            }
-        }
+        long left=Math.min(until-System.currentTimeMillis(),deadline-SystemClock.elapsedRealtime());
+        if(left<250)throw new TimeoutException();
+        int connect=(int)Math.min(1800,left*2/5);
+        int read=(int)Math.min(2300,left-connect);
+        return checked(config,kind,id,hash,until,connect,read,deadline);
     }
     JSONObject checked(JSONObject config,String kind,String id,String hash,long until) throws Exception {
-        return checked(config,kind,id,hash,until,2300,3100);
+        return checked(config,kind,id,hash,until,2300,3100,0);
     }
-    private JSONObject checked(JSONObject config,String kind,String id,String hash,long until,int connect,int read) throws Exception {
+    private JSONObject checked(JSONObject config,String kind,String id,String hash,long until,int connect,int read,long deadline) throws Exception {
         JSONObject peer=config.getJSONObject("peers").getJSONObject(hash);
-        JSONObject item=post(obj("op","check","owner",config.getString("owner"),"grantHash",hash,"id",id),connect,read)
+        JSONObject item=exchange(endpoint+"/v1",obj("op","check","owner",config.getString("owner"),"grantHash",hash,"id",id),
+            null,45000,connect,read,deadline)
             .optJSONObject("item");
         if(item==null||!id.equals(item.get("id"))||!kind.equals(item.get("kind"))||
             !hash.equals(item.get("grantHash"))||until!=item.getLong("until"))throw new Failure("relay");

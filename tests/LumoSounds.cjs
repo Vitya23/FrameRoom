@@ -18,7 +18,7 @@ function harness(restored,{blocked=false,missing=false}={}){
   for(const [id,t] of timers)if(t.at<=state.time){timers.delete(id);t.fn();}
  };
  const element=()=>({style:{setProperty(){}},classList:{toggle(){}},setAttribute(){}});
- const $=q=>controls[q]??=element();
+ const $=q=>q==='.phBar,.doc>.row'?null:controls[q]??=element();
  const list=[$('preview')];
  state.change=v=>{
   const target={id:'uiSoundVolume',value:String(v)};
@@ -221,7 +221,10 @@ async function test(){
  assert.equal(s.played.length,4);
  s.soundLeaveSelf();v({});
  assert.equal(s.played.length,4,'own hang-up');
- v(call('b','outgoing',[['alice','invited']]));
+ const beforeRing=s.played.length;
+ const pending=call('b','outgoing',[['alice','invited']],{personal:true});
+ v(pending);assert.equal(s.played.length,beforeRing,'Only an authenticated ringing reply can start the tone');
+ pending.call.peers[0].ringing=true;v(pending);
  const outgoing=s.played.at(-1);
  assert(outgoing.loop&&outgoing.buffer.duration!==incoming.buffer.duration);
  v(call('b','connecting',[['alice','connecting']]));

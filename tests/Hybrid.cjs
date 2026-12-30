@@ -95,10 +95,18 @@ async function run(){
   async function chat(n){
    step='chat '+n;
    const one='Сообщение '+n,two='Ответ '+n;
-   await lumo('#compose').fill(one);await lumo('#compose').press('Enter');
-   await entry(phone,one).waitFor();await entry(pc,one).locator('.msg-state:is(.delivered,.read)').waitFor();
+   await pc.bringToFront();
+   await lumo('#compose').click();
+   await pc.keyboard.insertText(one);
+   assert.equal(await lumo('#compose').inputValue(),one,'PC editor did not receive input');
+   await lumo('#compose').press('Enter');
+   step='PC posts '+n;await entry(pc,one).waitFor();
+   step='phone receives '+n;await entry(phone,one).waitFor();
+   step='PC sees receipt '+n;await entry(pc,one).locator('.msg-state:is(.delivered,.read)').waitFor();
+   await phone.bringToFront();
    await phone.fill('#thread #compose',two);await phone.click('#thread #send');
-   await entry(pc,two).waitFor();await entry(phone,two).locator('time:is(.delivered,.read)').waitFor();
+   step='PC receives '+n;await entry(pc,two).waitFor();
+   step='phone sees receipt '+n;await entry(phone,two).locator('time:is(.delivered,.read)').waitFor();
    for(const p of parties)for(const t of [one,two])assert.equal(await entry(p,t).count(),1);
   }
   await chat(1);
@@ -108,6 +116,9 @@ async function run(){
   await ready(true);
   assert.equal(await phone.evaluate(async()=>(await FrameLocalProfile.read()).contacts.length),1);
   await phone.locator('#contacts [data-contact]').first().click();
+  step='restored chat';
+  await Promise.all([lumo('#compose').waitFor(),phone.locator('#thread #compose').waitFor(),
+   ...parties.map(p=>entry(p,'Ответ 1').waitFor())]);
   await chat(2);
   console.log('PASS new proofs after reload, one friend and chat without repeat QR');
   step='audio';
@@ -125,7 +136,10 @@ async function run(){
  }catch(e){
   console.error('FAIL',step,e.name,e.message.split('\n')[0].slice(0,89));
   for(const p of parties)console.error(await p.evaluate(()=>({summary:window.summary,violations,signatures,played,
-   ice:fixture.pcs.map(pc=>pc.iceConnectionState),detail:window.session?.report().note})).catch(()=>null));
+   ice:fixture.pcs.map(pc=>pc.iceConnectionState),detail:window.session?.report().note,
+   focus:document.activeElement?.id})).catch(()=>null),
+   await p.locator('#frameLumo .history .entry,#messages .message,#compose').evaluateAll(nodes=>
+    nodes.map(el=>[el.className,el.value?.length,!!el.offsetWidth,el.querySelector('time,.msg-state')?.className])).catch(()=>null));
   process.exitCode=1;
  }finally{await browser.close();server.close();}
 }

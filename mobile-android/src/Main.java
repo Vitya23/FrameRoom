@@ -80,6 +80,7 @@ public final class Main extends Activity {
     private boolean updateStarting;
     private WebMessagePort port;
     private WebView web;
+    private ChatVideo clips;
     private int page, scanning=-1, scanResult;
     private String scanTicket, scanPrefix;
     private boolean loaded,external;
@@ -151,6 +152,7 @@ public final class Main extends Activity {
         });
         web.setDownloadListener((url,agent,disposition,mime,length)->{});
         root.addView(web, -1,-1);
+        if(full)clips=new ChatVideo(this,web,root,(token,status)->signal(event("chatVideoState","token",token,"state",status)));
         setContentView(root);
         if(Build.VERSION.SDK_INT>=33)getOnBackInvokedDispatcher().registerOnBackInvokedCallback(0,this::handleBack);
         web.loadUrl(HOME);
@@ -285,6 +287,9 @@ public final class Main extends Activity {
     void openNotice(String token,String kind){
         if(full&&!linkedView&&interactive())signal(event("openNotice","token",token,"kind",kind));
     }
+    void directCallShown(String id){
+        if(push!=null)push.directCallShown(id);
+    }
     void callAction(String token,String action){
         if(full&&!linkedView&&trusted())signal(event("callAction","token",token,"action",action));
     }
@@ -323,6 +328,7 @@ public final class Main extends Activity {
         reportCallSettings();
     }
     private void reset(){
+        if(clips!=null)clips.close(null);
         discovery=micCheck="idle";
         if(push!=null)push.detach(this);
         if(privateAlerts!=null)privateAlerts.reset();
@@ -357,6 +363,9 @@ public final class Main extends Activity {
         web.evaluateJavascript("if(location.href==='"+HOME+"' && typeof window.FrameConnectEvent==='function')"+
             "{window.FrameConnectEvent("+message.toString()+");}",consumed==null?null:result->consumed.run());
     }
+    void videoPoster(String id,String[] data){
+        if(interactive()&&!linkedView)signal(event("chatVideoPoster","token",id,"title",data[0],"image",data[1]));
+    }
     private void handle(String raw){
         if(raw==null||raw.length()>704*1024)return;
         JSONObject message;
@@ -375,6 +384,10 @@ public final class Main extends Activity {
                 return;
             }
             if(linkedView)return;
+            if("chatVideo".equals(op)){
+                if(raw.length()<=4096&&clips!=null)clips.command(message);
+                return;
+            }
             if("localMirror".equals(op)){
                 gesture(ok->{
                     if(ok&&mayMirror()){
@@ -740,6 +753,7 @@ public final class Main extends Activity {
         resumeResults();
     }
     @Override protected void onPause(){
+        if(clips!=null)clips.close("closed");
         resumed=false;
         pauseUpdate();
         String pending=pendingListen;pendingListen=null;

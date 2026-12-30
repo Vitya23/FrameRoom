@@ -3,7 +3,7 @@
 const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
 const crypto=require('node:crypto').webcrypto;
 const read=file=>fs.readFileSync(path.join(__dirname,'../app/lumo',file+'.js'),'utf8');
-const source=['data','fr-icons','app','conversations','messages','channel-files','archive','attachments','push','mentions','messenger','channels','channel-alerts'].map(read).join('\n');
+const source=['data','fr-icons','app','conversations','messages','channel-files','archive','attachments','profile-cloud','push','mentions','messenger','channels','channel-alerts'].map(read).join('\n');
 // Only the simulated clients see this clock. The runner, queue and
 // IndexedDB mock retain their real timers.
 class ClientDate extends Date {static now(){return this.instant??Date.now();}}
@@ -12,7 +12,7 @@ const create=new Function('api','indexedDB','crypto','document','window','innerW
  'const heading30=()=>"",directViewer30=()=>false,chatKey30=(a,ic)=>frIcon(ic),applyStyles=()=>{},personAvatar=()=>"",soundMention=api.mention,soundChannelMessage=api.message;',
  'const listen=()=>{},roomOpen=()=>false,stream=()=>null,inCall=()=>false,joinWithMic=()=>true,voiceUids=()=>[];',
  // These fixtures exercise full desktop chats. Compact contacts use a different transport.
- 'const meshOnly=false,meshRoom=()=>false,meshPerson=()=>false,foregroundCues=()=>true;',
+ 'const frMobile=false,surfaceCall=()=>false,meshOnly=false,meshRoom=()=>false,meshPerson=()=>false,foregroundCues=()=>true;',
  'function promote(k){const i=recent.indexOf(k);if(i>=0)recent.splice(i,1);recent.unshift(k);}',
 ].join('\n')+'\n'+source+'\n'+
  'return {backgroundDelivery,messageStatus,updateContacts,S,rooms,groups,uid:byUid,dm,addGroupChat,markRead,initMessages,chatOnline,destroyMessages,receiveChat,chatStore,chatAddress,chatLookup,syncGroup,updateMembersForChat,canManageGroup,recent,chatPanel,beginRecording,resetRecording,finishRecording,mentions,mentionBadge,people,saveDraft,extraAction,updateCategory,moveChannel,toggleCategory,channelSections};');
@@ -21,18 +21,25 @@ const [a,b,c,d]=ids;
 const secrets=new Map(ids.map(id=>[id,crypto.getRandomValues(new Uint8Array(32))]));
 const contacts=new Map([[a,[b,c,d]],[b,[d,a]],[c,[a]],[d,[b,a]]]);
 const online=new Set(ids),problems=[],packets=[],pings=[],channelSounds=[],notices=[];
+let holdWrite;
 function database(id){
  const records=dbs.get(id)||new Map();dbs.set(id,records);
  const db={
   close(){},
   transaction(store,mode){
+   const batch=new Map();
    const tx={
+    finish(){for(const [k,v] of batch)records.set(k,v);tx.oncomplete();},
     objectStore:()=>({
      get(k){const r={result:structuredClone(records.get(k))};queueMicrotask(()=>r.onsuccess());return r;},
-     put(v,k){records.set(k,structuredClone(v));}
+     put(v,k){batch.set(k,structuredClone(v));}
     })
    };
-   if(mode==='readwrite')queueMicrotask(()=>tx.oncomplete());return tx;
+   if(mode==='readwrite'){
+    if(holdWrite)holdWrite(tx);
+    else queueMicrotask(()=>tx.finish());
+   }
+   return tx;
   }
  };
  return {open(){const r={result:db};queueMicrotask(()=>r.onsuccess());return r;}};
@@ -46,7 +53,7 @@ class Recorder {
  stop(){this.state='inactive';this.ondataavailable({data:new Blob(['voice'])});queueMicrotask(()=>this.onstop());}
 }
 const doc={MediaRecorder:Recorder,addEventListener(){},hidden:false,hasFocus:()=>!doc.hidden,querySelector:s=>{
- if(s==='#dialog')return {open:false};
+ if(s==='#dialog')return {open:false,querySelector:()=>null};
  if(s==='#compose')return doc.activeElement;
  if(s==='#mentionList')return doc.menu;
  if(s!=='.history'&&!s.startsWith('#m-'))return null;
@@ -56,18 +63,27 @@ function refresh(id){
  clients.get(id).updateContacts({me:{id,name:id[0]},online:true,
   people:contacts.get(id).map(p=>({id:p,state:'friend',name:p[0],online:online.has(p)}))});
 }
-let dropped=false;
-async function make(id,secret=secrets.get(id)){
- const x=create({voice:()=>null,secret:async()=>secret,toast:m=>problems.push(m),mention:key=>pings.push([id,key]),
+let dropped=false,filterPacket;
+const paths=new Map();
+async function make(id,secret=secrets.get(id),relay){
+ const win=relay?Object.assign(Object.create(doc),{FramePush:relay}):doc;
+ const x=create({chatPath:peer=>paths.get(id+peer),voice:()=>null,state:()=>({}),secret:async()=>secret,toast:m=>problems.push(m),mention:key=>pings.push([id,key]),
   message:key=>channelSounds.push([id,key]),notifyChannel:(...args)=>notices.push([id,...args]),send:(peer,data)=>{
   assert(contacts.get(id).includes(peer),'unapproved transport');
   const copy=JSON.parse(JSON.stringify(data));
   assert(JSON.stringify(copy).length<16384);
   if(!online.has(peer)||!clients.has(peer))return false;
   packets.push({from:id,to:peer,data:copy});
+  if(filterPacket?.(id,peer,copy))return true;
   if(!dropped&&copy.op==='ack'){dropped=true;return true;}
   queueMicrotask(()=>clients.get(peer).receiveChat(id,copy));return true;
- }},database(id),crypto,doc,doc,1400,doc,devices,Recorder,ClientDate);
+ }},database(id),crypto,doc,win,1400,doc,devices,Recorder,ClientDate);
+ const offer=x.backgroundDelivery.offer;
+ x.backgroundDelivery.offer=(q,connected)=>{
+  assert.equal(q.body.a,'','Group or channel reached push');
+  assert.equal(q.body.kind,'message');
+  return offer(q,connected);
+ };
  clients.set(id,x);refresh(id);await x.initMessages();return x;
 }
 const sleep=n=>new Promise(ok=>setTimeout(ok,n));
@@ -387,6 +403,76 @@ async function checkGroupAlerts(A,B,addr){
  assert.equal(remote.groupMuteUntil(peer.id),remoteDeadline);assert.equal(local.groupMuteUntil(g.id),-1);
  return alertCounts();
 }
+async function checkRaces(){
+ const client=await make(a),store=client.chatStore,k=client.dm(client.uid.get(b));
+ clients.set(b,{receiveChat(){},destroyMessages(){}});
+ const body={kind:'message',id:store.nonce(),a:'',at:Date.now(),text:'Два пути',author:b,targets:[a]};
+ const tag=store.nonce();
+ let resume;
+ holdWrite=tx=>{holdWrite=null;resume=()=>tx.finish();};
+ let settled=false;
+ const direct=client.receiveChat(b,{op:'begin',tag,body},true);
+ const mailbox=store.receiveQueued(b,tag,body).then(ok=>{settled=true;return ok;});
+ await wait(()=>resume);
+ assert(!settled&&!packets.some(p=>p.data.op==='ack'));
+ resume();
+ assert(await direct&&await mailbox);
+ assert.equal(packets.filter(p=>p.data.op==='ack'&&p.data.tag===tag).length,1);
+ assert.equal(client.rooms[k].messages.length,1);
+ assert(last(client,k).unread,'Delivery cannot imply read');
+ assert(!await store.receiveQueued(b,tag,{...body,id:store.nonce()}),'Tag replay must not confirm a different message');
+ await store.commit();await client.destroyMessages();
+ const restored=await make(a);
+ assert(await restored.chatStore.receiveQueued(b,tag,body));
+ const rows=restored.rooms[restored.dm(restored.uid.get(b))].messages;
+ assert.equal(rows.length,1);
+ const retryTag=store.nonce(),retryBody={...body,id:store.nonce()};
+ let abort;
+ holdWrite=tx=>{holdWrite=null;abort=()=>tx.onabort();};
+ const before=dbs.get(a).get(a+'/catalog');
+ const receive=()=>restored.chatStore.receiveQueued(b,retryTag,retryBody);
+ const pair=[receive(),restored.receiveChat(b,{op:'begin',tag:retryTag,body:retryBody},true)];
+ await wait(()=>abort);abort();
+ assert.deepEqual(await Promise.all(pair),[false,false]);
+ assert.match(problems.pop(),/не сохранена/);
+ assert.equal(before,dbs.get(a).get(a+'/catalog'));
+ const acks=()=>packets.filter(p=>p.data.op==='ack'&&p.data.tag===retryTag).length;
+ assert.equal(acks(),0);
+ assert(await receive());assert.equal(acks(),1);assert.equal(rows.length,2);
+ assert.notEqual(before,dbs.get(a).get(a+'/catalog'));
+ await restored.destroyMessages();
+ console.log('PASS aborted transaction with two deliveries has no ACK until a durable retry');
+ dbs.delete(a);clients.clear();packets.length=0;dropped=false;
+ console.log('PASS simultaneous direct and mailbox replay wait for one encrypted commit and preserve unread state');
+}
+async function checkColdRetry(){
+ const sent=[],endpoint='https://frameroom.invalid';
+ const cap={endpoint,target:'c'.repeat(64),key:'d'.repeat(64),grant:'e'.repeat(64)};
+ const relay={endpoint,request:r=>{
+  sent.push(r);
+  return sent.length===1?new Promise(()=>{}):Promise.resolve({ok:true,state:'pending'});
+ }};
+ online.delete(b);
+ const load=async first=>{
+  const x=await make(a,secrets.get(a),relay);
+  if(first)await x.chatStore.pushData(new TextEncoder().encode(JSON.stringify({routes:{[b]:cap},inbound:{}})));
+  await x.backgroundDelivery.init();
+  return x;
+ };
+ const stop=async x=>{x.backgroundDelivery.destroy();await x.destroyMessages();};
+ let x=await load(true);
+ assert(await post(x,x.dm(x.uid.get(b)),'Перезапуск после записи'));
+ await wait(()=>sent.length===1);await stop(x);
+ x=await load(false);await wait(()=>sent.length===2);
+ assert.deepEqual(sent[0],sent[1],'A restart must reuse the exact sealed request');
+ const room=x.dm(x.uid.get(b));await wait(()=>last(x,room)?.sent);
+ assert(!last(x,room).delivered.length);await stop(x);
+ x=await load(false);await sleep(850);
+ assert.equal(sent.length,2,'No polling or retransmission after relay acceptance');
+ assert.equal(x.chatStore.queued(b),1);
+ await stop(x);online.add(b);dbs.delete(a);clients.clear();packets.length=0;dropped=false;
+ console.log('PASS restart after lost response reuses ciphertext and ID, pending stays undelivered and consumes no more sends');
+}
 async function checkPushStatus(){
  // Keep a direct link reporting success while the other device sleeps.
  // Hold both acknowledgements so the simulated clock can advance past retry.
@@ -425,7 +511,9 @@ async function checkPushStatus(){
  A.chatStore.retry(k,0); // A click already queued by the old UI.
  assert(!forgotten.length&&A.chatStore.stillPending(q));
  await A.destroyMessages();offers.clear();packets.length=0;
- await start();q=await sent();await directRetry(q);
+ await start();await wait(()=>begins(q.tag)===1);
+ assert.equal(offers.size,0,'Accepted mailbox item must not be offered again on restart');
+ await directRetry(q);
  assert.match(status(),/msg-state sent/);assert(!message().delayed);
  assert.equal(A.chatStore.queued(b),1);
  // A real peer rejection remains actionable. A late response for that
@@ -458,8 +546,93 @@ async function checkPushStatus(){
  dbs.delete(a);clients.clear();packets.length=0;dropped=false;delete ClientDate.instant;
  console.log('PASS push in flight, exhaustion, pending, direct retry, restart, peer rejection, stale tag, saved ACK and receipts');
 }
+async function checkGroupRecovery(){
+ dropped=true;
+ const A=await make(a);
+ let B=await make(b),C=await make(c);
+ A.groups.push({id:0,name:'Тест передачи',members:[A.uid.get(b),A.uid.get(c)],channels:['hall']});
+ A.rooms.hall={name:'Общий',g:0,people:[],voice:[],messages:[],kind:'text'};
+ assert(A.syncGroup(0));
+ const addr=A.chatAddress('hall');
+ await wait(()=>B.chatLookup(addr)&&C.chatLookup(addr)&&
+  !A.chatStore.waitingGroup(b,A.groups[0].gid)&&!A.chatStore.waitingGroup(c,A.groups[0].gid));
+ const guest=B.chatLookup(addr);
+ // The owner and destination can return independently after a restart.
+ online.delete(a);refresh(b);B.chatOnline();
+ assert(await post(B,guest,'До восстановления'));
+ const bytes=Buffer.alloc(42000,117);
+ Buffer.from('89504e470d0a1a0a','hex').copy(bytes);
+ const image=new File([bytes],'Снимок.png',{type:'image/png'});
+ assert(await post(B,guest,'Снимок',image,{photo:true}));
+ const imageID=last(B,guest).id;
+ assert.equal(B.chatStore.queued(a),2);
+ await B.destroyMessages();B=await make(b);
+ assert.equal(B.chatStore.queued(a),2);
+ online.delete(c);refresh(a);A.chatOnline();
+ paths.set(b+a,{});let broke=false;
+ filterPacket=(from,to,p)=>{
+  if(from===a&&to===b&&p.op==='ack')return true; // participant receipt still settles this hop
+  if(from===b&&to===a&&p.op==='part'&&!broke){
+   broke=true;paths.set(b+a,{});queueMicrotask(()=>B.chatStore.resume(a));return true;
+  }
+ };
+ online.add(a);refresh(b);B.chatOnline();
+ await wait(()=>broke&&last(A,'hall')?.id===imageID&&B.chatStore.queued(a)===0);
+ assert.equal(A.chatStore.queued(c),2);
+ assert.deepEqual(A.rooms.hall.messages.map(m=>m.text),['До восстановления','Снимок']);
+ assert.equal(packets.filter(p=>p.from===b&&p.data.body?.id===imageID&&p.data.body.kind==='message').length,2);
+ assert(!last(A,'hall').offer);
+ assert.deepEqual(Buffer.from(await (await A.chatStore.file(last(A,'hall'))).arrayBuffer()),bytes);
+ assert.deepEqual(last(B,guest).delivered,[a]);
+ filterPacket=null;
+ // A paired installation is new and did not see the original membership.
+ await C.destroyMessages();dbs.delete(c);C=await make(c);assert(!C.chatLookup(addr));
+ const descriptions=()=>packets.filter(p=>p.to===c&&p.data.body?.kind==='group').length;
+ const before=descriptions();
+ online.add(c);refresh(a);A.chatOnline();
+ await wait(()=>C.chatLookup(addr)&&last(C,C.chatLookup(addr))?.id===imageID&&last(B,guest).delivered.length===2);
+ assert.equal(descriptions(),before+1);
+ const received=C.rooms[C.chatLookup(addr)].messages;
+ assert.equal(received.length,2);assert.equal(received[1].user,C.uid.get(b));
+ assert.equal(received[1].file.type,'image/png');assert(!received[1].offer);
+ assert.deepEqual(Buffer.from(await (await C.chatStore.file(received[1])).arrayBuffer()),bytes);
+ assert.equal(last(B,guest).read.length,0);
+ const bad={kind:'message',author:a,a:addr,id:A.chatStore.nonce(),targets:[c],at:Date.now(),file:{name:'bad.png',size:4,type:'image/png'}};
+ const tag=A.chatStore.nonce();
+ await C.receiveChat(a,{op:'begin',tag,body:bad});
+ await C.receiveChat(a,{op:'part',tag,offset:0,data:btoa('fake')});
+ assert.equal(received.length,2);assert(packets.some(p=>p.data.tag===tag&&p.data.op==='reject'));
+ // An old Android recipient can still request a photo as a live offer.
+ filterPacket=(from,to,p)=>{
+  if(from!==a||to!==c||!p.body?.file||p.body.text!=='Старый клиент')return false;
+  queueMicrotask(()=>A.receiveChat(c,{op:'reject',tag:p.tag}));return true;
+ };
+ assert(await post(A,'hall','Старый клиент',image,{photo:true}));
+ await wait(()=>received.at(-1).offer&&last(A,'hall').delivered.length===2);
+ assert.equal(received.at(-1).offer.source,last(A,'hall').id);
+ assert.equal(received.at(-1).offer.size,bytes.length);
+ filterPacket=null;
+ const requested={op:'channelFile',kind:'get',tag:C.chatStore.nonce(),id:received.at(-1).id,
+  source:received.at(-1).offer.source,author:a,to:c,a:addr,offset:0};
+ const chunks=[];
+ await A.receiveChat(c,requested,true,p=>{chunks.push(Buffer.from(p.data,'base64'));return true;});
+ assert.deepEqual(Buffer.concat(chunks),bytes);
+ A.groups[0].members=[A.uid.get(b)];assert(A.syncGroup(0));
+ await wait(()=>!C.chatLookup(addr));
+ await A.receiveChat(c,requested,true,()=>assert.fail('revoked member must not retrieve old image'));
+ assert.deepEqual(Buffer.concat(chunks),bytes);
+ const ack=[],origin=packet=>ack.push(packet);origin.path={};
+ const testTag=A.chatStore.nonce();
+ const direct={kind:'message',author:a,a:'',id:A.chatStore.nonce(),at:Date.now(),text:'Ответ на тот же канал',targets:[c]};
+ await C.receiveChat(a,{op:'begin',tag:testTag,body:direct},true,origin);
+ assert.equal(ack.length,1);assert.equal(ack[0].op,'ack');assert.equal(ack[0].tag,testTag);
+ for(const client of [A,B,C])await client.destroyMessages();
+ dbs.clear();paths.clear();clients.clear();packets.length=0;dropped=false;
+ console.log('PASS group offline restart, replaced mid-image path, lost ACK, new installation, exact image, invalid image rejection, legacy fallback, same-path ACK');
+}
 async function main(){
- await checkPushStatus();
+ await checkGroupRecovery();
+ await checkRaces();await checkColdRetry();await checkPushStatus();
  const A=await make(a),B=await make(b),C=await make(c),D=await make(d);
  const ab=A.dm(A.uid.get(b)),ba=B.dm(B.uid.get(a));
  assert.notEqual(ab,ba);

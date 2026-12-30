@@ -1,7 +1,8 @@
-// Channel files are live offers. The catalog and account snapshots contain
+// Explicit file downloads are live offers. Inline photos use the encrypted chat history.
+// The catalog and account snapshots contain
 // only the display name, length and an opaque source ID. No File, path,
 // stream handle or file bytes are persisted or put in the push outbox.
-function createChannelFiles({self,uid,valid,nonce,friend,safeName,channel,writable,owner,members,address,lookup,emit,renderSoon}){
+function createChannelFiles({self,uid,valid,nonce,friend,safeName,channel,writable,owner,members,address,lookup,emit,renderSoon,readPhoto}){
  const limit=8*1024**3,part=12288,range=24*part;
  const sources=new WeakMap(),withdrawn=new WeakSet(),saved=new WeakSet(),lost=new WeakSet(),serving=new Map(),relays=new Map();
  let current=null,stopped=false;
@@ -121,15 +122,22 @@ function createChannelFiles({self,uid,valid,nonce,friend,safeName,channel,writab
   }
   return false;
  }
- async function serve(p,m,reply,k){
-  const file=sources.get(m);
+ async function serve(p,m,reply,k,photo){
+  // Older Android clients can only request a download. Read a previously
+  // delivered inline image only for the authorized range request below.
+  let file=sources.get(m);
   // Another installation of the author may have only the card. Let the
   // actual source reply, unless this installation withdrew the offer.
-  if(!file){if(withdrawn.has(m))reply({...p,kind:'gone'});return;}
+  if(!file&&!photo){if(withdrawn.has(m))reply({...p,kind:'gone'});return;}
   if(serving.has(p.to)||serving.size>=6)return;
-  const live=()=>serving.get(p.to)===p&&sources.get(m)===file&&allowed(channel(k),m,p.author,p.to);
+  const live=()=>serving.get(p.to)===p&&(photo||sources.get(m)===file)&&allowed(channel(k),m,p.author,p.to);
   serving.set(p.to,p);
   try{
+   if(photo){
+    file=await readPhoto?.(photo);
+    if(!file||file.size!==m.offer.size)throw Error('Missing image');
+    if(!live())return;
+   }
    const end=Math.min(file.size,p.offset+range);
    const buffer=new Uint8Array(await file.slice(p.offset,end).arrayBuffer());
    if(buffer.length!==end-p.offset)throw Error('Source changed');
@@ -167,14 +175,16 @@ function createChannelFiles({self,uid,valid,nonce,friend,safeName,channel,writab
      typeof a!=='string'||a.length>112||!Number.isSafeInteger(offset)||offset<0||offset%part)return;
   const k=lookup(a),r=channel(k);
   if(!r)return;
-  const m=r.messages.find(x=>x.id===id&&uid(x.user)===author);
+  let m=r.messages.find(x=>x.id===id&&uid(x.user)===author);
+  const photo=m?.file&&source===m.id&&!m.voice&&['image/png','image/jpeg','image/webp','image/gif'].includes(m.file.type)?m:null;
+  if(photo)m={...m,offer:photoOffer(m)};
   if(!allowed(r,m,author,to)||m.offer.source!==source||offset>=m.offer.size)return;
   const me=self(),host=owner(r);
   const p={op:'channelFile',kind,tag,a,id,source,author,to,offset};
   if(kind==='get'){
    if(offset%range||from!==to&&from!==host)return;
    const back=reply||((packet)=>emit(from,packet));
-   if(me===author)return serve(p,m,back,k);
+   if(me===author)return serve(p,m,back,k,photo);
    if(me===host&&from===to&&me!==to)return forward(p,m,k,back);
    return;
   }
@@ -220,7 +230,8 @@ function createChannelFiles({self,uid,valid,nonce,friend,safeName,channel,writab
   if(lost.has(m))return 'Нет источника';
   return saved.has(m)?'Сохранён':authorOnline?'Автор в сети':'Отправитель должен быть в сети';
  }
- return {limit,size,validOffer,describe,canRestore,restore,share:(m,file)=>sources.set(m,file),status,
+ const photoOffer=m=>({name:safe(m.file.name),size:m.file.size,source:m.id});
+ return {limit,size,validOffer,describe,photoOffer,canRestore,restore,share:(m,file)=>sources.set(m,file),status,
   progress:m=>current?.m===m&&current.sink?current.written:null,lost:m=>lost.has(m),
   sharing:m=>sources.has(m),stop:m=>{if(!sources.has(m)||uid(m.user)!==self())return;sources.delete(m);withdrawn.add(m);renderSoon();},
   downloading:m=>current?.m===m&&!current.closing,download,cancel:m=>{if(current?.m===m&&!current.closing)abort(current);},

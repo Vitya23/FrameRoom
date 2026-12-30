@@ -12,6 +12,11 @@ function openAccess(page='protection'){
  body+='<div class="note">Скрытие IP от участников требует TURN. Ретранслятор видит IP. Полной анонимности нет.</div>'+
   '<div class="wrap">'+command('accessRelay','shield',s.relay?'Только TURN · разрешить прямую связь':'Скрыть IP · только TURN')+'</div>';
  if(api.security.privateOnly)body+='<button type="button" class="toggle accessChoice30" role="switch" data-id="P01.private" aria-checked="'+!!s.privateOnly+'" '+act('accessPrivate')+'><span class="row"><span class="grow">Приватный режим · скрыть доступ по ссылке</span><span class="switch toggle '+(s.privateOnly?'on':'')+'"></span></span></button>';
+ if(typeof videoLinks30!=='undefined'&&videoLinks30.available&&chatStore.posters){
+  const on=chatStore.posters.enabled;
+  body+='<button type="button" class="toggle accessChoice30" role="switch" aria-checked="'+on+'" '+act('posterPreference')+'><span class="row"><span class="grow">Загружать обложки моих видеоссылок</span><span class="switch toggle '+(on?'on':'')+'"></span></span></button>'+
+   '<small>Только после отправки. Видеосайт увидит ваш IP. В режиме «Только TURN» запросов нет.</small>';
+ }
  if(!s.canEdit)body+='<p class="note warn">Изменения доступны после завершения звонка, показа или просмотра.</p>';
  const last=s.history.at(-1);
  const stamp=last?new Date(last.time):null;

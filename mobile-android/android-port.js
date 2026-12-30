@@ -162,7 +162,7 @@
   const remaining=ring.until-Date.now();
   if(remaining>0)send({op:'privateNotice',kind:'call',token:ring.token,name:ring.name,pushId:pushCapabilities?ring.pushId:undefined,remaining:Math.min(32000,remaining)});
  }
- function privateNotice(kind,name='',text='',respond,locked,pushId){
+ function privateNotice(kind,name='',text='',respond,locked,pushId,until){
   if(!port)return;
   if(kind==='clear'){ring=null;notices.clear();send({op:'privateNotice',kind});return;}
   if(kind==='clearChannel'){notices.delete('channel');send({op:'privateNotice',kind});return;}
@@ -178,7 +178,9 @@
   }
   if(kind!=='call'||typeof respond!=='function')return;
   const token=crypto.randomUUID();
-  ring={token,name,until:Date.now()+32000,respond,pushId};
+  const now=Date.now(),expires=until===undefined?now+32000:Math.min(now+32000,until);
+  if(!Number.isSafeInteger(expires)||expires<=now)return;
+  ring={token,name,until:expires,respond,pushId};
   showRing();
   return {close(){
    if(ring?.token!==token)return;
@@ -452,6 +454,8 @@
  }
  function deliver(m){
   switch(m.type){
+   case 'chatVideoPoster':window.dispatchEvent(new CustomEvent('frameroomposter',{detail:m}));return;
+   case 'chatVideoState':window.dispatchEvent(new CustomEvent('frameroomclip',{detail:{token:m.token,state:m.state}}));return;
    case 'callRoutes':{
     const devices=(Array.isArray(m.devices)?m.devices:[]).slice(0,32)
      .filter(d=>typeof d?.id==='string'&&/^[a-z]+(?:\.\d+)?$/.test(d.id)&&typeof d.type==='string')
@@ -488,6 +492,8 @@
     pushCapabilities=Object.freeze({endpoint:m.endpoint,profile:m.profile,target:m.target,
      registering:m.registering===true,registrationStage:m.registrationStage,registrationTry:m.registrationTry,
      registrationError:m.registrationError,
+     backgroundRestricted:m.backgroundRestricted===true,lastSignal:m.lastSignal,
+     signalLate:m.signalLate===true,signalNormal:m.signalNormal===true,
      openAck:m.openAck===true,openTrace:m.openTrace===true,claim:m.claim===true,missed:m.missed===true});
     window.dispatchEvent(new Event('frameroompush'));return;
    case 'pushReady':window.dispatchEvent(new Event('frameroompull'));return;
@@ -507,7 +513,7 @@
     if(!validRef(m))return;
     remember(cancelled,m.grantHash+m.id);
     if(pushOpen?.kind==='call'&&pushOpen.id===m.id&&pushOpen.grantHash===m.grantHash)pushOpen=null;
-    window.dispatchEvent(new CustomEvent('frameroompushcancel',{detail:{id:m.id,grantHash:m.grantHash}}));return;
+    window.dispatchEvent(new CustomEvent('frameroompushcancel',{detail:{id:m.id,grantHash:m.grantHash,declined:m.declined===true}}));return;
    case 'pushResult':pushPending.get(m.rid)?.(m);return;
    case 'callCapabilities':
     fullScreen=m.allowed===true;
@@ -549,6 +555,7 @@
  window.addEventListener('message',attach);
  window.addEventListener('pagehide',()=>{if(download)stopDownload(download);stopInputs();endScreen(display);});
  Object.defineProperty(window,'FrameAndroid',{value:Object.freeze({
+  chatVideo:packet=>!!port&&packet?.op==='chatVideo'&&(!['open','poster'].includes(packet.command)||foreground()&&gesture())&&send(packet),
   localMirror:()=>!!port&&foreground()&&gesture()&&send({op:'localMirror'}),
   conversationBar:(token,mic)=>send({op:'conversationBar',token,mic:mic===true}),
   get routes(){return routes;},watchRoutes,chooseRoute,

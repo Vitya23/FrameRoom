@@ -138,6 +138,14 @@ final class PushNotices {
     }
     void seen(String hash,String id,boolean push){
         if(!PushCodec.id(id)||!PushCodec.identity(hash))return;
+        remember(id,push);
+    }
+    // Main looper, after the system accepted the direct notification.
+    // A racing FCM verification will see the same SID in show().
+    void directCallShown(String id){
+        if(PushCodec.id(id))remember(id,true);
+    }
+    private void remember(String id,boolean push){
         long now=System.currentTimeMillis();
         SharedPreferences.Editor edit=seen.edit();
         String oldest=null;long first=Long.MAX_VALUE;int count=0;
@@ -173,6 +181,7 @@ final class PushNotices {
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_SINGLE_TOP);
         return PendingIntent.getActivity(app,0,intent,PendingIntent.FLAG_IMMUTABLE);
     }
+    boolean handled(String id){return seen.contains(id);}
     void show(JSONObject c,String kind,String id,String hash,long until,JSONObject decoded)throws Exception {
         long now=System.currentTimeMillis();
         if(!PushCodec.valid(kind,id,hash,until,now)||seen.contains(id)||manager==null||!manager.areNotificationsEnabled()||

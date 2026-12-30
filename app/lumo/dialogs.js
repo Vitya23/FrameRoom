@@ -47,7 +47,6 @@ function dismiss(){
  if(typeof endPDF30==='function')endPDF30();
  if(S.dialog==='give30')declineGive30();
  stopUpdateView30?.();
- if(S.dialog==='pushDial')backgroundDelivery.cancel();
  if(S.dialog){voiceDismiss();cancelShareDialog();}
  if(dialog.open)dialog.close();
  if(dialog.classList.contains('frSettings30'))dialog.replaceChildren();

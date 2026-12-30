@@ -1,0 +1,118 @@
+<style>
+body{position:relative;font:600 13px/1.3 system-ui,sans-serif;-webkit-tap-highlight-color:transparent;user-select:none;touch-action:manipulation}
+button,input{margin:0;cursor:pointer;accent-color:#bfabff;touch-action:manipulation}
+button{height:38px;min-width:36px;padding:0 7px;border:0;border-radius:18px;background:none;color:#fff;display:grid;place-items:center;font:inherit}
+button:focus-visible,input:focus-visible{outline:2px solid #d4beff;outline-offset:1px}
+button:hover{background:#ffffff22}
+svg{width:21px;height:21px;fill:currentColor}
+#center{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);width:58px;height:58px;border-radius:50%;background:#16122d77;border:1px solid #ffffff96;backdrop-filter:blur(14px);box-shadow:0 4px 24px #0003}
+#center svg{width:28px;height:28px}
+#bar{position:absolute;inset:auto 0 0;padding:36px 14px 7px;background:linear-gradient(transparent,#080919ba 55%,#070818ed);pointer-events:none;transition:opacity .2s}
+#bar>*,#bar button{pointer-events:auto}
+#row{display:flex;align-items:center;gap:3px;min-height:38px}
+#time{flex:1;font-variant-numeric:tabular-nums;white-space:nowrap;margin:0 5px;text-shadow:0 1px 4px #000a}
+#end{color:#dedbeb;font-weight:500}
+#rate{background:#ffffff1a;font-size:12px;height:26px;min-width:42px;font-variant-numeric:tabular-nums}
+#rate:hover{background:#ffffff35}
+#seek,#volume{appearance:none;height:22px;background:none;display:block;width:100%;touch-action:none}
+#volume{width:60px}
+input::-webkit-slider-runnable-track{height:4px;border-radius:4px;background:linear-gradient(to right,#ac96ff,#d0bfff var(--pct,0%),#ffffff47 var(--pct,0%))}
+input::-webkit-slider-thumb{appearance:none;width:12px;height:12px;border-radius:50%;margin-top:-4px;background:white;box-shadow:0 1px 6px #16122c70}
+#volume::-webkit-slider-thumb{width:10px;height:10px;margin-top:-3px}
+#sound .off,.quiet #sound .waves,body:not(.still) .play,.still .pause,body:not(.still) #center,[hidden]{display:none}
+.quiet #sound .off{display:block}
+.dim #bar:not(:focus-within){opacity:0}
+.dim #bar:not(:focus-within) *{pointer-events:none}
+.dim video{cursor:none}
+#status[hidden]{display:none}
+#status{position:absolute;inset:0;display:grid;place-content:center;text-align:center;pointer-events:none;background:#11132e88;color:#eeeaff;padding:20px}
+.waiting #center,.failed #center,.failed #bar{display:none}
+@media(max-width:370px){#volume{display:none}#bar{padding:24px 7px 3px}#row{gap:0}#time{margin:0 3px;font-size:12px}#seek{margin:auto;width:calc(100% - 14px)}#center{width:48px;height:48px}}
+@media(max-width:240px){#rate{display:none}}
+@media(prefers-reduced-motion:reduce){#bar{transition:none}}
+</style>
+<button id="center" aria-label="Смотреть" hidden><svg viewBox="0 0 24 24"><path d="M6 4Q6 2 8 3L21 11Q23 12 21 13L8 21Q6 22 6 20Z"/></svg></button>
+<div id="bar" hidden>
+ <input id="seek" type="range" aria-label="Перемотка" min="0" max="1" value="0" step="any">
+ <div id="row">
+  <button id="play" aria-label="Пауза"><svg viewBox="0 0 24 24">
+   <path class="play" d="M6 4Q6 2 8 3L21 11Q23 12 21 13L8 21Q6 22 6 20Z"/>
+   <g class="pause"><rect x="5" y="3" width="5" height="18" rx="1.5"/><rect x="14" y="3" width="5" height="18" rx="1.5"/></g></svg></button>
+  <span id="time"><span id="now">0:00</span><span id="end"></span></span>
+  <button id="rate" aria-label="Скорость воспроизведения">1×</button>
+  <button id="sound" aria-label="Выключить звук"><svg viewBox="0 0 24 24">
+   <path d="M2 9H6L11 4Q13 3 13 5V19Q13 21 11 20L6 15H2Z"/>
+   <g fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round">
+    <path class="waves" d="M16 8Q20 12 16 16M19 5Q26 12 19 19"/><path class="off" d="M17 9L23 15M23 9L17 15"/></g></svg></button>
+  <input id="volume" type="range" min="0" max="1" step="0.02" value="1" aria-label="Громкость">
+ </div>
+</div>
+<div id="status" hidden role="status"></div>
+<script nonce="@NONCE@">
+(()=>{
+ 'use strict';
+ const $=id=>document.getElementById(id),movie=document.querySelector('video'),body=document.body;
+ const seek=$('seek'),volume=$('volume'),status=$('status'),rates=[1,1.25,1.5,2,.5,.75];
+ const label=(id,s)=>$(id).setAttribute('aria-label',s);
+ const format=n=>{
+  const s=Math.max(0,Math.floor(n||0)),pad=v=>String(v).padStart(2,'0');
+  return (s>=3600?Math.floor(s/3600)+':'+pad(Math.floor(s/60)%60):Math.floor(s/60))+':'+pad(s%60);
+ };
+ let hide;
+ function reveal(){
+  clearTimeout(hide);body.classList.remove('dim');
+  if(!movie.paused)hide=setTimeout(()=>body.classList.add('dim'),2600);
+ }
+ function progress(){
+  const duration=movie.duration,time=movie.currentTime;
+  seek.disabled=!Number.isFinite(duration)||!duration;
+  seek.max=seek.disabled?1:duration;
+  seek.value=time;seek.style.setProperty('--pct',seek.value/seek.max*100+'%');
+  seek.setAttribute('aria-valuetext',format(time));
+  $('now').textContent=format(time);$('end').textContent=seek.disabled?'':' / '+format(duration);
+ }
+ function sound(){
+  const muted=movie.muted||!movie.volume;
+  body.classList.toggle('quiet',muted);label('sound',muted?'Включить звук':'Выключить звук');
+  volume.value=muted?0:movie.volume;volume.style.setProperty('--pct',volume.value*100+'%');
+ }
+ function state(){
+  const waiting=!movie.error&&movie.readyState<2;
+  status.hidden=!movie.error&&!waiting;
+  status.textContent=movie.error?'Видео недоступно. Скопируйте ссылку и откройте её в браузере.':waiting?'Загрузка видео…':'';
+  body.classList.toggle('waiting',waiting);body.classList.toggle('failed',!!movie.error);
+  body.classList.toggle('still',movie.paused);label('play',movie.paused?'Смотреть':'Пауза');
+  reveal();progress();
+ }
+ function toggle(){
+  if(movie.paused)movie.play().catch(state);else movie.pause();
+ }
+ for(const event of ['loadeddata','waiting','canplay','playing','pause','ended','error'])movie.addEventListener(event,state);
+ for(const event of ['durationchange','timeupdate'])movie.addEventListener(event,progress);
+ movie.addEventListener('volumechange',sound);
+ document.addEventListener('pointermove',reveal);
+ document.addEventListener('pointerdown',e=>{if(e.target!==movie)reveal();});
+ document.addEventListener('click',e=>{if(e.target.closest('button')&&e.detail)document.activeElement.blur();});
+ $('center').onclick=$('play').onclick=toggle;
+ movie.onclick=e=>{if(e.pointerType==='touch'&&body.classList.contains('dim'))reveal();else toggle();};
+ $('sound').onclick=()=>{if(!movie.volume){movie.volume=1;movie.muted=false;}else movie.muted=!movie.muted;};
+ $('rate').onclick=()=>{
+  movie.playbackRate=rates[(rates.indexOf(movie.playbackRate)+1)%rates.length];
+  $('rate').textContent=movie.playbackRate+'×';
+ };
+ seek.oninput=()=>{movie.currentTime=Number(seek.value);progress();};
+ volume.oninput=()=>{movie.muted=false;movie.volume=Number(volume.value);sound();};
+ document.addEventListener('pointerup',e=>{if(e.target.matches('input'))e.target.blur();reveal();});
+ document.addEventListener('keydown',e=>{
+  if(e.target.matches('button,input')||e.altKey||e.ctrlKey||e.metaKey)return;
+  if(e.code==='Space')toggle();
+  else if(e.code==='KeyM')$('sound').click();
+  else if(['ArrowRight','ArrowLeft'].includes(e.code)&&!seek.disabled)
+   movie.currentTime=Math.min(movie.duration,Math.max(0,movie.currentTime+(e.code==='ArrowLeft'?-5:5)));
+  else return;
+  e.preventDefault();reveal();
+ });
+ movie.controls=false;$('center').hidden=$('bar').hidden=false;
+ state();sound();
+})();
+</script>

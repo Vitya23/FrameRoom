@@ -259,6 +259,7 @@ internal static partial class DesktopWindow {
                 tray.Text=Text;
                 view=new WebView2 {Dock=DockStyle.Fill,DefaultBackgroundColor=Page};
                 Controls.Add(view);
+                VisibleChanged+=ClipVisibility;Resize+=ClipVisibility;
                 var profile=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
                     "FrameRoom","WebView2");
                 var environment=await CoreWebView2Environment.CreateAsync(null,profile);
@@ -285,10 +286,10 @@ internal static partial class DesktopWindow {
                 catch(NotImplementedException){captionAvailable=false;}
                 core.NavigationStarting+=(s,a)=>{
                     a.Cancel=a.Uri!=home;
-                    if(!a.Cancel){ExitNativeVideo();StopVoice();ResetPanels();}
+                    if(!a.Cancel){CloseClip();ExitNativeVideo();StopVoice();ResetPanels();}
                 };
                 core.ProcessFailed+=(s,a)=>{
-                    ExitNativeVideo();
+                    CloseClip();ExitNativeVideo();
                     if(a.ProcessFailedKind==CoreWebView2ProcessFailedKind.RenderProcessExited||
                        a.ProcessFailedKind==CoreWebView2ProcessFailedKind.BrowserProcessExited){StopVoice();ResetPanels();}
                     else ReleaseTalk();
@@ -340,6 +341,9 @@ internal static partial class DesktopWindow {
                 };
                 core.WebMessageReceived+=(s,a)=>{
                     if(exiting||a.Source!=home||core.Source!=home)return;
+                    if(a.WebMessageAsJson.StartsWith("\"frameroom:clip:",StringComparison.Ordinal)){
+                        ClipMessage(a.TryGetWebMessageAsString().Substring(ClipPrefix.Length));return;
+                    }
                     if(a.WebMessageAsJson.StartsWith("\"frameroom:desk:",StringComparison.Ordinal)){
                         DeskMessage(a.TryGetWebMessageAsString());return;
                     }
@@ -368,7 +372,7 @@ internal static partial class DesktopWindow {
                 };
                 // Phone playback handles F11 at the dialog before the event bubbles here.
                 await core.AddScriptToExecuteOnDocumentCreatedAsync(connect.Startup()+
-                "window.frameRoomDesktop=true;window.frameRoomCaption="+(captionAvailable?"true":"false")+
+                "window.frameRoomDesktop=true;window.frameRoomVideoLinks=true;window.frameRoomCaption="+(captionAvailable?"true":"false")+
                 ";window.frameRoomStartup='"+WindowsIntegration.StartupMode(null)+"';"+
                 @"window.frameRoomHevc=true;window.frameRoomCapture=true;window.frameRoomD3D=true;window.frameRoomPreview=true;window.frameRoomVoice=true;window.frameRoomVideoFull=true;
                 window.addEventListener('keydown',event=>{
@@ -540,7 +544,7 @@ internal static partial class DesktopWindow {
         protected override void Dispose(bool disposing){
             if(disposing){
                 exiting=true;
-                StopVoice();talkRelease.Dispose();
+                CloseClip();StopVoice();talkRelease.Dispose();
                 if(runtime!=null){
                     try{runtime.ProcessInfosChanged-=RefreshAudioExclusions;}catch(Exception){}
                     runtime=null;

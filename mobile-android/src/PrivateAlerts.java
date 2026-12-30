@@ -247,6 +247,7 @@ final class PrivateAlerts implements PushPort.Ring {
                 token=key;caller=name;deadline=SystemClock.elapsedRealtime()+remaining;
                 owner=new WeakReference<>(this);handler.postDelayed(expire,remaining);
                 IncomingNotice.post(host,manager,CALL,id,title,remaining,action("ring"),action("decline"),action("answer"));
+                host.directCallShown(data.optString("pushId",""));
             }else{
                 Notification.Builder note=base(id,title,text.isEmpty()?generic:text)
                     .setVisibility(Notification.VISIBILITY_PRIVATE)

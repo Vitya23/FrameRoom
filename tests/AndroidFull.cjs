@@ -393,14 +393,21 @@ async function checkAlerts(phone,pc){
 // Observe the real friend data channel. The only replacement for the download
 // path is the Android document picker and output stream on the native side.
 function channelSink(){
- const log=window.testChannel={parts:0,legacy:0,saves:[],failure:''};
+ const log=window.testChannel={parts:0,legacy:0,saves:[],failure:'',blobs:new Map()},images=new Set();
+ const originalURL=URL.createObjectURL.bind(URL);
+ URL.createObjectURL=blob=>{
+  const url=originalURL(blob);
+  if(blob.type==='image/jpeg')log.blobs.set(url,blob);
+  return url;
+ };
  const send=RTCDataChannel.prototype.send;
  RTCDataChannel.prototype.send=function(data){
   if(typeof data==='string'&&data.startsWith('{')){
    const p=JSON.parse(data).pipe?.['screen-friends-v4']?.p;
    const packet=p?.op==='chat'?p.body:p;
    if(packet?.op==='channelFile'&&packet.kind==='part')log.parts++;
-   if(packet?.op==='part'||packet?.op==='begin'&&packet.body?.file)log.legacy++;
+   if(packet?.op==='begin'&&packet.body?.a&&packet.body.file?.type==='image/jpeg')images.add(packet.tag);
+   if((packet?.op==='part'||packet?.op==='begin'&&packet.body?.file)&&!images.has(packet.tag))log.legacy++;
   }
   return send.call(this,data);
  };
@@ -490,6 +497,30 @@ async function phoneChannelPhotos(a,b,stage){
   const [chooser]=await Promise.all([from.waitForEvent('filechooser'),action(from,color?'attachPhoto':'attachFile')]);
   await chooser.setFiles({name:label,mimeType:color?'image/jpeg':'application/octet-stream',buffer});
   await action(from,'send','.rail-chat ');
+  if(color){
+   const photo=q(to,'.rail-chat .entry:not(.mine) .picture img[alt="'+label+'"]');
+   await photo.waitFor();
+   const decoded=await photo.evaluate(async img=>{
+    await img.decode();
+    const ctx=document.createElement('canvas').getContext('2d');ctx.drawImage(img,0,0);
+    const [red,,blue]=ctx.getImageData(20,20,1,1).data;
+    const blob=testChannel.blobs.get(img.src);
+    return {width:img.naturalWidth,height:img.naturalHeight,red,blue,bytes:blob.size,
+     hash:btoa(String.fromCharCode(...new Uint8Array(await crypto.subtle.digest('SHA-256',await blob.arrayBuffer()))))};
+   });
+   assert.deepEqual([decoded.width,decoded.height],[640,360]);
+   assert(color==='red'?decoded.red>decoded.blue+150:decoded.blue>decoded.red+150);
+   assert.equal(decoded.bytes,buffer.length);
+   assert.equal(decoded.hash,require('node:crypto').createHash('sha256').update(buffer).digest('base64'));
+   assert.equal(await q(to,'.rail-chat .channel-file').count(),0);
+   await photo.click();await show(to,'#dialog img.lightbox');await to.keyboard.press('Escape');
+   assert.deepEqual(await activity(),previous,'Viewing an image must not save a file');
+   const after=await snapshot();
+   after.forEach((r,i)=>{assert.equal(r.id,before[i].id);assert(r.packets>before[i].packets&&r.energy>before[i].energy);});
+   before=after;
+   console.log('PASS '+label+' inline, original pixels, zoom, no automatic file download and two Opus streams');
+   continue;
+  }
   const row=q(to,'.rail-chat .entry:not(.mine):has(.channel-file:has-text("'+label+'"))');
   const download=row.locator('[data-do=channelDownload]');
   await download.waitFor();assert.equal((await download.innerText()).trim(),'Скачать');
@@ -514,23 +545,14 @@ async function phoneChannelPhotos(a,b,stage){
   }
   previous=current;
   if(!color)await shot(to,'channel-saved');
-  const saved=await to.evaluate(async photo=>{
-   const file=testChannel.saves.at(-1),blob=new Blob(file.chunks,{type:photo?'image/jpeg':'application/octet-stream'});
+  const saved=await to.evaluate(async()=>{
+   const file=testChannel.saves.at(-1),blob=new Blob(file.chunks);
    const result={name:file.name,size:file.size,bytes:blob.size,
     hash:btoa(String.fromCharCode(...new Uint8Array(await crypto.subtle.digest('SHA-256',await blob.arrayBuffer()))))};
-   if(photo){
-    const img=await createImageBitmap(blob),ctx=document.createElement('canvas').getContext('2d');
-    ctx.drawImage(img,0,0);const [red,,blue]=ctx.getImageData(20,20,1,1).data;
-    result.photo=[img.width,img.height,red,blue];img.close();
-   }
    return result;
-  },!!color);
+  });
   assert.equal(saved.name,label);assert.equal(saved.size,buffer.length);assert.equal(saved.bytes,buffer.length);
   assert.equal(saved.hash,require('node:crypto').createHash('sha256').update(buffer).digest('base64'));
-  if(color){
-   const [width,height,red,blue]=saved.photo;
-   assert.deepEqual([width,height],[640,360]);assert(color==='red'?red>blue+150:blue>red+150);
-  }
   const after=await snapshot();
   after.forEach((r,i)=>{
    assert.equal(r.id,before[i].id);assert(r.packets>before[i].packets&&r.energy>before[i].energy);
@@ -675,7 +697,10 @@ async function run(){
   console.log('PASS system cancel, retry, private preview, camera + screen + audio, remote playback');
   step='system stop';await a.evaluate(()=>window.osStop());await show(a,controls+' [data-do=share]');
   await b.waitForFunction(()=>!fixture.film()?.srcObject);
-  await received(b,1,1);await dock(a,'leave');
+  await received(b,1,1);
+  // The source-loss sheet keeps the conversation alive behind it.
+  await show(a,'#dialog[open] [data-do=pickAgain30]');await modal(a,'close');
+  await dock(a,'leave');
   await a.waitForFunction(()=>fixture.cameras.every(t=>t.readyState==='ended')&&!window.displayID);
   console.log('PASS system stop keeps call, hangup releases phone camera');
   step='return';await b.waitForTimeout(2850);

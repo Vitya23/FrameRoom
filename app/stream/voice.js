@@ -25,6 +25,29 @@ function allowedMedia(s,video){
 
 window.createFrameVoice=function(api){
   const self=api.self().id,channels=new Map(),cooldown=new Map(),abort=new AbortController();
+  // The invitation spans push, authenticated signaling and the native alert.
+  // Only local monotonic time can shorten (never extend) its wall-clock expiry.
+  const ended=new Map(),clock=()=>globalThis.performance?.now()??Date.now();
+  function lifetime(until){
+    const now=Date.now(),left=until===undefined?ringMs:
+      Number.isSafeInteger(until)?Math.min(ringMs,until-now):0;
+    if(left<=0)return null;
+    return {until:now+left,deadline:clock()+left};
+  }
+  const leftOf=invite=>Math.min(invite.until-Date.now(),invite.deadline-clock());
+  function rememberEnd(id,sid){
+    const key=id+sid;
+    ended.set(key,clock()+ringMs);
+    if(ended.size>256)ended.delete(ended.keys().next().value);
+  }
+  function cancelInvite(id,sid,declined=false){
+    if(closed||!valid(id)||!valid(sid))return;
+    rememberEnd(id,sid);
+    if(incoming?.personal&&incoming.id===id&&incoming.sid===sid){
+      if(declined)return decline();
+      clearIncoming();api.draw();
+    }
+  }
   const bridge=window.frameRoomVoice&&window.chrome?.webview;
   let call=null,incoming=null,error='',closed=false,ptt=false,surface=null;
   let direct=null;
@@ -82,7 +105,7 @@ window.createFrameVoice=function(api){
     if(closed)return;
     publishCall();
     const peers=call&&Array.from(call.peers.values(),p=>({
-      ...profile(p.id),id:p.id,phase:p.phase,admitted:!!p.joined,muted:p.muted,deaf:p.deaf,
+      ...profile(p.id),id:p.id,phase:p.phase,ringing:!!p.ringing,admitted:!!p.joined,muted:p.muted,deaf:p.deaf,
       recovering:!!p.recovering||!!p.established&&p.phase==='connecting',
       volume:p.volume,restoreVolume:p.restoreVolume,speaking:p.speaking,screen:p.phase==='active'&&api.screen(p.id),
       secure:!!p.secure,verificationCode:p.secure?p.verificationCode:'',kickToken:kickHandle(p),
@@ -97,11 +120,12 @@ window.createFrameVoice=function(api){
       giveRequest:giving?.pending?{sid:giving.sid,move:giving.move}:null,
       call:call&&{moved:call.moved,title:call.title||(peers.length>1?'Групповой звонок':''),channel:call.channel,
         sid:call.sid,roomKey:call.roomKey,host:call.host,video:call.video,camera:call.camera,
+        personal:!!call.direct,until:call.invite?.until,
         owner:owner(),canInvite:canInvite(),free:freeSeats(),peers,startedAt:call.startedAt,privacy:callPrivacy(),
         awaitingRoster:call.channel&&!owner()&&!call.hasRoster,
         phase:active?'active':peers.some(p=>p.phase!=='invited')?'connecting':'outgoing'},
       incoming:incoming&&{...api.friend(incoming.id),title:incoming.title,group:incoming.group,
-        sid:incoming.sid,personal:incoming.personal,waiting:!!incoming.waitingFor,redirected:incoming.redirected,video:incoming.video,channel:incoming.channel,roomKey:incoming.roomKey},
+        sid:incoming.sid,until:incoming.until,personal:incoming.personal,waiting:!!incoming.waitingFor,redirected:incoming.redirected,video:incoming.video,channel:incoming.channel,roomKey:incoming.roomKey},
       error,busy:!!audio.local&&!audio.mic,settings:audio.settings,needsResume:audio.needsResume,
       mic:!!audio.mic,deaf:audio.deaf,muted:audio.muted,speaking:!!call?.speaking,
       inCallScreen:call&&api.screenMode?.()||'',sharing:api.sharing(),
@@ -361,17 +385,30 @@ window.createFrameVoice=function(api){
     api.clearAlert?.();post('call:on');api.active?.(true);
     audio.resume();
   }
-  function add(id,phase){
+  // A peer may keep its UID and even its object when a prepared handoff
+  // commits. Timeouts must belong to the exact phase that armed them.
+  function clearPeerTimer(p){
+    clearTimeout(p.timer);p.timer=null;
+  }
+  function armPeer(p,fn,ms){
+    clearPeerTimer(p);
+    const timer=p.timer=setTimeout(()=>{
+      if(!current(p)||p.timer!==timer)return;
+      p.timer=null;fn();
+    },ms);
+  }
+  function add(id,phase,invite){
     const {volume,restoreVolume}=playback(id);
     if(volume!==1||audio.volumes?.has(id))audio.setVolume(id,volume);
     const p={id,phase,joined:false,coordinated:owner(),volume,restoreVolume,muted:true,deaf:false,speaking:false};
     call.peers.set(id,p);
-    p.timer=setTimeout(()=>fail(p,phase==='invited'?'Нет ответа. Убедитесь, что у друга FrameRoom 2.3.0 или новее.':failed),
-      phase==='invited'?ringMs:connectMs);
+    if(invite){p.invite=invite;p.slot=invite.slot??api.slot?.(id);}
+    armPeer(p,()=>fail(p,phase==='invited'?'Нет ответа. Убедитесь, что у друга FrameRoom 2.3.0 или новее.':failed),
+      invite?Math.max(1,leftOf(invite)):phase==='invited'?ringMs:connectMs);
     return p;
   }
   function closePeer(p){
-    clearTimeout(p.timer);clearTimeout(p.retry);clearTimeout(p.switchGrace);
+    clearPeerTimer(p);clearTimeout(p.retry);clearTimeout(p.switchGrace);clearTimeout(p.signalTimer);clearTimeout(p.ringProbe);
     if(p.videoTrack){
       p.videoTrack.onmute=p.videoTrack.onunmute=p.videoTrack.onended=null;
       p.videoTrack.stop();
@@ -399,7 +436,10 @@ window.createFrameVoice=function(api){
     if(owner()){
       // Pending invitations expire with this coordinator. Established
       // participants retain their links, audio tracks and any ongoing shares.
-      if(notify)for(const p of call.peers.values())send(p.id,p.joined?'handoff':'end');
+      if(notify)for(const p of call.peers.values()){
+        if(!p.joined&&p.invite)finishInvite(p.id,p.slot,p.invite,{type:'end',sid:call.sid,nonce:p.invitation});
+        else send(p.id,p.joined?'handoff':'end');
+      }
       if(!moved&&call.open)for(const f of api.friends())if(f.online&&visible(f.id))send(f.id,'offline');
     }else if(notify){
       // The coordinator and its successor can both leave before the first
@@ -521,10 +561,10 @@ window.createFrameVoice=function(api){
     api.draw();
   }
   function check(p){
-    clearTimeout(p.timer);p.phase='connecting';
-    p.timer=setTimeout(()=>fail(p),connectMs);
+    p.phase='connecting';
+    armPeer(p,()=>fail(p),connectMs);
     p.check=token();p.others=joined().map(o=>o.id);
-    send(p.id,'check',{others:p.others,nonce:p.check});
+    pendingSignal(p,'check',{others:p.others,nonce:p.check});
     refresh();
   }
   function admit(p){
@@ -587,6 +627,37 @@ window.createFrameVoice=function(api){
     else api.dial(p.id);
     p.retry=setTimeout(()=>redeem(p),3500);
   }
+  // Before media admission a new DTLS channel can replace an invitation,
+  // an explicit answer or its membership check. Keep the original packet
+  // for this installation only. A retry never starts a new call or input.
+  const pendingEnds=new Map();
+  function finishInvite(id,slot,invite,packet){
+    if(typeof slot!=='boolean'||!api.control)return send(id,packet.type,packet);
+    if(!eligible(id)||!api.friend(id))return;
+    if(onLink({id,slot})&&api.send(id,packet,slot))return;
+    if(leftOf(invite)<=0)return;
+    pendingEnds.set(id+packet.sid,{id,slot,invite:{until:invite.until,deadline:invite.deadline},packet});
+    if(pendingEnds.size>32)pendingEnds.delete(pendingEnds.keys().next().value);
+  }
+  function pendingSignal(p,type,body){
+    if(!call.direct||p.joined||typeof p.slot!=='boolean'||!api.control)return send(p.id,type,body);
+    const next=p.handshake={type,body,path:api.control(p.id,p.slot),tries:0};
+    const attempt=()=>{
+      if(!current(p)||p.handshake!==next||p.joined||!api.allowed()||
+         !eligible(p.id)||!api.friend(p.id)||p.invite&&leftOf(p.invite)<=0)return false;
+      if(!onLink(p)||api.control(p.id,p.slot)!==next.path)return false;
+      if(send(p.id,type,body))return true;
+      if(++next.tries>2)return false;
+      p.signalTimer=setTimeout(attempt,next.tries*350);return true;
+    };
+    clearTimeout(p.signalTimer);
+    return attempt();
+  }
+  function resumeSignal(p){
+    const h=p.handshake;
+    if(!h||p.joined||!onLink(p)||h.path===api.control(p.id,p.slot))return;
+    pendingSignal(p,h.type,h.body);
+  }
   function invite(ids,initial=false,replyTo){
     if(!canInvite()||!ids.length||ids.length>freeSeats()||
        new Set(ids).size!==ids.length||ids.some(id=>!friend(id)||call.peers.has(id)||call.offers.has(id)))
@@ -610,16 +681,25 @@ window.createFrameVoice=function(api){
     const group=call.channel||ids.length+call.peers.size>1;
     let ok=false;
     for(const id of ids){
-      const p=add(id,'invited');p.invitation=token();
-      if(send(id,'ring',{title:call.title,channel:call.channel,group,nonce:p.invitation,replyTo,
-        direct:initial&&call.direct,
-        roomKey:initial||call.audience?.has(id)?call.roomKey:'',video:initial?call.video:!!call.camera}))ok=true;
-      else dispose(p);
+      const invite=initial&&call.direct?call.invite:null;
+      const p=add(id,'invited',invite);p.invitation=token();
+      if(pendingSignal(p,'ring',{title:call.title,channel:call.channel,group,nonce:p.invitation,replyTo,
+        direct:initial&&call.direct,until:invite?.until,
+        roomKey:initial||call.audience?.has(id)?call.roomKey:'',video:initial?call.video:!!call.camera})){
+        ok=true;
+        if(p.handshake&&invite){
+          const path=p.handshake.path;
+          p.ringProbe=setTimeout(()=>{
+            if(current(p)&&p.phase==='invited'&&!p.ringing&&leftOf(invite)>0&&onLink(p)&&
+               api.control(id,p.slot)===path)api.probe?.(id,p.slot);
+          },1600);
+        }
+      }else dispose(p);
     }
     notifySeats();api.draw();
     return ok||problem(failed);
   }
-  function dial(ids,label='',video=false,key='',personal=!label,mic,wakeId){
+  function dial(ids,label='',video=false,key='',personal=!label,mic,wakeId,until,slot,deadline){
     if(closed||busy()||elsewhere||!api.allowed()||!ids?.length)return false;
     if(ids.length===1&&personal&&!video&&!api.fullVoice?.(ids[0])&&api.personalPath?.(ids[0])?.state().phase==='online')return beginMesh(ids[0],false,mic);
     if(ids.length===1&&personal&&!video&&!api.fullVoice?.(ids[0])&&api.strictPath?.(ids[0]))return false;
@@ -627,20 +707,30 @@ window.createFrameVoice=function(api){
       if(ids.length!==1||!personal||video)return false;
       return beginMesh(ids[0],false,mic);
     }
-    start(self,personal===true&&ids.length===1&&valid(wakeId)?wakeId:token(),title(label));
-    call.direct=personal===true&&ids.length===1;
+    const one=personal===true&&ids.length===1,windowTime=one&&lifetime(until);
+    if(one&&!windowTime)return false;
+    if(one&&deadline!==undefined){
+      if(!Number.isFinite(deadline)||deadline<=clock())return false;
+      windowTime.deadline=Math.min(windowTime.deadline,deadline);
+    }
+    start(self,one&&valid(wakeId)?wakeId:token(),title(label));
+    call.direct=one;
+    if(one)call.invite={...windowTime,slot};
     call.video=call.cameraCapable&&video===true;call.roomKey=roomKey(key);
     if(!invite(ids,true)){finish(failed);return false;}
     ui.open();return true;
   }
   function clearIncoming(){
+    if(incoming?.personal)rememberEnd(incoming.id,incoming.sid);
     clearTimeout(incoming?.timer);incoming?.notice?.close();incoming=null;
   }
   function decline(){
     if(direct?.ringing)return endMesh();
     if(!incoming)return;
     const {id,sid,nonce}=incoming;
-    send(id,'decline',{sid,nonce});clearIncoming();api.draw();
+    if(incoming.personal)finishInvite(id,incoming.slot,incoming,{type:'decline',sid,nonce});
+    else send(id,'decline',{sid,nonce});
+    clearIncoming();api.draw();
   }
   // Only an established conversation can offer a seat to a direct caller.
   // The original outgoing call does not grant admission to this one.
@@ -661,11 +751,19 @@ window.createFrameVoice=function(api){
     }
     return true;
   }
-  function ring(id,m){
-    if(!valid(m.nonce)||incoming?.sid===m.sid||call?.sid===m.sid)return;
+  function ring(id,m,slot){
+    if(!valid(m.nonce)||call?.sid===m.sid)return;
+    if(incoming?.sid===m.sid){
+      if(incoming.personal&&m.direct===true&&incoming.id===id&&incoming.nonce===m.nonce&&
+         incoming.slot===slot&&leftOf(incoming)>0&&api.allowed())
+        api.send(id,{type:'ringing',sid:m.sid,nonce:m.nonce},slot);
+      return;
+    }
     if(m.host!==undefined&&(!eligible(m.host)||m.host===id||!valid(m.ticket))){
       send(id,'decline',{sid:m.sid,nonce:m.nonce});return;
     }
+    const invite=lifetime(m.until);
+    if(!invite||m.direct===true&&ended.get(id+m.sid)>clock())return;
     const redirected=m.replyTo!==undefined;
     const pending=call?.peers.get(id);
     // A late response (cancelled, already answered or replaced call) must
@@ -678,18 +776,21 @@ window.createFrameVoice=function(api){
       send(id,'busy',{sid:m.sid,nonce:m.nonce});return;
     }
     cooldown.set(id,Date.now()+2500);
-    incoming={id,sid:m.sid,nonce:m.nonce,host:m.host,ticket:m.ticket,title:title(m.title),group:m.group===true,channel:m.channel===true,
+    const entry=incoming={...invite,id,slot,sid:m.sid,nonce:m.nonce,host:m.host,ticket:m.ticket,title:title(m.title),group:m.group===true,channel:m.channel===true,
       roomKey:roomKey(m.roomKey),video:m.video===true,waitingFor:waiting?call.sid:null,redirected,
-      timer:setTimeout(decline,ringMs)};
+      timer:setTimeout(()=>{if(incoming===entry)decline();},Math.max(1,leftOf(invite)))};
     // A room may have a single addressee and an invitation may hide its room key.
     // Only an explicit one-to-one dial may request a background phone alert.
     const personal=m.direct===true&&!waiting&&!m.channel&&!m.group&&!m.roomKey&&!m.host&&!m.ticket&&!redirected;
     incoming.personal=personal;
-    incoming.notice=api.notify?.(id,incoming.channel?incoming.roomKey:'',personal,incoming.sid);
+    incoming.notice=api.notify?.(id,incoming.channel?incoming.roomKey:'',personal,incoming.sid,incoming.until);
     // Deliver the transition as one model, so the caller never sees a
     // transient idle screen or a spurious cancelled entry in their journal.
     if(match)finish('',false);
     else{error='';api.draw();}
+    // Live proof travels back on the authenticated control channel only.
+    if(personal&&entry===incoming&&leftOf(entry)>0)
+      api.send(id,{type:'ringing',sid:entry.sid,nonce:entry.nonce},slot);
   }
   function accept(mic){
     if(direct?.ringing){
@@ -698,16 +799,21 @@ window.createFrameVoice=function(api){
       return false;
     }
     if(!incoming||call)return;
-    if(!api.allowed()||!friend(incoming.id))return decline();
-    const {id,sid,title,nonce,channel,host,ticket,roomKey,video}=incoming;
+    if(incoming.personal&&leftOf(incoming)>0&&typeof incoming.slot==='boolean'&&api.allowed()&&
+       eligible(incoming.id)&&api.friend(incoming.id)&&!onLink(incoming)){
+      api.flash('Восстанавливаем связь. Повторите ответ после подключения.');return false;
+    }
+    if(leftOf(incoming)<=0||!api.allowed()||!friend(incoming.id))return decline();
+    const {id,sid,title,nonce,channel,host,ticket,roomKey,video,slot,personal}=incoming;
     if(host&&!eligible(host))return decline();
     clearIncoming();start(host||id,sid,title,channel);
     call.roomKey=roomKey;call.video=video;
     const p=add(host||id,'connecting');
+    if(personal){p.slot=slot;call.direct=true;}
     if(host){
       p.ticket=ticket;p.via=id;p.invitation=nonce;
       redeem(p);
-    }else if(!send(id,'accept',{nonce}))return finish(failed);
+    }else if(!pendingSignal(p,'accept',{nonce}))return finish(failed);
     api.draw();ui.open();return true;
   }
   // Closed by default. Only the starter's friends can use public entry.
@@ -808,7 +914,7 @@ window.createFrameVoice=function(api){
     if(closed||busy()||!surface||!paired||!elsewhere?.available||elsewhere.sid!==sid||!api.allowed())return false;
     if(!api.transferable?.())return problem('Завершите показ или просмотр и проверьте режим связи.');
     const t=taking={sid,move:token(),mic:elsewhere.mic};
-    error='';t.timer=setTimeout(()=>cancelTake(moveError),26000);
+    error='';t.timer=setTimeout(()=>{if(taking===t)cancelTake(moveError);},26000);
     // Gesture-bound permission check. The gate remains closed and no
     // sender is attached during preparation, even on an unmuted source.
     audio.deafen(true);audio.resume();refresh();
@@ -831,14 +937,18 @@ window.createFrameVoice=function(api){
       queue:Promise.resolve(),ice:[],iceCount:0,joined:true,phase:'connecting',
       coordinated:!!info.coordinated,checked:!!info.checked,muted:true,deaf:false,...playback(id)};
     candidates.set(id,p);
-    p.timer=setTimeout(()=>{if(current(p))fail(p);},30000);
+    armPeer(p,()=>fail(p),30000);
     ensureLink(p);
     return p;
+  }
+  function readyToSwitch(p){
+    return p.secure&&p.confirmed&&onLink(p)&&p.pc?.connectionState==='connected'&&
+      (!p.control||p.control===api.control?.(p.id,p.slot));
   }
   function prepared(){
     const t=taking;
     if(!t?.snapshot||t.sent||candidates.size!==t.snapshot.peers.length)return;
-    for(const p of candidates.values())if(!p.secure||!p.confirmed||!onLink(p))return;
+    for(const p of candidates.values())if(!readyToSwitch(p))return;
     if(t.mic&&!audio.mic)return cancelTake(moveError);
     t.sent=true;
     if(!api.account({type:'prepared',sid:t.sid,move:t.move}))cancelTake(moveError);
@@ -846,7 +956,7 @@ window.createFrameVoice=function(api){
   }
   function installPeer(p){
     const old=call.peers.get(p.id);
-    candidates.delete(p.id);clearTimeout(p.timer);
+    candidates.delete(p.id);clearPeerTimer(p);
     delete p.move;
     p.established=true;p.phase='active';p.connectionNumber=++connectionNumber;
     call.peers.set(p.id,p);
@@ -902,7 +1012,8 @@ window.createFrameVoice=function(api){
       // receipt. Queuing a packet alone does not mean it arrived.
       giving.deaf=audio.deaf;giving.paused=true;
       clearTimeout(giving.timer);
-      giving.timer=setTimeout(()=>clearGive(true),6000);
+      const source=giving;
+      giving.timer=setTimeout(()=>{if(giving===source)clearGive(true);},6000);
       audio.deafen(true);
       if(!api.account({type:'release',move,sid}))clearGive(true);
       return;
@@ -912,7 +1023,7 @@ window.createFrameVoice=function(api){
     if(m.type==='abort')return cancelTake(moveError,false);
     if(m.type==='release'&&t.sent){
       if(!api.allowed()||!api.transferable?.()||t.mic&&!audio.mic||
-         [...candidates.values()].some(p=>!onLink(p)||!p.secure||p.pc?.connectionState!=='connected')||
+         candidates.size!==t.snapshot.peers.length||[...candidates.values()].some(p=>!readyToSwitch(p))||
          !api.account({type:'accepted',move,sid}))return cancelTake(moveError);
       return finishTake();
     }
@@ -946,7 +1057,7 @@ window.createFrameVoice=function(api){
     if(m.step==='verified'){p.confirmed=true;prepared();return;}
     if(m.step==='commit'){
       const old=call?.peers.get(id);
-      if(!taking&&p.secure&&old?.key===p.key){
+      if(!taking&&readyToSwitch(p)&&old?.key===p.key&&p.rev===(old.rev||0)+1){
         moveSignal({...p,slot:old.slot},'switched');
         installPeer(p);announce();api.draw();
       }
@@ -960,15 +1071,14 @@ window.createFrameVoice=function(api){
   // The two ends agree on the offerer by profile ID. Wait for a mutual
   // ready message because different friends can receive a roster out of order.
   function connect(p,key){
+    clearTimeout(p.ringProbe);clearTimeout(p.signalTimer);p.handshake=null;
     p.key=key;p.ticket=null;p.via=null;p.phase='connecting';p.offer=self<p.id;
     p.slot??=api.slot?.(p.id);
     p.queue=Promise.resolve();p.ice=[];p.iceCount=0;
-    clearTimeout(p.timer);
-    p.timer=setTimeout(()=>{
-      if(!current(p))return;
+    armPeer(p,()=>{
       if(p.recovering&&p.id===call.host)inherit(p);
       else fail(p);
-    },p.until?Math.max(1,p.until-Date.now()):connectMs);
+    },p.until?Math.max(1,leftOf(p)):connectMs);
     ensureLink(p);
   }
   function hello(p){
@@ -1048,8 +1158,8 @@ window.createFrameVoice=function(api){
         p.verificationCode=code;p.secure=true;prepared();return;
       }
       if(!member(call.sid,p.id))throw Error('Participant left');
-      p.verificationCode=code;p.secure=true;p.connectionNumber=++connectionNumber;
-      clearTimeout(p.timer);p.established=true;p.phase='active';p.recovering=false;p.control=null;p.until=0;
+      p.verificationCode=code;p.secure=true;p.disconnected=false;p.connectionNumber=++connectionNumber;
+      clearPeerTimer(p);p.established=true;p.phase='active';p.recovering=false;p.control=null;p.until=0;
       if(owner()&&call.audience)announce();
       if(!call.startedAt)call.startedAt=Date.now();
       // Do not attach either device during SDP/ICE or wait for a UI tick.
@@ -1085,14 +1195,17 @@ window.createFrameVoice=function(api){
     const {id,key,slot,profile,volume,restoreVolume,coordinated,checked,muted,deaf}=p;
     const next={id,slot,profile,volume,restoreVolume,coordinated,checked,muted,deaf,
       joined:true,established:true,continuity:true,recovering:true,
-      rev:(p.rev||0)+1,until:p.until||Date.now()+32000};
+      rev:(p.rev||0)+1,until:p.until||Date.now()+ringMs,deadline:p.until?p.deadline:clock()+ringMs};
     call.peers.set(id,next);
     closePeer(p);audio.remove(id);
     connect(next,key);
     api.draw();
     return true;
   }
-  function lost(id,slot){
+  function lost(id,slot,dc){
+    if(closed)return;
+    const active=api.control?.(id,slot);
+    if(dc&&active&&active!==dc)return;
     if(channels.get(id)?.slot===slot){channels.delete(id);api.draw();}
     const staging=candidates.get(id);
     if(staging?.slot===slot)fail(staging);
@@ -1127,8 +1240,13 @@ window.createFrameVoice=function(api){
       else if(pc.connectionState==='disconnected'||(pc.connectionState==='connecting'&&p.secure)){
         if(p.move)return fail(p);
         suspendMedia(p);
-        p.phase='connecting';clearTimeout(p.timer);
-        p.timer=setTimeout(()=>mediaLost(p),p.continuity?3500:10000);refresh();
+        p.phase='connecting';
+        if(!p.disconnected){
+          p.disconnected=true;
+          const delay=p.continuity?3500:10000;
+          armPeer(p,()=>mediaLost(p),p.until?Math.max(1,Math.min(leftOf(p),delay)):delay);
+        }
+        refresh();
       }
     };
     pc.onicecandidate=({candidate:c})=>{
@@ -1174,7 +1292,7 @@ window.createFrameVoice=function(api){
       p.profile={id:p.id,name:title(m.name)||'Участник',
         face:Number.isInteger(m.face)&&m.face>=0&&m.face<16?m.face:3};
       p.video=(p.move?!!surface:call.cameraCapable)&&m.cameraCapable===true;
-      if(p.recovering)p.control=api.control?.(p.id,p.slot);
+      if(p.recovering||p.move)p.control=api.control?.(p.id,p.slot);
       p.ready=true;hello(p);
       if(p.move){enqueue(p,()=>openPeer(p));return;}
       status(p);
@@ -1220,7 +1338,7 @@ window.createFrameVoice=function(api){
     // installation on the authenticated ready, before advertising a move.
     if(pending?.joined&&!pending.ready&&!pending.established&&m.type==='ready'&&
        m.key===pending.key&&typeof slot==='boolean'&&!m.rev)pending.slot=slot;
-    if(pending?.joined&&pending.slot!==undefined&&slot!==undefined&&pending.slot!==slot)return;
+    if(pending&&pending.slot!==undefined&&slot!==undefined&&pending.slot!==slot)return;
     if(pending?.joined&&m.type==='ready'&&m.key===pending.key&&m.continuity===1&&
        m.rev===(pending.rev||0)+1&&recover(pending,true))pending=call.peers.get(id);
     // A deliberate exit may cross our first recovery request, before the
@@ -1272,9 +1390,9 @@ window.createFrameVoice=function(api){
       if(entry?.sid===m.sid&&entry.slot===slot){channels.delete(id);api.draw();}
       return;
     }
-    if(m.type==='ring')return ring(id,m);
+    if(m.type==='ring')return ring(id,m,slot);
     if(m.type==='end'&&incoming?.id===id&&incoming.sid===m.sid){
-      if(incoming.host&&incoming.nonce!==m.nonce)return;
+      if(incoming.host&&incoming.nonce!==m.nonce||incoming.slot!==undefined&&slot!==incoming.slot)return;
       clearIncoming();api.draw();return;
     }
     if(!call||call.sid!==m.sid)return;
@@ -1315,6 +1433,8 @@ window.createFrameVoice=function(api){
       if(m.type==='redeem'&&p.sponsor&&p.phase==='invited'&&p.invitation===m.nonce&&
          m.sponsor===p.sponsor&&member(call.sid,p.sponsor))return check(p);
       if(!p.sponsor&&p.phase==='invited'&&p.invitation===m.nonce){
+        if(p.invite&&leftOf(p.invite)<=0)return fail(p,'Нет ответа.');
+        if(m.type==='ringing'&&p.invite&&!p.ringing){p.ringing=true;refresh();return;}
         if(m.type==='accept')return check(p);
         if(m.type==='decline'||m.type==='busy')
           return fail(p,m.type==='busy'?'Друг сейчас занят.':'Вызов отклонён.',false);
@@ -1332,7 +1452,7 @@ window.createFrameVoice=function(api){
         const ok=Array.isArray(m.others)&&m.others.length<limit&&m.others.every(eligible)&&
           (!p.via||m.others.includes(p.via));
         p.checked=ok;
-        send(id,'confirm',{nonce:m.nonce,ok});
+        pendingSignal(p,'confirm',{nonce:m.nonce,ok});
         if(!ok)finish(unavailable,false);
         return;
       }
@@ -1345,10 +1465,13 @@ window.createFrameVoice=function(api){
   }
   function gone(id,transportLost=false){
     cooldown.delete(id);channels.delete(id);
-    if(incoming?.id===id)clearIncoming();
+    const trusted=transportLost&&eligible(id)&&api.friend(id)&&api.allowed();
+    if(!trusted)for(const [key,item] of pendingEnds)if(item.id===id)pendingEnds.delete(key);
+    if(incoming?.id===id&&!(trusted&&incoming.personal&&typeof incoming.slot==='boolean'&&leftOf(incoming)>0))clearIncoming();
     if(call?.offers.has(id))clearOffer(id,true);
     if(call?.peers.get(call.host)?.via===id)return finish('Приглашение отменено.');
     const p=call?.peers.get(id);
+    if(trusted&&p?.handshake&&!p.joined&&(!p.invite||leftOf(p.invite)>0))return;
     if(transportLost&&p&&recover(p))return;
     if(p?.joined&&id===call.host)return inherit(p);
     if(p)fail(p,'Участник отключился.',false);
@@ -1360,7 +1483,7 @@ window.createFrameVoice=function(api){
       clearMesh();link?.hangup();
     }
     if(bridge)bridge.removeEventListener('message',hotkey);
-    abort.abort();legacy.destroy();channels.clear();cooldown.clear();
+    abort.abort();legacy.destroy();channels.clear();cooldown.clear();pendingEnds.clear();
     const previous=surface;surface=null;previous?.(null,null,'destroy');
   }
   const actions={
@@ -1439,7 +1562,7 @@ window.createFrameVoice=function(api){
     choose:()=>surface?refresh('choose'):legacy.choose(),
     settings:()=>surface?refresh('settings'):legacy.settings()
   };
-  return {receive,refresh,state,room,channel,audience,join,joinGroup,gone,lost,advertise,destroy,deviceStatus,deviceMessage,busy,legacyBusy,
+  return {receive,refresh,state,cancelInvite,room,channel,audience,join,joinGroup,gone,lost,advertise,destroy,deviceStatus,deviceMessage,busy,legacyBusy,
     meshChanged,mesh:id=>!!meshLink(id),
     surface:listener=>{
       if(closed||listener===surface)return;
@@ -1454,13 +1577,20 @@ window.createFrameVoice=function(api){
     pending:id=>!!call?.peers.has(id),
     recovering:id=>!!call?.peers.get(id)?.recovering,
     linkReady:id=>{
+      if(closed)return;
+      for(const [key,item] of pendingEnds){
+        if(leftOf(item.invite)<=0)pendingEnds.delete(key);
+        else if(item.id===id&&onLink(item)&&api.friend(id)&&api.send(id,item.packet,item.slot))pendingEnds.delete(key);
+      }
       const staging=candidates.get(id);
-      if(staging)ensureLink(staging);
+      if(staging?.control&&staging.control!==api.control?.(id,staging.slot))fail(staging);
+      else if(staging)ensureLink(staging);
       const p=call?.peers.get(id);
       // A late preferred channel can supersede the one carrying our SDP.
       // Only restart an unfinished revision on a genuine replacement.
       if(p?.recovering&&p.ready&&p.control&&onLink(p)&&p.control!==api.control(id,p.slot))recover(p);
       else if(p?.joined)ensureLink(p);
+      else if(p?.handshake)resumeSignal(p);
       else if(p?.groupJoin&&!owner())requestGroup(p);
       else if(p?.via)redeem(p);
     },

@@ -7,7 +7,7 @@ import com.google.firebase.messaging.RemoteMessage;
 public final class PushService extends FirebaseMessagingService {
     @Override public void onMessageReceived(RemoteMessage message){
         PushBridge bridge=PushBridge.service(this);
-        if(bridge!=null)bridge.receive(message.getData());
+        if(bridge!=null)bridge.receive(message.getData(),message.getPriority()==RemoteMessage.PRIORITY_HIGH);
     }
     @Override public void onNewToken(String token){
         PushBridge bridge=PushBridge.service(this);

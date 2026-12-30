@@ -281,10 +281,20 @@ const run=async()=>{
     assert.equal(await a.locator('#frameLumo #shareQuality').inputValue(),'balanced');
    }
   };
+  const site=async()=>{
+   await visible(a,'#dialog.siteEntry30 #url');
+   await a.evaluate(()=>{window.open=(url,target,flags)=>{
+    if(url!=='https://example.invalid/'||target!=='_blank'||flags!=='noopener,noreferrer')throw Error('Unexpected site');
+    fixture.openedSite=true;
+   };});
+   await a.fill('#url','https://example.invalid/');await modal(a,'openSite');
+   assert(await a.evaluate(()=>fixture.openedSite));
+  };
   const source=async i=>{
    if(i!==1)await modal(a,'sourceTab',String(i));
    if(i===0)await visible(a,'#dialog [data-do=sounds][aria-checked=false]');
    if(i===2){
+    await site();
     await a.evaluate(()=>fixture.tabSound=true);
     await visible(a,'#dialog [data-do=sounds][aria-checked=true]');
    }
@@ -336,7 +346,7 @@ const run=async()=>{
   step='pause';await action(a,'mediaPauseOwn',null,'.player-controls ');await visible(b,'.fr-player.paused');
   await shot(b,'paused');await action(a,'mediaPauseOwn',null,'.player-controls ');await visible(b,'.fr-player:not(.paused)');
   step='replace source';
-  await hostAction('edit');await source(0);
+  await hostAction('edit');await visible(a,'#dialog.siteEntry30');await modal(a,'sourceTab','1');await source(0);
   await a.waitForFunction(()=>fixture.displays.length>=2&&fixture.displays[0].readyState==='ended'&&fixture.tabTrack.readyState==='ended');
   await visible(b,'.fr-player:not(.paused)');await playing(b);
   step='leave and keep screen';await action(a,'leave',null,'.dock ');
@@ -364,7 +374,7 @@ const run=async()=>{
   await modal(a,'hideSound');await a.keyboard.press('Escape');
   await a.reload();await a.waitForFunction(()=>!!window.discovery?.name);
   await chat(a,'Bravo');await visible(a,'.topbar .status.online');
-  await action(a,'share',null,'.chatHead ');await modal(a,'sourceTab','2');
+  await action(a,'share',null,'.chatHead ');await modal(a,'sourceTab','2');await site();
   await visible(a,'#dialog [data-do=sounds][aria-checked=false]');
   await a.evaluate(()=>fixture.tabSound=true);await modal(a,'systemSource');await visible(a,'.fr-preview');
   assert(await a.evaluate(()=>!fixture.tabTrack&&!FrameLumoShare.state().hasSound));

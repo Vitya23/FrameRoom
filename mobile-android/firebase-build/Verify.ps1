@@ -17,7 +17,7 @@ if(($DirectMedia -and ($WithoutFirebase -or $values -cnotmatch 'string/push_medi
     throw 'Check direct Firestore attachment build configuration.'
 }
 if($WithoutFirebase){
-    if($xml -match 'com\.google\.firebase|firebase_messaging|\.PushService' -or $values -match 'string/(google_app_id|push_endpoint)'){
+    if($xml -match 'com\.google\.firebase|firebase_messaging|\.Push(Service|WakeJob|BindingJob)' -or $values -match 'string/(google_app_id|push_endpoint)'){
         throw 'Unexpected Firebase dependency in the standalone app.'
     }
     Write-Host 'PASS standalone APK, no Firebase components or identifiers'
@@ -27,6 +27,13 @@ foreach($name in 'app.frameroom.companion.PushService','app.frameroom.companion.
         'app.frameroom.companion.PushOpen','com.google.firebase.provider.FirebaseInitProvider'){
     if($xml -cnotmatch ('="'+[regex]::Escape($name)+'"[^\n]*\n[^\n]*:exported\(\w+\)=false')){
         throw "Missing or exported Android component $name"
+    }
+}
+foreach($name in 'PushWakeJob','PushBindingJob'){
+    $block=@($xml -split '\n\s*E: ' | Where-Object {$_ -cmatch '^service\b' -and $_.Contains('"app.frameroom.companion.'+$name+'"')})
+    if($block.Count -ne 1 -or $block[0] -cnotmatch ':permission\(\w+\)="android\.permission\.BIND_JOB_SERVICE"' -or
+        $block[0] -cnotmatch ':exported\(\w+\)=true'){
+        throw "Invalid JobScheduler service $name"
     }
 }
 if($xml -cnotmatch 'PushService"[^\n]*\n[^\n]*\n\s*E: intent-filter[^\n]*\n\s*E: action[^\n]*\n[^\n]*"com\.google\.firebase\.MESSAGING_EVENT"'){

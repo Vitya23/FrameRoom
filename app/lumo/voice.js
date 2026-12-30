@@ -36,7 +36,7 @@ function dialTools(k){
 function voiceMemberStatus(id){
  const p=voicePeer(id);
  if(p?.recovering)return 'Восстановление…';
- if(p?.phase==='invited')return 'Вызываем…';
+ if(p?.phase==='invited')return p.ringing?'Идут гудки…':'Вызываем…';
  if(p?.phase==='connecting')return 'Подключение…';
  if(p?.deaf)return 'Звук выключен';
  if(voiceMuted(id))return 'Микрофон выключен';
@@ -155,9 +155,9 @@ function cameraChoices(p){
   if(retry)p.device=select.value;else openPreviewCamera(p,select.value);
  };
 }
-function dialPreview(key,direction='out',incoming=null,ids=null,withMic=joinWithMic()){
+function dialPreview(key,direction='out',incoming=null,ids=null,withMic=joinWithMic(),invite){
  const inProgress=direction==='current';
- const p=voicePreview={key,direction,ids,incoming,mic:!inProgress&&withMic,loading:false,message:'',epoch:0,stream:null,
+ const p=voicePreview={key,direction,ids,incoming,invite,mic:!inProgress&&withMic,loading:false,message:'',epoch:0,stream:null,
   cameras:[],device:'',ready:false,sid:incoming?.sid||voiceModel?.call?.sid};
  if(incoming)previewContent();
  else openPreviewCamera(p);
@@ -216,6 +216,19 @@ function previewContent(){
 // Only the native alert associated with this exact pending call may respond.
 function phoneCallAction(sid,action){
  if(!window.frameRoomAndroid&&!window.chrome?.webview)return;
+ const ring=voiceModel?.incoming;
+ // An authenticated native action belongs to the live invitation, even
+ // while its card is being rebuilt. Never inherit a preview camera.
+ if(ring?.personal&&ring.sid===sid&&!ring.waiting){
+  if(signal.aborted||voiceModel.call||!sid||!friends.includes(byUid.get(ring.id)))return;
+  if(action==='decline'){
+   voiceDeclined=sid;handledIncomingCall(ring);voiceActions.decline();return true;
+  }
+  if(action!=='answer')return;
+  const mic=ringWithMic30(ring);
+  if(voicePreview?.incoming?.sid===sid)discardCamera(voicePreview);
+  return beginVoice(voiceIncomingKey||voiceKey(ring),false,ring,null,mic);
+ }
  if(typeof mediaAnswer30==='function'&&mediaAnswer30(sid,action))return true;
  if(signal.aborted||!sid||voiceModel?.incoming?.sid!==sid||
     !voicePreview?.incoming||voicePreview.sid!==sid||S.dialog!=='incoming')return;
@@ -244,7 +257,7 @@ function voiceConfirm(){
   rooms[key]={name:p.incoming.title||'Голосовой канал',kind:'voice',people:[personIndex(p.incoming)],
    messages:[],guest:{id:p.incoming.id,sid:p.sid}};
  }
- const ok=p.direction==='current'||beginVoice(key,!!stream,p.incoming,p.ids,p.mic);
+ const ok=p.direction==='current'||beginVoice(key,!!stream,p.incoming,p.ids,p.mic,p.invite?.ref.id,p.invite?.until,p.invite?.slot,p.invite?.deadline);
  if(guest&&!ok)delete rooms[key];
  const call=voiceModel?.call;
  if(stream&&(!ok||!call||!voiceActions.camera(stream,call.sid))){
@@ -284,18 +297,20 @@ function pendingDial30(){
  return call;
 }
 function ringBar30(){
+ const pending=backgroundDelivery.dialing?.();
  const call=pendingDial30();
- const failed=!call&&!S.call&&!voiceModel?.incoming&&!voiceModel?.elsewhere&&retryDial30;
- if(!call&&!failed)return '';
- const key=call?S.call.key:failed.key,r=rooms[key];
+ const failed=!pending&&!call&&!S.call&&!voiceModel?.incoming&&!voiceModel?.elsewhere&&retryDial30;
+ if(!call&&!failed&&!pending)return '';
+ const key=pending?.key||(call?S.call.key:failed.key),r=rooms[key];
  if(!r||r.retired)return '';
- const video=call?S.call.video:failed.video;
- const caption=failed?failed.reason:(video?'Видеозвонок':'Аудиозвонок')+' · Ждём ответа…';
+ const video=pending?pending.video:call?S.call.video:failed.video;
+ const state=pending?.answered?'Соединяем…':call?.peers.some(p=>p.ringing)?'Идут гудки…':'Вызываем…';
+ const caption=failed?failed.reason:(video?'Видеозвонок':'Аудиозвонок')+' · '+state;
  const name=r.adhoc?call.peers.map(p=>p.name).join(', '):r.name;
  return `<div class="callbar ringing frRinging30" data-zone="V02">${threadImage(key,40)}
   <div class="grow" role="status"><b class="cut">${esc(name)}</b><small class="cut">${esc(caption)}</small></div>
   ${failed?`<button class="secondary" data-id="V02.retry" ${act('retryDial30',key)}>${frIcon('retry',20)}Повторить</button>`:''}
-  <button class="red" data-id="V02.cancel" ${act('cancelDial30',call?.sid||key)}>${frIcon(failed?'x':'end',20)}${failed?'Закрыть':'Отменить вызов'}</button></div>`;
+  <button class="red" data-id="V02.cancel" ${act('cancelDial30',pending?.sid||call?.sid||key)}>${frIcon(failed?'x':'end',20)}${failed?'Закрыть':'Отменить вызов'}</button></div>`;
 }
 function outgoing(key,video,offline){
  if(dialog.open)voiceCloseDialog();
@@ -317,7 +332,7 @@ function requestCall(key,video=false,selected=null,callback=null){
  if(r.kind!=='direct'&&groupMeshBlocked30(true))return;
  if(video&&meshRoom(key))return toast('В Mesh доступен только голосовой звонок.');
  if(r.kind==='voice'&&voiceOpenChannel(key)?.count>=6){toast('Канал заполнен. В разговоре уже 6 человек.');return;}
- if(voiceModel.incoming)return;
+ if(voiceModel.incoming||backgroundDelivery.dialing?.())return;
  if(S.call){
   voiceSwitch={key,video};
   present('switchCall','Перейти в другой разговор?',`<p class="hint">Вы покинете «${esc(rooms[S.call.key].name)}» и перейдёте в «${esc(r.name)}».${S.share?.callSid?' Показ в этом разговоре завершится.':S.share?' Показ продолжится для прежних зрителей.':''}</p>`,actions('switchCall','Перейти'),'form-sheet');
@@ -341,14 +356,14 @@ function voiceCandidates(key){
  const members=new Set(rooms[key]?.people||[]);
  return friends.filter(i=>members.has(i)&&online(i)&&(rooms[key].kind==='direct'||!meshPerson(i)));
 }
-function beginVoice(key,video,incoming,ids,mic=joinWithMic(),wakeId){
+function beginVoice(key,video,incoming,ids,mic=joinWithMic(),wakeId,until,slot,deadline){
  // Only local call/answer/join gestures reach this point. Repaints, an
  // incoming ring, camera changes and media reconnects cannot open input.
- const ok=openVoice(key,video,incoming,ids,mic,wakeId);
+ const ok=openVoice(key,video,incoming,ids,mic,wakeId,until,slot,deadline);
  if(ok&&mic&&voiceModel?.call&&!voiceModel.call.mesh)voiceActions.mic(true);
  return ok;
 }
-function openVoice(key,video,incoming,ids,mic,wakeId){
+function openVoice(key,video,incoming,ids,mic,wakeId,until,slot,deadline){
  const r=rooms[key],control=api.voice();
  if(!voiceRoom(r)||r.retired||!control||S.call||meshOnly&&!meshRoom(key))return false;
  if((r.kind!=='direct'||incoming?.group||incoming?.channel)&&groupMeshBlocked30())return false;
@@ -369,7 +384,7 @@ function openVoice(key,video,incoming,ids,mic,wakeId){
   }
   const valid=voiceCandidates(key);
   if(!ids?.length||ids.some(i=>!valid.includes(i))){toast('Кто-то из друзей вышел из сети. Выберите участников заново.');return false;}
-  return voiceActions.call(ids.map(i=>people[i].uid),r.kind==='direct'?'':r.name,video,chatAddress(key),r.kind==='direct',mic,wakeId);
+  return voiceActions.call(ids.map(i=>people[i].uid),r.kind==='direct'?'':r.name,video,chatAddress(key),r.kind==='direct',mic,wakeId,until,slot,deadline);
  }finally{
   voiceIntent=null;
   if(!voiceModel.call&&!voiceModel.error)toast('Не удалось начать звонок. Проверьте подключение.');
@@ -657,7 +672,7 @@ function voiceUpdate(model,control,command=''){
  if(S.spot!=null&&S.spot!==SELF&&!voicePeers.has(S.spot))S.spot=null;
  if(S.cam||call.peers.some(p=>p.camera))S.call.video=true;
  const next=JSON.stringify([call.sid,call.phase,call.host,call.owner,call.awaitingRoster,call.canInvite,call.free,model.mic,model.muted,model.deaf,model.busy,
-  model.needsResume,model.giving,model.settings?.ptt,model.settings?.micVolume,S.cam,...call.peers.map(p=>[p.id,p.name,p.face,p.phase,p.recovering,p.admitted,p.kickToken,p.muted,p.deaf,!!p.camera])]);
+  model.needsResume,model.giving,model.settings?.ptt,model.settings?.micVolume,S.cam,...call.peers.map(p=>[p.id,p.name,p.face,p.phase,p.ringing,p.recovering,p.admitted,p.kickToken,p.muted,p.deaf,!!p.camera])]);
  const changed=voiceRoster!==next;voiceRoster=next;
  if((changed||previous?.incoming?.sid!==incoming?.sid)&&typeof nativeSync30==='function')nativeSync30();
  if(command==='open'||(S.dialog==='outgoing'||previous?.call?.sid===call.sid&&previous.call.phase==='outgoing')&&call.phase!=='outgoing'){
@@ -1160,7 +1175,8 @@ function voiceAction(a,v,button){
   retryDial30=null;queueVoiceRender();requestCall(prev.key,prev.video);break;
  }
  case 'cancelDial30':{
-  if(pendingDial30()?.sid===v)leaveVoice();
+  if(backgroundDelivery.dialing?.()?.sid===v)backgroundDelivery.cancel(v);
+  else if(pendingDial30()?.sid===v)leaveVoice();
   else if(retryDial30?.key===v){retryDial30=null;queueVoiceRender();}
   break;
  }

@@ -81,7 +81,7 @@ function participant(id){
   page.window=page;
   vm.runInNewContext(source,page);
   const person=id=>({id,name:id[0],online:true});
-  p.voice=page.createFrameVoice({
+  p.voice=page.createFrameVoice(p.api={
     self:()=>person(id),friends:()=>[...p.contacts].map(person),
     friend:peer=>p.contacts.has(peer)?person(peer):null,
     online:peer=>clients.has(peer),permitted:peer=>!p.blocked.has(peer),
@@ -129,10 +129,61 @@ async function run(){
   b.voice.open(outside);
   assert(!b.voice.busy());assert.equal(b.voice.state().channels.length,0);assert.equal(sent.length,0);
 
+  const wake=token(),expires=now+1300;
+  assert(a.ui.call([B],'',false,'',true,false,wake,expires));
+  const firstInvite=last(A,B,'ring');
+  assert.equal(firstInvite.sid,wake);assert.equal(firstInvite.until,expires);
+  assert(!a.view.call.peers[0].ringing);
+  a.voice.receive(B,{type:'ringing',sid:wake,nonce:token()});assert(!a.view.call.peers[0].ringing);
+  await flush();assert(a.view.call.peers[0].ringing);assert.equal(b.view.incoming.until,expires);
+  now=expires+1;
+  b.ui.accept();await flush();assert(!b.voice.busy()&&!a.voice.busy());
+  assert(!a.ui.call([B],'',false,'',true,false,wake,expires));
+  now+=3000;
+  const cancelled=token(),invite={...firstInvite,sid:cancelled,until:now+30000};
+  b.voice.cancelInvite(A,cancelled);b.voice.receive(A,invite);assert(!b.voice.busy());
+  console.log('PASS one invitation lifetime, authenticated ringing, expiry, cancellation before late direct ring');
+  // Replace a verified control link before the first ring and again
+  // during an explicit answer. No new microphone action or SID.
+  let path={readyState:'open'};
+  for(const client of [a,b]){
+    client.api.control=(_id,slot)=>slot===false?path:undefined;client.api.slot=()=>false;
+  }
+  const same=token(),deadline=now+19000;
+  assert(a.ui.call([B],'',false,'',true,false,same,deadline,false));
+  const dropped=queue.shift().m;path=null;a.voice.gone(B,true);a.voice.linkReady(B);
+  assert(a.voice.busy()&&!queue.length);
+  path={readyState:'open'};a.voice.linkReady(B);a.voice.linkReady(B);
+  assert.equal(queue.length,1);const resumed=queue.shift().m;
+  assert.deepEqual(resumed,dropped);assert.equal(resumed.sid,same);
+  b.voice.receive(A,resumed,false);const original=b.view.incoming;
+  assert.equal(original.until,deadline);
+  a.voice.receive(B,queue.shift().m,false);
+  path=null;a.voice.gone(B,true);b.voice.gone(A,true);
+  assert(b.voice.busy());path={readyState:'open'};a.voice.linkReady(B);b.voice.linkReady(A);
+  b.voice.receive(A,queue.shift().m,false);assert.equal(b.view.incoming.sid,same);
+  assert.equal(b.view.incoming.until,deadline);a.voice.receive(B,queue.shift().m,false);
+  assert(b.ui.accept(false));const answer=queue.shift().m;
+  path=null;b.voice.gone(A,true);path={readyState:'open'};b.voice.linkReady(A);
+  assert.deepEqual(queue.shift().m,answer);
+  a.ui.hangup();b.voice.receive(A,queue.shift().m,false);
+  assert(!a.voice.busy()&&!b.voice.busy());assert.equal(b.enabled,0);
+  now+=3000;
+  assert(a.ui.call([B],'',false,'',true,false,token(),now+19000,false));
+  const offline=queue.shift().m;b.voice.receive(A,offline,false);a.voice.receive(B,queue.shift().m,false);
+  path=null;a.voice.gone(B,true);b.voice.gone(A,true);a.ui.hangup();
+  assert(!queue.length);path={readyState:'open'};a.voice.linkReady(B);
+  const end=queue.shift().m;assert.equal(end.type,'end');assert.equal(end.sid,offline.sid);
+  b.voice.receive(A,end,false);b.voice.receive(A,offline,false);
+  assert(!b.voice.busy()&&!a.voice.busy()&&!queue.length);
+  for(const client of [a,b]){delete client.api.control;delete client.api.slot;}
+  now+=3000;
+  console.log('PASS lost invitation and answer replay on the same slot, no duplicate ring, offline cancellation');
   a.voice.open(B);await flush();assert.equal(b.view.incoming.id,A);
   const old=last(A,B,'ring');
   b.ui.decline();await flush();assert(!a.voice.busy()&&!b.voice.busy());
-  now+=3000;a.voice.open(B);await flush();
+  now+=3000;b.voice.receive(A,old);assert(!b.voice.busy(),'Decline is terminal');
+  a.voice.open(B);await flush();
   const {sid}=last(A,B,'ring');assert.notEqual(sid,old.sid);
   b.voice.receive(A,{type:'end',sid:old.sid});assert(b.view.incoming);
   a.voice.receive(B,{type:'accept',sid,nonce:old.nonce});

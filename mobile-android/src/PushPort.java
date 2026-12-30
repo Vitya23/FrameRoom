@@ -36,5 +36,6 @@ abstract class PushPort {
     abstract void request(Main host,JSONObject request,Consumer<JSONObject> reply);
     abstract Ring active(String handle);
     boolean callbackMic(Main source,String delivery){return false;}
+    void directCallShown(String id){}
     abstract boolean duplicate(JSONObject notice);
 }

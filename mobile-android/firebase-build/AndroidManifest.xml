@@ -10,6 +10,8 @@
                 <action android:name="com.google.firebase.MESSAGING_EVENT"/>
             </intent-filter>
         </service>
+        <service android:name=".PushWakeJob" android:exported="true" android:permission="android.permission.BIND_JOB_SERVICE"/>
+        <service android:name=".PushBindingJob" android:exported="true" android:permission="android.permission.BIND_JOB_SERVICE"/>
         <activity android:name=".PushOpen" android:exported="false" android:excludeFromRecents="true"
             android:launchMode="singleTop" android:taskAffinity="app.frameroom.companion.message"/>
         <receiver android:name=".PushReject" android:exported="false"/>

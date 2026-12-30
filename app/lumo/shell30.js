@@ -474,7 +474,8 @@ if(!frMobile){
   if(!acceptDrop30)return;
   if(!zone(e)||!key||key!==S.room||!allowed())return toast('Вложение не добавлено. Проверьте беседу и черновик.');
   if(e.dataTransfer.files.length!==1)return toast('Выберите один файл.');
-  attachFile(key,e.dataTransfer.files[0],false);
+  const file=e.dataTransfer.files[0];
+  attachFile(key,file,chatStore.images.includes(file.type)||/\.(png|jpe?g|webp|gif)$/i.test(file.name));
  });
  listen(root,'dragleave',e=>{if(target===null)return;
   if(!e.relatedTarget&&(!e.clientX||!e.clientY||e.clientX>=innerWidth||e.clientY>=innerHeight))clearTarget();
@@ -487,21 +488,20 @@ function networkHint30(){
  const node=$('[data-network-hint]',app);
  if(!node||!roomOpen())return;
  const r=here();
- const owner=r.g==null?null:byUid.get(groups[r.g]?.owner);
+ const owner=byUid.get(r.g==null?r.owner:groups[r.g]?.owner);
  const away=owner!=null&&owner!==SELF&&!online(owner)&&!reachable(owner);
  const damaged=chatStore.needsRepair();
  const message=r.retired?'Нет доступа. Обратитесь к владельцу.':
   damaged?'Переписку не удалось сохранить. Повторите сохранение.':
-  navigator.onLine===false?(r.g!=null?'Нет сети. У канала нет облачной очереди.':'Нет сети. Сообщения дождутся подключения.'):
-  away?'Владелец вне сети. Пересылка приостановлена.':'';
+  navigator.onLine===false?'Нет сети. Сообщения сохранятся на устройстве и отправятся при подключении.':
+  away?'Владелец вне сети. Сообщения отправятся автоматически, когда связь восстановится.':'';
  node.classList.toggle('warn',!!(r.retired||damaged||away&&navigator.onLine!==false));
  node.hidden=!message;node.textContent=message;
 }
 listen(window,'offline',networkHint30);
 listen(window,'online',()=>{
  networkHint30();
- const status=$('.channel-offline',app);
- if(status&&!status.hidden)status.textContent='Сеть доступна. Можно отправить черновик.';
+ chatStore.resume();
 });
 
 function settingsEntry30(action,sym,label,details=''){

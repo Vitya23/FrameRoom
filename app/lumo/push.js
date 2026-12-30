@@ -460,26 +460,26 @@ const backgroundDelivery=(()=>{
    toast('Не удалось сохранить доступ к фоновым сообщениям.');return false;
   });
  }
- function received(id,m){
-  if(signal.aborted||!friend(id)||!api.pushPeer(id))return;
+ function received(id,m,slot){
+  if(signal.aborted||!friend(id)||!api.pushPeer(id,slot))return;
   if(short(m.wakeAnswered)){
    // A fresh, exact answer over the authenticated friend link also proves
    // liveness. The phone already checked the invitation with the relay.
    const job=waiting;
    if(job?.queued&&job.id===id&&job.ref.id===m.wakeAnswered&&current(job)&&route(id)===job.cap){
-    job.live=true;job.answered=true;
+    job.slot=slot;job.live=true;job.answered=true;
     if(linked(job))direct(job);
    }
    return;
   }
   if(short(m.wakeCheck)){
-   if(!m.wakeReply&&api.state().me?.presence!=='invisible')api.pushRoute(id,{wakeReply:m.wakeCheck});
+   if(!m.wakeReply&&api.state().me?.presence!=='invisible')api.pushRoute(id,{wakeReply:m.wakeCheck},slot);
    return;
   }
   if(short(m.wakeReply)){
    const job=waiting;
    if(job&&job.id===id&&job.proof===m.wakeReply&&current(job)&&linked(job)){
-    job.proof='';job.live=true;
+    job.proof='';job.slot=slot;job.live=true;
     if(job.waking)advance();else direct(job);
    }
    return;
@@ -496,6 +496,7 @@ const backgroundDelivery=(()=>{
       routes[id].mirror===(m.mirror===true))return persistRoute(id,routes[id],false);
    routes[id]={endpoint:m.endpoint,target:m.target,grant:m.grant,key:m.key,checkVoice:m.checkVoice===true,media:m.media===1?1:0,mirror:m.mirror===true};
   }
+  if(waiting?.id===id&&!current(waiting))cancel();
   const saved=persistRoute(id,routes[id],true);
   chatOnline();render();
   return saved;
@@ -503,7 +504,8 @@ const backgroundDelivery=(()=>{
  function refresh(){
   if(!ready||signal.aborted)return;
   for(const id of announced)if(!api.pushPeer(id))announced.delete(id);
-  if(waiting?.answered&&current(waiting)&&linked(waiting))direct(waiting);
+  if(waiting&&!current(waiting))cancel();
+  else if(waiting?.answered&&linked(waiting))direct(waiting);
   else if(waiting&&(!friend(waiting.id)||api.pushPeer(waiting.id)))advance();
   needsSync=true;
   if(syncing)return;
@@ -658,7 +660,16 @@ const backgroundDelivery=(()=>{
   if(view.text)return view.text;
   if(!target)return 'Включите «Уведомления через Firebase» для звонков после закрытия приложения.';
   if(['dnd','invisible'].includes(api.state().me?.presence))return 'Фоновые звонки заглушены текущим статусом профиля.';
-  return 'Телефон зарегистрирован. Чтобы друзья могли звонить после закрытия приложения, один раз откройте FrameRoom одновременно с ними.';
+  const caps=android.pushCapabilities;
+  const info=['Телефон зарегистрирован.'];
+  if(caps.backgroundRestricted)info.push('Android ограничивает работу FrameRoom в фоне. Проверьте раздел «Батарея» в настройках приложения.');
+  const at=caps.lastSignal;
+  if(caps.profile===own()&&caps.target===target&&Number.isSafeInteger(at)&&at>0&&at<=Date.now()&&Date.now()-at<86400000){
+   const time=new Date(at).toLocaleString('ru-RU',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'});
+   info.push('Последний сигнал звонка через Firebase получен '+time+(caps.signalLate?', уже после окончания вызова.':'.'));
+   if(caps.signalNormal)info.push('Сигнал пришёл с обычным приоритетом. В режиме сна возможна задержка.');
+  }else info.push('Чтобы друзья могли звонить после закрытия приложения, один раз откройте FrameRoom одновременно с ними.');
+  return info.join(' ');
  }
  function updateSwitch(){
   if(!signal.aborted&&S.dialog==='callGuide'){
@@ -714,7 +725,7 @@ const backgroundDelivery=(()=>{
   history.start();cards.start();
   if(android){
    listen(window,'frameroompush',refresh);
-   listen(window,'frameroompull',()=>pull());
+   listen(window,'frameroompull',()=>pull(true));
    listen(window,'frameroomopen',opened);
    listen(window,'frameroommissed',()=>loadMissed(true));
    listen(window,'focus',opened);
@@ -727,6 +738,11 @@ const backgroundDelivery=(()=>{
    });
    listen(document,'visibilitychange',opened);
    listen(window,'frameroompushcancel',e=>{
+    const {id,grantHash,declined}=e.detail||{},from=peer(grantHash);
+    if(from&&short(id)&&long(grantHash)){
+     if(declined&&voiceModel?.incoming?.id===from&&voiceModel.incoming.sid===id)voiceDeclined=id;
+     api.voice?.()?.cancelInvite?.(from,id,declined===true);
+    }
     if(claim&&claim.id===e.detail?.id&&claim.grantHash===e.detail?.grantHash)claim=null;
     if(answer&&answer.id===e.detail?.id&&answer.grantHash===e.detail?.grantHash){clearAnswer();stage('cancel');}
    });
@@ -784,15 +800,16 @@ const backgroundDelivery=(()=>{
   if(v&&!await media.ack(v))return false;
   return live()&&(await native('pushAck',{id,grantHash})).ok;
  }
- async function pull(){
+ async function pull(newArrival=false){
   if(!ready||!target||signal.aborted)return;
-  if(activePull){again=true;return;}
-  clearTimeout(pullRetry);activePull=true;
+  if(activePull){if(newArrival||activePull!==target)again=true;return;}
+  clearTimeout(pullRetry);activePull=target;
   const source=target;
   let failed=false;
   try{
    for(let n=0;n<8&&target===source&&!signal.aborted;n++){
     const res=await native('pushPull');
+    if(source!==target||signal.aborted)return;
     if(!res.ok||!Array.isArray(res.items)){failed=true;break;}
     let count=0;
     for(const item of res.items)if(await accept(item).catch(()=>false))count++;
@@ -823,55 +840,81 @@ const backgroundDelivery=(()=>{
  }
  function offer(q,connected){
   const {tag,body:b,to}=q,r=route(to);
-  if(!r||jobs.has(tag)||signal.aborted)return;
+  if(!r||q.pushAccepted||jobs.has(tag)||signal.aborted)return;
   const file=!!q.fileId;
   if(file){
    if(r.media!==1||!chatStore.asFile(b.file)||!personal({...b,file:undefined},own(),to))return;
   }else if(!personal(b,own(),to))return;
   const until=b.at+messageLife;
   if(!Number.isSafeInteger(until)||until<=Date.now())return;
-  const j={attempt:0,q},current=()=>jobs.get(tag)===j&&chatStore.stillPending(q)&&!signal.aborted;
+  const backoff=[800,12300,45000,120000,300000];
+  const j={attempt:0,q},current=()=>jobs.get(tag)===j&&!q.pushAccepted&&chatStore.stillPending(q)&&!signal.aborted;
+  function stop(){
+   if(jobs.get(tag)===j)forget(tag);
+  }
+  async function prepare(dest){
+   const binding=await hash(JSON.stringify([dest.endpoint,dest.target,dest.grant,dest.key]));
+   if(!current()||route(to)!==dest)return;
+   const saved=q.relay;
+   if(saved?.binding===binding&&saved.id===b.id&&Number.isSafeInteger(saved.until)&&
+      typeof saved.body==='string'&&saved.body.length<=24576&&(!file||short(saved.mediaId))){
+    j.request={op:'send',target:dest.target,grant:dest.grant,kind:'message',id:b.id,until:saved.until,body:saved.body};
+    j.mediaId=saved.mediaId;j.attempt=saved.attempt;
+   }else{
+    let body=b;
+    if(file){
+     if(dest.media!==1)return;
+     const ref=await media.upload(to,b.id,'friend',dest,until);
+     history.uploadedFile(to,b.id);
+     if(!current())return;
+     j.mediaId=ref.id;
+     const preview=b.voice?'Голосовое сообщение':chatStore.images.includes(b.file.type)?'Фото':'Файл';
+     body={kind:'message',id:b.id,a:'',author:b.author,targets:b.targets,text:b.text||preview,
+      at:b.at,reply:b.reply,media:ref};
+    }
+    j.request=await seal(dest,'message',b.id,file?body.media.until:until,{packet:{op:'begin',tag,body,
+     emptyCaption:file?!b.text:undefined},preview:body.text.slice(0,160)});
+   }
+   j.binding=binding;j.route=dest;
+  }
   jobs.set(tag,j);chatStore.pushSending(q,true);
   const run=async()=>{
-   if(!current()||!route(to)||Date.now()>=until){forget(tag);return;}
+   if(!current()||!route(to)||Date.now()>=until)return stop();
    const r=route(to);
    let pause=0;
    try{
-    if(j.route!==r){
-     let body=b;
-     if(file){
-      if(r.media!==1){forget(tag);return;}
-      const ref=await media.upload(to,b.id,'friend',r,until);
-      history.uploadedFile(to,b.id);
-      if(!current())return;
-      j.mediaId=ref.id;
-      const preview=b.voice?'Голосовое сообщение':chatStore.images.includes(b.file.type)?'Фото':'Файл';
-      body={kind:'message',id:b.id,a:'',author:b.author,targets:b.targets,text:b.text||preview,
-       at:b.at,reply:b.reply,media:ref};
-     }
-     j.request=await seal(r,'message',b.id,file?body.media.until:until,{packet:{op:'begin',tag,body,
-      emptyCaption:file?!b.text:undefined},preview:body.text.slice(0,160)});
-     if(file&&route(to)!==r){forget(tag);return;}
-     j.route=r;
-    }
+    if(j.route!==r)await prepare(r);
     const request=j.request;
-    if(file&&current())await media.publishing(to,b.id,j.mediaId);
-    if(!current())return;
-    if(route(to)!==r){forget(tag);return;}
+    if(!current()||route(to)!==r||j.route!==r)return stop();
+    if(!Number.isInteger(j.attempt)||j.attempt<0||j.attempt>backoff.length||request.until<=Date.now()){
+     chatStore.pushSending(q,false);return;
+    }
+    if(file)await media.publishing(to,b.id,j.mediaId);
+    // Spend this attempt durably before the POST. After a crash replay the
+    // same envelope, under the same grant, within the original retry budget.
+    const checkpoint={binding:j.binding,id:b.id,until:request.until,body:request.body,mediaId:j.mediaId,
+     attempt:j.attempt+1,due:Date.now()+(backoff[j.attempt]||0)};
+    if(!current()||route(to)!==r)return stop();
+    if(!await chatStore.checkpoint(q,checkpoint)){if(current())chatStore.pushSending(q,false);return;}
+    if(!current()||route(to)!==r||request.until<=Date.now())return stop();
     const result=await out(request);
     if(!current())return;
-    if(route(to)!==r){forget(tag);return;}
+    if(route(to)!==r)return stop();
     if(result.ok){
      j.accepted=result.state==='ack'||result.state==='pending';
      if(!j.accepted)chatStore.pushSending(q,false);
      j.request=j.route=null;
-     if(result.state==='ack')chatStore.pushedAck(q);
-     else if(result.state==='pending')chatStore.pushed(q);
+     if(result.state==='ack')await chatStore.pushedAck(q);
+     else if(result.state==='pending')await chatStore.pushed(q);
+     if(j.accepted)stop();
      // No timer polling the server for each message. A normal direct ACK
      // or the next active session confirms delivery after the device saves.
      return;
     }
-    if(result.retryable===false){j.request=j.route=null;chatStore.pushSending(q,false);return;}
+    if(result.retryable===false){
+     j.request=j.route=null;chatStore.pushSending(q,false);
+     await chatStore.checkpoint(q,{...checkpoint,attempt:backoff.length+1});return;
+    }
     if(result.error==='http429')pause=60000;
    }catch(e){
     if(e.directOnly){if(current())chatStore.pushSending(q,false);return;}
@@ -880,8 +923,10 @@ const backgroundDelivery=(()=>{
      j.reconnect=()=>{clearTimeout(j.timer);if(current())enqueue();};
     }
    }
-   if(current()&&j.attempt<5){
-    const delay=Math.max(pause,[800,12300,45000,120000,300000][j.attempt++]);
+   if(current()&&j.attempt<backoff.length){
+    const delay=Math.max(pause,backoff[j.attempt++]);
+    if(pause&&q.relay)await chatStore.checkpoint(q,{...q.relay,due:Date.now()+delay});
+    if(!current())return;
     j.timer=setTimeout(enqueue,delay+Math.random()*400);
    }else{j.request=j.route=null;if(current())chatStore.pushSending(q,false);}
   };
@@ -893,10 +938,10 @@ const backgroundDelivery=(()=>{
   }
   if(file){
    j.pending=true;
-   j.expedite=()=>{clearTimeout(j.timer);j.timer=setTimeout(enqueue,connected?400:0);};
+   j.expedite=()=>{clearTimeout(j.timer);j.timer=setTimeout(enqueue,Math.max(connected?400:0,(q.relay?.due||0)-Date.now()));};
   }
   const grace=file?Math.max(8000,3000+Math.ceil(b.file.size/8192)*25):5200;
-  j.timer=setTimeout(enqueue,connected?grace:650);
+  j.timer=setTimeout(enqueue,Math.max(connected?grace:650,(q.relay?.due||0)-Date.now()));
  }
  function seen(from,id){
   const p=inbound[from];
@@ -982,7 +1027,7 @@ const backgroundDelivery=(()=>{
   answer=null;
  }
  function remaining(a){
-  return Math.min(a.until-Date.now(),a.deadline-performance.now());
+  return Math.min(a.until-Date.now(),a.deadline-(globalThis.performance?.now()??Date.now()));
  }
  // A cold WebView can consume the tap before connectFriends() has created
  // the network. Retry only the same friend's control link and wake receipt.
@@ -1096,11 +1141,15 @@ const backgroundDelivery=(()=>{
   });
  }
  function linked(job){
-  return api.pushPeer(job.id)&&online(job.index);
+  return api.pushPeer(job.id,job.slot)&&online(job.index);
  }
  function current(job){
-  return waiting===job&&!signal.aborted&&S.dialog==='pushDial'&&!S.call&&!voiceModel?.incoming&&
-   rooms[job.key]?.dm===job.index&&people[job.index]?.uid===job.id&&friend(job.id);
+  return waiting===job&&!signal.aborted&&!voiceModel?.call&&!voiceModel?.incoming&&!voiceModel?.elsewhere&&
+   job.profile===own()&&rooms[job.key]?.kind==='direct'&&rooms[job.key].dm===job.index&&
+   people[job.index]?.uid===job.id&&friend(job.id)&&route(job.id)===job.cap;
+ }
+ function dialing(){
+  return waiting&&{sid:waiting.ref.id,key:waiting.key,video:waiting.video,answered:!!waiting.answered};
  }
  function probe(job){
   if(!linked(job))return false;
@@ -1108,7 +1157,9 @@ const backgroundDelivery=(()=>{
   return api.pushRoute(job.id,{wakeCheck:job.proof});
  }
  function clearDial(job){
+  if(waiting!==job)return;
   waiting=null;clearTimeout(job.timer);clearTimeout(job.expiry);
+  if(!signal.aborted&&typeof queueVoiceRender==='function')queueVoiceRender();
  }
  function retire(job){
   if(!job?.queued||job.retired)return;
@@ -1119,28 +1170,30 @@ const backgroundDelivery=(()=>{
     setTimeout(()=>{if(!signal.aborted&&job.until>Date.now())out(cancelRequest);},750);
   });
  }
- function cancel(){
-  const job=waiting;if(!job)return;
+ function cancel(sid){
+  const job=waiting;if(!job||sid&&job.ref.id!==sid)return;
   clearDial(job);retire(job);
+  if(!signal.aborted&&S.dialog==='pushDial')dismiss();
  }
  function voiceState(call){
+  if(waiting&&!current(waiting))cancel();
   if(!handoff||call?.sid===handoff.ref.id&&call.phase==='outgoing')return;
   const completed=handoff;handoff=null;retire(completed);
  }
  function finish(text){
   cancel();
-  if(S.dialog==='pushDial')dismiss();
   if(text)toast(text);
  }
  function direct(job){
   if(!current(job)||!linked(job))return;
-  if(Date.now()>=job.until)return finish('Нет ответа');
+  if(remaining(job)<=0)return finish('Нет ответа');
   // A relay cancel also revokes the phone's still-pending answer. Preserve
   // it through cold start until direct acceptance or the end of this call.
-  clearDial(job);dismiss();
-  if(job.video&&!job.queued){dialPreview(job.key,'out',null,[job.index]);return;}
+  clearDial(job);
+  if(S.dialog==='pushDial')dismiss();
+  if(job.video&&!job.queued){dialPreview(job.key,'out',null,[job.index],job.mic,job);return;}
   if(job.queued)handoff=job;
-  const start=()=>beginVoice(job.key,job.video,null,[job.index],joinWithMic(),job.ref.id);
+  const start=()=>beginVoice(job.key,job.video,null,[job.index],job.mic,job.ref.id,job.until,job.slot,job.deadline);
   if(!(job.callback?android.runCallback(job.callback,start):start())){
    voiceState(null);toast('Не удалось установить голосовую связь.');
   }
@@ -1150,30 +1203,35 @@ const backgroundDelivery=(()=>{
   if(!job||!job.sent)return;
   if(job.answered&&linked(job)&&current(job))return direct(job);
   if(!current(job)){cancel();return;}
-  if(Date.now()>=job.until)return finish('Нет ответа');
+  if(remaining(job)<=0)return finish('Нет ответа');
   const connected=linked(job);
   if(!connected&&Date.now()-(job.lastDial||0)>=5500){
    job.lastDial=Date.now();api.pushConnect?.(job.id);
   }
   if(connected&&job.cap.checkVoice&&!job.live&&(!job.proof||Date.now()-job.probed>=1500))probe(job);
   if(job.checking||!poll&&(!connected||job.cap.checkVoice&&!job.live))return;
+  // A burst of presence changes must not multiply status requests.
+  if(job.nextCheck>Date.now())return;
+  job.nextCheck=Date.now()+3500;
   job.checking=true;
   const state=await out({...job.ref,op:'status'});job.checking=false;
   if(!current(job)||!state.ok)return;
-  if(state.state!=='pending'||Date.now()>=job.until)return finish(state.state==='ack'?'Вызов отклонён':'Вызов завершён');
+  if(state.state!=='pending'||remaining(job)<=0)return finish(state.state==='ack'?'Вызов отклонён':'Вызов завершён');
   if(!job.cap.checkVoice||job.live)direct(job);
  }
- async function wake(job){
+ async function wake(job,checkLink){
   if(!current(job))return;
   const {cap,ref}=job;
   if(route(job.id)!==cap)return finish('Настройки звонков друга изменились.');
-  if(Date.now()>=job.until)return finish('Нет ответа');
+  if(remaining(job)<=0)return finish('Нет ответа');
   job.proof='';job.waking=true;
+  // Recover the silent channel in parallel with the one push invitation.
+  // The normal 95 s dead-link timeout exceeds the entire 32 s call window.
+  checkLink?.();
   try{
    const request=await seal(cap,'call',ref.id,job.until,job.video?{call:true,video:true}:{call:true});
    if(!current(job))return;
    if(route(job.id)!==cap)return finish('Настройки звонков друга изменились.');
-   job.queued=true;
    // The first POST may have committed even if Windows lost the response.
    // Reuse the exact envelope. A second recovery attempt waits out the
    // relay's 12s dispatch lease without extending the invitation.
@@ -1181,12 +1239,14 @@ const backgroundDelivery=(()=>{
    let result;
    for(let attempt=0;attempt<3;attempt++){
     if(!current(job))return;
+    if(remaining(job)<=0)return finish('Нет ответа');
     if(route(job.id)!==cap)return finish('Настройки звонков друга изменились.');
+    job.queued=true;
     result=await out(request);
     if(!current(job))return;
     if(result.ok||result.retryable===false||result.error==='http429'||attempt===2)break;
     const delay=attempt===0?750:Math.max(1500,started+12800-Date.now());
-    if(Date.now()+delay+2200>=job.until)break;
+    if(delay+2200>=remaining(job))break;
     await new Promise(resolve=>setTimeout(resolve,delay));
    }
    if(!result.ok){
@@ -1206,17 +1266,20 @@ const backgroundDelivery=(()=>{
  }
  function dial(k,video,startedOnline=false,callback=null){
   const r=rooms[k],index=r?.dm,id=people[index]?.uid,cap=route(id);
-  if(!cap||r.kind!=='direct'||waiting||S.call||voiceModel?.incoming)return;
+  if(!cap||r.kind!=='direct'||waiting||S.call||voiceModel?.call||voiceModel?.incoming||voiceModel?.elsewhere)return;
   const ref={id:chatStore.nonce(),target:cap.target,grant:cap.grant};
-  const job={ref,cap,key:k,id,index,video,startedOnline,callback,until:Date.now()+32000};
+  const job={ref,cap,key:k,id,index,video,startedOnline,callback,profile:own(),mic:joinWithMic(),until:Date.now()+32000,
+   deadline:(globalThis.performance?.now()??Date.now())+32000};
   present('pushDial',video?'Видеозвонок':'Аудиозвонок',
-   '<div class="outgoing">'+threadImage(k,88)+'<h2>'+esc(r.name)+'</h2><p>Вызываем телефон…</p><button class="btn halt" '+act('close')+'>'+icon('PhoneOff',18)+'Отменить</button></div>','','form-sheet');
+   '<div class="outgoing">'+threadImage(k,88)+'<h2>'+esc(r.name)+'</h2><p>Вызываем телефон…</p><button class="btn halt" '+act('cancelDial30',ref.id)+'>'+icon('PhoneOff',18)+'Отменить</button></div>','','form-sheet');
   waiting=job;
+  if(typeof queueVoiceRender==='function')queueVoiceRender();
   job.expiry=setTimeout(()=>{if(waiting===job)finish('Нет ответа');},32000);
   // Presence can outlive a dismissed WebView. Probe only a confirmed,
   // opted-in phone that advertised support. A probe never rings or opens input.
-  if(startedOnline&&probe(job)){job.timer=setTimeout(()=>wake(job),1600);return;}
-  wake(job);
+  const checkLink=api.pushWatch?.(id);
+  if(startedOnline&&probe(job)){job.timer=setTimeout(()=>wake(job,checkLink),1600);return;}
+  wake(job,checkLink);
  }
  function destroy(){
   resetMissed();
@@ -1224,7 +1287,7 @@ const backgroundDelivery=(()=>{
   clearTimeout(pullRetry);history.clear();media.clear();
   for(const tag of jobs.keys())forget(tag);
  }
- return {init,history,media,cards,can,hello,received,refresh,settingsRow,toggle,offer,forget,seen,missedRead,handledCall,dial,cancel,onRing,approved,voiceState,destroy,callStatus,
+ return {init,history,media,cards,can,hello,received,refresh,settingsRow,toggle,offer,forget,seen,missedRead,handledCall,dial,dialing,cancel,onRing,approved,voiceState,destroy,callStatus,
   missingRoute:i=>!!endpoint()&&friend(people[i]?.uid)&&!can(i),
   canCheck:i=>!!route(people[i]?.uid)?.checkVoice&&api.pushPeer(people[i].uid)};
 })();

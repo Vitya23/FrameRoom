@@ -40,6 +40,8 @@ async function test(){
   const list=a.locator('#frameLumo #dialog [data-do=voicePick]');
   await list.nth(1).waitFor();await list.nth(0).click();await list.nth(1).click();await modal(a,'addToVoice');
   step='connect two';await act(b,'accept');
+  // Android shows guest and IP disclosure before admitting a group caller.
+  await q(b,'#dialog .before-call .notice').waitFor();await modal(b,'accept');
   const ready=async n=>a.waitForFunction(n=>{
    const root=document.querySelector('#frameLumo').shadowRoot;
    const btn=root.querySelector('[data-do=voicePrivacy][data-privacy=secure]');

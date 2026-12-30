@@ -26,6 +26,8 @@ try {
 $opts = @($opts | Where-Object { $_ -ne '/platform:anycpu' })
 $opts += '/platform:x64','/define:DESKTOP','/unsafe+','src\DesktopWindow.cs','src\HevcBridge.cs','src\CaptureBridge.cs','src\DesktopRuntime.cs','src\ChannelDownload.cs'
 $opts += 'src\WindowsIntegration.cs','/resource:src\FrameRoom.ico,FrameRoom.ico','/win32manifest:src\FrameRoom.manifest'
+$opts += 'src\ChatPoster.cs','/resource:src\ChatPoster.rules,ChatPoster.rules'
+$opts += 'src\ChatVideo.cs','/resource:src\ChatVideo.html,ChatVideo.html','/resource:src\ChatVideo.rules,ChatVideo.rules','/resource:src\ChatVideoControls.html,ChatVideoControls.html'
 $opts += 'src\DesktopPanels.cs','/resource:src\DesktopPanel.html,DesktopPanel.html'
 $opts += '/resource:src\Tray\actions.png,Tray/actions.png'
 foreach($state in 'normal','news','live'){

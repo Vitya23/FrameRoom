@@ -1,0 +1,5 @@
+youtube https://www\.youtube-nocookie\.com/embed/[a-zA-Z0-9_-]{11}\?playsinline=1&autoplay=1(?:&start=[0-9]{1,6})? youtube-nocookie.com youtube.com ytimg.com googlevideo.com gstatic.com youtubei.googleapis.com jnn-pa.googleapis.com ggpht.com googleusercontent.com doubleclick.net
+vk https://vkvideo\.ru/video_ext\.php\?oid=-?[0-9]{1,12}&id=[0-9]{1,12}(?:&hash=[a-fA-F0-9]{8,64})?&autoplay=1 vkvideo.ru vk.com vk.ru vkuseraudio.net userapi.com vkuser.net vk-cdn.net vkuserlive.net vkuserphoto.ru vkvideo.net mycdn.me okcdn.ru vkvd.net vk-cdn.me
+rutube https://rutube\.ru/play/embed/[a-f0-9]{32}/\?autoplay=1(?:&t=[0-9]{1,6})? rutube.ru rutubelist.ru
+vimeo https://player\.vimeo\.com/video/[0-9]{1,12}\?(?:h=[a-f0-9]{8,24}&)?dnt=1&autoplay=1 vimeo.com vimeocdn.com akamaized.net
+file https://[a-z0-9.-]+/[a-zA-Z0-9%_~!$&()+,;=:@/.-]+\.(?:[mM][pP]4|[wW][eE][bB][mM]|[mM]4[vV]|[oO][gG][vV])(?:\?[a-zA-Z0-9%_~!$&()+,;=:@/?*.-]+)? cdn.discordapp.com media.discordapp.net i.imgur.com v.redd.it video.twimg.com upload.wikimedia.org videos.pexels.com files.catbox.moe cdn.pixabay.com interactive-examples.mdn.mozilla.net media.w3.org www.w3schools.com commondatastorage.googleapis.com

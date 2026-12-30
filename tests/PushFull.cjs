@@ -106,32 +106,53 @@ function guest({phone,endpoint}){
 }
 async function run(){
  assert(site,'Set FR_FULL_WEB to the staged Android client');
+ const firstPhone=process.argv.includes('--phone-first');
  const {handle}=await import('../push-relay/relay.mjs');
  const {participant,browser,server,errors}=await openClients(true,false);
  let stage='initialize',pc,phone,profile='',peers=[],nextOpen=null,box=null,version=0;
  const owner=random(),target=hash(owner),token='synthetic-push:'+random();
  const notices=[],outgoing=[],events=[],failures=[];
+ // Local comparison only. Count relay operations and simulated mailbox I/O
+ // without recording requests, identifiers or encrypted payloads.
+ // UTF-8 JSON at the fixture boundaries, excluding TLS/headers and provider metadata.
+ const bytes=value=>value==null?0:Buffer.byteLength(JSON.stringify(value));
+ const counters=()=>({attempts:0,requests:0,reads:0,writes:0,deletes:0,notifications:0,
+  requestBytes:0,responseBytes:0,readBytes:0,writeBytes:0,peakBytes:0,notificationBytes:0,byOp:{}});
+ const usage=counters(),scenarios={};
+ let current=scenarios.enroll=counters();
+ function scenario(name){current=scenarios[name]=counters();}
+ function add(field,n=1){usage[field]+=n;current[field]+=n;}
  const storage={
   async read(id){
+   add('reads');add('readBytes',bytes(box));
    assert.equal(id,target);
    return {target,value:structuredClone(box),version:box?version:null};
   },
   async write(id,expected,value){
    assert.equal(id,target);
    if(expected!==(box?version:null))return false;
+   add(value===null?'deletes':'writes');add('writeBytes',bytes(value));
+   for(const counts of [usage,current])counts.peakBytes=Math.max(counts.peakBytes,bytes(value));
    box=structuredClone(value);version++;return true;
   }
  };
  const notify=async(dest,data)=>{
   assert.equal(dest,token);assert.deepEqual(Object.keys(data).sort(),['grantHash','id','kind','until']);
+  add('notifications');add('notificationBytes',bytes({message:{token:dest,data,
+   android:{priority:'HIGH',restricted_package_name:'app.frameroom.companion'}}}));
   notices.push(data);return true;
  };
- const relay=async r=>({ok:true,...await handle(r,storage,notify)});
+ const relay=async r=>{
+  add('attempts');add('requests');add('requestBytes',bytes(r));
+  for(const counts of [usage,current])counts.byOp[r.op]=(counts.byOp[r.op]||0)+1;
+  const result={ok:true,...await handle(r,storage,notify)};
+  add('responseBytes',bytes(result));return result;
+ };
  let failMessage=true,loseCallReply=true,pendingClaim=null,claimed=0;
  const send=async r=>{
   assert(['send','status','cancel'].includes(r.op));outgoing.push(r);
   if(r.op==='send'&&r.kind==='message'&&failMessage){
-   failMessage=false;return {ok:false,error:'network',retryable:true};
+   add('attempts');failMessage=false;return {ok:false,error:'network',retryable:true};
   }
   const response=await relay(r);
   if(r.op==='send'&&r.kind==='call'&&loseCallReply){
@@ -191,10 +212,16 @@ async function run(){
   return payload;
  };
  const start=async (mobile,name)=>{
-  const p=await participant(name,{hybrid:true,friends:true,androidWeb:mobile?site:undefined});
+  const androidClient=mobile||firstPhone;
+  const p=await participant(name,{hybrid:true,friends:true,androidWeb:androidClient?site:undefined});
   p.setDefaultTimeout(11000);
-  await p.exposeFunction(mobile?'nativePhone':'desktopRelay',safe(mobile?android:send));
-  await p.addInitScript(guest,{phone:mobile,endpoint});await p.reload();
+  const second=m=>{
+   if(m.op==='capabilities')return {type:'pushCapabilities',profile:'',target:'',endpoint};
+   if(m.op==='action')return null;
+   assert.equal(m.op,'pushOut');return send(m.request);
+  };
+  await p.exposeFunction(androidClient?'nativePhone':'desktopRelay',safe(mobile?android:firstPhone?second:send));
+  await p.addInitScript(guest,{phone:androidClient,endpoint});await p.reload();
   await act(p,'setup');await p.fill('#nickname',name);await modal(p,'saveIdentity');
   await q(p,'.my-face .online').waitFor();await click(p,'.navlist [data-val=friends]');
   return p;
@@ -243,12 +270,30 @@ async function run(){
   await modal(phone,'close');
   await direct(phone);
   assert.equal(peers[0].name,'Компьютер');
+  if(firstPhone){
+   scenario('phoneFirstCall');stage='phone-to-phone, first incoming event is the call';
+   await shut(phone);await shut(pc);await restore(pc,url);await direct(pc);
+   await click(pc,'.topbar [data-do=join]');
+   await wait('no wake from second phone',()=>notices.length>0,15000);
+   assert.equal(notices[0].kind,'call');assert.deepEqual(await open(notices[0]),{call:true});
+   await wait('lost reply',()=>outgoing.filter(r=>r.kind==='call').length===2);
+   await restore(phone,url);await verifyAudio([pc,phone]);
+   assert(await phone.evaluate(s=>observed.voice.filter(([type,id])=>type==='accept'&&id===s).length===1,notices[0].id));
+   await wait('expected one cancel',()=>notices.length===2);assert.equal(notices[1].kind,'cancel');
+   await click(phone,'.phActions [data-do=leave]');await modal(phone,'mediaHang');
+   assert.deepEqual(errors,[]);assert.deepEqual(failures,[]);
+   console.log('PASS call first, Android sender without own subscription, cold Android recipient, exact answer and two-way Opus');
+   if(process.env.FR_PUSH_USAGE==='1')console.log('LOCAL_RELAY_USAGE',JSON.stringify({...usage,scenarios}));
+   return;
+  }
+  scenario('onlineDM');
   await text(pc,'Проверка прямого соединения');
   await q(phone,'.entry:has-text("Проверка прямого соединения")').waitFor();
   await q(pc,'.msg-state.read').waitFor();
   assert(!outgoing.length&&!notices.length);
   console.log('PASS opt-in, verified friend capability, direct message bypasses relay');
-  stage='offline private message';
+  assert.equal(current.attempts,0);
+  scenario('coldDM');stage='offline private message';
   await shut(phone);
   const sample='Синтетическая проверка 🔔';
   await text(pc,sample);
@@ -287,7 +332,7 @@ async function run(){
   assert.equal(await phone.locator(entry).count(),1,'Direct replay duplicated queued message');
   assert.equal(notices.filter(n=>n.kind==='message').length,1);
   console.log('PASS cold encrypted DM after network failure, native preview, sender offline, durable ACK, restart and no duplicate');
-  stage='offline call';
+  scenario('coldCall');stage='offline call';
   await shut(phone);
   await shut(pc);await restore(pc,url);
   await click(pc,'.navlist [data-val=friends]');await click(pc,'[data-val=all]');
@@ -318,7 +363,7 @@ async function run(){
   await click(phone,'.phActions [data-do=leave]');await modal(phone,'mediaHang');
   await q(pc,'.dock').waitFor({state:'hidden'});
   console.log('PASS lost HTTP reply, delayed native answer, exact ring/accept ID, live two-way Opus and cancellation');
-  stage='nonmatching call action';
+  scenario('directCall');stage='nonmatching call action';
   // Even a valid grant cannot authorize answering an unrelated call.
   await pc.waitForTimeout(2650);
   await phone.evaluate(({grantHash,profile})=>deliverTestAction({type:'pushOpen',kind:'call',id:crypto.randomUUID().replaceAll('-',''),
@@ -360,11 +405,12 @@ async function run(){
   await pc.evaluate(()=>observed.swallowProbe=true);
   await click(pc,'.topbar [data-do=join]');
   await pc.waitForFunction(n=>observed.probes>n,previousChecks);
-  await modal(pc,'close');
+  await click(pc,'#dialog .outgoing .halt');
   await pc.waitForTimeout(1850);
   assert.equal(outgoing.length,beforeCancel,'Cancel during a probe must not contact the relay');
   assert.equal(await ringCount(),originalRings);
-  stage='stale presence fallback';
+  assert.equal(current.attempts,0);
+  scenario('staleCall');stage='stale presence fallback';
   await click(pc,'.topbar [data-do=join]');
   await wait('stale online friend did not get a push',()=>notices.filter(n=>n.kind==='call').length===2);
   const stale=notices.filter(n=>n.kind==='call')[1];
@@ -391,7 +437,7 @@ async function run(){
   await click(phone,'.phActions [data-do=leave]');await modal(phone,'mediaHang');
   await q(pc,'.dock').waitFor({state:'hidden'});
   console.log('PASS stale presence, early cancellation, one FCM wake, native claim, matching direct ring and two-way audio');
-  stage='channel without cloud';
+  scenario('channel');stage='channel without cloud';
   await phone.setViewportSize({width:1100,height:690});
   await listIfNeeded(phone);
   const channel='.channels-tree .channel-row[data-channel-key]:has-text("Общий")';
@@ -399,6 +445,13 @@ async function run(){
   await act(pc,'newgroup');await pc.fill('#newName','Без облака');await modal(pc,'saveName');
   await act(pc,'more');await act(pc,'addMembers');await click(pc,'#dialog [data-do=select]:has-text("Мобильный")');
   await modal(pc,'saveMembers');await q(phone,channel).waitFor();
+  await click(pc,'.group-block [data-do=newchannel]');await click(pc,'#dialog [data-do=kind][data-val=voice]');
+  await pc.fill('#newName','Игровая');await modal(pc,'saveName');await q(pc,'.voice-lobby').waitFor();
+  const row='.group-indent .channel-item:has-text("Игровая")';
+  await click(pc,row+' .jump');await q(phone,row+' .channel-person').waitFor();
+  await click(phone,row+' [data-do=join]');await verifyAudio([pc,phone]);
+  await click(phone,'.phActions [data-do=leave]');await modal(phone,'mediaHang');
+  await click(pc,'.dock [data-do=leave]');await modal(pc,'mediaHang');await q(pc,'.dock').waitFor({state:'hidden'});
   await click(pc,channel+' .jump');
   const sends=()=>outgoing.filter(r=>r.op==='send').length,before=sends(),beforeFCM=notices.length;
   await shut(phone);
@@ -409,16 +462,18 @@ async function run(){
   assert.equal(sends(),before,'Channel caused a queue write');
   assert.equal(notices.length,beforeFCM,'Channel caused a push');
   assert(!box.events.some(e=>e.kind==='message'));
-  await restore(phone,url);await click(phone,'.navlist [data-val=channels]');
+  assert.deepEqual(current,counters(),'Channel chat and voice must use no relay operations');
+  scenario('restart');await restore(phone,url);await click(phone,'.navlist [data-val=channels]');
   await click(phone,channel+' .jump');
   await q(phone,'.entry:has-text("Канал остаётся локальным")').waitFor({timeout:26000});
   assert.equal(sends(),before);
   console.log('PASS channel remains direct-only, including messages sent with the phone closed');
-  stage='revoke';
+  scenario('revoke');stage='revoke';
   await settings(phone);await modal(phone,'pushToggle');
   await wait('Unbind missing',()=>events.includes('pushDisable')&&box===null);
   await phone.waitForFunction(()=>observed.off>0);
   assert.deepEqual(errors,[]);assert.deepEqual(failures,[]);
+  if(process.env.FR_PUSH_USAGE==='1')console.log('LOCAL_RELAY_USAGE',JSON.stringify({...usage,scenarios}));
   console.log('PASS local opt-out removes the mailbox and revokes the friend capability');
  }catch(e){
   console.error('PushFull failed at',stage,'native operations',events.slice(-16),'signals',notices.map(n=>n.kind),'failures',failures);

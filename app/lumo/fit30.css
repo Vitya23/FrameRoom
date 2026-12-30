@@ -74,7 +74,8 @@
 @media(max-height:580px){.lm #app .emptyThread30{gap:8px;margin-top:8px}.lm #app .emptyThread30 .av{width:44px;height:44px}}
 /* Reserve the preview before decoding the photo. The viewer keeps the full original. */
 .lm #app .msg .picture{display:block;position:relative;width:100%;max-width:440px;aspect-ratio:2.25;min-height:0;padding:0;margin:10px 0 2px;border-radius:10px}
-.lm #app .msg .picture img{position:absolute;inset:0;width:100%;height:100%;max-height:none;object-fit:cover}
+.lm #app .msg .picture:not([aria-busy]){aspect-ratio:auto;width:fit-content;max-width:min(100%,440px)}
+.lm #app .msg .picture img{display:block;width:auto;max-width:100%;height:auto;max-height:min(55vh,440px);object-fit:contain}
 .lm #app.shell .msg.has-picture>.grow{width:468px}
 .lm #app.shell .msg .fileCard30{width:380px;max-width:100%;min-height:74px;justify-content:center}
 .lm #app.shell .msg .fileCard30 bdi{font-size:14px;line-height:20px}
@@ -90,7 +91,7 @@
 .lm #app.shell .chat .inputbox .send-action[data-do=send]{padding-inline:14px;gap:8px}
 .lm #app.shell .chat .inputbox .send-action[data-do=record]{padding:0}
 .lm #app.android .msg.has-picture>.grow{width:100%}
-.lm #app.android .msg .picture{aspect-ratio:2.45;border-radius:12px}
+.lm #app.android .msg .picture{border-radius:12px}
 .lm #app.android .msg .fileCard30{padding-inline:10px;min-height:81px;max-width:100%;justify-content:center}
 .lm #app.android .msg .message-reactions{margin:4px 0 -6px;justify-content:flex-start;gap:4px}
 .lm #app.android .msg.has-picture .message-reactions:has(>:only-child){margin-block:11px 2px;padding-inline-start:clamp(0px,calc(100% - 72px),82px)}

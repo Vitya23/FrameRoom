@@ -240,7 +240,6 @@
 #app .groupCover>.ico {flex:none;width:32px;padding:0}
 #app .chan .channel-row {overflow:hidden}
 #app .chan .channel-section .channel-summary>.truncate {flex:1;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
-#app .channel-offline {padding:6px 8px;font-size:13px;color:var(--alert)}
 #app .phTree .category-head {display:flex;flex-wrap:nowrap;gap:0}
 #app .phTree .category-head .category-toggle {flex:1;min-width:0}
 #app .phTree .channel-row .channel-grip {display:flex;min-width:16px}

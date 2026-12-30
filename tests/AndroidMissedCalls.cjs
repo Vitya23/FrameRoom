@@ -181,7 +181,13 @@ async function run(){
   await ui(pc,'.friend-row .status.online').waitFor({state:'hidden',timeout:24000});
   await click(pc,'.friend-row [data-do=dm]');await click(pc,baseline?'.dial-tools [data-do=join]':'.chatHead [data-do=join]');
   await wait('PC did not send a new offline call',()=>!!call&&call.id!==previous);
-  await modal(pc,'close');await wait('No matching cancel from PC',()=>inbox.has(call.id));
+  await modal(pc,'close');
+  if(!baseline){
+   const cancel='.frRinging30 [data-do=cancelDial30][data-val="'+call.id+'"]';
+   await ui(pc,cancel).waitFor();assert(!inbox.has(call.id),'Closing the sheet must keep this call alive');
+   await click(pc,cancel);
+  }
+  await wait('No matching cancel from PC',()=>inbox.has(call.id));
  }
  async function restore(){
   const sync=count('pushSync'),stored=count('pushMissedStored'),ack=count('pushOpenAck');

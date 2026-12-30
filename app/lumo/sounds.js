@@ -139,7 +139,7 @@ const {soundVoice,soundLeaveSelf,soundMention,soundChannelMessage,soundDirectMes
   deaf=!!model.deaf;
   if(deaf!==wasDeaf){if(deaf)silence();updateControls();}
   const ringing=incoming?.sid?'incoming':next&&call.owner&&!call.channel&&!call.startedAt&&
-   call.phase==='outgoing'&&peers.some(p=>p.phase==='invited')?'outgoing':'';
+   call.phase==='outgoing'&&peers.some(p=>p.phase==='invited'&&(!call.personal||p.ringing))?'outgoing':'';
   const key=ringing?ringing+'-'+(incoming?.sid||next):'';
   if(key!==ring){
    stop('ring');ring=key;

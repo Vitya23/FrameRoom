@@ -4,6 +4,7 @@ function dispatch(button){
  if(popup.contains(button))closePopup();
  hideTip();
  if(a==='missed'&&button.getAttribute('aria-pressed')==='true')return;
+ if(typeof videoLinks30!=='undefined'&&videoLinks30.action(a,v,button))return;
  if(deviceAction(a,v,button)||backupAction(a,button)||soundAction(a,v,button))return;
  if(!people[SELF].uid&&['addfriend','composeChat','newgroup','newCall','copyCode','soundSettings','alerts'].includes(a))return editIdentity();
  if(meshOnly&&a==='composeChat'){
@@ -100,6 +101,7 @@ function dispatch(button){
  case 'accessPin':api.security.editPin('edit');break;
  case 'accessRemovePin':if(api.security.snapshot().pin)api.security.editPin('remove');break;
  case 'accessLock':api.security.lock();break;
+ case 'posterPreference':chatStore.posters?.toggle();openAccess();break;
  case 'accessPrivate':{
   const snapshot=api.security.snapshot();
   if(snapshot.canEdit&&api.security.privateOnly){
@@ -168,7 +170,10 @@ listen(root,'focusout',e=>{
 });
 listen(root,'paste',e=>{
  if(e.target.id!=='compose'||dialog.open||host.hidden||!e.clipboardData)return;
- const image=Array.from(e.clipboardData.files).find(file=>chatStore.images.includes(file.type));
+ const files=Array.from(e.clipboardData.files||[]);
+ const image=files.find(file=>chatStore.images.includes(file.type))||
+  Array.from(e.clipboardData.items||[]).find(item=>item.kind==='file'&&chatStore.images.includes(item.type))?.getAsFile()||
+  files.find(file=>/\.(png|jpe?g|webp|gif)$/i.test(file.name));
  if(!image)return;
  e.preventDefault();pasteScreenshot(image);
 });
@@ -200,6 +205,9 @@ listen(root,'change',e=>{
 });
 listen(window,'keydown',e=>{
  if(host.hidden||document.querySelector('#frame-connect')?.shadowRoot?.querySelector('dialog[open]')||document.querySelector('dialog[open]')||e.defaultPrevented||e.isComposing)return;
+ if(e.key==='Escape'&&!dialog.open&&popup.hidden&&typeof videoLinks30!=='undefined'&&videoLinks30.close()){
+  e.preventDefault();e.stopPropagation();return;
+ }
  if(e.key==='F11'){
   if(!dialog.open&&!e.repeat&&!e.ctrlKey&&!e.altKey&&!e.shiftKey&&!e.metaKey&&
     (S.focus||roomOpen()&&(activeShow(stream())||surfaceCall()))){

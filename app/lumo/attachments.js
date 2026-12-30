@@ -386,8 +386,9 @@ function createMediaDelivery({request,save,short,long,secret,hash,key,toHex,enc,
   if(!v?.ready||v.id!==id||v.unused?.includes('friend'))throw Error('Canceled delivery');
   // A direct receipt may arrive while the HTTP response is still pending.
   // The phone can already be forwarding the extra reader to its own PC.
+  if(v.published)return;
   v.published=true;
-  await save();
+  try{await save();}catch(error){v.published=false;throw error;}
  }
  function direct(peer,msg,role){
   const v=records.get(peer+msg);

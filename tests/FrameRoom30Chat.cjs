@@ -237,12 +237,46 @@ async function run(){
   }
   await phone.fill('#compose','@');await verifyPicker(phone);await phone.fill('#compose','');
   await pc.bringToFront();await pc.evaluate(()=>{Object.defineProperty(navigator,'onLine',{get:()=>false,configurable:true});dispatchEvent(new Event('offline'));});
-  await send(pc,'Канал вне сети');assert.equal(await pc.inputValue('#compose'),'Канал вне сети');
-  await pc.evaluate(()=>{delete navigator.onLine;dispatchEvent(new Event('online'));});assert.equal(await pc.inputValue('#compose'),'Канал вне сети');await pc.fill('#compose','');
+  await send(pc,'Канал вне сети');await q(pc,'.history .entry:has-text("Канал вне сети")').waitFor();
+  await pc.evaluate(()=>{delete navigator.onLine;dispatchEvent(new Event('online'));});
+  await q(phone,'.history .entry:has-text("Канал вне сети")').waitFor();assert.equal(await pc.inputValue('#compose'),'');
   await phone.evaluate(()=>{Object.defineProperty(navigator,'onLine',{get:()=>false,configurable:true});dispatchEvent(new Event('offline'));});
-  await send(phone,'На телефоне вне сети');assert.equal(await phone.inputValue('#compose'),'На телефоне вне сети');
+  await send(phone,'На телефоне вне сети');await q(phone,'.history .entry:has-text("На телефоне вне сети")').waitFor();
   await snap(phone,'A007');await phone.evaluate(()=>{delete navigator.onLine;dispatchEvent(new Event('online'));});
-  assert.equal(await phone.inputValue('#compose'),'На телефоне вне сети');await phone.fill('#compose','');
+  await q(pc,'.history .entry:has-text("На телефоне вне сети")').waitFor();assert.equal(await phone.inputValue('#compose'),'');
+  phase='clipboard photo in channel';
+  for(const [sender,peer] of [[pc,phone],[phone,pc]]){
+   await sender.bringToFront();
+   await sender.fill('#compose','Подпись к снимку');
+   await sender.evaluate(portrait=>{
+    const canvas=document.createElement('canvas');canvas.width=318;canvas.height=portrait?620:180;
+    const ctx=canvas.getContext('2d'),fill=ctx.createLinearGradient(0,0,318,canvas.height);
+    fill.addColorStop(0,'#013351');fill.addColorStop(1,'#16988a');ctx.fillStyle=fill;ctx.fillRect(0,0,318,canvas.height);
+    ctx.fillStyle='white';ctx.font='22px sans-serif';ctx.fillText('FrameRoom',18,34);
+    ctx.fillRect(12,canvas.height-12,294,4);
+    return new Promise(resolve=>canvas.toBlob(png=>{
+     const data=new DataTransfer();data.items.add(new File([png],'image.png',{type:portrait?'application/octet-stream':'image/png'}));
+     document.getElementById('frameLumo').shadowRoot.querySelector('#compose').dispatchEvent(
+      new ClipboardEvent('paste',{clipboardData:data,cancelable:true,bubbles:true}));resolve();
+    }));
+   },sender===pc);
+   await q(sender,'.composer .reply-preview img').waitFor();
+   await act(sender,'send','.composer');
+   const picture=q(peer,'.entry.theirs:has-text("Подпись к снимку") .picture img');
+   await picture.waitFor();
+   const dimensions=await picture.evaluate(async img=>{
+    await img.decode();const bounds=img.getBoundingClientRect();
+    return [img.naturalWidth,img.naturalHeight,getComputedStyle(img).objectFit,bounds.width,bounds.height];
+   });
+   assert.deepEqual(dimensions.slice(0,3),[318,sender===pc?620:180,'contain']);
+   assert(dimensions[3]>0&&dimensions[4]>0);
+   if(process.env.FR_CHAT_CHECK){
+    await picture.scrollIntoViewIfNeeded();
+    await peer.screenshot({path:path.join(process.env.FR_CHAT_CHECK,sender===pc?'android-chat.png':'pc-chat.png')});
+   }
+   assert.equal(await q(peer,'.history .channel-file').count(),0);
+  }
+  console.log('PASS channel clipboard PNG with caption opens inline on Windows and Android');
   await act(pc,'attach');await snap(pc,'W198');await upload(pc,'Повестка.txt','text/plain',Buffer.from('Synthetic file'));
   await act(pc,'send','.composer');await q(phone,'.history .channel-file').waitFor();await snap(pc,'W035');await snap(phone,'A006');
   await scale(1.25,'W262');await scale(1.5,'W267');await act(pc,'theme','.frTitle');await snap(pc,'W217');await act(pc,'theme','.frTitle');
@@ -250,7 +284,7 @@ async function run(){
   await q(pc,'#dialog [data-id="G06.pause1"]').click();await snap(pc,'W204');await q(pc,'#dialog [data-id="G06.resume"]').click();await close(pc);
   await act(pc,'channelAlerts','.chatHead');await q(pc,'#dialog [data-id="G06.pause1"]').click();
   await snap(pc,'W113');await q(pc,'#dialog [data-id="G06.resume"]').click();await close(pc);
-  console.log('PASS C04-2, C07 and G05. Offline draft on both clients and channel attachment from PC');
+  console.log('PASS C04-2, C07 and G05. Queued offline sends on both clients and explicit channel file from PC');
   phase='delivery state';
   await act(pc,'delivery30','.history .mine');await snap(pc,'W094');await q(pc,'[data-id="C04.retry"]').click();
   const fileCheck=async(p,k)=>{

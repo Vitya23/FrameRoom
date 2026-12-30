@@ -102,13 +102,14 @@ function switchMesh(){
  openMeshTalk(change.id);
 }
 const canRestartLumo=()=>(!meshSession||meshSession.state().automatic&&meshSession.state().call==='idle')&&
- !dialog.open&&!recording&&!posting.size&&!S.call&&!voiceModel?.incoming&&
- !Object.keys(S.pendingFile).length&&chatStore.canRestart();
+ !dialog.open&&!recording&&!posting.size&&!S.call&&!voiceModel?.incoming&&!backgroundDelivery.dialing()&&
+ !Object.keys(S.pendingFile).length&&chatStore.canRestart()&&(typeof videoLinks30==='undefined'||!videoLinks30.playing());
 function androidBack(){
  if(typeof foldedRing!=='undefined'&&foldedRing?.open)return true;
  if(frUI.querySelector('.frStartup[open]')&&typeof stopLaunch3==='function'&&stopLaunch3())return true;
  if(dialog.open){dialog.dispatchEvent(new Event('cancel',{cancelable:true}));return true;}
  if(!popup.hidden){closePopup();return true;}
+ if(typeof videoLinks30!=='undefined'&&videoLinks30.close())return true;
  if(S.focus){toggleFull();return true;}
  if(S.info){S.info=false;render();return true;}
  if(S.drawer){
@@ -180,6 +181,7 @@ try{
    if(channelKey)openChannelAlert(channelKey);
    else room(dm(i));
   },
+  chatReady:chatStore.resume,chatLost:chatStore.lost,
   receive:(id,b,peerLive=false,reply)=>b?.op==='channelPresence'?receivePresence(id,b):receiveChat(id,b,peerLive===true,reply),
   destroy,requests,friends:()=>navigate('friends')};
 }catch(error){destroy();throw error;}

@@ -34,8 +34,11 @@ final class PushVault {
         return generator.generateKey();
     }
     JSONObject read(String field){
+        try{return open(field,prefs.getString(field,null));}
+        catch(Exception unavailable){return null;}
+    }
+    JSONObject open(String field,String saved){
         try{
-            String saved=prefs.getString(field,null);
             if(saved==null)return null;
             byte[] data=Base64.getDecoder().decode(saved);
             Cipher aes=Cipher.getInstance("AES/GCM/NoPadding");
@@ -47,15 +50,21 @@ final class PushVault {
     boolean write(String field,JSONObject payload){
         try{
             if(payload==null)return prefs.edit().remove(field).commit();
+            String value=seal(field,payload);
+            return value!=null&&prefs.edit().putString(field,value).commit();
+        }catch(Exception unavailable){return false;}
+    }
+    String seal(String field,JSONObject payload){
+        try{
             Cipher aes=Cipher.getInstance("AES/GCM/NoPadding");
             aes.init(Cipher.ENCRYPT_MODE,key());
             aes.updateAAD((prefix+field).getBytes(StandardCharsets.UTF_8));
             byte[] iv=aes.getIV();
-            if(iv.length!=12)return false;
+            if(iv.length!=12)return null;
             byte[] sealed=aes.doFinal(payload.toString().getBytes(StandardCharsets.UTF_8));
             byte[] data=new byte[12+sealed.length];
             System.arraycopy(iv,0,data,0,12);System.arraycopy(sealed,0,data,12,sealed.length);
-            return prefs.edit().putString(field,Base64.getEncoder().encodeToString(data)).commit();
-        }catch(Exception unavailable){return false;}
+            return Base64.getEncoder().encodeToString(data);
+        }catch(Exception unavailable){return null;}
     }
 }
