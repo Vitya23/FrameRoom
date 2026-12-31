@@ -441,4 +441,6 @@ html[data-fr-home] {
   --web-screen:min(max(100vh,var(--web-phone-height,0px)),calc(100dvh + env(safe-area-inset-top,0px)));
  }
 }
-html[data-fr-home],html[data-fr-home] body{height:var(--web-screen)}
+/* The app handles its own edge swipe. A horizontal drag in the middle
+   must not replace the installed app with the previous browser page. */
+html[data-fr-home],html[data-fr-home] body{height:var(--web-screen);overscroll-behavior-x:none}

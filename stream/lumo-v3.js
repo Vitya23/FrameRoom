@@ -3749,9 +3749,10 @@ function createProfileCloud({source,stored,request,validateGrant,grantHash,andro
 function createWebAlerts30({friend,save,out,own,short,ready,inbox}){
  const web=window.FrameWeb;
  const routes=Object.create(null),sent=new WeakSet(),pending=new Map();
- let local=null,changing=false,alive=true;
- const valid=r=>typeof r?.ticket==='string'&&/^[a-zA-Z0-9_-]{39,3072}$/.test(r.ticket)&&
-  Number.isSafeInteger(r.until)&&r.until>Date.now()&&r.until<Date.now()+92*86400000;
+ let local=null,changing=false,alive=true,needsRepair=false,checking=false;
+ const shaped=r=>typeof r?.ticket==='string'&&/^[a-zA-Z0-9_-]{39,3072}$/.test(r.ticket)&&
+  Number.isSafeInteger(r.until)&&r.until<Date.now()+92*86400000;
+ const valid=r=>shaped(r)&&r.until>Date.now();
  let prepared=null;
  async function prepare(){
   if(!web||!ready()||signal.aborted||!web.installed)throw Error('unavailable');
@@ -3763,8 +3764,16 @@ function createWebAlerts30({friend,save,out,own,short,ready,inbox}){
   if(pub.length!==65||pub[0]!==4)throw Error('key');
   prepared={reg,pub};
  }
+ async function subscriptionId({endpoint,keys}){
+  const bytes=new TextEncoder().encode(JSON.stringify([endpoint,keys?.p256dh,keys?.auth]));
+  return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),n=>n.toString(16).padStart(2,'0')).join('');
+ }
  const silent=()=>['invisible','dnd'].includes(api.state().me?.presence);
- const ticket=()=>web?.mailbox&&local?.mail&&valid(local)&&window.Notification?.permission==='granted'?local.ticket:'';
+ const retained=()=>!!(web?.mailbox&&local?.mail&&shaped(local));
+ const ticket=()=>retained()&&valid(local)&&window.Notification?.permission==='granted'?local.ticket:'';
+ // The app can unlock a sealed packet without giving its keys to the worker.
+ // Legacy installs keep their original transport until explicitly enabled.
+ const sealed=()=>retained()&&!!web.wake&&(local.sealed===true||local.preview==='text');
  const previewMode=()=>web?.installed&&ticket()&&!api.backup.pin()&&alive&&!signal.aborted&&
   ['name','text'].includes(local?.preview)?local.preview:'none';
  async function clearPreviews(){
@@ -3797,7 +3806,7 @@ function createWebAlerts30({friend,save,out,own,short,ready,inbox}){
  }
  const route=id=>ready()&&friend(id)&&valid(routes[id])?routes[id]:null;
  function load(data){
-  if(web&&valid(data?.local)&&Array.isArray(data.local.contacts))local=data.local;
+  if(web&&shaped(data?.local)&&Array.isArray(data.local.contacts)&&(valid(data.local)||data.local.mail))local=data.local;
   for(const [id,r] of Object.entries(data?.routes||{})){
    if(friend(id)&&valid(r))routes[id]={web:true,checkVoice:true,ticket:r.ticket,until:r.until};
   }
@@ -3852,9 +3861,9 @@ function createWebAlerts30({friend,save,out,own,short,ready,inbox}){
   for(const n of await reg?.getNotifications?.()||[])n.close();
  }
  async function disable(){
-  local=null;
+  local=null;needsRepair=false;
   announce();
-  const settled=await Promise.allSettled([clearPreviews(),save(),unsubscribe(),inbox()?.sync(true)]);
+  const settled=await Promise.allSettled([clearPreviews(),save(),unsubscribe(),inbox()?.sync(true),web.wake?.clear()]);
   if(settled.some(v=>v.status==='rejected'))throw Error('unsubscribe');
  }
  async function signOut(){
@@ -3870,68 +3879,132 @@ function createWebAlerts30({friend,save,out,own,short,ready,inbox}){
   let lost=false;
   for(const id of Object.keys(routes))if(!friend(id)||!valid(routes[id])){delete routes[id];lost=true;}
   if(lost)save().catch(()=>{});
-  if(web&&local&&!changing&&(!valid(local)||!local.mail&&silent()||window.Notification?.permission!=='granted'||
-     !local.mail&&local.contacts?.some(id=>!friend(id)))){
+  if(web&&local&&!changing&&(window.Notification?.permission==='denied'||
+     !local.mail&&(!valid(local)||silent()||window.Notification?.permission!=='granted'||local.contacts?.some(id=>!friend(id))))){
    // Legacy tickets were shared directly. A mailbox instead revokes just a removed friend's grant.
    // Invalidate the subscription itself on revocation. An old opaque ticket
    // cannot reach a new subscription, even if the former contact is offline.
    changing=true;disable().catch(()=>{}).finally(()=>{changing=false;});
   }
  }
- async function toggle(){
+ async function setSealed(on){
+  if(changing||!ticket()||!alive||signal.aborted||typeof on!=='boolean'||previewMode()==='text')throw Error('busy');
+  const current=local,old=current.sealed;
+  changing=true;
+  try{
+   current.sealed=on;await save();await inbox().sync(true);
+   if(!on)await web.wake?.clear();
+  }catch(err){
+   if(current===local){current.sealed=old;await save().catch(()=>{});}
+   throw err;
+  }finally{changing=false;}
+ }
+ async function toggle(repair=false){
   if(changing||!ready())return;
   changing=true;
   try{
-   if(local){await disable();return;}
+   if(local&&!repair){await disable();return;}
+   if(repair&&!retained())throw Error('unavailable');
    if(silent())throw Error('silent');
    // Keep the permission prompt in the trusted button event. Fetch the
    // public application server key before enabling the button, not here.
    if(!prepared||!alive||signal.aborted)throw Error('unavailable');
-   const {reg,pub}=prepared;
+   const previous=local,{reg,pub}=prepared;
    const sub=await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:pub});
    const {endpoint,keys}=sub.toJSON();
    try{
+    const subscription=await subscriptionId({endpoint,keys});
     const ticket=await web.post({op:'pwaSubscribe',endpoint,p256dh:keys.p256dh,auth:keys.auth});
     if(!valid(ticket)||!alive||signal.aborted||silent()||window.Notification?.permission!=='granted')throw Error('subscription');
-    local={ticket:ticket.ticket,until:ticket.until,contacts:friends.map(i=>people[i].uid),mail:!!web.mailbox};
+    local={...(previous||{sealed:!!web.mailbox}),subscription,ticket:ticket.ticket,until:ticket.until,
+     contacts:friends.map(i=>people[i].uid),mail:!!web.mailbox};needsRepair=false;
     await save();await inbox()?.sync(true);announce();
    }catch(e){
-    local=null;await Promise.allSettled([clearPreviews(),save(),inbox()?.sync(true),sub.unsubscribe()]);throw e;
+    if(previous){local=previous;needsRepair=true;await save().catch(()=>{});}
+    else{local=null;await Promise.allSettled([clearPreviews(),save(),inbox()?.sync(true),sub.unsubscribe()]);}
+    throw e;
    }
-  }finally{changing=false;}
+  }finally{changing=false;updateIssue();}
  }
- function show(page){
-  if(signal.aborted||!own()||S.call||voiceModel?.incoming||dialog.open||S.writing)return;
+ function health(){
+  if(!web||signal.aborted||!own())return '';
+  const delivery=inbox()?.state();
+  const lost=delivery?.unavailable,failed=api.state().discovery==='retry';
+  let text='',action='developer',label='Проверить связь';
+  if(!navigator.onLine)text='Нет интернета. Повторим доставку после подключения.';
+  else if(needsRepair&&retained()){
+   text='iPhone не подтвердил подписку на уведомления.';label='Восстановить доставку';action='webAlerts';
+  }else if(delivery?.limited)text='Доставка временно ограничена. Повторите через минуту.';
+  else if(lost&&failed)text='Недоступны поиск друзей и загрузка сообщений. Попробуйте другую сеть.';
+  else if(lost)text='Не все сообщения загрузились. Проверьте подключение к службе доставки.';
+  else if(failed)text='Нет связи с поиском друзей. Их статус может быть неточным.';
+  if(!text)return '';
+  return '<button type="button" class="webDeliveryIssue" '+act(action)+'><span>'+esc(text)+'</span><b>'+label+'</b></button>';
+ }
+ function updateIssue(){
+  if(!alive||!web||signal.aborted)return;
+  const note=$('#webDeliveryIssue');
+  if(!note)return;
+  const markup=health();note.hidden=!markup;note.innerHTML=markup;
+ }
+ function show(page,from){
+  if(!alive||signal.aborted||!own()||S.call||voiceModel?.incoming||dialog.open||S.writing)return;
+  if(page==='chats'&&from&&friend(from)){room(dm(byUid.get(from)));return;}
   if(page==='chats'||page==='calls')navigate(page);
+ }
+ let nextCheck=0;
+ async function checkSubscription(){
+  if(!local||!alive||checking||changing||signal.aborted||Date.now()<nextCheck)return;
+  const before=local;
+  checking=true;
+  try{
+   const reg=await web.registration,sub=await reg?.pushManager?.getSubscription();
+   if(!alive||changing||local!==before||signal.aborted)return;
+   // A missing registration on a cold launch is not a user revocation.
+   // Leave the owner and the queued ciphertext intact, even if renewal fails.
+   needsRepair=!sub||!valid(before)||window.Notification?.permission!=='granted';
+   if(!sub||window.Notification?.permission!=='granted'||typeof sub.toJSON!=='function'||silent())return;
+   const {endpoint,keys}=sub.toJSON();
+   const subscription=await subscriptionId({endpoint,keys});
+   if(!alive||changing||local!==before||signal.aborted)return;
+   // A subscription may rotate independently of the 90-day server ticket.
+   // Persist only its fingerprint inside the encrypted delivery record.
+   if(before.until-Date.now()>14*86400000&&(!before.subscription||before.subscription===subscription)){
+    if(!before.subscription){before.subscription=subscription;await save();}
+    return;
+   }
+   if(before.subscription&&before.subscription!==subscription)needsRepair=true;
+   const ticket=await web.post({op:'pwaSubscribe',endpoint,p256dh:keys.p256dh,auth:keys.auth});
+   if(!valid(ticket)||!alive||changing||local!==before||signal.aborted||silent())return;
+   local={...before,subscription,ticket:ticket.ticket,until:ticket.until};needsRepair=false;
+   await save();await inbox()?.sync(true);announce();
+  }catch{}finally{
+   checking=false;nextCheck=Date.now()+(needsRepair?15000:3600000);
+   updateIssue();
+  }
  }
  function start(){
   if(!web)return;
   listen(navigator.serviceWorker||window,'message',e=>{
    if(!e.source||e.source!==navigator.serviceWorker?.controller)return;
-   if(e.data?.event==='frame-mail')inbox()?.arrived();
-   if(e.data?.event==='frame-notice')show(e.data.page);
+   if(e.data?.event==='frame-mail')inbox()?.arrived(e.data.id);
+   if(e.data?.event==='frame-call')inbox()?.ring(e.data.id);
   });
-  if(['#chats','#calls'].includes(location.hash)){
-   const page=location.hash.slice(1);
-   window.history.replaceState(null,'',location.pathname);
-   setTimeout(()=>show(page),120);
-  }
-  if(local)web.registration.then(reg=>reg?.pushManager?.getSubscription()).then(async sub=>{
-   if(!alive||changing||!local||signal.aborted)return;
-   if(!sub){local=null;announce();await Promise.all([clearPreviews(),save(),inbox()?.sync()]);return;}
-   // Renew only an existing permission and subscription near expiry.
-   // Never re-enable a switched-off or revoked route.
-   if(local.until-Date.now()>14*86400000||silent())return;
-   const before=local,{endpoint,keys}=sub.toJSON();
-   const ticket=await web.post({op:'pwaSubscribe',endpoint,p256dh:keys.p256dh,auth:keys.auth});
-   if(!valid(ticket)||!alive||changing||local!==before||signal.aborted||silent())return;
-   local={...before,ticket:ticket.ticket,until:ticket.until};
-   await save();await inbox()?.sync(true);announce();
-  }).catch(()=>{});
+  web.onNotice?.(({page,id})=>{
+   if(page==='calls')inbox()?.ring(id,true);
+   else if(page==='chats'&&id&&retained())inbox()?.arrived(id,true);
+   if(!id||page==='calls'||!retained())setTimeout(()=>show(page),120);
+  },signal);
+  listen(window,'offline',updateIssue);
+  listen(window,'online',updateIssue);
+  listen(document,'visibilitychange',()=>{if(!document.hidden){checkSubscription();updateIssue();}});
+  checkSubscription();
  }
  return {load,start,hello,receive,route,offer,forget,refresh,deliver,prepare,toggle,ticket,silent,
   previewMode,choosePreview,clearPreviews,signOut,unsubscribe:disable,mailActive:()=>inbox()?.active(),
-  enabled:()=>valid(local),available:()=>ready()&&!!web,data:()=>({local,routes}),
+  health,updateIssue,delivery:()=>inbox()?.state(),retry:()=>inbox()?.retryMail(),
+  retained,sealed,setSealed,show,needsRepair:()=>!!local?.mail&&(needsRepair||!ticket()),
+  enabled:()=>valid(local)||retained(),available:()=>ready()&&!!web,data:()=>({local,routes}),
   destroy(){alive=false;for(const tag of pending.keys())forget(tag);}};
 }
 function webAlertsPanel(message=''){
@@ -3941,6 +4014,7 @@ function webAlertsPanel(message=''){
  const reason=install?'В Safari нажмите «Поделиться» и «На экран Домой». Настройте уведомления из иконки FrameRoom.':
   !capable?'Нужна установленная веб-версия на iOS 16.4 или новее с доступом к хранилищу.':
   Notification.permission==='denied'?'Разрешите уведомления FrameRoom в настройках iPhone.':
+  w?.needsRepair()?'Не удалось подтвердить подписку iPhone. Повторное подключение сохранит очередь сообщений.':
   on&&window.FrameWeb.mailbox&&!w.ticket()?'Для перехода на фоновую доставку отключите уведомления и включите их заново.':
   on&&w.ticket()&&!w.mailActive()?'Уведомления включены. Подключаем доставку сообщений…':
   on&&w.ticket()&&w.silent()?'Доставка включена. Уведомления приостановлены до смены статуса.':
@@ -3950,20 +4024,58 @@ function webAlertsPanel(message=''){
  const preview=on&&w.ticket()?api.backup.pin()?'<div class="note">Для профиля с PIN имя и текст скрыты.</div>':
   `<div class="lock-preview"><label for="webPreview30">Что показывать в уведомлениях</label>
   <select id="webPreview30" aria-describedby="previewHint30">${options.map(([value,label])=>'<option value="'+value+'" '+(value===mode?'selected':'')+'>'+label+'</option>').join('')}</select>
-  <small id="previewHint30">Подробности могут быть видны на заблокированном экране. Для показа текста iPhone сохранит на устройстве ключи расшифровки входящих сообщений.</small></div>`:'';
+  <small id="previewHint30">Подробности могут быть видны на экране блокировки. Для показа текста ключи расшифровки сохраняются на iPhone.</small></div>`:'';
+ const repair=w?.needsRepair()&&capable&&!install&&Notification.permission!=='denied';
+ const compact=w?.ticket()&&window.FrameWeb.wake;
+ const deliveryHint=()=>w.previewMode()==='text'?'Для показа текста короткие сообщения приходят с уведомлением в зашифрованном виде.':
+  w.sealed()?'Короткий текст приходит в зашифрованном виде, даже если очередь недоступна. На экране блокировки его можно скрыть.':
+  'Для загрузки сообщений нужна связь с очередью. При сбоях сети выберите «С уведомлением».';
+ const offline=compact?`<div class="lock-preview">
+  <label for="webSealed30">Доставка при сбоях сети</label>
+  <select id="webSealed30" ${mode==='text'?'disabled':''}>
+   <option value="yes" ${w.sealed()?'selected':''}>С уведомлением</option>
+   <option value="no" ${w.sealed()?'':'selected'}>Только из очереди</option>
+  </select>
+  <small id="webSealedHint30">${deliveryHint()}</small>
+ </div>`:'';
  present('webAlerts','Уведомления на iPhone',`<div class="stack webAlerts30">
   <p>Чтобы ответить, откройте уведомление, пока идёт вызов.</p>
   <div class="note" role="status">${esc(message||reason)}</div>
-  ${preview}
+  ${repair?'<button class="btn primary" id="webRepair30" disabled>Восстановить доставку</button>':''}
+  ${preview}${offline}
+  ${!on&&window.FrameWeb.mailbox?'<small>Короткие сообщения могут приходить в зашифрованном виде с уведомлением. По умолчанию имя и текст скрыты.</small>':''}
   <small>${window.FrameWeb.mailbox?'Если друг вне сети, личные сообщения и вложения могут храниться в зашифрованном виде до 72 часов. Это использует общую квоту Firestore. Голос и видео передаются через WebRTC.':'Для уведомлений нужна поддержка Web Push у друга.'}</small>
   <small>Уведомления групп и каналов в фоновом режиме недоступны.</small>
   <small>${window.FrameWeb.mailbox?'«Не беспокоить» и «Невидимый» приостанавливают оповещения. Отключение доставки удалит ещё не полученные сообщения из очереди этого телефона.':'После выхода из «Не беспокоить» или «Невидимый» включите уведомления снова.'}</small></div>`,
   `<button class="btn quiet" ${act('close')}>Закрыть</button>`+
   (capable&&!install&&(on||Notification.permission!=='denied')?`<button class="btn primary" ${act('webToggle')} ${on?'':'disabled'}>${on?'Отключить':'Включить'}</button>`:''),'form-sheet');
  const button=$('[data-do=webToggle]',dialog),note=$('.webAlerts30 [role=status]',dialog);
- const select=$('#webPreview30',dialog);
+ const select=$('#webPreview30',dialog),sealed=$('#webSealed30',dialog),restore=$('#webRepair30',dialog);
+ if(restore)w.prepare().then(()=>{
+  if(!restore.isConnected)return;
+  restore.disabled=false;
+  restore.onclick=async()=>{
+   restore.disabled=true;if(button)button.disabled=true;
+   let msg='';
+   try{await w.toggle(true);msg='Доставка восстановлена. Ожидающие сообщения сохранены.';}
+   catch{msg='Не удалось восстановить доставку. Проверьте сеть и разрешение на уведомления.';}
+   if(!signal.aborted&&S.dialog==='webAlerts')webAlertsPanel(msg);
+  };
+ },()=>{if(restore.isConnected)note.textContent='Служба уведомлений недоступна. Попробуйте снова после смены сети.';});
+ if(sealed)sealed.onchange=async()=>{
+  sealed.disabled=true;if(button)button.disabled=true;if(select)select.disabled=true;
+  note.textContent='Сохраняем настройки…';
+  try{await w.setSealed(sealed.value==='yes');note.textContent=w.sealed()?'Зашифрованная доставка с уведомлением включена.':'Сообщения загружаются из общей очереди.';}
+  catch{note.textContent='Не удалось изменить доставку. Проверьте сеть и повторите попытку.';}
+  finally{
+   sealed.value=w.sealed()?'yes':'no';sealed.disabled=w.previewMode()==='text';
+   if(sealed.isConnected)$('#webSealedHint30',dialog).textContent=deliveryHint();
+   if(button)button.disabled=false;if(select)select.disabled=api.backup.pin();
+  }
+ };
+
  if(select)select.onchange=async()=>{
-  select.disabled=true;if(button)button.disabled=true;
+  select.disabled=true;if(button)button.disabled=true;if(sealed)sealed.disabled=true;
   note.textContent='Сохраняем настройки…';
   try{
    await w.choosePreview(select.value);
@@ -3974,6 +4086,10 @@ function webAlertsPanel(message=''){
   }finally{
    select.value=w.previewMode();
    select.disabled=api.backup.pin();if(button)button.disabled=false;
+   if(sealed){
+    sealed.value=w.sealed()?'yes':'no';sealed.disabled=w.previewMode()==='text';
+    if(sealed.isConnected)$('#webSealedHint30',dialog).textContent=deliveryHint();
+   }
   }
  };
  if(button&&!on){
@@ -4032,13 +4148,71 @@ const backgroundDelivery=(()=>{
  // Only explicit text previews allow local use of decrypt-only notification keys.
  const ios=mailbox?(()=>{
   let owner='',registered='',busy=null,dirty=false,checked=false,lastFetch=0,notifyTimer=0,waitingMail=false,retryAfter=0;
-  const active=()=>!!owner&&!!target&&web.enabled()&&!!web.ticket()&&!signal.aborted;
+  const active=()=>!!owner&&!!target&&web.retained()&&!signal.aborted;
+  const known=new Map(),notices=new Set();
+  let tap=null,localRead=null,moreLocal=false,unavailable=false,nextAttempt=0;
+  function remember(id,from){
+   if(!active()||!friend(from))return;
+   if(known.size>=128)known.delete(known.keys().next().value);
+   known.set(id,from);notices.delete(id);
+   if(tap?.id===id)reveal(tap,from);
+  }
+  function reveal(click,from){
+   if(tap!==click||document.hidden||signal.aborted)return;
+   clearTimeout(click.timer);tap=null;
+   if(Date.now()-click.at<12000)web.show('chats',from);
+  }
+  async function stored(grantHash,id,from){
+   const ref=(await hash('ios.message.'+grantHash+'.'+id)).slice(0,32);
+   remember(ref,from);
+   window.FrameWeb.wake?.drop([ref]).catch(()=>{});
+  }
+  async function localPending(){
+   if(!active()||!window.FrameWeb.wake)return;
+   if(localRead){moreLocal=true;return localRead;}
+   localRead=(async()=>{
+    do{
+     moreLocal=false;
+     const rows=await window.FrameWeb.wake.read();
+     if(!rows.length||!active())continue;
+     const refs=new Map();
+     await Promise.all(Object.entries(inbound).map(async([uid,g])=>{
+      if(friend(uid)&&long(g.grantHash))refs.set((await hash('fr.preview.1.'+g.grantHash)).slice(0,32),uid);
+     }));
+     const linked=history.access(),ownRef=linked&&history.owns(linked.grantHash)?
+      (await hash('fr.preview.1.'+linked.grantHash)).slice(0,32):null;
+     const done=[];
+     for(const row of rows){
+      if(!active())break;
+      if(row.expires<=Date.now())continue;
+      const from=refs.get(row.ref),mirror=!!ownRef&&row.ref===ownRef;
+      const grantHash=mirror?linked.grantHash:inbound[from]?.grantHash;
+      if(row.kind==='call'){
+       if(!document.hidden&&!S.call&&!voiceModel?.incoming){
+        wakeCaller(from,row.expires);done.push(row.id);
+       }
+       continue;
+      }
+      if(known.has(row.id)){done.push(row.id);continue;}
+      if(!from&&!mirror||!long(grantHash)||!web.sealed()||!row.body||!short(row.mid))continue;
+      if((await hash('ios.message.'+grantHash+'.'+row.mid)).slice(0,32)!==row.id)continue;
+      // The ordinary authenticated decoder validates the sender, recipient,
+      // payload and profile. Never ACK, discard or fetch media based on a push.
+      const saved=await accept({kind:'message',id:row.mid,until:row.expires,body:row.body,grantHash},true).catch(()=>false);
+      if(saved){if(!mirror)remember(row.id,from);done.push(row.id);}
+     }
+     if(done.length)await window.FrameWeb.wake.drop(done);
+    }while(moreLocal&&active());
+   })().catch(()=>{}).finally(()=>{localRead=null;});
+   return localRead;
+  }
   const load=m=>{
    if(long(m?.owner)){owner=m.owner;if(long(m.registered))registered=m.registered;}
   };
   function hello(id,force=false){
    if(!ready||signal.aborted||!friend(id)||!api.pushPeer(id)||!force&&announced.has(id))return;
    if(!web.ticket()){
+    if(web.retained())return;
     if(api.pushRoute(id,{off:true}))announced.add(id);
     return;
    }
@@ -4051,16 +4225,65 @@ const backgroundDelivery=(()=>{
    for(const i of friends)hello(people[i].uid);
   }
   function fetchMail(arrival=false){
-   if(!active()||document.hidden||!navigator.onLine)return;
+   if(!active()||document.hidden)return;
+   if(!Object.keys(inbound).length&&!history.access())return;
+   if(tap&&known.has(tap.id))reveal(tap,known.get(tap.id));
    if(!arrival&&!waitingMail&&checked&&Date.now()-lastFetch<10000)return;
+   if(activePull&&!waitingMail)return;
    clearTimeout(notifyTimer);
+   localPending();
+   if(!navigator.onLine||Date.now()<nextAttempt)return;
    waitingMail=false;checked=true;lastFetch=Date.now();pull(arrival);
   }
-  function arrived(){
-   if(!active())return;
+  function arrived(id,open=false){
+   if(signal.aborted||!web.retained())return;
+   if(open&&short(id)){
+    clearTimeout(tap?.timer);
+    const click=tap={id,at:Date.now()};
+    if(known.has(id)){reveal(click,known.get(id));return;}
+    click.timer=setTimeout(()=>reveal(click),6000);
+   }
+   if(short(id)){
+    if(known.has(id)||notices.has(id)&&!unavailable)return;
+    if(notices.size>=64)notices.delete(notices.values().next().value);
+    notices.add(id);
+   }
    waitingMail=true;
    clearTimeout(notifyTimer);
-   notifyTimer=setTimeout(()=>fetchMail(true),220);
+   notifyTimer=setTimeout(()=>fetchMail(true),180);
+  }
+  let invitation;
+  function discoveryReady(){
+   if(!invitation||document.hidden||signal.aborted)return;
+   if(invitation.until<=Date.now()||S.call||voiceModel?.incoming||
+      api.wakeFriends?.(invitation.from))invitation=null;
+  }
+  function wakeCaller(from,until=Date.now()+32000){
+   if(signal.aborted||S.call||voiceModel?.incoming)return;
+   invitation={from:from||invitation?.from,until};
+   discoveryReady();
+  }
+  function ring(id,opened=false){
+   if(signal.aborted||S.call||voiceModel?.incoming)return;
+   if(opened)wakeCaller();
+   if(!document.hidden)localPending();
+  }
+  function result(error){
+   if(!active())return;
+   if(!error){
+    unavailable=false;nextAttempt=0;
+    if(!again&&!waitingMail)notices.clear();
+    if(tap&&!again&&!waitingMail)reveal(tap,known.get(tap.id));
+   }else{
+    unavailable=true;
+    if(error==='http429')nextAttempt=Date.now()+60000;
+   }
+   web.updateIssue();
+   if(S.dialog==='developer')refreshPaths();
+  }
+  function retryMail(){
+   if(!active()||activePull||Date.now()<nextAttempt||Date.now()-lastFetch<5000)return;
+   pullFailures=0;fetchMail(true);
   }
   async function read(op,fields){
    if(!active())return fail();
@@ -4099,9 +4322,18 @@ const backgroundDelivery=(()=>{
    const ticket=web.ticket();
    let changed=false;
    for(const set of [inbound,routes])for(const id of Object.keys(set))if(!friend(id)){delete set[id];changed=true;}
+   if(!target&&registered&&owner&&web.retained()){
+    target=await hash(owner);
+    if(!checked&&Object.keys(inbound).length)fetchMail();
+   }
    if(!ticket){
     await previewContacts('none',[]).catch(()=>{indexed=null;});
+    if(web.retained()){
+     if(changed&&!signal.aborted)await save();
+     return;
+    }
     if(owner){
+     known.clear();notices.clear();clearTimeout(tap?.timer);tap=null;unavailable=false;
      target=bound=registered='';checked=waitingMail=false;
      history.clear();api.account?.changed();
      clearTimeout(pullRetry);clearTimeout(notifyTimer);announce();
@@ -4131,6 +4363,9 @@ const backgroundDelivery=(()=>{
    }
    // A contact rename only updates local storage. Keep the existing bind
    // revision unchanged until someone actually requests extra details.
+   // The existing compact encrypted transport is independent of the local
+   // lock-screen policy. Only a user-selected text preview gets a worker key.
+   if(!quiet&&web.sealed())preview='text';
    const fields=[next,ticket,grants,quiet];
    if(preview)fields.push(preview);
    const revision=await hash(JSON.stringify(fields));
@@ -4165,17 +4400,33 @@ const backgroundDelivery=(()=>{
    listen(window,'online',()=>{
     media.resetTransport();
     for(const job of jobs.values())job.reconnect?.();
-    sync(true).then(()=>fetchMail(),()=>{});
+    pullFailures=0;
+    sync(true).then(()=>fetchMail(unavailable),()=>fetchMail(unavailable));
    });
    listen(document,'visibilitychange',()=>{
-    if(document.hidden)return;
-    sync().then(()=>fetchMail(),()=>{});
+    if(document.hidden){
+     if(waiting?.preview?.stream)cancel(waiting.ref.id);
+     // Give an already committed offline text its first dispatch before
+     // suspension. Never skip the direct-channel grace or a retry deadline.
+     for(const job of jobs.values())job.flushText?.();
+     return;
+    }
+    discoveryReady();
+    localPending();
+    if(waitingMail||!unavailable||Date.now()-lastFetch>=5000)fetchMail(unavailable);
+    sync().catch(()=>{});
    });
-   listen(window,'pageshow',e=>{if(e.persisted)fetchMail();});
+   listen(window,'pageshow',e=>{if(e.persisted){localPending();fetchMail();}});
+   listen(window,'focus',()=>{
+    if(waitingMail||unavailable&&Date.now()-lastFetch>=5000)fetchMail(unavailable);
+    discoveryReady();
+   });
    sync().catch(()=>{});
   }
-  return {hello,load,start,sync,read,arrived,active,data:()=>owner?{owner,registered}:undefined,
-   destroy(){clearTimeout(notifyTimer);}};
+  return {hello,load,start,sync,read,arrived,ring,stored,result,active,retryMail,discoveryReady,
+   state:()=>({active:active(),checked,busy:!!activePull,unavailable,limited:Date.now()<nextAttempt}),
+   data:()=>owner?{owner,registered}:undefined,
+   destroy(){clearTimeout(notifyTimer);clearTimeout(tap?.timer);tap=null;known.clear();notices.clear();}};
  })():null;
  // A phone allocates a separate delivery grant to its own PC. This is never
  // advertised as a friend route and never included in a profile backup.
@@ -4510,9 +4761,15 @@ const backgroundDelivery=(()=>{
    if(!current(source)||!await chatStore.accountHistory.restore(rows,bytes)||!current(source))return false;
    return !attachment||await media.ack(attachment)&&current(source);
   }
-  async function accept(item){
+  async function accept(item,local=false){
    const source=route,rows=await decode(source,item,'message');
-   if(!rows||!owns(item.grantHash)||!await restore(source,rows)||!current(source))return false;
+   if(!rows||!owns(item.grantHash)||local&&rows.some(r=>r?.media!==undefined)||
+      !await restore(source,rows)||!current(source))return false;
+   if(ios){
+    const contact=rows.find(r=>r.id===item.id&&!r.mine)?.peer;
+    if(contact)await ios.stored(item.grantHash,item.id,contact);
+    if(local)return true;
+   }
    if(openId===item.id){open(item.id);opened();}
    return (await native('pushAck',{id:item.id,grantHash:item.grantHash})).ok;
   }
@@ -4631,14 +4888,24 @@ const backgroundDelivery=(()=>{
   }
   if(short(m.wakeCheck)){
    if(window.FrameWeb&&document.hidden)return;
-   if(!m.wakeReply&&api.state().me?.presence!=='invisible')api.pushRoute(id,{wakeReply:m.wakeCheck},slot);
+   if(!m.wakeReply&&api.state().me?.presence!=='invisible'){
+    // A visible PWA has no system Answer/Decline action. Confirm only
+    // readiness for an ordinary incoming ring, never consent to media.
+    const interactive=ios?.active()&&web.ticket()&&!web.silent()&&inbound[id]&&
+     long(target)&&m.wakePhone===target&&!S.call&&!voiceModel?.incoming;
+    api.pushRoute(id,{wakeReply:m.wakeCheck,...(interactive?{webReady:true}:{})},slot);
+   }
    return;
   }
   if(short(m.wakeReply)){
    const job=waiting;
    if(job&&job.id===id&&job.proof===m.wakeReply&&current(job)&&linked(job)){
     job.proof='';job.slot=slot;job.live=true;
-    if(job.queued)advance();else direct(job);
+    // The HTTP response can be delayed after the phone has already woken.
+    // Authenticate the exact peer, challenge and installation. Android
+    // still uses its existing relay decline and answer protocol.
+    if(!job.queued||ios&&job.askedWeb&&m.webReady===true)direct(job);
+    else advance();
    }
    return;
   }
@@ -4988,8 +5255,8 @@ const backgroundDelivery=(()=>{
  function peer(hash){
   return Object.keys(inbound).find(id=>inbound[id].grantHash===hash&&friend(id));
  }
- async function accept(item){
-  if(history.owns(item.grantHash))return history.accept(item);
+ async function accept(item,local=false){
+  if(history.owns(item.grantHash))return history.accept(item,local);
   const {kind,id,grantHash,body,until}=item,from=peer(grantHash);
   if(!target||!from||!short(id)||kind!=='message'||typeof body!=='string'||body.length>24576||
      !Number.isSafeInteger(until)||until<=Date.now())return false;
@@ -5005,8 +5272,9 @@ const backgroundDelivery=(()=>{
   }
   if(signal.aborted||!target||from!==peer(grantHash))return false;
   if(packet?.op!=='begin'||!short(packet.tag)||packet.body?.id!==id||!personal(packet.body,from,own())||!packet.body.text.trim())
-   return (await native('pushDiscard',{id,grantHash})).ok;
+   return !local&&(await native('pushDiscard',{id,grantHash})).ok;
   const v=packet.body.media;
+  if(local&&v!==undefined)return false;
   let message=packet.body,bytes,mirror;
   const live=()=>!!target&&!signal.aborted&&from===peer(grantHash);
   if(v!==undefined){
@@ -5018,6 +5286,8 @@ const backgroundDelivery=(()=>{
    if(v.mirror)mirror={...v,reader:v.mirror,mirror:undefined};
   }
   if(!live()||!await chatStore.receiveQueued(from,packet.tag,message,bytes,mirror)||!live())return false;
+  if(local)return true;
+  if(ios)await ios.stored(grantHash,id,from);
   if(v&&!await media.ack(v))return false;
   return live()&&(await native('pushAck',{id,grantHash})).ok;
  }
@@ -5026,23 +5296,25 @@ const backgroundDelivery=(()=>{
   if(activePull){if(newArrival||activePull!==target)again=true;return;}
   clearTimeout(pullRetry);activePull=target;
   const source=target;
-  let failed=false;
+  let failed=false,cause='';
   try{
    for(let n=0;n<8&&target===source&&!signal.aborted;n++){
     const res=await native('pushPull');
     if(source!==target||signal.aborted)return;
-    if(!res.ok||!Array.isArray(res.items)){failed=true;break;}
+    if(!res.ok||!Array.isArray(res.items)){failed=true;cause=res.error;break;}
     let count=0;
     for(const item of res.items)if(await accept(item).catch(()=>false))count++;
     if(count<res.items.length){failed=true;break;}
     if(res.items.length<32)break;
    }
-  }finally{
+  }catch{failed=true;}finally{
    activePull=false;
+   if(ios&&source===target)ios.result(failed?cause||'retry':'');
    if(!failed)pullFailures=0;
+   if(ios&&cause==='http429'){again=false;return;}
    if(again){again=false;queueMicrotask(pull);}
    else if(failed&&source===target&&!signal.aborted&&pullFailures<2)
-    pullRetry=setTimeout(pull,5000*3**pullFailures++);
+    pullRetry=setTimeout(()=>{if(!ios||!document.hidden&&navigator.onLine)pull();},5000*3**pullFailures++);
   }
  }
  function forget(tag){
@@ -5154,7 +5426,7 @@ const backgroundDelivery=(()=>{
    }else{j.request=j.route=null;if(current())chatStore.pushSending(q,false);}
   };
   function enqueue(){
-   j.reconnect=j.expedite=null;j.pending=true;
+   j.reconnect=j.expedite=j.flushText=null;j.pending=true;
    const chain=(queues.get(to)||Promise.resolve()).then(run).catch(()=>{});
    queues.set(to,chain);
    chain.then(()=>{j.pending=false;if(queues.get(to)===chain)queues.delete(to);});
@@ -5164,7 +5436,12 @@ const backgroundDelivery=(()=>{
    j.expedite=()=>{clearTimeout(j.timer);j.timer=setTimeout(enqueue,Math.max(connected?400:0,(q.relay?.due||0)-Date.now()));};
   }
   const grace=file?Math.max(8000,3000+Math.ceil(b.file.size/8192)*25):5200;
-  j.timer=setTimeout(enqueue,Math.max(connected?grace:650,(q.relay?.due||0)-Date.now()));
+  const textWake=ios&&!file&&!connected,delay=Math.max(0,(q.relay?.due||0)-Date.now());
+  if(textWake&&!delay){
+   if(document.hidden){enqueue();return;}
+   j.flushText=()=>{if(current()){clearTimeout(j.timer);enqueue();}};
+  }
+  j.timer=setTimeout(enqueue,Math.max(connected?grace:textWake?160:650,delay));
  }
  function seen(from,id){
   const p=inbound[from];
@@ -5369,7 +5646,7 @@ const backgroundDelivery=(()=>{
  function current(job){
   return waiting===job&&!signal.aborted&&!voiceModel?.call&&!voiceModel?.incoming&&!voiceModel?.elsewhere&&
    job.profile===own()&&rooms[job.key]?.kind==='direct'&&rooms[job.key].dm===job.index&&
-   people[job.index]?.uid===job.id&&friend(job.id)&&voiceRoute(job.id)===job.cap;
+   people[job.index]?.uid===job.id&&friend(job.id)&&(job.cap.local||voiceRoute(job.id)===job.cap);
  }
  function dialing(){
   return waiting&&{sid:waiting.ref.id,key:waiting.key,video:waiting.video,answered:!!waiting.answered};
@@ -5377,11 +5654,12 @@ const backgroundDelivery=(()=>{
  function probe(job){
   if(!linked(job))return false;
   job.proof=chatStore.nonce();job.probed=Date.now();
-  return api.pushRoute(job.id,{wakeCheck:job.proof});
+  job.askedWeb=!!(ios&&job.queued&&long(job.cap.target));
+  return api.pushRoute(job.id,{wakeCheck:job.proof,...(job.askedWeb?{wakePhone:job.cap.target}:{})});
  }
  function clearDial(job){
   if(waiting!==job)return;
-  waiting=null;clearTimeout(job.timer);clearTimeout(job.expiry);clearTimeout(job.recheck);
+  waiting=null;clearTimeout(job.timer);clearTimeout(job.expiry);clearTimeout(job.recheck);clearTimeout(job.peerTimer);
   if(!signal.aborted&&typeof queueVoiceRender==='function')queueVoiceRender();
  }
  function retire(job){
@@ -5393,10 +5671,13 @@ const backgroundDelivery=(()=>{
     setTimeout(()=>{if(!signal.aborted&&job.until>Date.now())out(cancelRequest);},750);
   });
  }
- function cancel(sid){
+ function releasePreview(choice){
+  for(const track of choice?.stream?.getTracks()||[]){track.onended=null;track.stop();}
+ }
+ function cancel(sid,closing=false){
   const job=waiting;if(!job||sid&&job.ref.id!==sid)return;
-  clearDial(job);retire(job);
-  if(!signal.aborted&&S.dialog==='pushDial')dismiss();
+  clearDial(job);releasePreview(job.preview);job.preview=null;retire(job);
+  if(!closing&&!signal.aborted&&S.dialog==='pushDial')dismiss();
  }
  function voiceState(call){
   if(waiting&&!current(waiting))cancel();
@@ -5414,12 +5695,39 @@ const backgroundDelivery=(()=>{
   // it through cold start until direct acceptance or the end of this call.
   clearDial(job);
   if(S.dialog==='pushDial')dismiss();
-  if(job.video&&(!job.queued||job.cap.web)){dialPreview(job.key,'out',null,[job.index],job.mic,job);return;}
+  if(job.video&&!job.preview&&(!job.queued||job.cap.web)){dialPreview(job.key,'out',null,[job.index],job.mic,job);return;}
   if(job.queued)handoff=job;
   const start=()=>beginVoice(job.key,job.video,null,[job.index],job.mic,job.ref.id,job.until,job.slot,job.deadline);
-  if(!(job.callback?android.runCallback(job.callback,start):start())){
-   voiceState(null);toast('Не удалось установить голосовую связь.');
+  const choice=job.preview;job.preview=null;
+  let attached=false;
+  try{
+   if(!(job.callback?android.runCallback(job.callback,start):start())){
+    voiceState(null);toast('Не удалось установить голосовую связь.');return;
+   }
+   const call=voiceModel?.call;
+   if(choice?.micChanged&&call?.sid===job.ref.id)S.initialMute=!choice.mic;
+   if(choice?.stream){
+    attached=call?.sid===job.ref.id&&!document.hidden&&voiceActions.camera(choice.stream,call.sid);
+    if(!attached)toast('Камера отключена. Её можно включить в звонке.');
+   }
+  }finally{if(!attached)releasePreview(choice);}
+ }
+ // Discovery and authenticated peer checks must not wait on a slow POST.
+ // This is bounded by the original invitation and never polls a database.
+ function followPeer(job){
+  if(!ios||!current(job)||remaining(job)<=0)return;
+  const connected=linked(job),now=Date.now();
+  if(!connected){
+   job.live=false;job.proof='';job.slot=undefined;
+   if(now-(job.lastDial||0)>=5300){
+    job.lastDial=now;api.pushConnect?.(job.id);
+   }
+  }else if(job.cap.local)return direct(job);
+  else if(job.cap.checkVoice&&!job.live&&(!job.proof||now-job.probed>=1400))probe(job);
+  else if(job.live&&!job.sent&&!job.confirmedAgain&&now-job.probed>=2500){
+   job.confirmedAgain=true;probe(job);
   }
+  if(current(job))job.peerTimer=setTimeout(()=>followPeer(job),1450);
  }
  async function advance(poll=false){
   const job=waiting;
@@ -5428,6 +5736,7 @@ const backgroundDelivery=(()=>{
   if(!current(job)){cancel();return;}
   if(remaining(job)<=0)return finish('Нет ответа');
   const connected=linked(job);
+  if(job.cap.local){if(connected)direct(job);return;}
   if(!connected&&Date.now()-(job.lastDial||0)>=5500){
    job.lastDial=Date.now();api.pushConnect?.(job.id);
   }
@@ -5438,23 +5747,38 @@ const backgroundDelivery=(()=>{
   }
   if(job.checking||!poll&&(!connected||job.cap.checkVoice&&!job.live))return;
   // A burst of presence changes must not multiply status requests.
-  if(job.nextCheck>Date.now())return;
-  job.nextCheck=Date.now()+3500;
+  // A fresh authenticated reply can bring the next relay check forward.
+  // A final check still honors Android declines and cancellation.
+  const proof=ios&&connected&&job.live&&!job.verified;
+  if(job.nextCheck>Date.now()&&!proof)return;
+  if(proof)job.verified=true;
+  job.nextCheck=Date.now()+(ios&&!connected?6800:3500);
   job.checking=true;
   const state=await out({...job.ref,op:'status'});job.checking=false;
-  if(!current(job)||!state.ok)return;
+  if(!current(job))return;
+  if(!state.ok){
+   if(ios&&state.error==='http429')return finish('Служба звонков временно ограничила запросы. Попробуйте через минуту.');
+   return;
+  }
   if(state.state!=='pending'||remaining(job)<=0)return finish(state.state==='ack'?'Вызов отклонён':'Вызов завершён');
   if(!job.cap.checkVoice||job.live)direct(job);
  }
  async function wake(job,checkLink){
   if(!current(job))return;
   const {cap,ref}=job;
-  if(voiceRoute(job.id)!==cap)return finish('Настройки звонков друга изменились.');
+  if(!cap.local&&voiceRoute(job.id)!==cap)return finish('Настройки звонков друга изменились.');
   if(remaining(job)<=0)return finish('Нет ответа');
   clearTimeout(job.recheck);
   // Recover the silent channel in parallel with the one push invitation.
   // The normal 95 s dead-link timeout exceeds the entire 32 s call window.
   checkLink?.();
+  if(ios){
+   api.wakeFriends?.(job.id);
+   job.lastDial=Date.now();
+   if(cap.local)job.sent=true;
+   followPeer(job);
+   if(cap.local||!current(job))return;
+  }
   if(cap.web){
    job.queued=true;
    const sent=await web.deliver(job.id,cap,'call',job.until).catch(()=>false);
@@ -5487,7 +5811,7 @@ const backgroundDelivery=(()=>{
     await new Promise(resolve=>setTimeout(resolve,delay));
    }
    if(!result.ok){
-    if(job.startedOnline&&linked(job)&&job.live)return direct(job);
+    if((job.startedOnline||ios&&result.retryable!==false)&&linked(job)&&job.live)return direct(job);
     return finish(result.error==='http429'?'Много запросов. Повторите звонок через минуту.':'Не удалось оповестить телефон.');
    }
    if(result.state!=='pending')return finish(result.state==='ack'?'Вызов отклонён':'Вызов завершён');
@@ -5501,14 +5825,20 @@ const backgroundDelivery=(()=>{
    if(waiting===job)job.timer=setTimeout(check,3500);
   }catch{if(waiting===job)finish('Нет связи с сервисом уведомлений.');}
  }
- function dial(k,video,startedOnline=false,callback=null){
-  const r=rooms[k],index=r?.dm,id=people[index]?.uid,cap=voiceRoute(id);
-  if(!cap||r.kind!=='direct'||waiting||S.call||voiceModel?.call||voiceModel?.incoming||voiceModel?.elsewhere)return;
+ function dial(k,video,startedOnline=false,callback=null,preview=null){
+  const r=rooms[k],index=r?.dm,id=people[index]?.uid;
+  // A PC without a registered phone might still be starting up.
+  // Only use normal discovery until the authenticated peer is online.
+  const cap=voiceRoute(id)||(ios&&friend(id)&&{local:true});
+  if(!cap||r?.kind!=='direct'||waiting||S.call||voiceModel?.call||voiceModel?.incoming||voiceModel?.elsewhere||
+     preview&&(signal.aborted||document.hidden||!friend(id))){
+   releasePreview(preview);return;
+  }
   const ref={id:chatStore.nonce(),target:cap.target,grant:cap.grant};
-  const job={ref,cap,key:k,id,index,video,startedOnline,callback,profile:own(),mic:joinWithMic(),until:Date.now()+32000,
+  const job={ref,cap,key:k,id,index,video,startedOnline,callback,profile:own(),preview,mic:preview?.mic??joinWithMic(),until:Date.now()+32000,
    deadline:(globalThis.performance?.now()??Date.now())+32000};
   present('pushDial',video?'Видеозвонок':'Аудиозвонок',
-   '<div class="outgoing">'+threadImage(k,88)+'<h2>'+esc(r.name)+'</h2><p>Вызываем телефон…</p><button class="btn halt" '+act('cancelDial30',ref.id)+'>'+icon('PhoneOff',18)+'Отменить</button></div>','','form-sheet');
+   '<div class="outgoing">'+threadImage(k,88)+'<h2>'+esc(r.name)+'</h2><p>'+(cap.local?'Ждём подключения друга…':'Вызываем телефон…')+(preview?.stream?' Камера включена.':'')+'</p><button class="btn halt" '+act('cancelDial30',ref.id)+'>'+icon('PhoneOff',18)+'Отменить</button></div>','','form-sheet');
   waiting=job;
   if(typeof queueVoiceRender==='function')queueVoiceRender();
   job.expiry=setTimeout(()=>{if(waiting===job)finish('Нет ответа');},32000);
@@ -5536,7 +5866,7 @@ const backgroundDelivery=(()=>{
   clearTimeout(pullRetry);history.clear();media.clear();
   for(const tag of jobs.keys())forget(tag);
  }
- return {web,init,history,media,cards,reply,localStyle,retire,noticeStored,can,hello,received,refresh,settingsRow,offerSetup,toggle,offer,forget,seen,missedRead,handledCall,dial,dialing,cancel,onRing,approved,voiceState,destroy,callStatus,
+ return {web,init,discoveryReady:ios?.discoveryReady,history,media,cards,reply,localStyle,retire,noticeStored,can,hello,received,refresh,settingsRow,offerSetup,toggle,offer,forget,seen,missedRead,handledCall,dial,dialing,cancel,onRing,approved,voiceState,destroy,callStatus,
   missingRoute:i=>!!endpoint()&&friend(people[i]?.uid)&&!can(i),
   canCheck:i=>!!voiceRoute(people[i]?.uid)?.checkVoice&&api.pushPeer(people[i].uid)};
 })();
@@ -6377,6 +6707,13 @@ function voiceConfirm(){
   rooms[key]={name:p.incoming.title||'Голосовой канал',kind:'voice',people:[personIndex(p.incoming)],
    messages:[],guest:{id:p.incoming.id,sid:p.sid}};
  }
+ if(p.invite?.phonePeer){
+  const i=rooms[key]?.dm;
+  if(!signal.aborted&&friends.includes(i)&&people[i]?.uid===p.invite.phonePeer&&!rooms[key].retired){
+   backgroundDelivery.dial(key,!!stream,online(i),null,{stream,mic:p.mic,micChanged:p.micChanged});
+  }else stream?.getTracks().forEach(t=>t.stop());
+  return;
+ }
  const ok=p.direction==='current'||beginVoice(key,!!stream,p.incoming,p.ids,p.mic,p.invite?.ref.id,p.invite?.until,p.invite?.slot,p.invite?.deadline);
  if(guest&&!ok)delete rooms[key];
  const call=voiceModel?.call;
@@ -6401,6 +6738,9 @@ function voiceDismiss(){
  if(preview?.direction==='current')syncCallPower(voiceModel);
  voiceSwitch=null;voiceDialList=null;voiceOptions=null;
  try{
+  if(window.FrameWeb&&S.dialog==='pushDial'&&backgroundDelivery.dialing()?.video){
+   backgroundDelivery.cancel(backgroundDelivery.dialing().sid,true);
+  }
   if(preview?.incoming&&preview.sid===voiceModel?.incoming?.sid){
    voiceDeclined=preview.sid;
    handledIncomingCall(preview.incoming);
@@ -6465,9 +6805,17 @@ function requestCall(key,video=false,selected=null,callback=null){
   return;
  }
  const ids=selected||voiceCandidates(key);
+ // Confirm the camera before starting the 32 s invitation. Reuse exactly
+ // this track if the friend wakes up, even after discovery had to restart.
+ if(video&&window.FrameWeb?.mailbox&&r.kind==='direct'&&friends.includes(r.dm)&&
+    (!ids.length||ids.length===1&&ids[0]===r.dm)&&!meshRoom(key)){
+  dialPreview(key,'out',null,[r.dm],joinWithMic(),{phonePeer:people[r.dm].uid});return;
+ }
  if(r.kind!=='voice'&&!(r.kind==='group'&&roleGroup30(r))){
   if(!ids.length){
-   if(r.kind==='direct'&&backgroundDelivery.can(r.dm)){backgroundDelivery.dial(key,video,false,callback);return;}
+   if(r.kind==='direct'&&(backgroundDelivery.can(r.dm)||window.FrameWeb?.mailbox&&friends.includes(r.dm))){
+    backgroundDelivery.dial(key,video,false,callback);return;
+   }
    outgoing(key,video,true);return;
   }
   if(ids.length>5){selectVoiceGroup(key,video);return;}
@@ -10183,6 +10531,9 @@ function showTransportSettings(){
   summary.textContent='Подробности сеанса';
   health.before(details);details.append(summary,health);
   info.before(help);
+  const delivery=document.createElement('div');
+  delivery.className='note';delivery.id='webDeliveryStatus';delivery.setAttribute('role','status');
+  $('#discoveryState',dialog).after(delivery);
   $('#pathResults',dialog).setAttribute('aria-live','off');
  }
  const control=$('#pathMode',dialog);
@@ -10214,6 +10565,19 @@ function refreshPaths(){
   'Личные звонки и сообщения поддерживают Mesh. В группе каждая пара соединяется через WebRTC напрямую или через TURN. При смене режима друзья подключатся заново через VDO.Ninja.';
  const discovery={online:'Поиск друзей подключён',connecting:'Подключаемся к серверу поиска друзей…',retry:'Сервер поиска друзей не ответил. Повторим автоматически. Статус друзей без соединения неизвестен.'};
  $('#discoveryState',dialog).textContent=discovery[s.discovery]||'';
+ const mail=$('#webDeliveryStatus',dialog);
+ if(mail){
+  const w=backgroundDelivery.web,d=w?.delivery();
+  mail.textContent=!navigator.onLine?'Нет подключения к интернету.':
+   !w?.enabled()?'Фоновая доставка выключена. Включите уведомления в профиле.':
+   w.needsRepair()?'Проверьте подписку в разделе «Уведомления на iPhone». Очередь сохранена.':
+   d?.limited?'Служба доставки ограничила запросы. Повторите через минуту.':
+   d?.busy?'Загружаем сообщения…':
+   d?.unavailable?'Не удалось получить все сообщения. Проверьте сеть и повторите проверку.':
+   !d?.active?'Подключаем фоновую доставку…':
+   d.checked?'Очередь сообщений проверена.':'Фоновая доставка включена.';
+  if(d?.active&&!d.unavailable&&!d.busy&&w.sealed())mail.textContent+=' Короткие сообщения могут приходить с уведомлением.';
+ }
  const health=$('#deliveryHealth',dialog),v=s.quality;
  if(health&&v){
   health.hidden=false;
@@ -20438,7 +20802,7 @@ function dispatch(button){
   const state=api.transportSettings?.();
   if(state?.discovery==='retry'&&(state.locked||state.mode==='turn')){
    dismiss();relayNotice30();
-  }else{api.testLink();refreshPaths();}
+  }else{api.testLink();if(window.FrameWeb)backgroundDelivery.web?.retry();refreshPaths();}
   break;
  }
  case 'testNotice':if(api.state().alerts)window.FrameAndroid?.testNotice?.();break;
@@ -20771,6 +21135,7 @@ function deck30(){
  ${S.call&&!pendingDial30()?(typeof mediaAudioKeys==='function'?mediaAudioKeys():profileAudio()):''}${chatKey30('settings','gear','Настройки','','tiny profile-settings',18)}</div></footer>`;
 }
 function inbox30(){
+ const issue=window.FrameWeb?backgroundDelivery.web?.health()||'':'';
  const list=recent.filter(k=>rooms[k]&&(S.folder==='all'||S.folder==='new'&&S.unread[k]||S.folder===rooms[k].kind));
  const row=k=>{
   const r=rooms[k],m=latestMessage30(r.messages),pin=S.pins.has(k),unread=S.unread[k],selected=!frMobile&&roomOpen()&&S.room===k;
@@ -20783,7 +21148,7 @@ function inbox30(){
  };
  const header=`<h1 class="cut">Чаты</h1></div><div class="row">${chatKey30('composeChat','edit','Новый чат','',frMobile?'newPh':'tiny secondary',frMobile?21:18)}`;
  const body=['Закреплённые','Недавние'].map((title,i)=>{const keys=list.filter(k=>S.pins.has(k)===!i);return keys.length?'<div class="eyebrow">'+title+'</div>'+keys.map(row).join(''):'';}).join('');
- return frMobile?`<div class="phBar"><div class="grow">${header}</div></div><div class="phScroll phInbox side-scroll"><button class="phSearch" data-id="C01.quick" ${act('search')}>${frIcon('search',18)}Поиск по FrameRoom</button>${body||welcome()}</div>`:
+ return frMobile?`<div class="phBar"><div class="grow">${header}</div></div><div class="phScroll phInbox side-scroll"><button class="phSearch" data-id="C01.quick" ${act('search')}>${frIcon('search',18)}Поиск по FrameRoom</button>${window.FrameWeb?'<div id="webDeliveryIssue" role="status" '+(issue?'':'hidden')+'>'+issue+'</div>':''}${body||welcome()}</div>`:
  `<div class="sideTop"><div class="spread"><div>${header}</div></div></div><div class="scroll list grow side-scroll">${body||(meshOnly?empty('Пока нет чатов','Здесь появятся ваши беседы.'):'<div class="note">Здесь появятся ваши беседы. Добавьте друга по коду.</div><button class="primary" data-id="F02.first" '+act('addfriend')+'>'+frIcon('add',16)+'Добавить друга</button>')}</div>`;
 }
 const knownGroups30=new WeakSet();
@@ -21543,6 +21908,7 @@ try{
  wakeMesh();
  if(window.frameRoomAndroid)refreshCallGuide();
  return {update,openAccess,phoneCallAction,phoneReply30,phoneOptions30,mobileEvent30,nativeNotice30,nativeQuiet30,canUseMic:meshMic,companion,accountHistory:chatStore.accountHistory,showOffer,openChannelAlert,mutedChannelInvite,
+  webDiscovery:backgroundDelivery.discoveryReady,
   webEnabled:()=>backgroundDelivery.web?.enabled(),webUnsubscribe:()=>backgroundDelivery.web?.unsubscribe(),
   hidePreviews:()=>backgroundDelivery.web?.clearPreviews(),
   endPhoneDelivery:()=>backgroundDelivery.web.signOut(),

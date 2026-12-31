@@ -32,7 +32,17 @@ class Network {
     // Private transport builds must never start legacy discovery, including retries.
     if(hooks.standalone)return;
     this.recover=()=>this.wake(true);
-    this.visible=()=>{if(!document.hidden&&window.FrameAndroid?.foreground!==false)this.wake(false);};
+    this.visible=()=>{
+      if(document.hidden){if(window.FrameWeb)this.slept=Date.now();return;}
+      if(window.FrameAndroid?.foreground!==false){
+        if(window.FrameWeb)this.resumeWeb();else this.wake(false);
+      }
+    };
+    if(window.FrameWeb){
+      this.resumePage=e=>{if(!document.hidden&&(e.persisted||this.slept||!this.online&&!this.connecting))this.resumeWeb();};
+      window.addEventListener('pageshow',this.resumePage);
+      window.addEventListener('focus',this.resumePage);
+    }
     window.addEventListener('online',this.recover);
     window.addEventListener('frameroomactivity',this.visible);
     document.addEventListener('visibilitychange',this.visible);
@@ -47,6 +57,11 @@ class Network {
   close(){
     this.destroyed=true;this.generation++;this.unwatch?.();this.cb.paths?.close();
     if(this.recover){
+      if(this.resumePage){
+        window.removeEventListener('pageshow',this.resumePage);
+        window.removeEventListener('focus',this.resumePage);
+        clearTimeout(this.inviteRetry);
+      }
       window.removeEventListener('online',this.recover);
       window.removeEventListener('frameroomactivity',this.visible);
       document.removeEventListener('visibilitychange',this.visible);
@@ -100,6 +115,45 @@ class Network {
     if(this.connecting)return true;
     if(!this.online){this.boot();return true;}
     return this.dial(id,true)===true;
+  }
+  // iOS can thaw an apparently OPEN WebSocket long after the network path
+  // vanished. Keep established RTC sessions and replace only stale discovery.
+  resumeWeb(invite=false,id){
+    if(!window.FrameWeb||this.destroyed||this.cb.standalone||document.hidden)return false;
+    const now=Date.now(),slept=this.slept?now-this.slept:0;
+    this.slept=0;
+    const friend=id&&valid(id)&&this.book.contacts[id]?.state==='friend';
+    const old=now-(this.bootAt||0);
+    const closed=this.s?.signaling&&this.s.signaling.readyState>1;
+    const expired=slept>=15000||closed||this.connecting&&old>=7200;
+    if((expired||!this.online&&!this.connecting)&&now>=(this.nextWebBoot||0)){
+      this.nextWebBoot=now+4000;
+      this.retire();this.boot();
+    }
+    if(invite){
+      if(friend&&(this.focusPeer!==id||now>=(this.focusUntil||0))){
+        this.focusPeer=id;this.focusUntil=now+5000;
+        const l=this.links.get(id);
+        if(l&&!this.cb.mediaActive?.(id)&&!this.cb.recovering?.(id))this.probe(l);
+        else if(!l&&this.online)this.dial(id,true);
+      }
+      if(now<(this.inviteAfter||0))return true;
+      this.inviteAfter=now+3800;
+      // The invitation may arrive before its contact hint is available.
+      // One bounded second chance after a thaw, never a polling loop.
+      clearTimeout(this.inviteRetry);
+      const sdk=this.s;
+      this.inviteRetry=setTimeout(()=>{
+        if(this.destroyed||document.hidden||this.cb.busy?.()||this.s!==sdk)return;
+        const peer=this.focusUntil>Date.now()?this.focusPeer:null;
+        if(peer?this.links.has(peer):this.links.size)return;
+        if(this.connecting||!this.online||old>=12000&&!expired){
+          this.retire();this.boot();
+        }else if(peer)this.dial(peer,true);
+      },3100);
+    }
+    if(!friend||!invite)this.wake(false);
+    return true;
   }
   status(on,stage=on?'online':'connecting'){
     this.online=on;this.stage=stage;this.cb.status(on,stage);
@@ -261,7 +315,7 @@ class Network {
   async boot(){
     if(this.cb.standalone||this.destroyed||this.connecting||this.online)return;
     clearTimeout(this.retry);
-    this.retire();this.connecting=true;this.nextTry.clear();this.status(false);
+    this.retire();this.connecting=true;this.bootAt=Date.now();this.nextTry.clear();this.status(false);
     let s;
     try{
       s=this.s=new VDONinjaSDK({forceTURN:this.cb.relay,...this.cb.paths?{stunServers:this.cb.relay?[]:[{urls:'stun:www.turn.vdo.ninja:3478'}]}:{},host:'wss://wss.vdo.ninja',salt:'vdo.ninja',debug:false});

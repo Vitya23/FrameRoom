@@ -407,6 +407,9 @@ window.setupCircle=function(opts){
       }
     });
     routes?.start();
+    // A notification click can arrive while the encrypted profile is being
+    // mounted, before this network instance exists.
+    surface?.webDiscovery?.();
   }
   // Tiny stills stay on the existing authenticated call link. A preview
   // never joins the stream, starts audio or acquires a capture device.
@@ -1794,6 +1797,7 @@ window.setupCircle=function(opts){
     const reg=await window.FrameWeb.registration;
     if(await reg?.pushManager?.getSubscription())archives.fail('Сначала отключите уведомления в профиле iPhone.');
     await window.FrameWeb.setPreviews([]);
+    await window.FrameWeb.wake?.clear();
     for(const notice of await reg?.getNotifications?.()||[])notice.close();
     check();
     // Close incoming work first, then flush the encrypted chat catalog. A
@@ -2103,6 +2107,7 @@ window.setupCircle=function(opts){
       pushPeer:(id,slot)=>!!me&&anyone(id)&&!!net?.link(id,slot),
       retryFriend:id=>!!(me&&anyone(id)&&!direct(id)&&net?.retryFriend(id)),
       pushWatch:id=>me&&anyone(id)?net?.watchWake(id):undefined,
+      wakeFriends:id=>!!(window.FrameWeb&&me&&(!id||anyone(id))&&net?.resumeWeb(true,id)),
       pushConnect:id=>!!(me&&anyone(id)&&net?.dial(id,true)),
       pushPresence:id=>{if(me&&anyone(id)&&net?.links.has(id))sendPresence(id);},
       secret:async()=>{

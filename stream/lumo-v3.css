@@ -8044,9 +8044,12 @@ img.frSymbol{flex:none;aspect-ratio:1;object-fit:contain;vertical-align:middle}.
 :host([data-pwa]) #dialog.frSettings30.android .phScroll.doc {
  box-sizing:border-box;min-width:0;max-width:100%;overflow-wrap:anywhere;
  padding-bottom:max(20px,var(--web-bottom));overscroll-behavior:contain;
+ /* Let the page scroll and zoom. Horizontal navigation is handled at its edge. */
+ touch-action:pan-y pinch-zoom;
 }
 :host([data-pwa]) #dialog.frSettings30.android .phScroll.doc>*{min-width:0;max-width:100%}
 :host([data-pwa]) .lm #dialog.frSettings30.android .phScroll.doc :is(input,textarea,select){max-width:100%;min-width:0}
+:host([data-pwa]) .lm #dialog textarea{touch-action:pan-y pinch-zoom;overscroll-behavior-x:contain}
 :host([data-pwa]) .lm[data-fr-device=android] #dialog.sheet[open]:not(.shortMenu30,.personal-incoming) {
  position:fixed;box-sizing:border-box;
  inset:var(--web-offset,0px) auto calc(100% - var(--web-offset,0px) - var(--web-height,var(--web-screen,100%))) var(--web-left,0px);
@@ -8061,6 +8064,15 @@ img.frSymbol{flex:none;aspect-ratio:1;object-fit:contain;vertical-align:middle}.
 :host([data-pwa]) .pwaWelcome>.note{max-width:350px;text-align:left;line-height:1.5}
 :host([data-pwa]) .pwaWelcome>small{max-width:325px;line-height:1.45;color:var(--sub)}
 :host([data-pwa]) .webAlerts30 p{font-size:14px;line-height:1.5}
+:host([data-pwa]) #webDeliveryIssue:not([hidden]){padding:0 0 10px}
+:host([data-pwa]) .lm .webDeliveryIssue{
+ display:grid;gap:6px;width:100%;height:auto;min-height:48px;text-align:left;
+ background:var(--ctrl);color:inherit;white-space:normal;overflow-wrap:anywhere;
+ padding:12px 14px;font-size:14px;line-height:1.4;border-radius:14px
+}
+:host([data-pwa]) .webDeliveryIssue b{font-weight:650;color:var(--accent)}
+:host([data-pwa]) .webAlerts30 .lock-preview{min-width:0;max-width:100%;overflow-wrap:anywhere}
+:host([data-pwa]) .webAlerts30 .lock-preview select{max-width:100%;height:44px;font-size:16px}
 :host([data-pwa]) [data-do="linkedDesktop"],:host([data-pwa]) [data-do="devices"],
 :host([data-pwa]) [data-do="nativeMirror30"],:host([data-pwa]) [data-do="showPhone"]{display:none}
 :host([data-pwa]) .webAlerts30 [role=status]{overflow-wrap:anywhere}
