@@ -113,6 +113,21 @@ window.FrameWeb=(()=>{
   if(!result?.ok)throw Error('Web Push unavailable');
   return result;
  }
+ // Always use the build's endpoint, never a URL received from a peer.
+ const relay='https://frameroom-push.rame-oom.workers.dev';
+ const mailbox=relay?Object.freeze({endpoint:relay,async request(data){
+  const fail={ok:false,error:'retry',retryable:true};
+  try{
+   const part=data.op==='mediaGet'||data.op==='mediaPut';
+   const response=await fetch(relay+'/ios',{method:'POST',mode:'cors',credentials:'omit',cache:'no-store',
+    redirect:'error',referrerPolicy:'no-referrer',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify(data),signal:AbortSignal.timeout(part?35000:10500)});
+   if(!response.ok)return {ok:false,error:'http'+response.status,
+    retryable:response.status>=500||[408,429].includes(response.status)};
+   const result=await response.json();
+   return result?.ok===true?result:fail;
+  }catch{return fail;}
+ }}):null;
  function notify(kind,id){
   if(!document.hidden||!installed||window.Notification?.permission!=='granted')return;
   const tag='fr-'+(/^[a-f0-9]{32}$/.test(id)?id:kind);
@@ -127,5 +142,5 @@ window.FrameWeb=(()=>{
    for(const n of await reg?.getNotifications?.({tag})||[])n.close();
   }).catch(()=>{});}};
  }
- return Object.freeze({registration,installed,post,notify,bindBack});
+ return Object.freeze({registration,installed,post,notify,bindBack,mailbox});
 })();
