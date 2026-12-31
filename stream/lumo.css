@@ -428,3 +428,17 @@ select{background:var(--ctrl);border:1px solid #3b3c42;min-height:36px;border-ra
 @media(max-height:760px){.sheet.share-sheet{max-height:calc(100vh - 24px)}.share-sheet .site-row{min-height:60px;padding:7px 10px}.site-picker .smallcap{padding:12px 0 8px}.share-sheet .tab-preview{width:88px}}
 @media(max-width:1080px){.source-kind{font-size:12px;padding:6px 8px}}
 @media(max-width:590px){.source-kind{display:none}.livecard .live-pill,.livecard .timer,.livecard .views{height:23px}.livecard .web-top{display:none}.topbar .grow{display:none}.topbar>h1{font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.topbar .btn{padding-inline:8px;font-size:11px;gap:3px}.topbar .btn svg{width:14px}.topbar{gap:6px}.topbar .site-action{margin-left:auto}.friend-row .identity{flex:auto}.no-stream .btn{font-size:11px}.start-tools{gap:6px}}
+/* On an iOS Home Screen launch the initial containing block and 100dvh
+   can both stop one status bar short. Size the document itself as well
+   as its fixed messenger. A regular tab keeps its browser viewport. */
+html[data-fr-home] {
+ --web-screen:100vh;
+ background-color:#202034;
+}
+@supports (height:100dvh) {
+ html[data-fr-home] {
+  /* Never expand past the top inset, even on a windowed iPad. */
+  --web-screen:min(max(100vh,var(--web-phone-height,0px)),calc(100dvh + env(safe-area-inset-top,0px)));
+ }
+}
+html[data-fr-home],html[data-fr-home] body{height:var(--web-screen)}

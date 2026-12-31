@@ -6,6 +6,20 @@ window.frameRoomFriends=true;
 window.frameRoomFullMedia=true;
 window.FrameWeb=(()=>{
  const installed=!!navigator.standalone||matchMedia('(display-mode: standalone)').matches;
+ const doc=document.documentElement;
+ // Only a full-width, portrait Home Screen window can use the display
+ // height as an additional hint. CSS limits it to one real safe inset.
+ function fitScreen(){
+  const {width,height}=window.screen;
+  if(navigator.standalone&&width===innerWidth&&height>width&&innerHeight>innerWidth&&height>innerHeight){
+   doc.style.setProperty('--web-phone-height',height+'px');
+  }else doc.style.removeProperty('--web-phone-height');
+ }
+ if(installed){
+  doc.setAttribute('data-fr-home','');
+  fitScreen();
+  for(const event of ['pageshow','resize','orientationchange'])window.addEventListener(event,fitScreen);
+ }
  const endpoint=('https://frameroom-ios.rame-oom.workers.dev'||location.origin)+'/pwa';
  const registration=navigator.serviceWorker?.register('./sw.js',{scope:'./',updateViaCache:'none'})
   .then(()=>navigator.serviceWorker.ready).catch(()=>null)||Promise.resolve(null);
@@ -16,10 +30,11 @@ window.FrameWeb=(()=>{
   const style=document.documentElement.style;
   let editor=document.activeElement;
   while(editor?.shadowRoot?.activeElement)editor=editor.shadowRoot.activeElement;
-  const lost=document.documentElement.clientHeight-viewport.height-viewport.offsetTop;
+  const visibleBottom=viewport.height+viewport.offsetTop;
+  const lost=(installed?doc.offsetHeight:doc.clientHeight)-visibleBottom;
   const typing=editor?.matches('textarea,input:not([type=range]):not([type=checkbox]),[contenteditable=true]');
   if(typing&&Math.abs(viewport.scale-1)<0.01&&lost>100){
-   style.setProperty('--web-height',Math.round(viewport.height+viewport.offsetTop)+'px');
+   style.setProperty('--web-height',Math.round(visibleBottom)+'px');
    style.setProperty('--web-keyboard',Math.round(lost)+'px');
    style.setProperty('--web-keyboard-inset','0px');
   }else{
