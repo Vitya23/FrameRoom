@@ -2,9 +2,11 @@
 (()=>{
 'use strict';
 const {random,to64,decode,encoder,EC,signature,digest,clean,valid,avatarSize,validAvatar,validArt,motionFrames,archives,credential,
-  database,storeProfile,finishSession,seal,unseal,saveProfile,profile}=window.createFrameProfiles();
+  database,storeProfile,finishSession,seal,unseal,saveProfile,profile,hasWaitingPhone,movePhone}=window.createFrameProfiles();
 const meshProfiles=(window.frameRoomMeshOnly===true||window.frameRoomHybrid===true);
 const integrated=window.frameRoomFriends===true;
+// iPhone and Android occupy the single phone slot. Only Android has a native bridge.
+const accountPhone=!!(window.frameRoomAndroid||window.frameRoomPwa);
 const standalone=meshProfiles&&!integrated;
 const Network=window.FrameFriendNetwork;
 const streamCode=id=>'pf4'+id;
@@ -23,7 +25,7 @@ const short=id=>formatCode(id).slice(-8);
 const pair=(id,r)=>({id,name:r.name||'Профиль '+short(id)});
 window.setupCircle=function(opts){
   let account=null,devices=null,voice=null,callTarget=null,previousTarget='',surface=null,shareDestination=null;
-  let loginProbe=null,probeTimer,probeExpiry,activating=null;
+  let loginProbe=null,probeTimer,probeExpiry,activating=null,waitingPhone=false;
   const screenAudience=new Set();
   // WinForms renders its own cards. Web notifications remain permission-gated.
   const desktopCards=window.frameRoomDesktop===true&&!!window.chrome?.webview&&!window.frameRoomAndroid;
@@ -289,6 +291,7 @@ window.setupCircle=function(opts){
   }
   async function lock(){
     if(!canEdit()||!me?.pinSalt)return;
+    if(window.FrameWeb)await window.FrameWeb.setPreviews([]);
     changingKey=true;
     stopProbe();
     devices?.close();devices=null;account?.close();account=null;
@@ -307,6 +310,10 @@ window.setupCircle=function(opts){
     },async next=>{
       changingKey=true;
       const pending=writes.then(async()=>{
+        if(window.FrameWeb&&next.pinSalt){
+          await surface?.hidePreviews?.();
+          await window.FrameWeb.setPreviews([]);
+        }
         await saveProfile(next,JSON.stringify(book));
         me=next;surface?.pushChanged?.();
       });
@@ -366,7 +373,7 @@ window.setupCircle=function(opts){
       error:flash
     }):null;
     net=new Network(me,book,{
-      standalone,paths:routes,secondary:!!window.frameRoomAndroid&&!!book.accountDevice,
+      standalone,paths:routes,secondary:accountPhone&&!!book.accountDevice,
       busy:()=>voice?.busy()||busy()||!!watching||!!grant,relay:prefs.relayOnly||routes?.mode==='turn',
       selected(id,secondary){
         const r=profile.contacts[id];
@@ -1564,7 +1571,7 @@ window.setupCircle=function(opts){
         // Keep the live invitation available if the window is minimized mid-ring.
         if(!canNotify()||!desktopCards&&!document.hidden&&document.hasFocus())return;
         try{
-          if(window.FrameWeb)return personal&&!address?window.FrameWeb.notify('calls',sid):undefined;
+          if(window.FrameWeb)return personal&&!address?window.FrameWeb.notify('calls',sid,me?.pinSalt||busy()?null:id):undefined;
           const n=surface?.nativeNotice30?.('call',{sid,until,name:nameOf(id)})||new Notification('Входящий звонок',{body:nameOf(id),icon:'stream/icon.svg',
             silent:!!surface&&document.body.hasAttribute('data-lumo')});
           n.onclick=()=>{n.close();window.focus();};
@@ -1646,7 +1653,7 @@ window.setupCircle=function(opts){
     if(!canNotify()||!anyone(id)||!surface||!desktopCards&&!document.hidden&&document.hasFocus())return;
     try{
       const current=surface;
-      if(window.FrameWeb)return window.FrameWeb.notify('chats',mid);
+      if(window.FrameWeb)return window.FrameWeb.notify('chats',mid,me?.pinSalt||busy()?null:id,text);
       const note=current.nativeNotice30?.('message',{from:id,mid,text,name:nameOf(id),
         label:'Новое личное сообщение'})||new Notification('FrameRoom',{body:'Новое личное сообщение',icon:'stream/icon.svg',
         tag:'direct-'+mid,silent:true});
@@ -1768,6 +1775,39 @@ window.setupCircle=function(opts){
     };
     return info;
   }
+  async function changeLocalPhone(park,pin,validView){
+    if(!window.frameRoomPwa||typeof validView!=='function'||!validView())return;
+    const owner=me;
+    const check=()=>{
+      requireIdle();
+      if(!validView()||owner!==me||signingOut||activating||book?.accountDevice||book?.accountNext||
+        !!owner!==park||waitingPhone===park||surface?.webEnabled())
+        archives.fail('Проверьте состояние профиля и отключите уведомления на iPhone.');
+    };
+    check();
+    if(park){
+      await verifyProfilePin(pin);
+      check();
+      await save();
+      check();
+    }
+    const reg=await window.FrameWeb.registration;
+    if(await reg?.pushManager?.getSubscription())archives.fail('Сначала отключите уведомления в профиле iPhone.');
+    await window.FrameWeb.setPreviews([]);
+    for(const notice of await reg?.getNotifications?.()||[])notice.close();
+    check();
+    // Close incoming work first, then flush the encrypted chat catalog. A
+    // failure before or during the move reopens the original stored identity.
+    signingOut=true;document.body.inert=true;document.body.style.visibility='hidden';
+    try{
+      net?.close();net=null;
+      const flushed=await surface?.destroy();surface=null;
+      voice?.destroy();voice=null;
+      await writes;
+      if(flushed===false)throw Error('History not saved');
+      await movePhone(park?owner:null);
+    }finally{location.reload();}
+  }
   async function replaced(device,ack){
     if(signingOut||!me||!book||book.accountDevice!==device)return;
     signingOut=true;rendition=null;
@@ -1807,7 +1847,7 @@ window.setupCircle=function(opts){
     account?.close();
     watchLogin();
     if(standalone||!book?.accountDevice||!surface)return;
-    account=FrameAccountLink.sync({book,uid:me.id,phone:!!window.frameRoomAndroid,relay:()=>prefs.relayOnly,
+    account=FrameAccountLink.sync({book,uid:me.id,phone:accountPhone,relay:()=>prefs.relayOnly,
       save,validAvatar,validArt,history:surface.accountHistory,logout:replaced,
       voice:data=>voice?.deviceMessage(data),voiceStatus:on=>voice?.deviceStatus(on),
       remove:id=>{routes?.forget(id);net?.forget(id);voice?.gone(id);forget(id);portraitEvent(id,'withdraw');},
@@ -1835,7 +1875,7 @@ window.setupCircle=function(opts){
     if(!(left>0&&left<=600000))return expire();
     probeExpiry=setTimeout(expire,left);
     probeTimer=setTimeout(()=>{
-      loginProbe=FrameAccountLink.waitForLogin(next.device,me.id,!!window.frameRoomAndroid,prefs.relayOnly,()=>activateLogin(next));
+      loginProbe=FrameAccountLink.waitForLogin(next.device,me.id,accountPhone,prefs.relayOnly,()=>activateLogin(next));
     },2000);
   }
   async function activateLogin(next){
@@ -1853,7 +1893,7 @@ window.setupCircle=function(opts){
       stopProbe();
       if(old&&account)account.replace(old);else startAccount();
       surface?.pushChanged?.();
-      if(window.frameRoomAndroid&&!old&&canEdit())connectFriends();
+      if(accountPhone&&!old&&canEdit())connectFriends();
     })();
     try{await activating;}finally{activating=null;}
   }
@@ -1885,6 +1925,7 @@ window.setupCircle=function(opts){
       snapshot:state,state,setPresence,devices,screenPoster,
       account:{
         authorize:authorizeAccount,paired:()=>!!book?.accountDevice,online:()=>!!account?.online(),
+        waitingPhone:()=>waitingPhone,changeLocalPhone,
         changed:()=>account?.changed(),binding:()=>book?.accountDevice?.address,
         profileCard:binding=>!signingOut&&account?.profileCard(binding),
         restoreCard:(binding,v,value)=>!signingOut&&account?.restoreCard(binding,v,value),
@@ -2097,6 +2138,7 @@ window.setupCircle=function(opts){
     try{
       const p=installed||await profile(name,Number.isInteger(face)&&face>=0&&face<16?face:name?desk.profileFace():undefined,
         validAvatar(avatar)?avatar:undefined);
+      if(window.frameRoomPwa)waitingPhone=await hasWaitingPhone();
       if(!p){await mountSurface();return;}
       me=p.identity;book=p.book;
       if(desktopCards&&book.alerts===undefined)book.alerts=true;
@@ -2114,7 +2156,7 @@ window.setupCircle=function(opts){
         if(contact.meshResume!==undefined&&(!valid(id)||id===me.id||contact.state!=='friend'||!integrated&&contact.mesh!==true||!resumeEntry(contact.meshResume)))
           delete contact.meshResume;
       }
-      devices=standalone||window.frameRoomAndroid||window.frameRoomPwa?null:createLinkedDevices({book,save,pin:()=>!!me.pinSalt,relay:()=>prefs.relayOnly,
+      devices=standalone||accountPhone?null:createLinkedDevices({book,save,pin:()=>!!me.pinSalt,relay:()=>prefs.relayOnly,
         check:async pin=>{requireIdle();await verifyProfilePin(pin);requireIdle();},
         presence:setPresence,desktop:()=>surface?.companion});
       voice=setupVoice();

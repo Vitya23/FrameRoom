@@ -110,6 +110,41 @@ async function finishSession(identity,action){
     });
   }finally{db.close();}
 }
+// Keep the encrypted record, PIN protection, storage keys and history together.
+// Moving between slots never overwrites a login. The history keys retain their
+// original namespace. Failed or interrupted transactions leave the source intact.
+const waitingPhone='iphone-previous-v1';
+async function hasWaitingPhone(){
+  if(!window.frameRoomPwa)return false;
+  const db=await database();
+  try{
+    return await new Promise((resolve,reject)=>{
+      const request=db.transaction('identity').objectStore('identity').count(waitingPhone);
+      request.onsuccess=()=>resolve(request.result===1);
+      request.onerror=()=>reject(request.error);
+    });
+  }finally{db.close();}
+}
+async function movePhone(identity){
+  if(!window.frameRoomPwa||identity!==null&&!valid(identity?.id))throw Error('Phone account unavailable');
+  const db=await database();
+  try{
+    await new Promise((resolve,reject)=>{
+      const tx=db.transaction('identity','readwrite'),table=tx.objectStore('identity');
+      tx.oncomplete=resolve;
+      tx.onabort=()=>reject(tx.error||Error('Local profile changed'));
+      const from=identity?'self':waitingPhone,to=identity?waitingPhone:'self';
+      const read=table.get(from);
+      read.onsuccess=()=>{
+        const record=read.result;
+        if(!record||record.pendingLogin||!valid(record.id)||!record.storageKey||
+           identity&&(record.id!==identity.id||record.session!==identity.session))return tx.abort();
+        table.add(record,to);
+        table.delete(from);
+      };
+    });
+  }finally{db.close();}
+}
 async function seal(identity,json){
   const iv=crypto.getRandomValues(new Uint8Array(12));
   const data=await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:encoder.encode(identity.id)},
@@ -178,5 +213,5 @@ async function profile(newName,face,avatar,createOnly=false){
 // Connection code has no use for a profile's local storage or PIN metadata.
 function credential({id,pub,key,trail}){return {id,pub,key,trail};}
 return {random,to64,decode,encoder,EC,signature,digest,clean,valid,avatarSize,validAvatar,validArt,motionFrames,archives,credential,
-  database,storeProfile,finishSession,seal,unseal,saveProfile,profile};
+  database,storeProfile,finishSession,seal,unseal,saveProfile,profile,hasWaitingPhone,movePhone};
 };

@@ -8094,3 +8094,31 @@ img.frSymbol{flex:none;aspect-ratio:1;object-fit:contain;vertical-align:middle}.
 :host([data-pwa]) .lm #dialog .camera-device[hidden]{display:none}
 :host([data-pwa]) .flipWeb{margin:6px auto;min-height:44px;display:flex;align-items:center;justify-content:center}
 
+/* Only the account actions supported by the local iPhone scanner. */
+:host([data-pwa]) .pwaWelcome [data-do="linkedDesktop"],
+:host([data-pwa]) .phProfile [data-do="devices"]{display:flex}
+:host([data-pwa]) .lm #dialog .phoneSlot30{padding:12px;background:var(--side);border-radius:14px;cursor:pointer}
+:host([data-pwa]) .lm #dialog .phoneSlot30 input{width:22px;height:22px}
+:host([data-pwa]) .lm #dialog dialog.pwaLoginScan30[open]{
+ display:flex;flex-direction:column;gap:14px;align-items:stretch;position:fixed;
+ inset:var(--web-top) 0 var(--web-bottom);margin:auto;box-sizing:border-box;
+ width:min(404px,calc(100% - 24px));max-height:calc(100dvh - var(--web-top) - var(--web-bottom) - 16px);
+ border:1px solid var(--seam);border-radius:24px;background:var(--side);color:var(--fg);
+ padding:20px;overflow:auto;text-align:center
+}
+:host([data-pwa]) .lm #dialog .pwaLoginScan30::backdrop{background:rgba(7,8,17,.76)}
+:host([data-pwa]) .lm #dialog .pwaLoginScan30 video{
+ display:block;flex:none;width:min(100%,max(140px,50dvh));height:auto;aspect-ratio:1;object-fit:cover;
+ border-radius:18px;background:black;margin-inline:auto
+}
+:host([data-pwa]) .lm #dialog .pwaLoginScan30 h2{font:750 19px/24px var(--font);margin:0}
+:host([data-pwa]) .lm #dialog .pwaLoginScan30 p{font:500 14px/20px var(--font);color:var(--sub);margin:0}
+:host([data-pwa]) .lm #dialog .pwaLoginScan30 button{min-height:44px;flex:none}
+@media(max-height:490px){
+ :host([data-pwa]) .lm #dialog dialog.pwaLoginScan30[open]{display:grid;width:min(590px,94%);grid-template-columns:min(40%,60dvh) minmax(0,1fr);align-items:center}
+ :host([data-pwa]) .lm #dialog .pwaLoginScan30 video{grid-column:1;grid-row:1 / span 3;width:100%}
+}
+:host([data-pwa]) .lm #dialog .phoneMove30{width:100%;border-top:1px solid var(--seam);padding-top:18px;margin-top:8px;gap:10px}
+:host([data-pwa]) .lm #dialog .phoneMove30 button{min-height:44px;width:100%}
+:host([data-pwa]) .lm #dialog .device-manual .field #loginToken{padding-inline:12px}
+

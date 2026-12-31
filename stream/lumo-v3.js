@@ -3765,6 +3765,36 @@ function createWebAlerts30({friend,save,out,own,short,ready,inbox}){
  }
  const silent=()=>['invisible','dnd'].includes(api.state().me?.presence);
  const ticket=()=>web?.mailbox&&local?.mail&&valid(local)&&window.Notification?.permission==='granted'?local.ticket:'';
+ const previewMode=()=>web?.installed&&ticket()&&!api.backup.pin()&&alive&&!signal.aborted&&
+  ['name','text'].includes(local?.preview)?local.preview:'none';
+ async function clearPreviews(){
+  if(!web)return;
+  const changed=!!local?.preview;
+  if(local)delete local.preview;
+  // Revoke locally before waiting for the notification or mailbox services.
+  const clear=web.setPreviews([]);
+  web.registration.then(async reg=>{
+   for(const item of await reg?.getNotifications?.()||[])if(item.data?.preview)item.close();
+  }).catch(()=>{});
+  await Promise.all([clear,changed&&save()]);
+ }
+ async function choosePreview(mode){
+  if(changing||!ticket()||!ready()||!alive||signal.aborted||!['none','name','text'].includes(mode))throw Error('unavailable');
+  if(mode!=='none'&&api.backup.pin())throw Error('pin');
+  if(mode===previewMode())return;
+  changing=true;
+  const previous=local;
+  try{
+   await clearPreviews();
+   if(local!==previous||!ticket()||signal.aborted||!alive||api.backup.pin())throw Error('unavailable');
+   if(mode!=='none'){local.preview=mode;await save();}
+   await inbox().sync(true);
+   if(previewMode()!==mode)throw Error('unavailable');
+  }catch(error){
+   await clearPreviews().catch(()=>{});
+   throw error;
+  }finally{changing=false;}
+ }
  const route=id=>ready()&&friend(id)&&valid(routes[id])?routes[id]:null;
  function load(data){
   if(web&&valid(data?.local)&&Array.isArray(data.local.contacts))local=data.local;
@@ -3824,9 +3854,10 @@ function createWebAlerts30({friend,save,out,own,short,ready,inbox}){
  async function disable(){
   local=null;
   announce();
-  await Promise.all([save(),unsubscribe(),inbox()?.sync(true)]);
+  await Promise.all([clearPreviews(),save(),unsubscribe(),inbox()?.sync(true)]);
  }
  function refresh(){
+  if(web&&local?.preview&&api.backup.pin())clearPreviews().catch(()=>{});
   let lost=false;
   for(const id of Object.keys(routes))if(!friend(id)||!valid(routes[id])){delete routes[id];lost=true;}
   if(lost)save().catch(()=>{});
@@ -3856,7 +3887,7 @@ function createWebAlerts30({friend,save,out,own,short,ready,inbox}){
     local={ticket:ticket.ticket,until:ticket.until,contacts:friends.map(i=>people[i].uid),mail:!!web.mailbox};
     await save();await inbox()?.sync(true);announce();
    }catch(e){
-    local=null;await Promise.allSettled([save(),inbox()?.sync(true),sub.unsubscribe()]);throw e;
+    local=null;await Promise.allSettled([clearPreviews(),save(),inbox()?.sync(true),sub.unsubscribe()]);throw e;
    }
   }finally{changing=false;}
  }
@@ -3878,7 +3909,7 @@ function createWebAlerts30({friend,save,out,own,short,ready,inbox}){
   }
   if(local)web.registration.then(reg=>reg?.pushManager?.getSubscription()).then(async sub=>{
    if(!alive||changing||!local||signal.aborted)return;
-   if(!sub){local=null;announce();await save();await inbox()?.sync();return;}
+   if(!sub){local=null;announce();await Promise.all([clearPreviews(),save(),inbox()?.sync()]);return;}
    // Renew only an existing permission and subscription near expiry.
    // Never re-enable a switched-off or revoked route.
    if(local.until-Date.now()>14*86400000||silent())return;
@@ -3889,7 +3920,8 @@ function createWebAlerts30({friend,save,out,own,short,ready,inbox}){
    await save();await inbox()?.sync(true);announce();
   }).catch(()=>{});
  }
- return {load,start,hello,receive,route,offer,forget,refresh,deliver,prepare,toggle,ticket,silent,unsubscribe:disable,mailActive:()=>inbox()?.active(),
+ return {load,start,hello,receive,route,offer,forget,refresh,deliver,prepare,toggle,ticket,silent,
+  previewMode,choosePreview,clearPreviews,unsubscribe:disable,mailActive:()=>inbox()?.active(),
   enabled:()=>valid(local),available:()=>ready()&&!!web,data:()=>({local,routes}),
   destroy(){alive=false;for(const tag of pending.keys())forget(tag);}};
 }
@@ -3905,15 +3937,36 @@ function webAlertsPanel(message=''){
   on&&w.ticket()&&w.silent()?'Доставка включена. Уведомления приостановлены до смены статуса.':
   on?'Уведомления включены. Один раз откройте FrameRoom одновременно с другом.':
   'Уведомления выключены. Разрешение можно отозвать в любой момент.';
+ const mode=w?.previewMode(),options=[['none','Без подробностей'],['name','Только имя'],['text','Имя и текст']];
+ const preview=on&&w.ticket()?api.backup.pin()?'<div class="note">Для профиля с PIN имя и текст скрыты.</div>':
+  `<div class="lock-preview"><label for="webPreview30">Что показывать в уведомлениях</label>
+  <select id="webPreview30" aria-describedby="previewHint30">${options.map(([value,label])=>'<option value="'+value+'" '+(value===mode?'selected':'')+'>'+label+'</option>').join('')}</select>
+  <small id="previewHint30">Подробности могут быть видны на заблокированном экране. Для показа текста iPhone сохранит на устройстве ключи расшифровки входящих сообщений.</small></div>`:'';
  present('webAlerts','Уведомления на iPhone',`<div class="stack webAlerts30">
-  <p>Оповещения о личных звонках и сообщениях не содержат имён и текста. Для ответа откройте уведомление, пока идёт вызов.</p>
+  <p>Чтобы ответить, откройте уведомление, пока идёт вызов.</p>
   <div class="note" role="status">${esc(message||reason)}</div>
+  ${preview}
   <small>${window.FrameWeb.mailbox?'Если друг вне сети, личные сообщения и вложения могут храниться в зашифрованном виде до 72 часов. Это использует общую квоту Firestore. Голос и видео передаются через WebRTC.':'Для уведомлений нужна поддержка Web Push у друга.'}</small>
   <small>Уведомления групп и каналов в фоновом режиме недоступны.</small>
   <small>${window.FrameWeb.mailbox?'«Не беспокоить» и «Невидимый» приостанавливают оповещения. Отключение доставки удалит ещё не полученные сообщения из очереди этого телефона.':'После выхода из «Не беспокоить» или «Невидимый» включите уведомления снова.'}</small></div>`,
   `<button class="btn quiet" ${act('close')}>Закрыть</button>`+
   (capable&&!install&&(on||Notification.permission!=='denied')?`<button class="btn primary" ${act('webToggle')} ${on?'':'disabled'}>${on?'Отключить':'Включить'}</button>`:''),'form-sheet');
  const button=$('[data-do=webToggle]',dialog),note=$('.webAlerts30 [role=status]',dialog);
+ const select=$('#webPreview30',dialog);
+ if(select)select.onchange=async()=>{
+  select.disabled=true;if(button)button.disabled=true;
+  note.textContent='Сохраняем настройки…';
+  try{
+   await w.choosePreview(select.value);
+   note.textContent=w.previewMode()==='text'?'Текст коротких сообщений виден в уведомлениях. Для длинных сообщений и вложений показываем только имя.':
+    w.previewMode()==='name'?'В уведомлениях видно только имя.':'Имя и текст скрыты.';
+  }catch{
+   note.textContent='Не удалось применить настройку. Проверьте подключение и повторите попытку.';
+  }finally{
+   select.value=w.previewMode();
+   select.disabled=api.backup.pin();if(button)button.disabled=false;
+  }
+ };
  if(button&&!on){
   if(!message)note.textContent='Проверяем доступность уведомлений…';
   w.prepare().then(()=>{
@@ -3966,7 +4019,8 @@ const backgroundDelivery=(()=>{
   queued:(peer,id,role)=>role==='history'?history.has(peer,id):
    !!route(peer)&&friend(peer)&&chatStore.accountHistory.queuedFile(peer,id)});
  // A Home Screen installation takes the same role as an Android phone.
- // The service worker never receives the owner credential or any friend key.
+ // The service worker never receives the owner credential or a sending grant.
+ // Only explicit text previews allow local use of decrypt-only notification keys.
  const ios=mailbox?(()=>{
   let owner='',registered='',busy=null,dirty=false,checked=false,lastFetch=0,notifyTimer=0,waitingMail=false,retryAfter=0;
   const active=()=>!!owner&&!!target&&web.enabled()&&!!web.ticket()&&!signal.aborted;
@@ -3981,7 +4035,7 @@ const backgroundDelivery=(()=>{
    }
    const grant=inbound[id];
    if(!active()||!grant||!bound)return;
-   if(api.pushRoute(id,{endpoint:endpoint(),target,grant:grant.grant,key:grant.key,checkVoice:true,media:1}))announced.add(id);
+   if(api.pushRoute(id,{endpoint:endpoint(),target,grant:grant.grant,key:grant.key,checkVoice:true,media:1,mirror:history.access()?.media===1}))announced.add(id);
   }
   function announce(){
    announced.clear();
@@ -4001,9 +4055,35 @@ const backgroundDelivery=(()=>{
   }
   async function read(op,fields){
    if(!active())return fail();
-   const name={pushPull:'pull',pushAck:'ack',pushDiscard:'discard'}[op];
+   const name={pushPull:'pull',pushAck:'ack',pushDiscard:'discard',pushDesktopPut:'desktopPut'}[op];
    if(!name)return fail();
    return mailbox.request({op:name,owner,...fields});
+  }
+  let indexed=null;
+  const previewMode=()=>!web.ticket()||api.backup.pin()||web.silent()?'none':web.previewMode();
+  async function previewContacts(mode,peers){
+   const until=web.data().local?.until;
+   const rows=mode==='none'?[]:peers.map(from=>{
+    const person=people[byUid.get(from)];
+    return {from,name:person?.display||person?.name||'',grantHash:inbound[from].grantHash,until};
+   });
+   const revision=JSON.stringify([mode,rows]);
+   if(revision===indexed)return;
+   if(rows.length)await Promise.all(rows.map(async row=>{
+    row.ref=(await hash('fr.preview.1.'+row.grantHash)).slice(0,32);
+    if(mode==='text'){
+     row.to=own();
+     const raw=Uint8Array.from(inbound[row.from].key.match(/../g),s=>parseInt(s,16));
+     try{row.key=await crypto.subtle.importKey('raw',raw,'AES-GCM',false,['decrypt']);}
+     finally{raw.fill(0);}
+    }else delete row.grantHash;
+   }));
+   if(signal.aborted||mode!==previewMode()||rows.some(r=>!friend(r.from)))return;
+   await window.FrameWeb.setPreviews(rows);
+   indexed=revision;
+   if(rows.length&&(signal.aborted||mode!==previewMode()||rows.some(r=>!friend(r.from)))){
+    indexed=null;await window.FrameWeb.setPreviews([]);
+   }
   }
   async function update(){
    if(!ready||signal.aborted)return;
@@ -4011,8 +4091,10 @@ const backgroundDelivery=(()=>{
    let changed=false;
    for(const set of [inbound,routes])for(const id of Object.keys(set))if(!friend(id)){delete set[id];changed=true;}
    if(!ticket){
+    await previewContacts('none',[]).catch(()=>{indexed=null;});
     if(owner){
      target=bound=registered='';checked=waitingMail=false;
+     history.clear();api.account?.changed();
      clearTimeout(pullRetry);clearTimeout(notifyTimer);announce();
      // Retain a pending revocation across offline restarts until the server confirms it.
      if(!navigator.onLine||!(await mailbox.request({op:'unbind',owner})).ok)throw Error('revoke');
@@ -4022,31 +4104,45 @@ const backgroundDelivery=(()=>{
     return;
    }
    if(!owner){owner=secret();changed=true;}
-   const peers=friends.map(i=>people[i]?.uid).filter(friend).slice(0,256);
+   const peers=friends.map(i=>people[i]?.uid).filter(friend).slice(0,api.account?.binding()?255:256);
    for(const id of peers)if(!inbound[id]){
     const grant=secret();
     inbound[id]={grant,grantHash:await hash(grant),key:secret()};changed=true;
    }
-   const grants=peers.map(id=>inbound[id].grantHash).sort();
+   const next=await hash(owner),permissions=peers.map(id=>({grantHash:inbound[id].grantHash}));
+   if(await history.enroll(permissions,next))changed=true;
+   const grants=permissions.map(p=>p.grantHash).sort();
    const quiet=web.silent();
-   const next=await hash(owner),revision=await hash(JSON.stringify([next,ticket,grants,quiet]));
-   if(signal.aborted||web.ticket()!==ticket)return;
+   let mode=previewMode(),preview=mode==='none'?undefined:mode;
+   try{await previewContacts(mode,peers);}
+   catch{
+    indexed=null;preview=undefined;
+    if(mode!=='none'&&mode===previewMode())await web.clearPreviews().catch(()=>{});
+    mode='none';
+   }
+   // A contact rename only updates local storage. Keep the existing bind
+   // revision unchanged until someone actually requests extra details.
+   const fields=[next,ticket,grants,quiet];
+   if(preview)fields.push(preview);
+   const revision=await hash(JSON.stringify(fields));
+   if(signal.aborted||web.ticket()!==ticket||mode!==previewMode()||peers.some(id=>!friend(id)))return;
    if(revision===bound&&!changed)return;
    bound='';
    if(changed)await save();
    if(revision!==registered){
-    const res=await mailbox.request({op:'bind',owner,ticket,grants,quiet});
+    const res=await mailbox.request({op:'bind',owner,ticket,grants,quiet,preview});
     if(!res.ok)throw Error('bind');
     if(signal.aborted)return;
     registered=revision;await save();
    }
    if(signal.aborted||web.ticket()!==ticket||!web.enabled())return;
    target=next;bound=revision;
-   announce();
+   if(api.account?.binding())api.account.changed();
+   history.schedule();announce();
    if(!checked&&grants.length)fetchMail();
   }
   function sync(explicit=false){
-   if(explicit)retryAfter=0;
+   if(explicit){retryAfter=0;indexed=null;}
    if(!busy&&Date.now()<retryAfter)return Promise.resolve();
    dirty=true;
    if(!busy)busy=(async()=>{
@@ -4095,6 +4191,8 @@ const backgroundDelivery=(()=>{
   }
  });
  const history=(()=>{
+  const handset=!!(android||ios);
+  const visible=()=>ios?!document.hidden:android?.visible;
   const wait=15000,attachmentWait=15*60000,reverse='desktop-history-v1';
   let batch=null,unsupported=false,reading=false,readTimer,lastRead=0,failures=0;
   let uploaded='',reread=false,capability='';
@@ -4132,13 +4230,13 @@ const backgroundDelivery=(()=>{
    for(const [id,until] of forwarded)if(until<=Date.now())forwarded.delete(id);
    return {route,queue,batch,uploaded,forwarded:[...forwarded]};
   }
-  async function enroll(peers){
-   if(!link()||!android||!target||peers.length>=256)return false;
+  async function enroll(peers,recipient=target){
+   if(!link()||!handset||!recipient||peers.length>=256)return false;
    let changed=false;
-   if(!valid(route)||route.target!==target){
+   if(!valid(route)||route.target!==recipient){
     const grant=secret(),grantHash=await hash(grant);
     reset();
-    route={binding:link(),endpoint:endpoint(),target,grant,grantHash,key:secret(),media:capability===link()?1:0};
+    route={binding:link(),endpoint:endpoint(),target:recipient,grant,grantHash,key:secret(),media:capability===link()?1:0};
     changed=true;
    }
    peers.push({grantHash:route.grantHash,key:route.key,history:true});
@@ -4146,17 +4244,17 @@ const backgroundDelivery=(()=>{
   }
   function peerMedia(enabled){
    capability=enabled?link():'';
-   if(!android||!valid(route)||route.media===(enabled?1:0))return;
+   if(!handset||!valid(route)||route.media===(enabled?1:0))return;
    route.media=enabled?1:0;save().catch(()=>{});
    announced.clear();for(const i of friends)hello(people[i].uid);
   }
   function offered(){
-   if(!android||!ready||!android.pushCapabilities)return;
+   if(!handset||!ready||android&&!android.pushCapabilities||ios&&web.ticket()&&!bound)return;
    if(!target)return {off:true};
    return bound&&valid(route)&&route.target===target?{...route,uploaded,media:1}:undefined;
   }
   async function setRoute(r){
-   if(android||!desktop||!ready)return;
+   if(handset||!desktop||!ready)return;
    if(r.off===true){
     if(!route)return;
     reset();
@@ -4230,13 +4328,13 @@ const backgroundDelivery=(()=>{
    return save();
   }
   const canSend=()=>ready&&current(route)&&!unsupported&&queue.length&&
-    (android?bound&&target===route.target:desktop);
+    (handset?bound&&target===route.target:desktop);
   function due(item){
-   if(!item.file)return exiting?0:item.time+(android?(api.account.online()?6000:1200):wait);
+   if(!item.file)return exiting?0:item.time+(handset?(api.account.online()?6000:1200):wait);
    const retry=fileRetry.get(item);
    if(retry&&(!exiting||retry.tries&&!retry.waitForPeer))return retry.at;
    if(exiting||item.media||media.ready(item.peer,item.id))return 0;
-   if(android&&!android.visible)return api.account.online()?item.time+6000:0;
+   if(handset&&!visible())return api.account.online()?item.time+6000:0;
    // Only defer mirroring an attachment. First delivery to a friend,
    // text notifications and forwarding an existing cloud link stay prompt.
    return item.time+attachmentWait+media.stagger(item.peer,item.id);
@@ -4262,8 +4360,8 @@ const backgroundDelivery=(()=>{
    if(!busy){clearTimeout(timer);timer=null;schedule();}
   }
   function background(){
-   if(android.visible)return;
-   cards.prepareExit();
+   if(visible())return;
+   if(android)cards.prepareExit();
    expediteFiles();
    if(!canSend()||attempt)return;
    clearTimeout(timer);timer=null;
@@ -4322,7 +4420,7 @@ const backgroundDelivery=(()=>{
     }
     const row=chatStore.accountHistory.row(item.peer,item.id,item.media);
     if(!row){skipped.add(item);continue;}
-    if(!android&&!exiting&&row.notify&&item.time+wait>now){
+    if(!handset&&!exiting&&row.notify&&item.time+wait>now){
      if(item.file)fileRetry.set(item,{tries:0,at:item.time+wait});
      continue;
     }
@@ -4331,14 +4429,14 @@ const backgroundDelivery=(()=>{
      if(!rows.length){skipped.add(item);toast('Большое описание вложения передадим при прямом подключении.');}
      break;
     }
-    if(!android&&row.notify&&item.time+90000>now)alert=row.id;
+    if(!handset&&row.notify&&item.time+90000>now)alert=row.id;
     bytes+=length;items.push(item);rows.push(row);if(item.file)break;
    }
    if(skipped.size)await clear(skipped);
    if(!rows.length||!current(dest))return;
-   const value=android?{op:reverse,binding:dest.binding,rows}:{op:'history-v1',rows,alert};
+   const value=handset?{op:reverse,binding:dest.binding,rows}:{op:'history-v1',rows,alert};
    const deadline=Math.min(Math.min(now,...items.map(item=>item.time))+messageLife,rows[0].media?.until??Infinity);
-   const {id,until,body}=await seal(dest,android?reverse:'message',alert||chatStore.nonce(),deadline,value);
+   const {id,until,body}=await seal(dest,handset?reverse:'message',alert||chatStore.nonce(),deadline,value);
    if(!current(dest)||!items.every(item=>queue.includes(item)))return;
    batch={id,until,body,refs:items.map(ref)};
   }
@@ -4355,17 +4453,17 @@ const backgroundDelivery=(()=>{
     const packet=batch,{id,until,body,refs}=packet,items=new Set(queue.filter(q=>refs.includes(ref(q))));
     await save();
     if(batch!==packet||!current(dest)||!canSend())return;
-    const result=android?await native('pushDesktopPut',{id,until,body,grantHash:dest.grantHash}):
+    const result=handset?await native('pushDesktopPut',{id,until,body,grantHash:dest.grantHash}):
      await out({op:'send',kind:'message',id,until,body,target:dest.target,grant:dest.grant});
     if(!current(dest))return;
-    if(android&&result.ok&&result.state==='pending'){
+    if(handset&&result.ok&&result.state==='pending'){
      uploaded=id;api.account.changed();
      if(batch!==packet)await save();
     }
     if(batch!==packet)return;
     if(!result.ok||!['pending','ack'].includes(result.state)){
-     if(!android&&result.error==='http403'){reset();await save();return;}
-     if(android&&['http400','http404'].includes(result.error)){unsupported=true;return;}
+     if(!handset&&result.error==='http403'){reset();await save();return;}
+     if(handset&&['http400','http404'].includes(result.error)){unsupported=true;return;}
      throw Error('Delivery pending');
     }
     await clear(items);
@@ -4374,7 +4472,7 @@ const backgroundDelivery=(()=>{
     if(current(dest))pause=Math.min(300000,4000*2**Math.min(attempt++,7));
    }finally{busy=false;schedule(pause);}
   }
-  const owns=hash=>!!android&&valid(route)&&route.target===target&&hash===route.grantHash;
+  const owns=hash=>handset&&valid(route)&&route.target===target&&hash===route.grantHash;
   function open(id){
    const peer=chatStore.accountHistory.locate(id);
    if(peer&&friend(peer)){openThread=peer;openId='';}else openId=id;
@@ -4415,7 +4513,7 @@ const backgroundDelivery=(()=>{
    clearTimeout(readTimer);readTimer=setTimeout(()=>read(false),delay);
   }
   async function read(first){
-   if(android||!desktop||!ready||reading||!current(route)||unsupported)return;
+   if(handset||!desktop||!ready||reading||!current(route)||unsupported)return;
    const source=route,{target,grant}=source;
    reading=true;lastRead=Date.now();clearTimeout(readTimer);
    try{
@@ -4463,8 +4561,8 @@ const backgroundDelivery=(()=>{
     for(const job of jobs.values())job.reconnect?.();
     clearTimeout(timer);timer=null;schedule();
    });
-   if(android){
-    listen(window,'frameroomactivity',background);
+   if(handset){
+    if(android)listen(window,'frameroomactivity',background);
     listen(document,'visibilitychange',background);
    }else{
     read(true);
@@ -4798,14 +4896,14 @@ const backgroundDelivery=(()=>{
     const state=JSON.parse(dec.decode(bytes));
     web?.load(state.web);
     if(ios){
-     inbound=state.inbound||{};routes=state.routes||{};ios.load(state.iphone);media.load(state.media);
+     inbound=state.inbound||{};routes=state.routes||{};ios.load(state.iphone);history.load(state.history);media.load(state.media);
     }else if(!window.FrameWeb){({inbound,routes}=state);history.load(state.history);media.load(state.media);}
    }
   }catch{return;}
   if(signal.aborted)return;
   ready=true;
   if(window.FrameWeb){
-   web.start();ios?.start();refresh();chatOnline();
+   web.start();if(ios){history.start();ios.start();}refresh();chatOnline();
    for(const i of friends)hello(people[i].uid);
    return;
   }
@@ -13669,6 +13767,7 @@ const {deviceAction,clearDevices,openAccountLogin}=(()=>{
   const closed=flow;
   flow=null;
   clearInterval(closed.timer);
+  closed.scanner?.abort();
   closed.confirmation?.close();
   closed.unsubscribe?.();
   dialog.replaceChildren();
@@ -13719,7 +13818,8 @@ const {deviceAction,clearDevices,openAccountLogin}=(()=>{
    <button class="device-remove" ${act('unlinkDevice',d.id)} aria-label="Отвязать ${esc(d.name)}">Отвязать</button></div>`).join('')||
    '<p class="hint">Нет привязанных телефонов</p>';
  }
- const phone=!!window.frameRoomAndroid;
+ const iphone=!!window.frameRoomPwa;
+ const phone=iphone||!!window.frameRoomAndroid;
  const target=phone?'ПК':'телефоне';
  const buttonIds30={scanLogin:'scan',typeLogin:'next',matchLogin:'confirm',approveLogin:'confirm',close:'cancel',newLogin:'refresh'};
  const btn=(action,text,primary=true)=>`<button type="button" class="btn ${primary?'primary':'quiet'}"${buttonIds30[action]?' data-id="A03.'+buttonIds30[action]+'"':''} ${act(action)}>${text}</button>`;
@@ -13731,17 +13831,19 @@ const {deviceAction,clearDevices,openAccountLogin}=(()=>{
   const paired=api.account.paired();
   const row=(glyph,title,detail)=>'<div class="row linkedDevice30">'+frIcon(glyph,phone?26:32)+
    '<div class="grow"><b class="cut">'+title+'</b><small>'+detail+'</small></div></div>';
-  const here=phone?row('mobile','Этот телефон','Android'):row('screen','Этот компьютер','Windows');
+  const here=phone?row('mobile','Этот телефон',iphone?'iPhone':'Android'):row('screen','Этот компьютер','Windows');
   const other=paired?row(phone?'screen':'mobile',phone?'Компьютер':'Мой телефон',
    (phone?'':'Android · ')+(api.account.online()?'В сети':'Нет связи')):'<div class="note">'+(phone?'Компьютер не связан.':'Телефон не связан.')+'</div>';
   view.body.className='stack devicePanel30';
   view.body.innerHTML=(phone?'':'<div class="note">Один ПК и один телефон. Вход не переносит разговор.</div>')+
    here+'<hr>'+other+
+   (iphone&&!paired?'<b>Открыть этот профиль на ПК</b>':'')+
    '<label class="backup-history accountImport30"><input type="checkbox" checked data-id="A03.history" id="initialHistory30" aria-describedby="historyNote30">Передать историю сообщений</label>'+
 
    (phone&&paired?'<div class="note">Чаты доступны на обоих устройствах. Микрофон переносится по вашей команде.</div>':'')+
    (api.backup.pin()?backupField('devicePin','Текущий PIN профиля','От 6 до 12 цифр',true):'')+
-   (paired?backgroundDelivery.cards.row():'')+
+   (paired&&!iphone?backgroundDelivery.cards.row():'')+
+   (iphone&&api.account.waitingPhone()?'<div class="note">Прежний профиль сохранён на этом iPhone. После отвязки от ПК его можно открыть на экране входа.</div>':'')+
    '<div id="deviceList"></div>'+
    (!phone&&!window.frameRoomFriends?btn('pairDevice','Подключить старую версию телефона',false):'');
   applyStyles(view.body);
@@ -13754,10 +13856,13 @@ const {deviceAction,clearDevices,openAccountLogin}=(()=>{
     '<button type="button" class="link" data-id="F02.difference" '+act('addfriend')+'>Показать код друга</button>')+
    '<details class="deviceInfo30"><summary title="Синхронизация и уведомления" aria-label="Синхронизация и уведомления">'+(phone?'Синхронизация и уведомления':frIcon('help',18))+'</summary>'+
    '<small id="historyNote30">Выбор истории относится к первой копии. После привязки переписка синхронизируется на обоих устройствах.</small>'+
+   (iphone?'<small>Для фоновой доставки откройте «Профиль» → «Уведомления на iPhone». На время первой синхронизации оставьте оба приложения открытыми.</small>':
    '<small>Если на ПК не прочитать личное сообщение и не ответить за 15 секунд, телефон тоже уведомит. Когда ПК не в сети, телефон уведомляет сразу.</small>'+
    (paired?'<small>Чтобы получать личные сообщения после перерыва, включите на телефоне системные уведомления и уведомления через Firebase. Откройте оба приложения вместе один раз. Зашифрованные копии удаляются после подтверждения сохранения.</small><small>'+esc(backgroundDelivery.media.status())+'</small>':
-    phone?'<small>Для доставки при закрытом приложении включите в настройках системные уведомления и уведомления через Firebase.</small>':'')+'</details>';
-  if(paired)backgroundDelivery.cards.mount(view.body);
+    phone?'<small>Для доставки при закрытом приложении включите в настройках системные уведомления и уведомления через Firebase.</small>':''))+'</details>';
+  if(iphone&&!paired&&!api.account.waitingPhone())
+   view.foot.insertAdjacentHTML('beforeend','<section class="stack phoneMove30"><b>Другой профиль на ПК</b><small>Сохраните текущий профиль на iPhone и войдите в тот, которым пользуетесь на компьютере.</small>'+btn('parkPhone30','Войти в профиль с ПК',false)+'</section>');
+  if(paired&&!iphone)backgroundDelivery.cards.mount(view.body);
   const pin=$('#devicePin',dialog);
   if(pin)pin.onkeydown=e=>{
    if(e.key==='Enter'&&!e.isComposing){e.preventDefault();$('button',view.foot)?.click();}
@@ -13793,7 +13898,11 @@ const {deviceAction,clearDevices,openAccountLogin}=(()=>{
    let token='';
    if(phone){
     const input=$('#loginToken',dialog);
-    token=action==='typeLogin'?input.value.trim():await window.FrameAndroid.scanAccount(owner);
+    if(action==='typeLogin')token=input.value.trim();
+    else if(iphone){
+     view.scanner=new AbortController();
+     token=await window.FrameScanLogin(dialog,owner,view.scanner.signal);
+    }else token=await window.FrameAndroid.scanAccount(owner);
     if(flow!==view)return;
     input.value='';
     if(!token)return deviceError(action==='typeLogin'?'Введите код с компьютера.':'Сканирование отменено. Можно ввести код вручную.');
@@ -13884,6 +13993,7 @@ const {deviceAction,clearDevices,openAccountLogin}=(()=>{
    view.title.textContent='Завершите вход';
    view.body.innerHTML=`<div class="device-profile">${icon('UserRound',24)}<div class="device-name"><bdi class="truncate">${esc(name)}</bdi>
     <small>Друзей ${friends} · Сообщений ${messages}</small></div></div>
+    ${iphone?'<label class="backup-history phoneSlot30"><input type="checkbox" id="ackPhoneSlot30" autocomplete="off">Понимаю, что к ПК можно подключить один телефон. Если уже подключён Android или другой iPhone, этот iPhone заменит его.</label>':''}
     ${optionalProfilePin('newLoginPin','repeatLoginPin')}`;
    view.foot.innerHTML=cancel+btn('installLogin','Войти');
    bindProfilePin();
@@ -13932,6 +14042,10 @@ const {deviceAction,clearDevices,openAccountLogin}=(()=>{
  }
  async function install(view){
   if(view.busy||view.step?.phase!=='install')return;
+  if(iphone&&!$('#ackPhoneSlot30',dialog)?.checked){
+   $('#ackPhoneSlot30',dialog)?.focus();
+   return deviceError('Подтвердите подключение этого iPhone или отмените вход.');
+  }
   const pin=$('#newLoginPin',dialog),again=$('#repeatLoginPin',dialog);
   const protect=$('#useProfilePin',dialog).checked;
   if(protect&&!/^\d{6,12}$/.test(pin.value))return deviceError('Нужен PIN от 6 до 12 цифр.');
@@ -14073,11 +14187,53 @@ const {deviceAction,clearDevices,openAccountLogin}=(()=>{
   };
   picker.showModal();$('[data-id="A04.cancel"]',picker).focus();
  }
+ function phoneIdle30(){
+  return !signal.aborted&&!S.writing&&!recording&&!posting.size&&!S.call&&!voiceModel?.incoming&&!voiceModel?.taking&&
+   !backgroundDelivery.dialing()&&!Object.keys(S.pendingFile).length&&chatStore.canRestart()&&
+   (typeof videoLinks30==='undefined'||!videoLinks30.playing());
+ }
+ function confirmPhoneMove30(view){
+  if(view.login||view.busy||api.account.paired()||api.account.waitingPhone())return;
+  if(!phoneIdle30())return deviceError('Завершите разговор, запись и отправку файлов.');
+  if(backgroundDelivery.web?.enabled())return deviceError('Сначала отключите доставку в разделе «Профиль» → «Уведомления на iPhone». Получите ожидающие сообщения до отключения.');
+  pairPanel30(view);view.title.textContent='Войти в другой профиль?';
+  view.body.innerHTML='<p>Текущий профиль и переписка останутся на этом iPhone. Пока вы пользуетесь другим профилем, этот профиль будет вне сети.</p>'+
+   '<div class="note">Вернуться можно с экрана входа. Если вы уже завершили вход с ПК, сначала понадобится отвязать этот iPhone от ПК.</div>'+
+   '<small>Перед сменой профиля рекомендуем сохранить файл и ключ в разделе «Резервные копии».</small>'+
+   (api.backup.pin()?backupField('parkPin30','Текущий PIN профиля','От 6 до 12 цифр',true):'');
+  view.foot.innerHTML=btn('close','Отмена',false)+btn('confirmPark30','Продолжить');
+  deviceError('');
+ }
+ async function changePhone30(view,button){
+  const park=!!view;
+  if(button.disabled||view?.busy||view?.login||!!people[SELF].uid!==park)return;
+  button.disabled=true;
+  if(park)view.busy=true;
+  const live=()=>phoneIdle30()&&button.isConnected&&(!park||flow===view&&dialog.open)&&!!people[SELF].uid===park;
+  try{
+   if(!live())throw Error('busy');
+   const pin=$('#parkPin30',dialog),value=pin?.value||'';
+   if(pin)pin.value='';
+   if(park){
+    const bytes=await chatStore.pushData();
+    const saved=bytes&&JSON.parse(new TextDecoder().decode(bytes));
+    if(saved?.iphone?.owner||saved?.web?.local||backgroundDelivery.web?.enabled())
+     throw {userMessage:'Дождитесь отключения уведомлений с доступом к сети и попробуйте снова.'};
+   }
+   if(live())await api.account.changeLocalPhone(park,value,live);
+  }catch(e){
+   const msg=e?.userMessage||'Профиль не изменён. Дождитесь завершения текущих действий и попробуйте снова.';
+   if(park&&flow===view)deviceError(msg);else if(!park&&!signal.aborted)toast(msg);
+  }finally{if(view)view.busy=false;button.disabled=false;}
+ }
  function deviceAction(action,id,button){
   if(action==='devices'){openDevices();return true;}
+  if(iphone&&action==='resumePhone30'&&api.account.waitingPhone()){changePhone30(null,button);return true;}
   const view=flow;
   if(!view||!dialog.contains(button))return false;
   switch(action){
+   case 'parkPhone30':if(iphone)confirmPhoneMove30(view);break;
+   case 'confirmPark30':if(iphone)changePhone30(view,button);break;
    case 'showLogin':case 'scanLogin':case 'typeLogin':
     if(people[SELF].uid&&api.account.paired())askReplace30(view,action);
     else begin(view,action);
@@ -20505,10 +20661,13 @@ function start30(){
  }
  if(window.frameRoomPwa)return `<div class="phScroll stack phWelcome pwaWelcome">${brand}
  <p>Переписка, звонки и видео с друзьями</p>
- ${window.FrameWeb.installed?'':'<div class="note">Сначала добавьте FrameRoom на экран «Домой» через меню «Поделиться» в Safari. Откройте иконку и создайте профиль там. Профиль из вкладки не переносится.</div>'}
- <button class="primary" ${act('setup')}>${frIcon('user')}Создать профиль</button>
+ ${window.FrameWeb.installed?'':'<div class="note">Сначала добавьте FrameRoom на экран «Домой» через меню «Поделиться» в Safari. Войдите в профиль через иконку. Профиль из вкладки не переносится.</div>'}
+ <button class="primary" ${act('linkedDesktop')}>${frIcon('qr')}<span>Войти с помощью ПК</span></button>
+ ${api.account.waitingPhone()?`<button class="secondary" ${act('resumePhone30')}>${frIcon('user')}Вернуться в прежний профиль</button>
+ <small>Прежний профиль и переписка сохранены на этом iPhone.</small>`:
+ `<button class="secondary" ${act('setup')}>${frIcon('user')}Создать профиль</button>
  <button class="secondary" ${act('restoreBackup')}>${frIcon('cloud')}Восстановить из копии</button>
- <small>Профиль хранится на этом устройстве. Сохраните резервную копию и ключ отдельно.</small></div>`;
+ <small>Профиль хранится на этом устройстве. Сохраните резервную копию и ключ отдельно.</small>`}</div>`;
  if(frMobile)return `<div class="phScroll stack phWelcome">${brand}<p>Откройте свой профиль на телефоне</p>
  <button class="primary" ${act('linkedDesktop')}>${frIcon('qr')}<span>Войти с помощью ПК</span></button>
  <button class="secondary" ${act('setup')}>${frIcon('user')}<span>Создать профиль</span></button>
@@ -20611,7 +20770,7 @@ function account30(){
  return `<div class="phBar"><div class="grow"><h1 class="cut">Профиль</h1></div>${!meshOnly?chatKey30('addfriend','qr','Код друга').replace('data-id="addfriend"','data-id="F02.my"'):''}</div>
  <div class="phScroll phProfile side-scroll"><button class="entry mePh" data-id="A01.me" ${act('profile',SELF)}>${ava(SELF,58,true)}<div class="grow"><b class="cut">${displayName(SELF)}</b><small class="cut">${esc(people[SELF].bio)}</small></div>${frIcon('edit')}</button>
  ${block([['appearance3','sun','Оформление'],['soundSettings','head','Микрофон и звук'],window.frameRoomPwa&&['webAlerts','bell','Уведомления на iPhone'],['uiSounds','bell',window.frameRoomPwa?'Звуки':'Уведомления и звуки'],!window.frameRoomPwa&&['mediaVideoSettings','stats','Качество показа']])}
- ${block([!window.frameRoomPwa&&!meshOnly&&['devices','mobile','Связанные устройства'],!window.frameRoomPwa&&window.frameRoomFullMedia&&['nativeMirror30','screen','Экран телефона'],['access','lock','Приватность и PIN'],api.transportSettings&&['developer','tune','Соединение'],['backupHub30','cloud','Резервные копии']])}
+ ${block([!meshOnly&&['devices','mobile','Связанные устройства'],!window.frameRoomPwa&&window.frameRoomFullMedia&&['nativeMirror30','screen','Экран телефона'],['access','lock','Приватность и PIN'],api.transportSettings&&['developer','tune','Соединение'],['backupHub30','cloud','Резервные копии']])}
  ${block([mobileUpdates&&['mobileUpdates','down',mobileUpdates.deferred()?'Обновление отложено':'Обновления'],['help30','help','Помощь'],!window.frameRoomPwa&&['settings','gear','Настройки']])}
  ${window.frameRoomFullMedia&&!window.frameRoomPwa?'<button class="entry" '+act('nativeSession30')+'>'+frIcon('exit')+'<div class="grow"><b class="cut">Завершить сеанс</b><small>'+(api.security?.snapshot?.().pin?'Остановить связь на телефоне':'Сначала задайте PIN для повторного входа')+'</small></div>'+frIcon('next',16)+'</button>':''}</div>`;
 }
@@ -21325,6 +21484,7 @@ try{
  if(window.frameRoomAndroid)refreshCallGuide();
  return {update,openAccess,phoneCallAction,phoneReply30,phoneOptions30,mobileEvent30,nativeNotice30,nativeQuiet30,canUseMic:meshMic,companion,accountHistory:chatStore.accountHistory,showOffer,openChannelAlert,mutedChannelInvite,
   webEnabled:()=>backgroundDelivery.web?.enabled(),webUnsubscribe:()=>backgroundDelivery.web?.unsubscribe(),
+  hidePreviews:()=>backgroundDelivery.web?.clearPreviews(),
   profileSaved:backgroundDelivery.cards.changed,pushHello:uid=>backgroundDelivery.hello(uid,true),pushRoute:backgroundDelivery.received,pushChanged:backgroundDelivery.refresh,
   screenPosterSource,screenPosterChanged,
   openPhoneNotice(uid,channelKey){

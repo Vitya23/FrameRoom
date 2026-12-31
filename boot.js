@@ -128,19 +128,86 @@ window.FrameWeb=(()=>{
    return result?.ok===true?result:fail;
   }catch{return fail;}
  }}):null;
- function notify(kind,id){
+ // One scope per installation. Never copy the mailbox secret, a profile
+ // key or a message here. Only explicit text previews get decrypt-only keys.
+ const previewDB='frameroom-preview-v1:'+new URL('.',location.href).pathname;
+ const previewId=s=>typeof s==='string'&&/^[a-f0-9]{32}$/.test(s);
+ function clipPreview(value,max){
+  const clean=typeof value==='string'?value.replace(/[\u0000-\u001f\u007f-\u009f\u061c\u200b\u200e\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g,' ').replace(/\s+/g,' ').trim():'';
+  const chars=Array.from(clean);
+  return chars.length>max?chars.slice(0,max-1).join('')+'…':clean;
+ }
+ let activePreviews=new Map(),writes=Promise.resolve(),epoch=0;
+ async function writePreviews(rows){
+  const db=await new Promise((resolve,reject)=>{
+   const op=indexedDB.open(previewDB,1);
+   op.onupgradeneeded=()=>op.result.createObjectStore('friends',{keyPath:'ref'});
+   op.onerror=()=>reject(op.error);
+   op.onsuccess=()=>resolve(op.result);
+  });
+  try{
+   await new Promise((resolve,reject)=>{
+    const tx=db.transaction('friends','readwrite');
+    tx.oncomplete=resolve;
+    tx.onabort=()=>reject(tx.error||Error('preview'));
+    try{
+     const records=tx.objectStore('friends');
+     records.clear();
+     for(const row of rows)records.put(row);
+    }catch(error){tx.abort();reject(error);}
+   });
+  }finally{db.close();}
+ }
+ function setPreviews(rows){
+  // Invalidate the live view before starting a slower disk operation. An
+  // earlier asynchronous update cannot resurrect a disabled preview.
+  const change=++epoch;
+  activePreviews=new Map();
+  const task=async()=>{
+   const contacts=new Map(),stored=[];
+   try{
+    if(change===epoch&&installed&&window.Notification?.permission==='granted'){
+     for(const row of rows){
+      const {ref,from,to,grantHash,key,until}=row,name=clipPreview(row.name,56);
+      if(!name||!previewId(ref)||!previewId(from)||!Number.isSafeInteger(until)||until<=Date.now())continue;
+      const record={ref,name,until};
+      if(key!=null){
+       if(!previewId(to)||typeof grantHash!=='string'||!/^[a-f0-9]{64}$/.test(grantHash)||
+          !(key instanceof CryptoKey)||key.type!=='secret'||key.extractable||key.algorithm.name!=='AES-GCM'||
+          key.algorithm.length!==256||key.usages.length!==1||key.usages[0]!=='decrypt')throw Error('preview key');
+       Object.assign(record,{from,to,grantHash,key});
+      }
+      stored.push(record);
+      contacts.set(from,{name,text:!!key,until});
+     }
+    }
+    await writePreviews(stored);
+    if(change===epoch)activePreviews=contacts;
+   }catch(error){
+    await writePreviews([]).catch(()=>{});
+    throw error;
+   }
+  };
+  const result=writes.then(task);
+  writes=result.catch(()=>{});
+  return result;
+ }
+ function notify(kind,id,from,text){
   if(!document.hidden||!installed||window.Notification?.permission!=='granted')return;
   const tag='fr-'+(/^[a-f0-9]{32}$/.test(id)?id:kind);
   let closed=false;
   registration.then(reg=>{
-   if(!closed&&document.hidden)return reg?.showNotification('FrameRoom',{
-    body:kind==='calls'?'Входящий звонок. Откройте, чтобы ответить.':'Новое личное сообщение',
-    tag,icon:'icon.png',data:{kind}
+   if(closed||!document.hidden||window.Notification?.permission!=='granted')return;
+   const contact=activePreviews.get(from),show=contact?.until>Date.now();
+   const message=show&&contact.text&&kind==='chats'&&clipPreview(text,140);
+   return reg?.showNotification(show?contact.name:'FrameRoom',{
+    body:message||(kind==='calls'?'Входящий звонок. Откройте, чтобы ответить.':'Новое личное сообщение'),
+    tag,icon:'icon.png',data:show?{kind,preview:true}:{kind}
    });
   }).catch(()=>{});
   return {close(){closed=true;registration.then(async reg=>{
    for(const n of await reg?.getNotifications?.({tag})||[])n.close();
   }).catch(()=>{});}};
  }
- return Object.freeze({registration,installed,post,notify,bindBack,mailbox});
+ return Object.freeze({registration,installed,post,notify,bindBack,mailbox,setPreviews});
 })();
