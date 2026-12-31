@@ -9647,7 +9647,7 @@ function present(key,title,content,foot='',cls='',back=''){
  clearDevices();clearBackup();hideTip();closePopup();
  S.dialog=key;
  dialog.className='sheet '+cls+(!frMobile&&['emoji30','newCall'].includes(key)?' shortMenu30':'');
- dialog.innerHTML=`<header class="sheet-heading">${back?ib(back,'ArrowLeft','Назад'):''}<h2 id="dialogTitle">${title}</h2><span class="grow"></span>${ib('close','X','Закрыть','','close-dialog',21)}</header><div class="sheet-content scroll">${content}</div>${foot?`<footer class="sheet-foot">${foot}</footer>`:''}`;
+ dialog.innerHTML=`<header class="sheet-heading">${back?ib(back,'ArrowLeft','Назад','','back-dialog'):''}<h2 id="dialogTitle">${title}</h2><span class="grow"></span>${ib('close','X','Закрыть','','close-dialog',21)}</header><div class="sheet-content scroll">${content}</div>${foot?`<footer class="sheet-foot">${foot}</footer>`:''}`;
  if(!dialog.classList.contains('shortMenu30')&&dialog.matches('.form-sheet,.picker,.photo-sheet,.pairModal30,.attach30,.frAlerts30,.voice-security,.category-sheet,.frGroup30'))dialog.classList.add('detail30');
  const zone=dialog.querySelector('[data-zone]')?.dataset.zone;
  if(zone&&/^[A-Z][0-9]{2}$/.test(zone)){
@@ -9924,8 +9924,10 @@ listen(window,'frameroomnotice',e=>{
  const label=$('#noticeResult',dialog);
  if(label)label.textContent=e.detail?'Проверьте шторку Android. Тестовое уведомление исчезнет через 20 секунд.':'Проверьте, разрешены ли уведомления FrameRoom и включены ли «Личные сообщения» в Android.';
 });
+let connectionFromHelp30=false;
 function showTransportSettings(){
  if(!api.transportSettings)return;
+ if(S.dialog!=='report30')connectionFromHelp30=window.frameRoomPwa&&S.dialog==='help30';
  const state=api.transportSettings();
  const list=Object.entries(FrameFriendPaths.modes).map(([id,label])=>'<option value="'+id+'">'+label+'</option>').join('');
  present('developer','Соединение','<div class="stack network30"><div class="note" id="pathHint"></div><div class="wrap" id="pathModes">'+Object.entries(FrameFriendPaths.modes).map(([key,name],i)=>'<button type="button" data-id="P03.mode.'+i+'" data-mode="'+esc(key)+'" class="secondary">'+esc(name)+'</button>').join('')+'</div><select id="pathMode" hidden aria-label="Соединение">'+list+'</select>'+
@@ -9938,6 +9940,8 @@ function showTransportSettings(){
    '<button class="btn quiet" '+act('testNotice')+'>Проверить уведомления</button><p class="hint" role="status" id="noticeResult"></p>':'')+
   '<button class="quiet" data-id="P04.help" '+act('report30')+'>Сообщить о проблеме</button></div>','','','settings');
  if(window.frameRoomPwa){
+  const back=$('.phBar .close-dialog',dialog);
+  if(back&&connectionFromHelp30)back.dataset.do='help30';
   const info=$('#pathUsage',dialog),health=$('#deliveryHealth',dialog),help=$('#personalPathHint',dialog);
   const details=document.createElement('details'),summary=document.createElement('summary');
   details.className='webSession30';
@@ -20209,6 +20213,15 @@ listen(root,'contextmenu',e=>{
 listen(root,'dblclick',e=>{
  if(!e.button&&e.target.closest('.fr-player')&&!e.target.closest('button,input,.player-controls,.onair,.paused-overlay'))toggleFull();
 });
+if(window.frameRoomPwa)window.FrameWeb?.bindBack?.(root,signal,()=>{
+ if(host.hidden||!popup.hidden||frUI.querySelector('.frStartup[open]'))return null;
+ if(dialog.open){
+  if(['incoming','give30','preview','backup'].includes(S.dialog)||avatarCrop)return null;
+  return $('.phBar .close-dialog, .sheet-heading .back-dialog, .sheet-heading .close-dialog',dialog);
+ }
+ if(S.focus||S.info||S.writing||recording||!app.classList.contains('ph-chat'))return null;
+ return $('.phTop [data-do=list30]',app);
+});
 dialog.addEventListener('cancel',e=>{
  e.preventDefault();
  if(window.frameRoomAndroid&&S.dialog==='incoming'&&dialog.classList.contains('personal-incoming'))return;
@@ -20962,7 +20975,7 @@ function settingsEntry30(action,sym,label,details=''){
  return `<button class="entry" ${act(action)}>${frIcon(sym)}<div class="grow"><b class="cut">${esc(label)}</b>${details?'<small>'+esc(details)+'</small>':''}</div>${frIcon('next',16)}</button>`;
 }
 function help30(){
- const text=frMobile?'Потяните сообщение вправо для ответа. Удерживайте его, чтобы выбрать реакцию. Стрелка в разговоре сворачивает его.':
+ const text=window.frameRoomPwa?'Проведите вправо от левого края экрана, чтобы вернуться. Потяните само сообщение для ответа. Удерживайте его для выбора реакции.':frMobile?'Потяните сообщение вправо для ответа. Удерживайте его, чтобы выбрать реакцию. Стрелка в разговоре сворачивает его.':
  'Ctrl+K открывает поиск. M управляет микрофоном, V открывает предпросмотр камеры. В плеере пробел ставит просмотр на паузу, F меняет размер. Esc возвращает назад.';
  const title='FrameRoom для '+(window.frameRoomPwa?'iPhone':frMobile?'Android':'Windows');
  presentSetting30('help30','Помощь','<h3>'+title+'</h3><div class="note">'+text+'</div>'+
@@ -20977,12 +20990,14 @@ function localSummary30(){
   'Режим связи · '+route,'Активные соединения · '+(path?.rows?.length||0),'Размер окна '+innerWidth+' × '+innerHeight,
   'Масштаб '+Math.round(devicePixelRatio*100)+'%','Сеть '+(navigator.onLine?'доступна':'недоступна')].join('\n');
 }
+let reportFromConnection30=false;
 function report30(){
+ if(S.dialog!=='reportPreview30')reportFromConnection30=window.frameRoomPwa&&S.dialog==='developer';
  const details=$('#localReport30',dialog)?.value?.split('\n\n').slice(1).join('\n\n')||'';
  present('report30','Сообщить о проблеме',`<section class="stack" data-zone="P04">
   <div class="note">В отчёт войдут платформа, доступная версия, режим связи, число соединений, размер окна, масштаб и состояние сети. Переписку, адреса и коды не прикладываем.</div>
   <label class="stack">Что произошло?<textarea id="issue30" data-id="P04.description" rows="1" maxlength="1600" placeholder="Опишите проблему без паролей и кодов">${esc(details)}</textarea></label></section>`,
-  actions('prepareReport30','Подготовить отчёт').replace('id="submit"','id="submit" data-id="P04.prepare"'),'form-sheet','help30');
+  actions('prepareReport30','Подготовить отчёт').replace('id="submit"','id="submit" data-id="P04.prepare"'),'form-sheet',reportFromConnection30?'developer':'help30');
 }
 
 if(!frMobile&&window.matchMedia){

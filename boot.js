@@ -56,6 +56,55 @@ window.FrameWeb=(()=>{
   for(const event of ['focusin','focusout','pageshow','resize','orientationchange'])window.addEventListener(event,fit);
   fit();
  }
+ // Reuse the control on the current screen. A call or a new dialog can
+ // replace it while a finger is still down. Never navigate in that case.
+ function bindBack(root,signal,buttonForScreen){
+  let swipe=null;
+  const cancel=()=>{
+   swipe?.button.classList.remove('webBackReady');
+   swipe=null;
+  };
+  const passive={signal,capture:true,passive:true};
+  root.addEventListener('touchstart',e=>{
+   cancel();
+   if(e.touches.length!==1||e.defaultPrevented||e.target.closest('.history .msg,.phHold,.pushKey'))return;
+   const finger=e.touches[0],button=buttonForScreen();
+   if(!button||button.disabled||!button.getClientRects().length)return;
+   const edge=button.closest('.phMain,.sheet')?.getBoundingClientRect().left||0;
+   if(finger.clientX>edge+36)return;
+   // Mobile hit testing can retarget an edge touch to a nearby editor.
+   // Keep the actual editor's full area for text selection and range input.
+   const target=root.elementFromPoint?.(finger.clientX,finger.clientY)||e.target;
+   if(target.closest('input,textarea,select,[contenteditable=true],[role=slider],canvas,video,audio'))return;
+   for(let node=target;node&&node!==root;node=node.parentElement){
+    if(node.scrollWidth>node.clientWidth+1&&/^(auto|scroll)$/.test(getComputedStyle(node).overflowX))return;
+   }
+   swipe={button,id:finger.identifier,x:finger.clientX,y:finger.clientY};
+  },passive);
+  root.addEventListener('touchmove',e=>{
+   if(!swipe)return;
+   const t=e.touches[0];
+   if(e.touches.length!==1||t.identifier!==swipe.id)return cancel();
+   const x=t.clientX-swipe.x,y=Math.abs(t.clientY-swipe.y);
+   if(x < -8||y>9&&x<1.5*y)return cancel();
+   if(x<10)return;
+   if(e.cancelable)e.preventDefault();
+   swipe.button.classList.toggle('webBackReady',x>=64);
+  },{signal,capture:true,passive:false});
+  root.addEventListener('touchend',e=>{
+   if(!swipe)return;
+   const g=swipe,t=e.changedTouches[0];
+   cancel();
+   if(e.touches.length||!t||g.id!==t.identifier||!g.button.isConnected)return;
+   const x=t.clientX-g.x;
+   if(x<64||x<1.5*Math.abs(t.clientY-g.y)||buttonForScreen()!==g.button)return;
+   if(e.cancelable)e.preventDefault();
+   g.button.click();
+  },{signal,capture:true,passive:false});
+  root.addEventListener('touchcancel',cancel,passive);
+  document.addEventListener('visibilitychange',cancel,{signal});
+  window.addEventListener('blur',cancel,{signal});
+ }
  async function post(value){
   const response=await fetch(endpoint,{method:'POST',mode:'cors',redirect:'error',cache:'no-store',credentials:'omit',
    referrerPolicy:'no-referrer',headers:{'Content-Type':'application/json'},body:JSON.stringify(value),signal:AbortSignal.timeout(9000)});
@@ -78,5 +127,5 @@ window.FrameWeb=(()=>{
    for(const n of await reg?.getNotifications?.({tag})||[])n.close();
   }).catch(()=>{});}};
  }
- return Object.freeze({registration,installed,post,notify});
+ return Object.freeze({registration,installed,post,notify,bindBack});
 })();
