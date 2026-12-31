@@ -2,8 +2,8 @@
 // peer. It can neither admit a participant nor change a route or a key.
 (()=>{
 'use strict';
-// A selected ICE pair counts both directions of this one connection. Never
-// add RTP or SCTP counters on top or expose peer addresses in the UI.
+// Only the selected route and RTT belong in connection diagnostics.
+// Neither a direct candidate nor a relay identifies a billed operation.
 const readings=new WeakMap();
 function sample(pc,stats,at=performance.now()){
  let pair;
@@ -19,16 +19,8 @@ function sample(pc,stats,at=performance.now()){
  }
  const types=[stats.get(pair.localCandidateId)?.candidateType,stats.get(pair.remoteCandidateId)?.candidateType];
  const route=types.includes('relay')?'TURN':types.every(t=>['host','srflx','prflx'].includes(t))?'P2P':null;
- const {bytesSent:tx,bytesReceived:rx}=pair,old=readings.get(pc);
- const bytes=[tx,rx].every(n=>Number.isSafeInteger(n)&&n>=0)?tx+rx:null;
- const stamp=Number.isFinite(pair.timestamp)?pair.timestamp:at;
- const elapsed=stamp-old?.stamp;
- const same=old&&old.id===(pair.id||[...selected][0])&&route===old.data.route&&old.data.bytes!==null&&
-  bytes!==null&&tx>=old.tx&&rx>=old.rx;
- if(same&&elapsed>=0&&elapsed<250&&at-old.at<5000)return old.data;
- const rate=same&&elapsed>=250&&elapsed<=8000?Math.round((bytes-old.data.bytes)*1000/elapsed):null;
- const data=Object.freeze({route,bytes,rate,rtt:Number.isFinite(pair.currentRoundTripTime)?Math.round(pair.currentRoundTripTime*1000):null});
- readings.set(pc,{id:pair.id||[...selected][0],at,stamp,tx,rx,data});
+ const data=Object.freeze({route,rtt:Number.isFinite(pair.currentRoundTripTime)?Math.round(pair.currentRoundTripTime*1000):null});
+ readings.set(pc,{at,data});
  return data;
 }
 // The panel polls only while visible. A pass never starts a probe or a network request.
@@ -207,7 +199,6 @@ window.createFrameVoiceHealth=function(options){
   if(elapsed(now,s.measured)<800)return;
   if(mesh()){
    const stat=meshStats(session.sid);
-   s.usage=stat?.usage||null;
    if(stat)measure(s,{rtt:rounded(stat.rttMs),route:'Mesh',jitter:null,sent:stat.sent,received:stat.received},now,
     !p.muted&&!session.deaf,!session.muted&&!session.deaf);
    return;
@@ -218,9 +209,8 @@ window.createFrameVoiceHealth=function(options){
   Promise.resolve().then(()=>pc.getStats()).then(stats=>{
    if(session!==c||rows.get(p.id)!==s||s.observing!==pending||p.pc!==pc||!permitted(p))return;
    const at=clock(),next=counters(stats);
-   s.usage=sample(pc,stats,at);
    // Multiple nominated pairs without a selected transport are ambiguous.
-   next.route=s.usage?.route||null;
+   next.route=sample(pc,stats,at)?.route||null;
    if(next.route&&next.route!==s.lastRoute){
     note(p.id,s.lastRoute?'Маршрут звука изменился · '+s.lastRoute+' → '+next.route:'Маршрут звука · '+next.route);
     s.lastRoute=next.route;
@@ -270,7 +260,7 @@ window.createFrameVoiceHealth=function(options){
    if(liveQuality(quality)&&s.previous==='lost')note(p.id,'Пакеты снова поступают');
    s.previous=quality;
   }
-  return {id:p.id,quality,stage,rtt,loss,jitter,route,rx,tx,usage:measured?s.usage:null,
+  return {id:p.id,quality,stage,rtt,loss,jitter,route,rx,tx,
    canRepair:!mesh()&&elapsed(now,s.manual)>=12000&&canRepair(p)};
  }
  function publish(list,now,ask=false,only=null){

@@ -30,23 +30,31 @@ window.FrameWeb=(()=>{
   const style=document.documentElement.style;
   let editor=document.activeElement;
   while(editor?.shadowRoot?.activeElement)editor=editor.shadowRoot.activeElement;
-  const visibleBottom=viewport.height+viewport.offsetTop;
-  const lost=(installed?doc.offsetHeight:doc.clientHeight)-visibleBottom;
+  if(viewport.width<=0||viewport.height<=0)return;
+  const fullHeight=installed?doc.offsetHeight:doc.clientHeight;
   const typing=editor?.matches('textarea,input:not([type=range]):not([type=checkbox]),[contenteditable=true]');
-  if(typing&&Math.abs(viewport.scale-1)<0.01&&lost>100){
-   style.setProperty('--web-height',Math.round(visibleBottom)+'px');
-   style.setProperty('--web-keyboard',Math.round(lost)+'px');
-   style.setProperty('--web-keyboard-inset','0px');
-  }else{
-   style.removeProperty('--web-height');
-   style.removeProperty('--web-keyboard');
-   style.removeProperty('--web-keyboard-inset');
-  }
+  // The layout viewport can remain wider than the visible app after
+  // editing a field on iOS. Keep the shell and top-layer dialogs together.
+  // Preserve normal pinch panning at high magnification.
+  const zoomed=viewport.scale>1.01&&viewport.width>=300&&viewport.width<doc.clientWidth-1;
+  const keyboard=typing&&fullHeight-viewport.height*viewport.scale>100;
+  const inset=zoomed||keyboard;
+  const set=(name,n)=>n==null?style.removeProperty(name):style.setProperty(name,Math.max(0,n)+'px');
+  set('--web-left',inset?viewport.offsetLeft:null);
+  set('--web-offset',inset?viewport.offsetTop:null);
+  set('--web-width',zoomed?viewport.width:null);
+  set('--web-height',inset?viewport.height:null);
+  set('--web-keyboard-inset',keyboard?0:null);
  }
  if(viewport){
-  const fit=()=>requestAnimationFrame(fitEditor);
+  let pending=false;
+  const fit=()=>{
+   if(pending)return;
+   pending=true;requestAnimationFrame(()=>{pending=false;fitEditor();});
+  };
   for(const event of ['resize','scroll'])viewport.addEventListener(event,fit);
-  for(const event of ['focusin','focusout','pageshow','resize'])window.addEventListener(event,fit);
+  for(const event of ['focusin','focusout','pageshow','resize','orientationchange'])window.addEventListener(event,fit);
+  fit();
  }
  async function post(value){
   const response=await fetch(endpoint,{method:'POST',mode:'cors',redirect:'error',cache:'no-store',credentials:'omit',

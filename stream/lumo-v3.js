@@ -5798,7 +5798,6 @@ function openHealth30(sid){
  lastHealth30=h;healthDialogSid30=sid;
  const body=`<div class="healthSummary30">${healthBars30(h.quality)}<div class="grow"><b></b><small></small></div></div>
   <div class="healthNumbers30"></div><div class="healthPeers30"></div>
-  <small class="usageNote30" data-voice-usage></small>
   <section id="healthDetails30" hidden>
    <div class="healthPairs30"></div><div class="healthEvents30"></div>
    <button class="btn" ${act('voiceCopy')}>${frIcon('copy',16)}Скопировать диагностику</button>
@@ -5821,24 +5820,12 @@ function healthRow30(i,mesh){
  const repair=mesh?'':`<button class="ico" ${act('voiceRepair',i,'Восстановить соединение · '+people[i].display)}>${frIcon('retry',18)}</button>`;
  return `<div class="healthPeer30" data-health-peer="${i}">
   <div class="healthPerson30">${ava(i,34)}<div class="grow"><b class="cut"></b><small></small></div>${healthBars30()}${repair}</div>
-  <div class="healthMedia30"></div><small class="healthStats30"></small><small class="peerUsage30"></small>
+  <div class="healthMedia30"></div><small class="healthStats30"></small>
  </div>`;
 }
 function paintHealth30(h){
  if(h.sid!==healthDialogSid30||S.dialog!=='voiceHealth')return;
  const set=(el,value)=>{if(el.textContent!==value)el.textContent=value;};
- const usage=$('[data-voice-usage]',dialog);
- if(usage){
-  const viaTurn=h.peers.filter(p=>(p.usage?.route||p.route)==='TURN'),routed=viaTurn.length;
-  const unknown=h.peers.some(p=>!p.route&&!p.usage?.route);
-  const aggregate=routed>1&&viaTurn.every(p=>Number.isFinite(p.usage?.rate))?
-   ' Суммарно через TURN ≈ '+(viaTurn.reduce((total,p)=>total+p.usage.rate,0)/1000).toLocaleString('ru-RU',{maximumFractionDigits:2})+' КБ/с.':'';
-  set(usage,(h.mesh?'Маршрут личного канала смотрите в «Соединении».':routed?
-   'Через TURN '+routed+' из '+h.peers.length+'. Этот трафик расходует лимит ретранслятора.'+aggregate:
-   unknown||!h.peers.length?'Маршрут звука уточняется. TURN расходует трафик ретранслятора.':
-   'Звук идёт напрямую. Трафик TURN для звука не расходуется.')+
-   ' Считаем приём и отправку вместе, включая камеру. Звонок не расходует лимит базы.');
- }
  const summary=$('.healthSummary30',dialog);
  const roster={ok:'Состав совпадает',checking:'Сверяем состав…',different:'Состав различается',unknown:'Ждём сверки состава'};
  const checked=h.age==null?'':h.age<1?'сейчас':h.age<60?h.age+'\u00a0с\u00a0назад':Math.floor(h.age/60)+'\u00a0мин\u00a0назад';
@@ -5872,11 +5859,6 @@ function paintHealth30(h){
   const chips=directions.map(([label,state])=>`<span data-flow="${esc(state)}">${label} · ${traffic[state]}</span>`).join('');
   if(flow.innerHTML!==chips)flow.innerHTML=chips;
   set($('.healthStats30',row),healthStats30(p,h.mesh));
-  const meter=$('.peerUsage30',row),route=p.usage?.route||p.route;
-  if(meter){
-   meter.classList.toggle('viaTurn30',route==='TURN');
-   set(meter,['TURN','P2P'].includes(route)?trafficText30(p.usage,route==='TURN'):'');
-  }
  }
  const check=$('[data-do=voiceCheck]',dialog);
  check.disabled=!h.canCheck;
@@ -9664,7 +9646,7 @@ function present(key,title,content,foot='',cls='',back=''){
  clearAvatarCrop();clearSoundEdit();
  clearDevices();clearBackup();hideTip();closePopup();
  S.dialog=key;
- dialog.className='sheet '+cls+(!window.frameRoomAndroid&&['emoji30','newCall'].includes(key)?' shortMenu30':'');
+ dialog.className='sheet '+cls+(!frMobile&&['emoji30','newCall'].includes(key)?' shortMenu30':'');
  dialog.innerHTML=`<header class="sheet-heading">${back?ib(back,'ArrowLeft','Назад'):''}<h2 id="dialogTitle">${title}</h2><span class="grow"></span>${ib('close','X','Закрыть','','close-dialog',21)}</header><div class="sheet-content scroll">${content}</div>${foot?`<footer class="sheet-foot">${foot}</footer>`:''}`;
  if(!dialog.classList.contains('shortMenu30')&&dialog.matches('.form-sheet,.picker,.photo-sheet,.pairModal30,.attach30,.frAlerts30,.voice-security,.category-sheet,.frGroup30'))dialog.classList.add('detail30');
  const zone=dialog.querySelector('[data-zone]')?.dataset.zone;
@@ -9947,14 +9929,23 @@ function showTransportSettings(){
  const state=api.transportSettings();
  const list=Object.entries(FrameFriendPaths.modes).map(([id,label])=>'<option value="'+id+'">'+label+'</option>').join('');
  present('developer','Соединение','<div class="stack network30"><div class="note" id="pathHint"></div><div class="wrap" id="pathModes">'+Object.entries(FrameFriendPaths.modes).map(([key,name],i)=>'<button type="button" data-id="P03.mode.'+i+'" data-mode="'+esc(key)+'" class="secondary">'+esc(name)+'</button>').join('')+'</div><select id="pathMode" hidden aria-label="Соединение">'+list+'</select>'+
-  '<b>Диагностика</b><div class="note" id="discoveryState" role="status"></div><div id="personalPathHint" class="note" hidden>Здесь показана связь с друзьями. Расход на звук и видео смотрите в звонке в разделе «Качество связи».</div><div id="pathResults" aria-live="polite"></div>'+
-  '<div class="note usageNote30" id="pathUsage">Считаем приём и отправку по текущему маршруту. Точный расход квоты определяет провайдер TURN. Звук и видео не расходуют лимит базы.</div><div class="note" id="deliveryHealth" hidden></div>'+
+  '<b>Диагностика</b><div class="note" id="discoveryState" role="status"></div><div id="personalPathHint" class="note" hidden>Маршрут звука и видео смотрите во время звонка в разделе «Качество связи».</div><div id="pathResults" aria-live="polite"></div>'+
+  '<details class="webSession30" id="pathUsage"><summary>Что расходует лимиты?</summary><div class="note">Голос и видео идут напрямую или через TURN. Они не занимают место в Firestore и не расходуют запросы Workers. Оператор может учитывать интернет-трафик.</div><div class="note">Cloudflare учитывает запросы к службе уведомлений. На ПК и Android фоновая доставка и синхронизация профиля могут расходовать квоты Firestore.</div></details><div class="note" id="deliveryHealth" hidden></div>'+
   '<div class="wrap"><button class="primary" data-id="P04.test" '+act('refreshPaths')+'></button>'+
   (window.frameRoomPwa?'</div>':'<button class="secondary" data-id="P04.mesh" '+(meshAvailable()?act('meshTalk'):'disabled aria-describedby="meshBuild30"')+'>'+frIcon('qr',18)+'Привязка Mesh по QR</button></div>'+
   '<small id="meshBuild30">Привязка Mesh доступна только в соответствующих сборках. Вход в профиль находится в разделе устройств.</small>')+
   (window.frameRoomAndroid&&window.FrameAndroid?.testNotice&&api.state().alerts?
    '<button class="btn quiet" '+act('testNotice')+'>Проверить уведомления</button><p class="hint" role="status" id="noticeResult"></p>':'')+
   '<button class="quiet" data-id="P04.help" '+act('report30')+'>Сообщить о проблеме</button></div>','','','settings');
+ if(window.frameRoomPwa){
+  const info=$('#pathUsage',dialog),health=$('#deliveryHealth',dialog),help=$('#personalPathHint',dialog);
+  const details=document.createElement('details'),summary=document.createElement('summary');
+  details.className='webSession30';
+  summary.textContent='Подробности сеанса';
+  health.before(details);details.append(summary,health);
+  info.before(help);
+  $('#pathResults',dialog).setAttribute('aria-live','off');
+ }
  const control=$('#pathMode',dialog);
  control.value=state.mode;
  for(const b of $$('#pathModes button',dialog))b.onclick=()=>{
@@ -9967,14 +9958,6 @@ function showTransportSettings(){
  };
  refreshPaths();
 }
-function trafficText30(data,turn){
- const label=turn?'Расходует лимит трафика TURN':'Без расхода TURN';
- if(!Number.isFinite(data?.bytes))return label+' · объём пока неизвестен';
- const n=v=>v.toLocaleString('ru-RU',{maximumFractionDigits:2});
- const amount=v=>v<1000?n(v)+' Б':v<1e6?n(v/1000)+' КБ':v<1e9?n(v/1e6)+' МБ':n(v/1e9)+' ГБ';
- const speed=Number.isFinite(data.rate)?amount(data.rate)+'/с'+(turn&&data.rate?' (≈ '+amount(60*data.rate)+'/мин)':''):'измеряем скорость';
- return label+' · '+speed+' · '+amount(data.bytes)+' всего';
-}
 function refreshPaths(){
  if(S.dialog!=='developer'||!dialog.open||!api.transportSettings)return;
  const s=api.transportSettings(),select=$('#pathMode',dialog);
@@ -9986,6 +9969,7 @@ function refreshPaths(){
  }
  $('#pathHint',dialog).textContent=s.locked?'Включено скрытие IP. Доступен только TURN.':s.busy?'Сменить режим можно после завершения звонка, записи или показа.':
    s.mode==='udp'?'Прямой Mesh · личные сообщения и звонки вдвоём. Групповой голос и просмотр трансляций недоступны.':
+  s.mode==='rtc'&&window.frameRoomPwa?'Сначала пробуем напрямую. Если не получится, подключимся через TURN.':
   s.mode==='rtc'?'Режим WebRTC. Прямой путь или ретранслятор. Отдельный UDP-маршрут выключен.':
   s.mode==='turn'?'Только через TURN. Если ретранслятор недоступен, прямого подключения не будет.':
   'Личные звонки и сообщения поддерживают Mesh. В группе каждая пара соединяется через WebRTC напрямую или через TURN. При смене режима друзья подключатся заново через VDO.Ninja.';
@@ -10015,16 +9999,25 @@ function refreshPaths(){
  rows.replaceChildren();
  for(const peer of s.rows){
   const item=document.createElement('div');
-  item.className='choice';item.textContent=peer.name+(peer.path?' · '+peer.path:'')+' · '+peer.route+(peer.test?' · '+peer.test:peer.rtt?' · '+peer.rtt+' мс':'');
-  if(peer.route==='WebRTC · TURN'||peer.route==='WebRTC · напрямую'){
+  const routed=peer.route==='WebRTC · TURN'||peer.route==='WebRTC · напрямую';
+  const timing=peer.test||(Number.isFinite(peer.rtt)?peer.rtt+' мс':'');
+  item.className='choice';
+  item.textContent=[peer.name,peer.path,routed?'':peer.route,timing].filter(Boolean).join(' · ');
+  if(routed){
    const label=document.createElement('small'),turn=peer.route==='WebRTC · TURN';
    label.className=turn?'viaTurn30':'viaDirect30';
-   label.textContent=trafficText30(peer.usage,turn);item.append(label);
+   label.textContent=turn?'WebRTC · через TURN':'WebRTC · напрямую';
+   item.append(label);
   }
   rows.append(item);
  }
  rows.hidden=!s.rows.length;
  $('#personalPathHint',dialog).hidden=rows.hidden;
+ if(window.frameRoomPwa){
+  const details=$('#deliveryHealth',dialog).parentElement;
+  details.hidden=!v;
+  $('summary',details).textContent=chatStore.queuedMessages()?'Подробности сеанса · в очереди '+chatStore.queuedMessages():'Подробности сеанса';
+ }
 }
 // Android owns the release URL, version checks and installer. The settings
 // screen only sends a user action and displays status from the private port.
