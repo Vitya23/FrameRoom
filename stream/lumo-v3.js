@@ -3854,7 +3854,16 @@ function createWebAlerts30({friend,save,out,own,short,ready,inbox}){
  async function disable(){
   local=null;
   announce();
-  await Promise.all([clearPreviews(),save(),unsubscribe(),inbox()?.sync(true)]);
+  const settled=await Promise.allSettled([clearPreviews(),save(),unsubscribe(),inbox()?.sync(true)]);
+  if(settled.some(v=>v.status==='rejected'))throw Error('unsubscribe');
+ }
+ async function signOut(){
+  if(changing||!ready()||!alive||signal.aborted)throw Error('busy');
+  changing=true;
+  try{
+   await disable();
+   if(inbox()?.data()?.owner||local)throw Error('pending revocation');
+  }finally{changing=false;}
  }
  function refresh(){
   if(web&&local?.preview&&api.backup.pin())clearPreviews().catch(()=>{});
@@ -3921,7 +3930,7 @@ function createWebAlerts30({friend,save,out,own,short,ready,inbox}){
   }).catch(()=>{});
  }
  return {load,start,hello,receive,route,offer,forget,refresh,deliver,prepare,toggle,ticket,silent,
-  previewMode,choosePreview,clearPreviews,unsubscribe:disable,mailActive:()=>inbox()?.active(),
+  previewMode,choosePreview,clearPreviews,signOut,unsubscribe:disable,mailActive:()=>inbox()?.active(),
   enabled:()=>valid(local),available:()=>ready()&&!!web,data:()=>({local,routes}),
   destroy(){alive=false;for(const tag of pending.keys())forget(tag);}};
 }
@@ -9887,7 +9896,7 @@ function present(key,title,content,foot='',cls='',back=''){
  if(inp)inp.focus({preventScroll:true});else {dialog.tabIndex=-1;dialog.focus({preventScroll:true})}
 }
 function dismiss(){
- if(backupFlow?.pending&&backupFlow.install||dialog.querySelector('[data-do=installLogin]:disabled'))return;
+ if(backupFlow?.pending&&backupFlow.install||dialog.querySelector('[data-do=installLogin]:disabled,[data-do=confirmPhoneLogout30]:disabled'))return;
  if(avatarCrop){finishAvatarCrop(false);return;}
  clearSoundEdit();
  clearDevices();clearBackup();
@@ -14226,12 +14235,62 @@ const {deviceAction,clearDevices,openAccountLogin}=(()=>{
    if(park&&flow===view)deviceError(msg);else if(!park&&!signal.aborted)toast(msg);
   }finally{if(view)view.busy=false;button.disabled=false;}
  }
+ function openPhoneLogout30(){
+  if(!people[SELF]?.uid)return;
+  if(!phoneIdle30())return toast('Завершите разговор, запись и отправку файлов.');
+  const linked=api.account.paired(),protect=api.backup.pin();
+  const note=linked?
+   '<p>Профиль на ПК сохранится. Для повторного входа выберите «Заменить телефон» на ПК и отсканируйте новый код.</p>'+
+   '<div class="note">Копия этого профиля и его чаты будут удалены с iPhone. Перед выходом дождитесь синхронизации с ПК.</div>':
+   '<p>Профиль и чаты сохранятся на iPhone. На экране входа можно будет вернуться по PIN или войти с помощью ПК.</p>';
+  const fields=protect?backupField('logoutPin30','Текущий PIN','6–12 цифр',true):
+   linked?'':'<small>У этого профиля нет связанного ПК. Придумайте PIN для возврата. Восстановить его через сервер нельзя.</small>'+
+    backupField('logoutPin30','PIN для возврата','6–12 цифр',true)+backupField('logoutRepeat30','Повторите PIN','Ещё раз',true);
+  present('phoneLogout30','Выйти из профиля?',`<div class="stack phoneLogoutBody30">${note}
+   ${backgroundDelivery.web?.enabled()?'<small>Уведомления отключатся. Неполученные сообщения из очереди этого телефона будут удалены.</small>':''}
+   ${fields}<div id="deviceError" role="alert"></div></div>`,
+   actions('confirmPhoneLogout30','Выйти',false,'close','halt'),'form-sheet');
+  flow={logout:true,linked,protect};
+  const pin=$('#logoutPin30',dialog),repeat=$('#logoutRepeat30',dialog);
+  for(const item of [pin,repeat])if(item)item.onkeydown=e=>{
+   if(e.key!=='Enter'||e.isComposing)return;
+   e.preventDefault();
+   if(item===pin&&repeat)repeat.focus();else $('#submit',dialog)?.click();
+  };
+ }
+ async function signOutPhone30(view,button){
+  if(!view.logout||view.busy||button.disabled||S.dialog!=='phoneLogout30'||!dialog.open)return;
+  const live=()=>flow===view&&dialog.open&&button.isConnected&&phoneIdle30()&&
+   view.linked===api.account.paired()&&view.protect===api.backup.pin();
+  if(!live())return deviceError('Дождитесь завершения текущих действий и попробуйте ещё раз.');
+  const pin=$('#logoutPin30',dialog),repeat=$('#logoutRepeat30',dialog),value=pin?.value||'';
+  if(pin&&!/^\d{6,12}$/.test(value))return deviceError('Введите PIN от 6 до 12 цифр.');
+  if(repeat&&repeat.value!==value)return deviceError('PIN-коды не совпадают.');
+  if(pin)pin.value='';
+  if(repeat)repeat.value='';
+  view.busy=button.disabled=true;
+  const controls=$$('button,input',dialog);
+  for(const item of controls)item.disabled=true;
+  button.textContent='Выходим…';deviceError('');
+  try{await api.account.logoutPhone(value,live);}
+  catch(error){
+   if(flow===view)deviceError(error?.userMessage||'Не удалось выйти. Профиль остаётся на iPhone. Повторите попытку.');
+  }finally{
+   if(flow===view){
+    view.busy=false;
+    for(const item of controls)item.disabled=false;
+    button.textContent='Выйти';
+   }
+  }
+ }
  function deviceAction(action,id,button){
+  if(iphone&&action==='phoneLogout30'){openPhoneLogout30();return true;}
   if(action==='devices'){openDevices();return true;}
   if(iphone&&action==='resumePhone30'&&api.account.waitingPhone()){changePhone30(null,button);return true;}
   const view=flow;
   if(!view||!dialog.contains(button))return false;
   switch(action){
+   case 'confirmPhoneLogout30':if(iphone)signOutPhone30(view,button);break;
    case 'parkPhone30':if(iphone)confirmPhoneMove30(view);break;
    case 'confirmPark30':if(iphone)changePhone30(view,button);break;
    case 'showLogin':case 'scanLogin':case 'typeLogin':
@@ -20660,7 +20719,7 @@ function start30(){
    <div class="note" role="alert">Сеанс завершён. Другой ПК заменил этот компьютер. Войдите заново.</div>${action}</div></div>`;
  }
  if(window.frameRoomPwa)return `<div class="phScroll stack phWelcome pwaWelcome">${brand}
- <p>Переписка, звонки и видео с друзьями</p>
+ <p>Уже есть профиль на ПК? Войдите по QR-коду или введите код с компьютера.</p>
  ${window.FrameWeb.installed?'':'<div class="note">Сначала добавьте FrameRoom на экран «Домой» через меню «Поделиться» в Safari. Войдите в профиль через иконку. Профиль из вкладки не переносится.</div>'}
  <button class="primary" ${act('linkedDesktop')}>${frIcon('qr')}<span>Войти с помощью ПК</span></button>
  ${api.account.waitingPhone()?`<button class="secondary" ${act('resumePhone30')}>${frIcon('user')}Вернуться в прежний профиль</button>
@@ -20772,6 +20831,7 @@ function account30(){
  ${block([['appearance3','sun','Оформление'],['soundSettings','head','Микрофон и звук'],window.frameRoomPwa&&['webAlerts','bell','Уведомления на iPhone'],['uiSounds','bell',window.frameRoomPwa?'Звуки':'Уведомления и звуки'],!window.frameRoomPwa&&['mediaVideoSettings','stats','Качество показа']])}
  ${block([!meshOnly&&['devices','mobile','Связанные устройства'],!window.frameRoomPwa&&window.frameRoomFullMedia&&['nativeMirror30','screen','Экран телефона'],['access','lock','Приватность и PIN'],api.transportSettings&&['developer','tune','Соединение'],['backupHub30','cloud','Резервные копии']])}
  ${block([mobileUpdates&&['mobileUpdates','down',mobileUpdates.deferred()?'Обновление отложено':'Обновления'],['help30','help','Помощь'],!window.frameRoomPwa&&['settings','gear','Настройки']])}
+ ${window.frameRoomPwa&&people[SELF].uid?'<div class="phBlock"><button class="entry phoneLogout30" '+act('phoneLogout30')+'>'+frIcon('exit')+'<div class="grow"><b>Выход</b></div></button></div>':''}
  ${window.frameRoomFullMedia&&!window.frameRoomPwa?'<button class="entry" '+act('nativeSession30')+'>'+frIcon('exit')+'<div class="grow"><b class="cut">Завершить сеанс</b><small>'+(api.security?.snapshot?.().pin?'Остановить связь на телефоне':'Сначала задайте PIN для повторного входа')+'</small></div>'+frIcon('next',16)+'</button>':''}</div>`;
 }
 
@@ -21485,6 +21545,7 @@ try{
  return {update,openAccess,phoneCallAction,phoneReply30,phoneOptions30,mobileEvent30,nativeNotice30,nativeQuiet30,canUseMic:meshMic,companion,accountHistory:chatStore.accountHistory,showOffer,openChannelAlert,mutedChannelInvite,
   webEnabled:()=>backgroundDelivery.web?.enabled(),webUnsubscribe:()=>backgroundDelivery.web?.unsubscribe(),
   hidePreviews:()=>backgroundDelivery.web?.clearPreviews(),
+  endPhoneDelivery:()=>backgroundDelivery.web.signOut(),
   profileSaved:backgroundDelivery.cards.changed,pushHello:uid=>backgroundDelivery.hello(uid,true),pushRoute:backgroundDelivery.received,pushChanged:backgroundDelivery.refresh,
   screenPosterSource,screenPosterChanged,
   openPhoneNotice(uid,channelKey){

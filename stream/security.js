@@ -12,8 +12,9 @@ function pinForm(mode,submit){
   if(modal.open)return;
   form.reset();
   modal.classList.toggle('pinUnlock',locked);
-  const local=window.frameRoomAndroid?'телефоне':'ПК';
-  if($('pinLocal'))$('pinLocal').textContent=locked?'До разблокировки друзья не смогут позвонить на '+(window.frameRoomAndroid?'телефон':'ПК')+'. Сервер не восстанавливает PIN.':removing?'При следующем запуске на этом устройстве PIN не потребуется.':'PIN нужен только на этом устройстве. Запомните его. Сервер не восстанавливает PIN.';
+  const phone=window.frameRoomAndroid||window.frameRoomPwa;
+  const local=phone?'телефоне':'ПК';
+  if($('pinLocal'))$('pinLocal').textContent=locked?'До разблокировки друзья не смогут позвонить на '+(phone?'телефон':'ПК')+'. Сервер не восстанавливает PIN.':removing?'При следующем запуске на этом устройстве PIN не потребуется.':'PIN нужен только на этом устройстве. Запомните его. Сервер не восстанавливает PIN.';
   $('pinTitle').textContent=locked?'Разблокируйте профиль':removing?'Отключить PIN на этом '+local:existing?'Изменить PIN':'Включить PIN';
   $('oldLine').hidden=!existing;$('newLines').hidden=locked||removing;
   $('pinRemove').hidden=!removing&&mode!=='change';$('pinSave').hidden=removing;$('pinCancel').hidden=locked;
@@ -29,7 +30,7 @@ function pinForm(mode,submit){
     dismiss.hidden=locked;
     dismiss.onclick=$('pinCancel').onclick;
     modal.dataset.mode=mode;
-    modal.dataset.device=window.frameRoomAndroid?'android':'windows';
+    modal.dataset.device=phone?'android':'windows';
     $('pinOld').dataset.id=locked?'A02.unlock':'A02.old';
     $('pinNew').dataset.id='A02.new';$('pinRepeat').dataset.id='A02.repeat';
     $('pinSave').dataset.id=locked?'A02.enter':'A02.apply';

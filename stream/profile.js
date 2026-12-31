@@ -93,13 +93,16 @@ async function finishSession(identity,action){
       tx.oncomplete=resolve;tx.onabort=()=>reject(tx.error||Error('Session changed'));
       read.onsuccess=()=>{
         const old=read.result;
+        const phoneExit=action==='phoneExit'&&window.frameRoomPwa;
         if(!old||old.id!==identity.id||old.session!==identity.session||
-            !!old.pendingLogin!==(action!=='logout'))return tx.abort();
+            !!old.pendingLogin!==(action!=='logout'&&!phoneExit))return tx.abort();
         if(action==='activate'){
           delete old.pendingLogin;table.put(old,'self');
         }else{
           table.delete('self');
-          if(action==='abort'){
+          // The paired iPhone's imported catalog has its own random session.
+          // Never clear a parked identity or its history on explicit sign-out.
+          if(action==='abort'||phoneExit&&valid(old.session)){
             const prefix=old.session+'/';
             table.delete(IDBKeyRange.bound(prefix,prefix+'\uffff'));
           }else{
@@ -125,7 +128,7 @@ async function hasWaitingPhone(){
     });
   }finally{db.close();}
 }
-async function movePhone(identity){
+async function movePhone(identity,protectedRecord){
   if(!window.frameRoomPwa||identity!==null&&!valid(identity?.id))throw Error('Phone account unavailable');
   const db=await database();
   try{
@@ -139,7 +142,10 @@ async function movePhone(identity){
         const record=read.result;
         if(!record||record.pendingLogin||!valid(record.id)||!record.storageKey||
            identity&&(record.id!==identity.id||record.session!==identity.session))return tx.abort();
-        table.add(record,to);
+        if(protectedRecord&&(!identity||record.id!==protectedRecord.id||
+            record.session!==protectedRecord.session||protectedRecord.storageKey!=='locked'||
+            !protectedRecord.pinSalt))return tx.abort();
+        table.add(protectedRecord||record,to);
         table.delete(from);
       };
     });

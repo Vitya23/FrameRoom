@@ -1808,6 +1808,59 @@ window.setupCircle=function(opts){
       await movePhone(park?owner:null);
     }finally{location.reload();}
   }
+  // A linked phone can obtain a fresh login from its PC. A phone-only
+  // identity has no recovery service, so keep it sealed in the local slot.
+  async function logoutPhone(pin,validView){
+    if(!window.frameRoomPwa||!me||!book||typeof validView!=='function')return;
+    const owner=me,binding=book.accountDevice;
+    const check=()=>{
+      requireIdle();
+      if(!validView()||owner!==me||binding!==book?.accountDevice||activating||book?.accountNext||!binding&&waitingPhone)
+        archives.fail('Профиль изменился. Закройте окно и повторите попытку.');
+    };
+    check();
+    let protect;
+    if(owner.pinSalt)await verifyProfilePin(pin);
+    else if(!binding){
+      if(!/^\d{6,12}$/.test(pin))archives.fail('Нужен PIN от 6 до 12 цифр.');
+      const pinSalt=crypto.getRandomValues(new Uint8Array(16));
+      protect={pinSalt,storageKey:await FrameSafety.pinKey(pin,pinSalt)};
+    }
+    check();
+    await save();
+    check();
+    // Release this phone only, while its local credentials are still available.
+    try{await surface.endPhoneDelivery();}
+    catch{archives.fail('Выход не завершён. Проверьте интернет и повторите попытку, чтобы отключить доставку на iPhone.');}
+    check();
+    signingOut=true;rendition=null;stopProbe();
+    document.body.inert=true;document.body.style.visibility='hidden';
+    try{
+      account?.close();account=null;
+      net?.close();net=null;
+      const flushed=await surface.destroy();surface=null;
+      voice?.destroy();voice=null;
+      await writes;
+      if(flushed===false)throw Error('History not saved');
+      if(binding)await finishSession(owner,'phoneExit');
+      else{
+        const locked=protect?await seal({...owner,...protect},JSON.stringify(book)):null;
+        await movePhone(owner,locked);
+      }
+      try{
+        sessionStorage.removeItem('fr-session-replaced');
+        localStorage.setItem('frameroom.phone.logout',random(16));
+      }catch{}
+    }finally{location.reload();}
+  }
+  if(window.frameRoomPwa){
+    // The PWA can also be open in another tab sharing this installation.
+    window.addEventListener('storage',e=>{
+      if(e.key!=='frameroom.phone.logout'||!e.newValue||signingOut)return;
+      signingOut=true;document.body.inert=true;document.body.style.visibility='hidden';
+      location.reload();
+    });
+  }
   async function replaced(device,ack){
     if(signingOut||!me||!book||book.accountDevice!==device)return;
     signingOut=true;rendition=null;
@@ -1925,7 +1978,7 @@ window.setupCircle=function(opts){
       snapshot:state,state,setPresence,devices,screenPoster,
       account:{
         authorize:authorizeAccount,paired:()=>!!book?.accountDevice,online:()=>!!account?.online(),
-        waitingPhone:()=>waitingPhone,changeLocalPhone,
+        waitingPhone:()=>waitingPhone,changeLocalPhone,logoutPhone,
         changed:()=>account?.changed(),binding:()=>book?.accountDevice?.address,
         profileCard:binding=>!signingOut&&account?.profileCard(binding),
         restoreCard:(binding,v,value)=>!signingOut&&account?.restoreCard(binding,v,value),

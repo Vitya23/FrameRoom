@@ -8121,4 +8121,13 @@ img.frSymbol{flex:none;aspect-ratio:1;object-fit:contain;vertical-align:middle}.
 :host([data-pwa]) .lm #dialog .phoneMove30{width:100%;border-top:1px solid var(--seam);padding-top:18px;margin-top:8px;gap:10px}
 :host([data-pwa]) .lm #dialog .phoneMove30 button{min-height:44px;width:100%}
 :host([data-pwa]) .lm #dialog .device-manual .field #loginToken{padding-inline:12px}
+:host([data-pwa]) .lm .phProfile .entry.phoneLogout30,
+:host([data-pwa]) .lm .phProfile .entry.phoneLogout30 :is(svg,b){color:var(--danger)}
+:host([data-pwa]) .lm #dialog .sheet-foot [data-do=confirmPhoneLogout30]{
+ background:var(--negative);color:var(--danger);min-height:44px;padding-inline:21px;border-radius:12px;font-weight:700
+}
+:host([data-pwa]) .lm #dialog .phoneLogoutBody30{gap:14px}
+:host([data-pwa]) .lm #dialog .phoneLogoutBody30 p{margin:0;line-height:1.45}
+:host([data-pwa]) .lm #dialog .phoneLogoutBody30 input{font-size:16px}
+:host([data-pwa]) .lm #dialog .phoneLogoutBody30 #deviceError:empty{display:none}
 
